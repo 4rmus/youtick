@@ -46,11 +46,12 @@ export function Navbar() {
     if (isLanding && !accountId) {
         return (
             <nav className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur">
-                <div className="container mx-auto flex min-h-16 flex-wrap items-center justify-between gap-4 px-4 py-2">
-                    <Link href={landingHome} className="text-lg"><BrandWordmark /></Link>
-                    <div className="hidden items-center gap-5 lg:flex">
+                {/* The same grid as the landing (components/landing/LandingPage.tsx), so the wordmark lines up with the page. */}
+                <div className="mx-auto flex min-h-16 w-full max-w-[1280px] flex-wrap items-center justify-between gap-4 px-4 py-2 sm:px-8 lg:px-12">
+                    <Link href={landingHome} className="inline-flex min-h-11 items-center text-lg"><BrandWordmark /></Link>
+                    <div className="hidden items-center gap-1 lg:flex">
                         {sections.map((section) => (
-                            <Link key={section.hash} href={`${landingHome}#${section.hash}`} className="text-sm text-zinc-400 hover:text-white">{section.label}</Link>
+                            <Link key={section.hash} href={`${landingHome}#${section.hash}`} className="inline-flex min-h-11 items-center rounded-md px-2.5 text-sm text-zinc-400 hover:text-white">{section.label}</Link>
                         ))}
                     </div>
                     <div className="flex items-center gap-2 sm:gap-3">
@@ -60,7 +61,7 @@ export function Navbar() {
                                 <span className="sr-only sm:not-sr-only">{copy.nav.language.label}</span>
                             </Link>
                         )}
-                        <Button asChild size="sm"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>
+                        <Button asChild size="sm" className="min-h-11 px-3.5 text-[13px]"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>
                         {FEATURE_FLAGS.enablePaidMediaLivepeerV1 && (
                             <Button size="sm" disabled={!isReady} onClick={() => void connect()}>{copy.nav.connect}</Button>
                         )}

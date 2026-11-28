@@ -18,6 +18,7 @@ const ACTIVE_UI_FILES = [
     'components/discover/DiscoverView.tsx',
     'components/landing/LandingPage.tsx',
     'components/landing/landing-copy.ts',
+    'components/landing/landing-screens.tsx',
 ];
 
 describe('active UI copy', () => {
