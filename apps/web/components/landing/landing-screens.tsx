@@ -13,7 +13,7 @@ const mono = 'font-landing-mono';
 /** A note pinned to the hero template, explaining one part of the screening page. */
 function Pin({ children, className }: { children: React.ReactNode; className?: string }) {
     return (
-        <span className={cn(mono, 'pointer-events-none absolute z-10 whitespace-nowrap rounded-full bg-link px-2.5 py-1.5 text-[11px] leading-none text-white shadow-[0_10px_24px_-10px_rgba(47,69,255,0.7)] sm:px-3 sm:text-xs', className)}>
+        <span className={cn(mono, 'pointer-events-none absolute z-10 whitespace-nowrap rounded-full bg-link px-2.5 py-1.5 text-[11px] leading-none text-white sm:px-3 sm:text-xs', className)}>
             {children}
         </span>
     );
@@ -53,9 +53,8 @@ export function ScreeningTemplate({ copy }: { copy: LandingCopy['template'] }) {
                 <span aria-hidden="true" className="h-px w-[18px] bg-current" />
                 {copy.caption}
             </figcaption>
-            <div aria-hidden="true" className="lp-rise relative overflow-hidden rounded-2xl border border-[#1d1d21] bg-ink text-zinc-100 shadow-[0_50px_90px_-40px_rgba(12,14,40,0.55),0_24px_40px_-24px_rgba(12,14,40,0.35)]">
-                <div className="relative flex h-[42px] items-center gap-[7px] border-b border-[#222226] bg-[#141416] px-3.5">
-                    <i className="size-[11px] rounded-full bg-[#2c2c31]" /><i className="size-[11px] rounded-full bg-[#2c2c31]" /><i className="size-[11px] rounded-full bg-[#2c2c31]" />
+            <div aria-hidden="true" className="lp-rise pointer-events-none relative select-none overflow-hidden rounded-2xl border border-[#1d1d21] bg-ink text-zinc-100 shadow-[0_50px_90px_-40px_rgba(12,14,40,0.55),0_24px_40px_-24px_rgba(12,14,40,0.35)]">
+                <div className="relative flex h-[42px] items-center border-b border-[#222226] bg-[#141416] px-3.5">
                     <span className={cn(mono, 'absolute left-1/2 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-lg border border-[#26262a] bg-ink px-3.5 py-[7px] text-xs leading-none text-screen-mute')}>
                         <Lock className="size-[11px]" />{copy.url}
                     </span>
@@ -118,7 +117,7 @@ function LinkChip({ children, light = false }: { children: React.ReactNode; ligh
 /** Stop 1: the artist's upload, published, with the screening link. */
 export function UploadScreen({ copy }: { copy: LandingCopy['how']['upload'] }) {
     return (
-        <div aria-hidden="true" className="flex h-full flex-col rounded-2xl border border-[#1d1d21] bg-ink p-5 text-zinc-100">
+        <div aria-hidden="true" className="flex h-full flex-col justify-center rounded-2xl border border-[#1d1d21] bg-ink p-5 text-zinc-100">
             <p className="mb-3.5 flex items-center justify-between text-[15px] font-semibold">
                 {copy.title}<span className={cn(mono, 'text-xs font-normal text-screen-mute')}>{copy.status}</span>
             </p>
@@ -134,7 +133,7 @@ export function UploadScreen({ copy }: { copy: LandingCopy['how']['upload'] }) {
                     )}
                 </div>
             ))}
-            <p className="mb-2.5 mt-auto flex items-center gap-2 pt-3 text-[12.5px] text-screen-mute"><i className="size-[7px] rounded-full bg-near-green" />{copy.published}</p>
+            <p className="mb-2.5 flex items-center gap-2 pt-3 text-[12.5px] text-screen-mute"><i className="size-[7px] rounded-full bg-near-green" />{copy.published}</p>
             <div className="flex"><LinkChip>{copy.link}</LinkChip></div>
         </div>
     );
@@ -172,11 +171,11 @@ export function ShareScreen({ copy }: { copy: LandingCopy['how']['share'] }) {
     );
 }
 
-/** Stop 3: the viewer's player, with the ticket code shown over the picture. */
+/** Stop 3: the viewer's player (decorative), with the ticket-code note as readable text. */
 export function WatchScreen({ copy }: { copy: LandingCopy['how']['watch'] }) {
     return (
-        <div aria-hidden="true" className="flex h-full flex-col justify-center rounded-2xl border border-[#1d1d21] bg-ink p-3.5 text-zinc-100">
-            <PlayerFrame kind={copy.kind} title={copy.title} code={copy.code} time={copy.time} compact />
+        <div className="flex h-full flex-col justify-center rounded-2xl border border-[#1d1d21] bg-ink p-3.5 text-zinc-100">
+            <div aria-hidden="true"><PlayerFrame kind={copy.kind} title={copy.title} code={copy.code} time={copy.time} compact /></div>
             <p className="mt-3.5 text-[12.5px] leading-snug text-screen-mute">{copy.note}</p>
         </div>
     );

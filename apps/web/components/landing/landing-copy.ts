@@ -152,7 +152,7 @@ export const landingCopyLayers = {
                 ticket: {
                     mode: 'pay',
                     label: 'Ticket',
-                    value: 'Price you set',
+                    value: 'Ticket price',
                     line: 'I understand my 14-day right to cancel ends when I press play.',
                     action: 'Pay by card',
                     note: 'One ticket, for this work only.',
@@ -165,8 +165,8 @@ export const landingCopyLayers = {
                 side: 'You start from the artist’s link. There is no catalogue to browse first.',
                 labels: { artist: 'Artist', viewer: 'Viewer' },
                 steps: [
-                    { who: 'artist', lead: 'You upload the finished recording,', rest: 'set the ticket price and get the link to its screening page.' },
-                    { who: 'artist', lead: 'You send the link', rest: 'where your audience already follows you: a newsletter, a message, your profile.' },
+                    { who: 'artist', lead: 'The artist uploads the finished recording,', rest: 'sets the ticket price and gets the link to its screening page.' },
+                    { who: 'artist', lead: 'The artist sends the link', rest: 'where their audience already follows them: a newsletter, a message, a profile.' },
                     { who: 'viewer', lead: 'You open the link,', rest: 'pay by card and watch in your browser, tonight or next month.' },
                 ],
                 upload: {
@@ -225,7 +225,7 @@ export const landingCopyLayers = {
                     { title: 'Watching', text: 'Watch when you like, on up to three devices at a time. The ticket stays valid while the work is on youtick.' },
                     { title: 'Changing your mind', text: 'Cancel within 14 days if you have not pressed play. Technical problems are refunded.' },
                 ],
-                note: 'We write to you once, when youtick opens.',
+                note: 'We use your email address for nothing else.',
             },
             artists: {
                 eyebrow: 'For artists',
@@ -270,7 +270,8 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Şubat 2027’de açılıyor',
-                title: 'Sanatçı, filminin ya da konser kaydının bağlantısını paylaşır. Sen biletinle evinde izlersin.',
+                // Non-breaking spaces keep "ya da" and "Sen biletinle" together on one line.
+                title: 'Sanatçı, filminin ya\u00a0da konser kaydının bağlantısını paylaşır. Sen\u00a0biletinle evinde izlersin.',
                 lead: 'youtick’te bağımsız filmler, belgeseller ve konser kayıtları biletle izlenir. Her eseri onu yapan sanatçı yayınlar; abonelik yoktur.',
                 hints: {
                     notify: 'Açıldığında sana bir kez yazarız.',
@@ -305,8 +306,8 @@ export const landingCopyLayers = {
                 side: 'Sanatçının paylaştığı bağlantıdan başlarsın; önce bir katalogda gezinmen gerekmez.',
                 labels: { artist: 'Sanatçı', viewer: 'İzleyici' },
                 steps: [
-                    { who: 'artist', lead: 'Bitmiş kaydını yüklersin', rest: 've gösterim sayfasının bağlantısını alırsın.' },
-                    { who: 'artist', lead: 'Bağlantıyı paylaşırsın:', rest: 'izleyicilerin seni nerede takip ediyorsa orada, bültende, mesajda ya da profilinde.' },
+                    { who: 'artist', lead: 'Sanatçı bitmiş kaydını yükler', rest: 've gösterim sayfasının bağlantısını alır.' },
+                    { who: 'artist', lead: 'Sanatçı bağlantıyı paylaşır:', rest: 'izleyicileri onu nerede takip ediyorsa orada; bülteninde, bir mesajda ya da profilinde.' },
                     { who: 'viewer', lead: 'Bağlantıyı açıp giriş yaparsın;', rest: 'biletin hesabına bağlanır, tarayıcında dilediğin zaman izlersin.' },
                 ],
                 upload: {
@@ -360,18 +361,18 @@ export const landingCopyLayers = {
                         title: 'Burada ne var',
                         text: 'Bağımsız filmler, belgeseller ve konser kayıtları. Her esere sanatçısının paylaştığı bağlantıdan ulaşırsın; açılış programını burada duyuracağız.',
                     },
-                    { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür.' },
+                    { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür. Bilet sana özeldir; başkasına devredilemez.' },
                     { title: 'İzlemek', text: 'Dilediğin zaman, aynı anda üç cihaza kadar izlersin. Bilet, eser youtick’te kaldığı sürece geçerlidir.' },
                     { title: 'Kim işletiyor', text: 'youtick’i İngiltere ve Galler’de kayıtlı YOUTICK LTD işletir. Bir sorunda contact@youtick.net adresine yazabilirsin.' },
                 ],
-                note: 'youtick açıldığında sana bir kez yazarız.',
+                note: 'E-posta adresini başka hiçbir amaçla kullanmayız.',
             },
             artists: {
                 eyebrow: 'Sanatçılar için',
-                title: 'Bir film, belgesel ya da konser kaydını bitirdin ve seni takip eden bir izleyicin var.',
+                title: 'Bir film, belgesel ya\u00a0da konser kaydını bitirdin ve seni takip eden bir kitlen var.',
                 lead: 'Festival gösterimlerin bitti ya da turnen sona erdi; insanlar hâlâ nerede izleyebileceklerini soruyor. Eserini burada biletli bir gösterim olarak yayınla; mağaza kurman da abonelik açman da gerekmez.',
                 facts: [
-                    { title: 'Kimler başvurabilir', text: 'Bağımsız film yönetmenleri, belgeselciler ve konserini kaydetmiş müzisyenler ya da gruplar.' },
+                    { title: 'Kimler için', text: 'Bağımsız film yönetmenleri, belgeselciler ve konserini kaydetmiş müzisyenler ya da gruplar.' },
                     { title: 'Hakların', text: 'Eserinin hakları sende kalır.' },
                     {
                         title: 'Başvuru',

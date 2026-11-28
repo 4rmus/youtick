@@ -150,12 +150,13 @@ describe('bilingual landing', () => {
             expect(html).not.toContain('<img');
             expect(html).toContain(`<figcaption`);
             expect(html).toContain(copy.template.caption);
-            // The template and the three screens are decorative; the captions carry the meaning.
+            // The hero template and the upload, share and player screens are decorative; the captions carry the meaning.
             expect(html.match(/aria-hidden="true" class="lp-rise/g)).toHaveLength(1);
+            expect((html.match(/aria-hidden="true"/g) ?? []).length).toBeGreaterThanOrEqual(4);
             expect(html.match(/data-video-slot="hero"/g)).toHaveLength(1);
-            // Placeholders only: no price figure, no number other than the template ticket code and timecode.
+            // Placeholders only: apart from the template ticket code, the timecodes and the 14-day rule, no digit or currency sign.
             const templateText = copyText({ template: copy.template, how: copy.how }).join(' ');
-            expect(templateText).not.toMatch(/[$€£]\s?\d|\d+[.,]\d{2}\b/);
+            expect(templateText.replace(/ABCD-1234|\d{2}:\d{2}:\d{2}|14-day/g, '')).not.toMatch(/\d|[$€£₺]|\bTL\b/);
         }
         // The interim Turkish template shows a ticket already on the account, not a checkout.
         expect(getLandingCopy('en').template.ticket.mode).toBe('pay');

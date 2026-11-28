@@ -82,9 +82,11 @@ describe('Navbar', () => {
         navState.pathname = pathname;
         navState.accountId = null;
         const html = renderToStaticMarkup(React.createElement(Navbar));
-        const link = html.match(new RegExp(`<a hrefLang="${lang}" lang="${lang}"[^>]*>`))?.[0];
+        const link = html.match(new RegExp(`<a hrefLang="${lang}" lang="${lang}"[^>]*>[\\s\\S]*?</a>`))?.[0];
         expect(link).toContain(`href="${target}"`);
-        expect(html).toContain(label);
+        expect(link).toContain(label);
+        // The short label shown on phones is part of the accessible name (WCAG 2.5.3).
+        expect(link).not.toContain('aria-hidden');
     });
 
     it('offers no language link on the English-only legal pages', () => {

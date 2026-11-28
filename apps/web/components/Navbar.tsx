@@ -57,7 +57,7 @@ export function Navbar() {
                     <div className="flex items-center gap-2 sm:gap-3">
                         {counterpart && (
                             <Link href={counterpart} hrefLang={otherLocale} lang={otherLocale} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-sm text-zinc-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green">
-                                <span aria-hidden="true" className="sm:hidden">{copy.nav.language.short}</span>
+                                <span className="sm:hidden">{copy.nav.language.short}</span>{' '}
                                 <span className="sr-only sm:not-sr-only">{copy.nav.language.label}</span>
                             </Link>
                         )}

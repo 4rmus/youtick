@@ -83,7 +83,7 @@ function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingC
 function HowItWorks({ copy }: { copy: LandingCopy['how'] }) {
     const screens = [<UploadScreen key="upload" copy={copy.upload} />, <ShareScreen key="share" copy={copy.share} />, <WatchScreen key="watch" copy={copy.watch} />];
     return (
-        <section id="how" className="scroll-mt-16 border-t border-hairline bg-white">
+        <section id="how" className="border-t border-hairline bg-white">
             <div className={cn(wrap, 'py-20 lg:py-28')}>
                 <div className="mb-14 grid gap-5 lg:mb-16 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-end lg:gap-16">
                     <div>
@@ -115,7 +115,7 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     if (mode === 'hidden') return null;
     const intro = mode === 'programme' ? copy.programme : copy.artists;
     return (
-        <section id="opening-programme" className="scroll-mt-16 border-t border-hairline bg-white">
+        <section id="opening-programme" className="border-t border-hairline bg-white">
             <div className={cn(wrap, 'py-20 lg:py-28')}>
                 <div className="mb-12 max-w-3xl">
                     <p className={cn(eyebrow, 'text-ink-3')}>{copy.eyebrow}</p>
@@ -151,7 +151,7 @@ function AudiencePanel({ id, tone, block, action }: {
 }) {
     const dark = tone === 'dark';
     return (
-        <article id={id} className={cn('flex min-w-0 scroll-mt-20 flex-col rounded-[22px] px-6 pb-8 pt-9 sm:px-12 sm:pb-12 sm:pt-[52px]', dark ? 'bg-ink text-zinc-100' : 'bg-band text-ink')}>
+        <article id={id} className={cn('flex min-w-0 flex-col rounded-[22px] px-6 pb-8 pt-9 sm:px-12 sm:pb-12 sm:pt-[52px]', dark ? 'bg-ink text-zinc-100' : 'bg-band text-ink')}>
             <p className={cn(eyebrow, dark ? 'text-screen-mute' : 'text-ink-3')}>{block.eyebrow}</p>
             <h2 className={cn(display, 'mb-4 text-[clamp(1.65rem,2.3vw,2.15rem)] leading-[1.06]')}>{block.title}</h2>
             <p className={cn('max-w-[30em] text-lg leading-relaxed', dark ? 'text-zinc-300' : 'text-ink-2')}>{block.lead}</p>
@@ -165,7 +165,7 @@ function AudiencePanel({ id, tone, block, action }: {
             </dl>
             <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3.5">
                 <Link href={action.href} className={cn(dark ? primaryOnDark : primaryOnLight, 'w-full sm:w-auto')}>{action.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
-                <p className={cn('max-w-[22em] text-[14.5px] leading-snug', dark ? 'text-screen-mute' : 'text-ink-3')}>{block.note}</p>
+                <p className={cn('max-w-[30em] text-[14.5px] leading-snug', dark ? 'text-screen-mute' : 'text-ink-3')}>{block.note}</p>
             </div>
         </article>
     );
