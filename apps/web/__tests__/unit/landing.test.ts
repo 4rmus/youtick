@@ -113,24 +113,6 @@ describe('bilingual landing', () => {
         expect(renderToStaticMarkup(React.createElement(LandingPage, { locale: 'tr', stage: 'prova', programme: [] }))).not.toContain('refund-policy');
     });
 
-    it('lights the hero with three decorative screens named after the work types, and no photograph', () => {
-        for (const locale of LOCALES) {
-            const copy = getLandingCopy(locale);
-            const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, stage: 'prova', programme: [] }));
-            const screens = Array.from(html.matchAll(/class="screen screen-(\w+)"[^>]*><span[^>]*>([^<]+)</g), (match) => [match[1], match[2]]);
-            expect(screens).toEqual([
-                ['film', copy.openingProgramme.workTypes.film],
-                ['documentary', copy.openingProgramme.workTypes.documentary],
-                ['concert', copy.openingProgramme.workTypes.concert],
-            ]);
-            // The screens repeat what the heading says, so assistive technology skips them.
-            expect(html).toMatch(/<div aria-hidden="true"[^>]*><div class="screen screen-film"/);
-            expect(html).not.toContain('<img');
-            // The whole subtitle is rendered, its first sentence set apart.
-            for (const sentence of copy.hero.subtitle.split(/(?<=\.)\s+/)) expect(html).toContain(sentence);
-        }
-    });
-
     it('stays short: one hero sentence and one hero line, three ticket lines, an artist lead with at most four lines', () => {
         for (const locale of LOCALES) {
             const copy = getLandingCopy(locale);

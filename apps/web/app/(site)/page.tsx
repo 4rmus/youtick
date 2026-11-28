@@ -1,9 +1,5 @@
 import type { Metadata } from 'next';
-import { Newsreader } from 'next/font/google';
 import { LandingPage } from '@/components/landing/LandingPage';
-
-// The landing's display serif, loaded on this page only.
-const display = Newsreader({ subsets: ['latin'], axes: ['opsz'], variable: '--font-landing-display' });
 
 export const metadata: Metadata = {
     title: 'Independent films, documentaries and concert recordings, by ticket',
@@ -24,5 +20,5 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-    return <LandingPage locale="en" displayFontClassName={display.variable} />;
+    return <LandingPage locale="en" />;
 }
