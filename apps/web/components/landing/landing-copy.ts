@@ -4,16 +4,15 @@ import type { OpeningProgrammeMode, OpeningWorkType } from './opening-programme'
 export type LandingLocale = 'en' | 'tr';
 
 export type LandingCopy = {
-    languageName: string;
     nav: {
         /** In-page anchors of the landing navigation, in display order. */
         sections: readonly { hash: string; label: string }[];
         /** Added in front of the sections while the opening programme is shown. */
         openingProgramme: string;
         openingArtists: string;
-        switchLanguage: string;
+        /** The navbar link to the same page in the other language: full label, and the short one for phones. */
+        language: { label: string; short: string };
         connect: string;
-        disconnect: string;
     };
     hero: {
         badge: string;
@@ -76,7 +75,6 @@ export type LandingCopy = {
 export const landingCopyLayers = {
     shared: {
         en: {
-            languageName: 'Türkçe',
             nav: {
                 sections: [
                     { hash: 'ticket', label: 'How a ticket works' },
@@ -84,9 +82,8 @@ export const landingCopyLayers = {
                 ],
                 openingProgramme: 'Opening programme',
                 openingArtists: 'Opening artists',
-                switchLanguage: 'Türkçe',
+                language: { label: 'Türkçe', short: 'TR' },
                 connect: 'Connect',
-                disconnect: 'Disconnect',
             },
             hero: {
                 badge: 'Opening February 2027',
@@ -149,7 +146,6 @@ export const landingCopyLayers = {
             },
         },
         tr: {
-            languageName: 'English',
             nav: {
                 sections: [
                     { hash: 'ticket', label: 'Bilet nasıl işler' },
@@ -157,9 +153,8 @@ export const landingCopyLayers = {
                 ],
                 openingProgramme: 'Açılış programı',
                 openingArtists: 'Açılış sanatçıları',
-                switchLanguage: 'English',
+                language: { label: 'English', short: 'EN' },
                 connect: 'Bağlan',
-                disconnect: 'Bağlantıyı kes',
             },
             hero: {
                 badge: 'Şubat 2027’de açılıyor',

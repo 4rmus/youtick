@@ -1,6 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, CheckCircle2, Clapperboard, Film, Globe, Music, Play, Sparkles } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clapperboard, Film, Music, Play, Sparkles } from 'lucide-react';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { Button } from '@/components/ui/button';
 import { LAUNCH_STAGE, type LaunchStage } from '@/lib/constants';
@@ -45,22 +45,6 @@ function ActionButtons({ ctas }: { ctas: LandingCtas }) {
                 <Link href={ctas.secondary.href}>{ctas.secondary.label}</Link>
             </Button>
         </div>
-    );
-}
-
-function LanguageSwitcher({ locale }: { locale: LandingLocale }) {
-    const target = locale === 'tr' ? 'en' : 'tr';
-    return (
-        <Link
-            href={target === 'tr' ? '/tr' : '/'}
-            hrefLang={target}
-            aria-label={locale === 'tr' ? 'Switch to English' : 'Türkçeye geç'}
-            className="group fixed bottom-4 right-4 z-50 flex min-h-11 items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/90 px-3 py-2 backdrop-blur-sm transition-colors hover:border-near-green/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green sm:bottom-6 sm:right-6"
-        >
-            <Globe aria-hidden="true" className="h-4 w-4 text-zinc-500 transition-colors group-hover:text-near-green" />
-            <span className="text-xs font-bold text-near-green">{locale.toUpperCase()}</span>
-            <span className="text-xs text-zinc-500">→ {target.toUpperCase()}</span>
-        </Link>
     );
 }
 
@@ -133,7 +117,6 @@ export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_
 
     return (
         <div lang={locale} dir="ltr" className="min-h-screen bg-black text-white selection:bg-white selection:text-black">
-            <LanguageSwitcher locale={locale} />
             <section className="relative min-h-[72vh] overflow-hidden">
                 <div className="absolute inset-0">
                     <Image

@@ -17,6 +17,7 @@ vi.mock('@/components/providers/WalletProvider', () => ({
 }));
 
 import { Navbar } from '@/components/Navbar';
+import { LegalFooter } from '@/components/legal/LegalFooter';
 
 describe('Navbar', () => {
     afterEach(() => {
@@ -69,5 +70,37 @@ describe('Navbar', () => {
         expect(html).not.toContain('href="/discover"');
         expect(html).not.toContain('href="/upload"');
         expect(html).not.toMatch(/invited creators|davetli/i);
+    });
+
+    it.each([
+        ['/', '/tr', 'tr', 'Türkçe'],
+        ['/tr', '/', 'en', 'English'],
+        ['/apply', '/tr/apply', 'tr', 'Türkçe'],
+        ['/tr/notify', '/notify', 'en', 'English'],
+        ['/faq', '/tr/faq', 'tr', 'Türkçe'],
+    ])('links %s to the same page in the other language', (pathname, target, lang, label) => {
+        navState.pathname = pathname;
+        navState.accountId = null;
+        const html = renderToStaticMarkup(React.createElement(Navbar));
+        const link = html.match(new RegExp(`<a hrefLang="${lang}" lang="${lang}"[^>]*>`))?.[0];
+        expect(link).toContain(`href="${target}"`);
+        expect(html).toContain(label);
+    });
+
+    it('offers no language link on the English-only legal pages', () => {
+        navState.accountId = null;
+        for (const pathname of ['/privacy', '/terms', '/refund-policy', '/report']) {
+            navState.pathname = pathname;
+            expect(renderToStaticMarkup(React.createElement(Navbar))).not.toContain('hrefLang=');
+        }
+    });
+
+    it('leaves the legal strip to the landing footer on the landing pages only', () => {
+        navState.pathname = '/';
+        expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }))).toBe('');
+        navState.pathname = '/tr';
+        expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'tr' }))).toBe('');
+        navState.pathname = '/faq';
+        expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }))).toContain('href="/terms"');
     });
 });
