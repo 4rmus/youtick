@@ -9,6 +9,9 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-brand: var(--font-brand-inter);
+  /* Landing type; the variables are set by the two landing pages only (next/font). */
+  --font-landing: var(--font-instrument-sans, ui-sans-serif), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-landing-mono: var(--font-geist-mono-landing, ui-monospace), ui-monospace, 'SFMono-Regular', Menlo, monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -51,6 +54,18 @@
   --color-near-red: #ff7966;
   --color-near-purple: #9797ff;
   --color-near-blue: #17d9d4;
+
+  /* Landing: a light page with dark product templates; link blue is the one accent. */
+  --color-ink: #0b0b0c;
+  --color-ink-2: #3a3a40;
+  --color-ink-3: #66666e;
+  --color-band: #f2f2f3;
+  --color-hairline: #e3e3e6;
+  --color-link: #2f45ff;
+  --color-screen-2: #121214;
+  --color-screen-3: #1b1b1e;
+  --color-screen-line: #2a2a2f;
+  --color-screen-mute: #a1a1aa;
 }
 
 @layer base {
@@ -145,6 +160,95 @@ input[type="range"].landing-range::-webkit-slider-thumb {
 input[type="range"].landing-range::-moz-range-thumb {
   background: #ffffff;
   box-shadow: 0 0 10px rgba(255, 255, 255, 0.25);
+}
+
+/*
+ * Landing: the line that carries the link through "How it works". Vertical on phones and tablets,
+ * horizontal with an arrowhead from lg up; each stop gets a ring on the line.
+ */
+.lp-journey::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 15px;
+  bottom: 0;
+  width: 2px;
+  background: var(--color-link);
+  transform-origin: top;
+}
+
+.lp-stop::before {
+  content: '';
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 3px solid var(--color-link);
+  background: #fff;
+}
+
+@media (min-width: 1024px) {
+  .lp-journey::before {
+    left: 6px;
+    right: 0;
+    bottom: auto;
+    width: auto;
+    height: 2px;
+    transform-origin: left;
+  }
+
+  .lp-journey::after {
+    content: '';
+    position: absolute;
+    right: -2px;
+    top: 10px;
+    border: 6px solid transparent;
+    border-left: 9px solid var(--color-link);
+    border-right: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The hero template rises in once; the static state is the end state. */
+  .lp-rise {
+    animation: lp-rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both 0.1s;
+  }
+
+  /* Where scroll-driven animation exists, the journey line draws itself as it comes into view. */
+  @supports (animation-timeline: view()) {
+    .lp-journey::before {
+      animation: lp-draw-y linear both;
+      animation-timeline: view();
+      animation-range: entry 10% cover 45%;
+    }
+
+    @media (min-width: 1024px) {
+      .lp-journey::before {
+        animation-name: lp-draw-x;
+      }
+    }
+  }
+}
+
+@keyframes lp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+
+@keyframes lp-draw-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes lp-draw-x {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

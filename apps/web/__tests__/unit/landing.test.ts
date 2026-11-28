@@ -57,10 +57,10 @@ function publicOutput(locale: LandingLocale, stage: LaunchStage = 'prova'): stri
     return `${copyText(getLandingCopy(locale, stage)).join('\n')}\n${renderLandingText(locale, stage)}`;
 }
 
-// Two-audience rewrite (owner, 2026-10-20): the landing speaks to the viewer who comes back to the root
-// page and to the artist who checks the site before applying, one block each, in decisions rather than
-// mechanism. Ticket rights beyond the cancellation window, the refund rules, the networks behind playback,
-// the worked revenue example and the application process are not landing copy.
+// Two-audience landing (owner, 2026-10-20; retold 2026-11-28): the page speaks to the viewer who comes back
+// to the root page and to the artist who checks the site before applying, in decisions rather than
+// mechanism. Ticket rights beyond the cancellation window, the refund rules, the networks behind playback
+// and the worked revenue example are not landing copy.
 const NOT_ON_THE_LANDING: readonly RegExp[] = [
     /Livepeer/, /\bNEAR\b/, /\$\d/, /statutory/, /licence/, /personal right/,
     /screen recording/i, /ekran kaydı/i, /refunds? (?:cover|go back)/i, /resold/, /devredilemez.*kopyalama/,
@@ -73,16 +73,16 @@ const PROGRAMME: readonly OpeningProgrammeEntry[] = [
 ];
 
 describe('bilingual landing', () => {
-    it('keeps English and Turkish copy in the same typed shape; the refund links only in English', () => {
+    it('keeps English and Turkish copy in the same typed shape; the refund link only in English', () => {
         const strip = (copy: (typeof landingCopy)['en']) => {
-            const { rules: { refund: rulesRefund, ...rules }, footer: { refund, ...footer }, ...rest } = copy;
-            return { parts: { rulesRefund, refund }, rest: { ...rest, rules, footer } };
+            const { footer: { refund, ...footer }, ...rest } = copy;
+            return { refund, rest: { ...rest, footer } };
         };
         const english = strip(landingCopy.en);
         const turkish = strip(landingCopy.tr);
         expect(shape(turkish.rest)).toEqual(shape(english.rest));
-        expect(english.parts).toEqual({ rulesRefund: 'Refund policy', refund: 'Refund policy' });
-        expect(turkish.parts).toEqual({ rulesRefund: null, refund: null });
+        expect(english.refund).toBe('Refund policy');
+        expect(turkish.refund).toBeNull();
     });
 
     it('announces the February 2027 opening with a viewer and an artist path', () => {
@@ -90,18 +90,19 @@ describe('bilingual landing', () => {
         expect(getLandingCopy('tr').hero.badge).toBe('Şubat 2027’de açılıyor');
         expect(getLandingCtas('en')).toEqual({
             primary: { label: 'Notify me when it opens', href: '/notify' },
-            secondary: { label: 'Show your work on youtick', href: '/apply' },
+            secondary: { label: 'Apply as an artist', href: '/apply' },
         });
         expect(getLandingCtas('tr')).toEqual({
             primary: { label: 'Açılıştan haberdar ol', href: '/tr/notify' },
-            secondary: { label: 'Eserini youtick’te göster', href: '/tr/apply' },
+            secondary: { label: 'Sanatçı olarak başvur', href: '/tr/apply' },
         });
         for (const locale of LOCALES) {
             const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, stage: 'prova', programme: [] }));
             const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
-            expect(ids).toEqual(['ticket', 'artists']);
-            // The artist block ends in the application button; the hero carries the artist's own words.
-            expect(html).toContain(getLandingCopy(locale).ctas.apply);
+            expect(ids).toEqual(['how', 'viewers', 'artists']);
+            // Both readers get their button in the hero and again at the end of their own panel.
+            expect(html.split(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`)).toHaveLength(3);
+            expect(html.split(`href="${locale === 'tr' ? '/tr/apply' : '/apply'}"`)).toHaveLength(3);
             expect(html).toContain(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`);
             expect(html).toContain(`href="${locale === 'tr' ? '/tr/apply' : '/apply'}"`);
             expect(html).toContain(`href="${faqHref(locale)}"`);
@@ -113,25 +114,54 @@ describe('bilingual landing', () => {
         expect(renderToStaticMarkup(React.createElement(LandingPage, { locale: 'tr', stage: 'prova', programme: [] }))).not.toContain('refund-policy');
     });
 
-    it('stays short: one hero sentence and one hero line, three ticket lines, an artist lead with at most four lines', () => {
+    it('tells one short story: a two-sentence hero, three stops, four answers for each reader', () => {
         for (const locale of LOCALES) {
             const copy = getLandingCopy(locale);
-            expect(copy.hero.title.match(/[.!?]/g)).toHaveLength(1);
-            expect(copy.hero.subtitle.match(/[.!?]/g)).toHaveLength(3);
-            expect(copy.ticket.items).toHaveLength(3);
-            expect(copy.artists.lead.match(/[.!?]/g)).toHaveLength(3);
-            expect(copy.artists.items.length).toBeLessThanOrEqual(4);
-            expect(copy.nav.sections.map((section) => section.hash)).toEqual(['ticket', 'artists']);
+            expect(copy.hero.title.match(/[.!?]/g)).toHaveLength(2);
+            expect(copy.hero.lead.match(/[.!?]/g)).toHaveLength(2);
+            expect(copy.how.steps.map((step) => step.who)).toEqual(['artist', 'artist', 'viewer']);
+            expect(copy.viewers.facts).toHaveLength(4);
+            expect(copy.artists.facts).toHaveLength(4);
+            expect(copy.nav.sections.map((section) => section.hash)).toEqual(['how', 'viewers', 'artists']);
+            // Prose the reader reads, as opposed to labels inside the screen templates.
+            const prose = [
+                copy.hero.title, copy.hero.lead, copy.how.title, copy.how.side,
+                ...copy.how.steps.map((step) => `${step.lead} ${step.rest}`),
+                copy.viewers.title, copy.viewers.lead, ...copy.viewers.facts.map((fact) => fact.text),
+                copy.artists.title, copy.artists.lead, ...copy.artists.facts.map((fact) => fact.text),
+            ];
+            const proseWords = prose.join(' ').split(/\s+/).length;
+            expect(proseWords, `${locale}: ${proseWords} prose words`).toBeLessThan(400);
             const words = copyText(copy).join(' ').split(/\s+/).length;
-            expect(words, `${locale}: ${words} words`).toBeLessThan(260);
-            const prose = copyText({ hero: [copy.hero.title, copy.hero.subtitle], ticket: copy.ticket.items, artists: [copy.artists.lead, ...copy.artists.items] });
-            for (const sentence of prose.flatMap((text) => text.split(/(?<=[.?])\s+/))) {
+            expect(words, `${locale}: ${words} words`).toBeLessThan(680);
+            for (const sentence of prose.flatMap((text) => text.split(/(?<=[.?;])\s+/))) {
                 expect(sentence.split(/\s+/).length, sentence).toBeLessThanOrEqual(18);
             }
         }
-        // The English artist block carries the fee; the interim Turkish block carries no payment line at all.
-        expect(getLandingCopy('en').artists.items).toHaveLength(4);
-        expect(getLandingCopy('tr').artists.items).toHaveLength(2);
+        // The English artist panel carries the fee; the interim Turkish panel carries no payment line at all.
+        expect(getLandingCopy('en').artists.facts.map((fact) => fact.title)).toContain('Your share');
+        expect(getLandingCopy('tr').artists.facts.map((fact) => fact.text).join(' ')).not.toMatch(/%|pay|ücret/);
+    });
+
+    it('shows a labelled template of the product, never a picture, a work or a price', () => {
+        for (const locale of LOCALES) {
+            const copy = getLandingCopy(locale);
+            const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, stage: 'prova', programme: [] }));
+            expect(html).not.toContain('<img');
+            expect(html).toContain(`<figcaption`);
+            expect(html).toContain(copy.template.caption);
+            // The hero template and the upload, share and player screens are decorative; the captions carry the meaning.
+            expect(html.match(/aria-hidden="true" class="lp-rise/g)).toHaveLength(1);
+            expect((html.match(/aria-hidden="true"/g) ?? []).length).toBeGreaterThanOrEqual(4);
+            expect(html.match(/data-video-slot="hero"/g)).toHaveLength(1);
+            // Placeholders only: apart from the template ticket code, the timecodes and the 14-day rule, no digit or currency sign.
+            const templateText = copyText({ template: copy.template, how: copy.how }).join(' ');
+            expect(templateText.replace(/ABCD-1234|\d{2}:\d{2}:\d{2}|14-day/g, '')).not.toMatch(/\d|[$€£₺]|\bTL\b/);
+        }
+        // The interim Turkish template shows a ticket already on the account, not a checkout.
+        expect(getLandingCopy('en').template.ticket.mode).toBe('pay');
+        expect(getLandingCopy('tr').template.ticket.mode).toBe('owned');
+        expect(renderLandingText('tr', 'prova')).not.toContain('Pay by card');
     });
 
     it('publishes no rehearsal, provider, crypto or never-used wording at any stage', () => {
@@ -181,8 +211,8 @@ describe('bilingual landing', () => {
         expect(programme).toContain('Açılış programına göz at');
 
         const en = getLandingCopy('en');
-        expect(landingNavSections(en, 'hidden').map((section) => section.hash)).toEqual(['ticket', 'artists']);
-        expect(landingNavSections(en, 'programme').map((section) => section.hash)).toEqual(['opening-programme', 'ticket', 'artists']);
+        expect(landingNavSections(en, 'hidden').map((section) => section.hash)).toEqual(['how', 'viewers', 'artists']);
+        expect(landingNavSections(en, 'programme').map((section) => section.hash)).toEqual(['opening-programme', 'how', 'viewers', 'artists']);
         expect(landingNavSections(en, 'programme')[0]).toEqual({ hash: 'opening-programme', label: 'Opening programme' });
         expect(landingNavSections(en, 'artists')[0]).toEqual({ hash: 'opening-programme', label: 'Opening artists' });
         expect(heroProgrammeLink(en, 'hidden')).toBeNull();

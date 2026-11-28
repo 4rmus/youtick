@@ -14,6 +14,13 @@ import { FEATURE_FLAGS, LAUNCH_STAGE } from '@/lib/constants';
 /** Public pages that use the landing navigation: the landing, the application, opening-notice and FAQ pages, and the legal pages. */
 const LANDING_NAV_PATHS = ['/', '/tr', '/apply', '/tr/apply', '/notify', '/tr/notify', '/faq', '/tr/faq', '/privacy', '/terms', '/refund-policy', '/report'];
 const TURKISH_PATHS = ['/tr', '/tr/apply', '/tr/notify', '/tr/faq'];
+/** Public pages that exist in both languages, mapped to their counterpart; the legal pages are English only. */
+const LANGUAGE_COUNTERPARTS: Readonly<Record<string, string>> = {
+    '/': '/tr', '/tr': '/',
+    '/apply': '/tr/apply', '/tr/apply': '/apply',
+    '/notify': '/tr/notify', '/tr/notify': '/notify',
+    '/faq': '/tr/faq', '/tr/faq': '/faq',
+};
 
 const LINKS = [
     { href: '/discover', label: 'Discover' },
@@ -32,20 +39,29 @@ export function Navbar() {
     const ctas = getLandingCtas(locale, LAUNCH_STAGE);
     const landingHome = landingHomeHref(locale);
     const sections = landingNavSections(copy, openingProgrammeMode());
+    const counterpart = LANGUAGE_COUNTERPARTS[pathname];
+    const otherLocale: LandingLocale = locale === 'tr' ? 'en' : 'tr';
     const appLinks = accountId ? LINKS : LINKS.filter((link) => link.href !== '/profile');
 
     if (isLanding && !accountId) {
         return (
             <nav className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur">
-                <div className="container mx-auto flex min-h-16 flex-wrap items-center justify-between gap-4 px-4 py-2">
-                    <Link href={landingHome} className="text-lg"><BrandWordmark /></Link>
-                    <div className="hidden items-center gap-5 lg:flex">
+                {/* The same grid as the landing (components/landing/LandingPage.tsx), so the wordmark lines up with the page. */}
+                <div className="mx-auto flex min-h-16 w-full max-w-[1280px] flex-wrap items-center justify-between gap-4 px-4 py-2 sm:px-8 lg:px-12">
+                    <Link href={landingHome} className="inline-flex min-h-11 items-center text-lg"><BrandWordmark /></Link>
+                    <div className="hidden items-center gap-1 lg:flex">
                         {sections.map((section) => (
-                            <Link key={section.hash} href={`${landingHome}#${section.hash}`} className="text-sm text-zinc-400 hover:text-white">{section.label}</Link>
+                            <Link key={section.hash} href={`${landingHome}#${section.hash}`} className="inline-flex min-h-11 items-center rounded-md px-2.5 text-sm text-zinc-400 hover:text-white">{section.label}</Link>
                         ))}
                     </div>
-                    <div className="flex items-center gap-3">
-                        <Button asChild size="sm"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>
+                    <div className="flex items-center gap-2 sm:gap-3">
+                        {counterpart && (
+                            <Link href={counterpart} hrefLang={otherLocale} lang={otherLocale} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-sm text-zinc-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green">
+                                <span className="sm:hidden">{copy.nav.language.short}</span>{' '}
+                                <span className="sr-only sm:not-sr-only">{copy.nav.language.label}</span>
+                            </Link>
+                        )}
+                        <Button asChild size="sm" className="min-h-11 px-3.5 text-[13px]"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>
                         {FEATURE_FLAGS.enablePaidMediaLivepeerV1 && (
                             <Button size="sm" disabled={!isReady} onClick={() => void connect()}>{copy.nav.connect}</Button>
                         )}

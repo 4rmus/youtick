@@ -1,5 +1,10 @@
 import type { Metadata } from 'next';
+import { Geist_Mono, Instrument_Sans } from 'next/font/google';
 import { LandingPage } from '@/components/landing/LandingPage';
+
+// The landing's type, loaded on this page only.
+const sans = Instrument_Sans({ subsets: ['latin'], axes: ['wdth'], variable: '--font-instrument-sans' });
+const mono = Geist_Mono({ subsets: ['latin'], weight: ['400', '500'], variable: '--font-geist-mono-landing' });
 
 export const metadata: Metadata = {
     title: 'Independent films, documentaries and concert recordings, by ticket',
@@ -20,5 +25,5 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-    return <LandingPage locale="en" />;
+    return <LandingPage locale="en" fontClassName={`${sans.variable} ${mono.variable}`} />;
 }

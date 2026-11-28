@@ -1,11 +1,9 @@
-import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, CheckCircle2, Clapperboard, Film, Globe, Music, Play, Sparkles } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { BrandWordmark } from '@/components/BrandWordmark';
-import { Button } from '@/components/ui/button';
 import { LAUNCH_STAGE, type LaunchStage } from '@/lib/constants';
+import { cn } from '@/lib/utils';
 import {
-    creatorApplyHref,
     faqHref,
     getLandingCopy,
     getLandingCtas,
@@ -13,9 +11,11 @@ import {
     landingHomeHref,
     type LandingCopy,
     type LandingCtas,
+    type LandingFact,
     type LandingLocale,
 } from './landing-copy';
-import { OPENING_PROGRAMME, openingProgrammeMode, type OpeningProgrammeEntry, type OpeningWorkType } from './opening-programme';
+import { ScreeningTemplate, ShareScreen, UploadScreen, WatchScreen } from './landing-screens';
+import { OPENING_PROGRAMME, openingProgrammeMode, type OpeningProgrammeEntry } from './opening-programme';
 
 type Props = {
     locale: LandingLocale;
@@ -23,44 +23,90 @@ type Props = {
     stage?: LaunchStage;
     /** The opening programme to render; defaults to the configured list (empty hides the section). */
     programme?: readonly OpeningProgrammeEntry[];
+    /** Classes that set the landing font variables (`next/font`, loaded by the two landing pages only). */
+    fontClassName?: string;
 };
 
-const workTypeIcons: Record<OpeningWorkType, typeof Music> = {
-    concert: Music,
-    film: Film,
-    documentary: Clapperboard,
-    festival: Clapperboard,
-    special: Sparkles,
-};
+/*
+ * Design (2026-11-28): a light page that shows the product instead of a metaphor. The hero sets the
+ * two-sentence story beside a labelled template of a screening page; "How it works" follows the link
+ * through three templates of the real screens; two panels answer the viewer and the artist; one black
+ * footer closes the page. Type is Instrument Sans (width axis) with Geist Mono for system data; the one
+ * accent, link blue, marks the link and the template notes. Every animation sits behind
+ * prefers-reduced-motion: no-preference and the page is complete without it.
+ */
 
-const linkClass = 'inline-flex min-h-11 items-center underline-offset-4 hover:text-white hover:underline';
+const wrap = 'mx-auto w-full max-w-[1280px] px-4 sm:px-8 lg:px-12';
+const display = 'font-semibold tracking-[-0.03em] [font-stretch:90%] text-balance';
+const eyebrow = 'mb-4 flex items-center gap-2.5 font-landing-mono text-[13px] before:size-2 before:rounded-[2px] before:bg-current';
+const focus = 'focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-link';
+const button = cn('inline-flex min-h-13 items-center justify-center gap-2.5 rounded-[11px] px-6 text-base font-semibold transition-colors', focus);
+const primaryOnLight = cn(button, 'bg-ink text-white hover:bg-[#26262b]');
+const secondaryOnLight = cn(button, 'border-[1.5px] border-ink text-ink hover:bg-ink hover:text-white');
+const primaryOnDark = cn(button, 'bg-white text-ink hover:bg-zinc-200');
+const footerLink = cn('inline-flex min-h-11 items-center text-[15px] text-zinc-300 hover:text-white', focus);
 
-function ActionButtons({ ctas }: { ctas: LandingCtas }) {
+function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingCtas; programmeLink: ReturnType<typeof heroProgrammeLink> }) {
     return (
-        <div className="flex flex-col gap-3 sm:flex-row">
-            <Button asChild size="lg" className="w-full rounded-full bg-white px-8 py-6 text-base font-bold text-black hover:bg-zinc-200 sm:w-auto">
-                <Link href={ctas.primary.href}>{ctas.primary.label}<ArrowRight aria-hidden="true" /></Link>
-            </Button>
-            <Button asChild size="lg" variant="outline" className="w-full rounded-full border-white/25 bg-white/5 px-8 py-6 text-base font-bold text-white hover:border-white/50 hover:bg-white/10 sm:w-auto">
-                <Link href={ctas.secondary.href}>{ctas.secondary.label}</Link>
-            </Button>
-        </div>
+        <section className="bg-white">
+            <div className={cn(wrap, 'grid items-center gap-x-16 gap-y-14 pb-20 pt-10 sm:pt-16 lg:grid-cols-[minmax(0,11fr)_minmax(0,13fr)] lg:pb-28 lg:pt-20')}>
+                <div>
+                    <p className="mb-7 inline-flex items-center gap-2.5 rounded-full border border-hairline bg-white py-2 pl-3 pr-3.5 font-landing-mono text-[13px] leading-none text-ink-2">
+                        <span aria-hidden="true" className="size-2 rounded-full bg-link" />
+                        {copy.hero.badge}
+                    </p>
+                    <h1 className={cn(display, 'text-[clamp(2.25rem,3.6vw,3.3rem)] leading-[1.03] text-ink')}>{copy.hero.title}</h1>
+                    <p className="mt-6 max-w-[34em] text-lg leading-relaxed text-ink-2 sm:text-xl">{copy.hero.lead}</p>
+                    {/* Each button keeps its own one-line hint; on wider screens the hint wraps under its button. */}
+                    <div className="mt-9 grid gap-5 sm:grid-cols-[repeat(2,max-content)] sm:gap-x-4">
+                        <div className="grid content-start gap-2 sm:justify-items-start">
+                            <Link href={ctas.primary.href} className={primaryOnLight}>{ctas.primary.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
+                            <p className="text-sm leading-snug text-ink-3 sm:max-w-[15rem]">{copy.hero.hints.notify}</p>
+                        </div>
+                        <div className="grid content-start gap-2 sm:justify-items-start">
+                            <Link href={ctas.secondary.href} className={secondaryOnLight}>{ctas.secondary.label}</Link>
+                            <p className="text-sm leading-snug text-ink-3 sm:max-w-[15rem]">{copy.hero.hints.apply}</p>
+                        </div>
+                    </div>
+                    {programmeLink && (
+                        <Link href={`#${programmeLink.hash}`} className={cn('mt-6 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-ink underline-offset-4 hover:underline', focus)}>
+                            {programmeLink.label}<ArrowRight aria-hidden="true" className="size-4" />
+                        </Link>
+                    )}
+                </div>
+                <ScreeningTemplate copy={copy.template} />
+            </div>
+        </section>
     );
 }
 
-function LanguageSwitcher({ locale }: { locale: LandingLocale }) {
-    const target = locale === 'tr' ? 'en' : 'tr';
+function HowItWorks({ copy }: { copy: LandingCopy['how'] }) {
+    const screens = [<UploadScreen key="upload" copy={copy.upload} />, <ShareScreen key="share" copy={copy.share} />, <WatchScreen key="watch" copy={copy.watch} />];
     return (
-        <Link
-            href={target === 'tr' ? '/tr' : '/'}
-            hrefLang={target}
-            aria-label={locale === 'tr' ? 'Switch to English' : 'Türkçeye geç'}
-            className="group fixed bottom-4 right-4 z-50 flex min-h-11 items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/90 px-3 py-2 backdrop-blur-sm transition-colors hover:border-near-green/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green sm:bottom-6 sm:right-6"
-        >
-            <Globe aria-hidden="true" className="h-4 w-4 text-zinc-500 transition-colors group-hover:text-near-green" />
-            <span className="text-xs font-bold text-near-green">{locale.toUpperCase()}</span>
-            <span className="text-xs text-zinc-500">→ {target.toUpperCase()}</span>
-        </Link>
+        <section id="how" className="border-t border-hairline bg-white">
+            <div className={cn(wrap, 'py-20 lg:py-28')}>
+                <div className="mb-14 grid gap-5 lg:mb-16 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-end lg:gap-16">
+                    <div>
+                        <p className={cn(eyebrow, 'text-ink-3')}>{copy.eyebrow}</p>
+                        <h2 className={cn(display, 'text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.04] text-ink')}>{copy.title}</h2>
+                    </div>
+                    <p className="max-w-[32em] text-lg leading-relaxed text-ink-2">{copy.side}</p>
+                </div>
+                <ol className="lp-journey relative grid gap-11 pl-[34px] lg:grid-cols-3 lg:gap-7 lg:pl-0">
+                    {copy.steps.map((step, index) => (
+                        <li key={step.lead} className="relative flex min-w-0 flex-col">
+                            <p className="lp-stop -ml-[34px] mb-7 flex h-8 items-center gap-3 lg:ml-0">
+                                <span className={cn('relative z-10 rounded-full border px-3 py-2 font-landing-mono text-[12.5px] leading-none', step.who === 'viewer' ? 'border-ink bg-ink text-white' : 'border-hairline bg-white text-ink')}>
+                                    {copy.labels[step.who]}
+                                </span>
+                            </p>
+                            <div className="max-w-[520px] lg:h-[340px] lg:max-w-none">{screens[index]}</div>
+                            <p className="mt-5 max-w-[24em] text-[17px] leading-normal text-ink-2"><b className="font-semibold text-ink">{step.lead}</b> {step.rest}</p>
+                        </li>
+                    ))}
+                </ol>
+            </div>
+        </section>
     );
 }
 
@@ -69,27 +115,25 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     if (mode === 'hidden') return null;
     const intro = mode === 'programme' ? copy.programme : copy.artists;
     return (
-        <section id="opening-programme" className="border-y border-white/5 bg-zinc-950 py-20">
-            <div className="container mx-auto px-4">
-                <div className="mb-10 max-w-3xl">
-                    <p className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">{copy.eyebrow}</p>
-                    <h2 className="mb-4 text-3xl font-black md:text-5xl">{intro.title}</h2>
-                    <p className="text-lg leading-relaxed text-zinc-400">{intro.description}</p>
+        <section id="opening-programme" className="border-t border-hairline bg-white">
+            <div className={cn(wrap, 'py-20 lg:py-28')}>
+                <div className="mb-12 max-w-3xl">
+                    <p className={cn(eyebrow, 'text-ink-3')}>{copy.eyebrow}</p>
+                    <h2 className={cn(display, 'mb-5 text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.04] text-ink')}>{intro.title}</h2>
+                    <p className="text-lg leading-relaxed text-ink-2">{intro.description}</p>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-x-8 sm:grid-cols-2 lg:grid-cols-4">
                     {entries.map((entry) => {
                         const work = mode === 'programme' ? entry.work : undefined;
-                        const Icon = work ? workTypeIcons[work.type] : Music;
                         return (
-                            <article key={`${entry.artist}-${work?.title ?? ''}`} className="rounded-2xl border border-white/10 bg-black p-6">
-                                <Icon aria-hidden="true" className="mb-5 h-7 w-7 text-zinc-200" />
-                                {work && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">{copy.workTypes[work.type]}</p>}
-                                <h3 className="mb-2 text-lg font-bold">{work?.title ?? entry.artist}</h3>
-                                {work && <p className="text-sm text-zinc-300">{entry.artist}</p>}
-                                {work?.note && <p className="mt-3 text-sm leading-relaxed text-zinc-400">{work.note[locale]}</p>}
+                            <article key={`${entry.artist}-${work?.title ?? ''}`} className="border-t border-ink/20 py-6">
+                                {work && <p className="mb-3 font-landing-mono text-xs text-ink-3">{copy.workTypes[work.type]}</p>}
+                                <h3 className="text-xl font-semibold leading-tight tracking-[-0.02em] text-ink">{work?.title ?? entry.artist}</h3>
+                                {work && <p className="mt-1.5 text-[15px] text-ink-2">{entry.artist}</p>}
+                                {work?.note && <p className="mt-3 text-[15px] leading-relaxed text-ink-2">{work.note[locale]}</p>}
                                 {work?.href && (
-                                    <Link href={work.href} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-zinc-200 hover:text-white">
-                                        {copy.screeningPage}<ArrowRight aria-hidden="true" className="h-4 w-4" />
+                                    <Link href={work.href} className={cn('mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-ink underline-offset-4 hover:underline', focus)}>
+                                        {copy.screeningPage}<ArrowRight aria-hidden="true" className="size-4" />
                                     </Link>
                                 )}
                             </article>
@@ -101,107 +145,82 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     );
 }
 
-/** One audience's block: a heading, an optional lead, a short list and an optional button. */
-function Audience({ id, title, lead, items, action }: { id: string; title: string; lead?: string; items: readonly string[]; action?: { label: string; href: string } }) {
+/** One reader's panel: the heading speaks to their situation, four short answers, then their button. */
+function AudiencePanel({ id, tone, block, action }: {
+    id: string; tone: 'light' | 'dark'; block: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string }; action: { label: string; href: string };
+}) {
+    const dark = tone === 'dark';
     return (
-        <section id={id} className="border-t border-white/5 bg-black py-16">
-            <div className="container mx-auto max-w-4xl px-4">
-                <h2 className="mb-4 text-3xl font-black md:text-4xl">{title}</h2>
-                {lead && <p className="mb-8 max-w-3xl text-lg leading-relaxed text-zinc-300 md:text-xl">{lead}</p>}
-                <ul className={lead ? 'space-y-4' : 'mt-4 space-y-4'}>
-                    {items.map((item) => (
-                        <li key={item} className="flex gap-3 text-base leading-relaxed text-zinc-300 md:text-lg">
-                            <CheckCircle2 aria-hidden="true" className="mt-1.5 h-4 w-4 shrink-0 text-near-green" />
-                            <span>{item}</span>
-                        </li>
-                    ))}
-                </ul>
-                {action && (
-                    <Button asChild size="lg" className="mt-8 w-full rounded-full bg-white px-8 py-6 text-base font-bold text-black hover:bg-zinc-200 sm:w-auto">
-                        <Link href={action.href}>{action.label}<ArrowRight aria-hidden="true" /></Link>
-                    </Button>
-                )}
+        <article id={id} className={cn('flex min-w-0 flex-col rounded-[22px] px-6 pb-8 pt-9 sm:px-12 sm:pb-12 sm:pt-[52px]', dark ? 'bg-ink text-zinc-100' : 'bg-band text-ink')}>
+            <p className={cn(eyebrow, dark ? 'text-screen-mute' : 'text-ink-3')}>{block.eyebrow}</p>
+            <h2 className={cn(display, 'mb-4 text-[clamp(1.65rem,2.3vw,2.15rem)] leading-[1.06]')}>{block.title}</h2>
+            <p className={cn('max-w-[30em] text-lg leading-relaxed', dark ? 'text-zinc-300' : 'text-ink-2')}>{block.lead}</p>
+            <dl className="my-9 grid gap-x-8 gap-y-6 sm:my-11 sm:grid-cols-2 sm:gap-y-8">
+                {block.facts.map((fact) => (
+                    <div key={fact.title} className={cn('border-t pt-4', dark ? 'border-[#2e2e33]' : 'border-[#d6d6da]')}>
+                        <dt className="mb-1.5 text-base font-semibold tracking-[-0.01em]">{fact.title}</dt>
+                        <dd className={cn('text-[15.5px] leading-relaxed', dark ? 'text-zinc-300' : 'text-ink-2')}>{fact.text}</dd>
+                    </div>
+                ))}
+            </dl>
+            <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3.5">
+                <Link href={action.href} className={cn(dark ? primaryOnDark : primaryOnLight, 'w-full sm:w-auto')}>{action.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
+                <p className={cn('max-w-[30em] text-[14.5px] leading-snug', dark ? 'text-screen-mute' : 'text-ink-3')}>{block.note}</p>
             </div>
-        </section>
+        </article>
     );
 }
 
-export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_PROGRAMME }: Props) {
+function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLocale }) {
+    const other = locale === 'tr' ? 'en' : 'tr';
+    const links = [
+        { href: faqHref(locale), label: copy.footer.faq },
+        { href: '/terms', label: copy.footer.terms },
+        ...(copy.footer.refund ? [{ href: '/refund-policy', label: copy.footer.refund }] : []),
+        { href: '/privacy', label: copy.footer.privacy },
+        { href: '/report', label: copy.footer.report },
+    ];
+    return (
+        <footer className="bg-black text-zinc-300">
+            <div className={cn(wrap, 'pb-10 pt-16')}>
+                <div className="grid gap-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+                    <div>
+                        <Link href={landingHomeHref(locale)} className={cn('inline-flex min-h-11 items-center text-[26px] text-white', focus)}><BrandWordmark /></Link>
+                        <p className="mt-3 max-w-[28em] text-[15px] leading-relaxed text-zinc-400">{copy.footer.description}</p>
+                    </div>
+                    <nav aria-label={locale === 'tr' ? 'Bilgi' : 'Information'} className="grid grid-cols-[repeat(2,max-content)] content-start gap-x-12 md:justify-end">
+                        {links.map((link) => <Link key={link.href} href={link.href} className={footerLink}>{link.label}</Link>)}
+                        <a href="mailto:contact@youtick.net" className={footerLink}>{copy.footer.support}</a>
+                    </nav>
+                </div>
+                <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[#1f1f23] pt-6 font-landing-mono text-[13px]">
+                    <p className="inline-flex items-center gap-2.5 rounded-full border border-[#2a2a2f] py-2 pl-3 pr-3.5 leading-none text-zinc-300">
+                        <span aria-hidden="true" className="size-2 rounded-full bg-link" />{copy.hero.badge}
+                    </p>
+                    <Link href={landingHomeHref(other)} hrefLang={other} lang={other} className={footerLink}>{copy.nav.language.label}</Link>
+                </div>
+            </div>
+        </footer>
+    );
+}
+
+export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_PROGRAMME, fontClassName }: Props) {
     const copy = getLandingCopy(locale, stage);
     const ctas = getLandingCtas(locale, stage);
-    const heroLink = heroProgrammeLink(copy, openingProgrammeMode(programme));
+    const programmeLink = heroProgrammeLink(copy, openingProgrammeMode(programme));
 
     return (
-        <div lang={locale} dir="ltr" className="min-h-screen bg-black text-white selection:bg-white selection:text-black">
-            <LanguageSwitcher locale={locale} />
-            <section className="relative min-h-[72vh] overflow-hidden">
-                <div className="absolute inset-0">
-                    <Image
-                        src="/hero-concert.webp"
-                        alt={copy.hero.imageAlt}
-                        fill
-                        priority
-                        sizes="100vw"
-                        className="object-cover opacity-40 grayscale"
-                    />
-                    <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.98)_0%,rgba(0,0,0,0.80)_58%,rgba(0,0,0,0.48)_100%)]" />
-                    <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black to-transparent" />
-                </div>
-                <div className="container relative z-10 mx-auto flex min-h-[72vh] items-center px-4 py-16">
-                    <div className="max-w-4xl">
-                        <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/20 bg-black/55 px-4 py-2 text-sm font-semibold text-zinc-200 backdrop-blur">
-                            <Play aria-hidden="true" className="h-4 w-4" />
-                            {copy.hero.badge}
-                        </p>
-                        <h1 className="max-w-5xl text-balance text-4xl font-black leading-[1.05] sm:text-5xl md:text-6xl lg:text-7xl">
-                            {copy.hero.title}
-                        </h1>
-                        <p className="mt-6 max-w-3xl text-xl font-semibold leading-relaxed text-zinc-200 md:text-2xl">{copy.hero.subtitle}</p>
-                        <div className="mt-8"><ActionButtons ctas={ctas} /></div>
-                        {heroLink && (
-                            <Link href={`#${heroLink.hash}`} className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-zinc-200 underline-offset-4 hover:text-white hover:underline">
-                                {heroLink.label}<ArrowRight aria-hidden="true" className="h-4 w-4" />
-                            </Link>
-                        )}
-                    </div>
-                </div>
-            </section>
-
+        <div lang={locale} dir="ltr" className={cn(fontClassName, 'bg-white font-landing text-ink antialiased selection:bg-link selection:text-white')}>
+            <Hero copy={copy} ctas={ctas} programmeLink={programmeLink} />
+            <HowItWorks copy={copy.how} />
             <OpeningProgramme copy={copy.openingProgramme} entries={programme} locale={locale} />
-
-            <Audience id="ticket" title={copy.ticket.title} items={copy.ticket.items} />
-            <Audience
-                id="artists"
-                title={copy.artists.title}
-                lead={copy.artists.lead}
-                items={copy.artists.items}
-                action={{ label: copy.ctas.apply, href: creatorApplyHref(locale) }}
-            />
-
-            <section className="border-t border-white/5 bg-black py-10">
-                <p className="container mx-auto flex flex-wrap items-center gap-x-5 gap-y-2 px-4 text-sm text-zinc-400">
-                    <span>{copy.rules.label}</span>
-                    <Link href="/terms" className={linkClass}>{copy.rules.terms}</Link>
-                    {copy.rules.refund && <Link href="/refund-policy" className={linkClass}>{copy.rules.refund}</Link>}
-                    <Link href={faqHref(locale)} className={linkClass}>{copy.rules.faq}</Link>
-                </p>
-            </section>
-
-            <footer className="border-t border-white/10 bg-black py-14">
-                <div className="container mx-auto flex flex-col gap-10 px-4 md:flex-row md:items-end md:justify-between">
-                    <div>
-                        <Link href={landingHomeHref(locale)} className="text-2xl"><BrandWordmark /></Link>
-                        <p className="mt-3 max-w-md text-sm leading-relaxed text-zinc-500">{copy.footer.description}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-zinc-500">
-                        <Link href="/privacy" className="hover:text-white">{copy.footer.privacy}</Link>
-                        <Link href="/terms" className="hover:text-white">{copy.footer.terms}</Link>
-                        {copy.footer.refund && <Link href="/refund-policy" className="hover:text-white">{copy.footer.refund}</Link>}
-                        <Link href="/report" className="hover:text-white">{copy.footer.report}</Link>
-                        <a href="mailto:contact@youtick.net" className="hover:text-white">{copy.footer.support}</a>
-                    </div>
+            <section className="bg-white pb-20 lg:pb-28">
+                <div className={cn(wrap, 'grid gap-5 lg:grid-cols-2')}>
+                    <AudiencePanel id="viewers" tone="light" block={copy.viewers} action={ctas.primary} />
+                    <AudiencePanel id="artists" tone="dark" block={copy.artists} action={ctas.secondary} />
                 </div>
-            </footer>
+            </section>
+            <LandingFooter copy={copy} locale={locale} />
         </div>
     );
 }
