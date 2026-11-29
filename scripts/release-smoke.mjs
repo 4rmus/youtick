@@ -42,6 +42,16 @@ const ROOT_LEGACY_HEADERS = ['x-proxy', 'x-web4-origin'];
 const ROOT_LEGACY_CONTENT = /lighthouse|ipfs|googletagmanager/i;
 const CSP_NONCE_RE = /'nonce-[A-Za-z0-9+/_=-]+'/;
 const ROOT_STABLE_PATH = '/robots.txt';
+// next/font names a face's classes `__className_<hash>` and `__variable_<hash>` after a sha1 of the font
+// CSS it downloaded (next/dist/build/webpack/loaders/next-font-loader/index.js). The server and client
+// compilations each run the loader, so the HTML and the CSS can name one face differently, as the CI build
+// of Deploy Preview run 46243684866 (2026-11-29) did for Geist Mono on the Turkish landing.
+const NEXT_FONT_CLASS = String.raw`__(?:className|variable)_[0-9a-f]+(?![\w-])`;
+const NEXT_FONT_CLASS_RE = new RegExp(String.raw`(?<![\w-])${NEXT_FONT_CLASS}`, 'g');
+const CSS_FONT_RULE_RE = new RegExp(String.raw`\.(${NEXT_FONT_CLASS})`, 'g');
+const HTML_ENTITIES = Object.freeze({
+    '&amp;': '&', '&quot;': '"', '&#x27;': "'", '&#39;': "'", '&lt;': '<', '&gt;': '>',
+});
 
 export function canonicalJson(value) {
     const sort = (entry) => {
@@ -168,6 +178,85 @@ async function request(baseUrl, path, init, headers, fetchImpl) {
     const merged = new Headers(init.headers);
     for (const [name, value] of Object.entries(headers)) merged.set(name, value);
     return fetchBody(new URL(path, `${baseUrl}/`), { ...init, headers: merged }, fetchImpl);
+}
+
+/** The next/font classes a page carries, in its markup or its RSC payload, sorted and once each. */
+export function nextFontClasses(html) {
+    return [...new Set(html.match(NEXT_FONT_CLASS_RE) ?? [])].sort();
+}
+
+function tagAttributes(source) {
+    const attributes = {};
+    for (const [, name, double, single, bare] of source.matchAll(
+        /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+    )) {
+        attributes[name.toLowerCase()] = (double ?? single ?? bare ?? '')
+            .replace(/&(?:amp|quot|#x27|#39|lt|gt);/g, (entity) => HTML_ENTITIES[entity]);
+    }
+    return attributes;
+}
+
+/** The hrefs of the stylesheets a page links (`rel="stylesheet"` or a style preload), once each. */
+export function linkedStylesheets(html) {
+    const hrefs = [];
+    for (const [, source] of html.matchAll(/<link\b([^>]*)>/gi)) {
+        const { rel = '', as = '', href } = tagAttributes(source);
+        const rels = rel.toLowerCase().split(/\s+/);
+        const style = rels.includes('stylesheet') || (rels.includes('preload') && as.toLowerCase() === 'style');
+        if (style && href && !hrefs.includes(href)) hrefs.push(href);
+    }
+    return hrefs;
+}
+
+/** The next/font classes of a page that neither its inline styles nor the given stylesheets define. */
+export function undefinedFontClasses(html, stylesheets) {
+    const inline = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => match[1]);
+    const defined = new Set([...inline, ...stylesheets].flatMap((css) => [
+        ...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(CSS_FONT_RULE_RE),
+    ].map((match) => match[1])));
+    return nextFontClasses(html).filter((name) => !defined.has(name));
+}
+
+/**
+ * Fails when a page carries a next/font class that the CSS it is served with does not define. Each
+ * stylesheet is read once; the version override goes to the web origin only, as in the browser run.
+ * Returns the number of next/font classes found on each page.
+ */
+async function verifyFontClasses(pages, { webUrl, headers, fetchImpl }) {
+    const sheets = new Map();
+    const counts = {};
+    for (const { path, url, html } of pages) {
+        const classes = nextFontClasses(html);
+        counts[path] = classes.length;
+        if (!classes.length) continue;
+        const css = [];
+        for (const href of linkedStylesheets(html)) {
+            let sheetUrl = null;
+            try {
+                sheetUrl = new URL(href, url);
+            } catch {
+                // Reported below.
+            }
+            if (!sheetUrl || !['http:', 'https:'].includes(sheetUrl.protocol)) {
+                throw new Error(`release_smoke_font_css_url_invalid path=${path}`);
+            }
+            if (!sheets.has(sheetUrl.href)) {
+                sheets.set(sheetUrl.href, await request(
+                    webUrl, sheetUrl.href, {}, browserOverrideHeaders(sheetUrl.href, webUrl, headers), fetchImpl,
+                ));
+            }
+            const sheet = sheets.get(sheetUrl.href);
+            if (sheet.response.status !== 200) {
+                throw new Error(`release_smoke_font_css_status_${sheet.response.status} path=${path} href=${sheetUrl.href}`);
+            }
+            css.push(text(sheet.body));
+        }
+        const missing = undefinedFontClasses(html, css);
+        if (missing.length) {
+            throw new Error(`release_smoke_font_class_undefined path=${path} classes=${missing.join(',')}`);
+        }
+    }
+    return counts;
 }
 
 async function bridgeHealth(
@@ -379,6 +468,12 @@ export async function runReleaseSmoke({
     expectStatus(rpc.response, 200, 'near_rpc');
     expectJson(rpc.response, rpc.body, 'near_rpc');
     const browser = await browserRunner({ webUrl, headers });
+    // After the browser run: a stylesheet still propagating after promotion shows there first, as a 404
+    // the post-promotion retry knows. A class the served CSS never defines fails here.
+    const fontClasses = await verifyFontClasses([
+        { path: '/', url: root.response.url || `${webUrl}/`, html: text(root.body) },
+        { path: '/tr', url: tr.response.url || `${webUrl}/tr`, html: text(tr.body) },
+    ], { webUrl, headers, fetchImpl });
 
     const healthJson = await bridgeHealth(
         bridgeUrl, headers, expectedVersion, expectedBridgeEnabled, expectedUploadReady,
@@ -458,7 +553,7 @@ export async function runReleaseSmoke({
 
     return {
         schema: 'youtick.release-smoke.v1',
-        web: { root_status: 200, tr_status: 200, near_rpc_status: 200, browser },
+        web: { root_status: 200, tr_status: 200, near_rpc_status: 200, browser, font_classes: fontClasses },
         bridge: {
             health_status: 200,
             stage: healthJson.stage,
@@ -479,6 +574,7 @@ export async function runRootSmoke({
     const results = [];
     for (const value of origins) {
         const origin = httpUrl(value, 'root_origin', true);
+        const pages = [];
         const send = async (path, init = {}) => {
             const result = await request(origin, path, { redirect: 'manual', ...init }, {}, fetchImpl);
             if (ROOT_LEGACY_HEADERS.some((name) => result.response.headers.has(name))) {
@@ -499,6 +595,7 @@ export async function runRootSmoke({
             if ((path === '/' || path === '/tr') && ROOT_LEGACY_CONTENT.test(html)) {
                 throw new Error(`release_smoke_root_legacy_content path=${path}`);
             }
+            pages.push({ path, url: new URL(path, `${origin}/`).href, html });
         }
         const robots = await send('/robots.txt');
         if (robots.response.status !== 200) {
@@ -519,11 +616,13 @@ export async function runRootSmoke({
             }
         }
         const browser = await browserRunner({ webUrl: origin, headers: {} });
+        const fontClasses = await verifyFontClasses(pages, { webUrl: origin, headers: {}, fetchImpl });
         results.push({
             origin,
             public_pages: ROOT_PUBLIC_PAGES.length,
             gated_paths: gated.length,
             browser,
+            font_classes: fontClasses,
         });
     }
     return { schema: 'youtick.root-smoke.v1', origins: results };
