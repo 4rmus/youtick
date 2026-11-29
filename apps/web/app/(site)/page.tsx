@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
-import { Geist_Mono, Instrument_Sans } from 'next/font/google';
+import { Instrument_Sans } from 'next/font/google';
 import { LandingPage } from '@/components/landing/LandingPage';
 
 // The landing's type, loaded on this page only.
+// Labels use the system monospace face: a second downloaded font got mismatched class names between
+// the server and client compilations of a CI build (2026-11-29), which left /tr without it.
 const sans = Instrument_Sans({ subsets: ['latin'], axes: ['wdth'], variable: '--font-instrument-sans' });
-const mono = Geist_Mono({ subsets: ['latin'], weight: ['400', '500'], variable: '--font-geist-mono-landing' });
 
 export const metadata: Metadata = {
     title: 'Independent films, documentaries and concert recordings, by ticket',
@@ -25,5 +26,5 @@ export const metadata: Metadata = {
 };
 
 export default function Home() {
-    return <LandingPage locale="en" fontClassName={`${sans.variable} ${mono.variable}`} />;
+    return <LandingPage locale="en" fontClassName={sans.variable} />;
 }

@@ -54,7 +54,7 @@ export function Navbar() {
                             <Link key={section.hash} href={`${landingHome}#${section.hash}`} className="inline-flex min-h-11 items-center rounded-md px-2.5 text-sm text-zinc-400 hover:text-white">{section.label}</Link>
                         ))}
                     </div>
-                    <div className="flex items-center gap-2 sm:gap-3">
+                    <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
                         {counterpart && (
                             <Link href={counterpart} hrefLang={otherLocale} lang={otherLocale} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-sm text-zinc-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green">
                                 <span className="sm:hidden">{copy.nav.language.short}</span>{' '}
@@ -63,7 +63,7 @@ export function Navbar() {
                         )}
                         <Button asChild size="sm" className="min-h-11 px-3.5 text-[13px]"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>
                         {FEATURE_FLAGS.enablePaidMediaLivepeerV1 && (
-                            <Button size="sm" disabled={!isReady} onClick={() => void connect()}>{copy.nav.connect}</Button>
+                            <Button size="sm" className="min-h-11 px-3.5 text-[13px]" disabled={!isReady} onClick={() => void connect()}>{copy.nav.connect}</Button>
                         )}
                     </div>
                 </div>

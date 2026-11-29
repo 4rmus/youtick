@@ -31,7 +31,7 @@ type Props = {
  * Design (2026-11-28): a light page that shows the product instead of a metaphor. The hero sets the
  * two-sentence story beside a labelled template of a screening page; "How it works" follows the link
  * through three templates of the real screens; two panels answer the viewer and the artist; one black
- * footer closes the page. Type is Instrument Sans (width axis) with Geist Mono for system data; the one
+ * footer closes the page. Type is Instrument Sans (width axis) with the system monospace for system data; the one
  * accent, link blue, marks the link and the template notes. Every animation sits behind
  * prefers-reduced-motion: no-preference and the page is complete without it.
  */
