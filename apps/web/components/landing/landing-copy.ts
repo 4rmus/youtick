@@ -3,8 +3,11 @@ import type { OpeningProgrammeMode, OpeningWorkType } from './opening-programme'
 
 export type LandingLocale = 'en' | 'tr';
 
-/** One answer in an audience panel: a short heading and one or two sentences. */
+/** One answer in an audience section: a short heading and one or two sentences. */
 export type LandingFact = { title: string; text: string };
+
+/** The kinds of work the landing shows with a photo each; the photos illustrate, they are not works on youtick. */
+export type LandingWorkKind = 'film' | 'documentary' | 'concert';
 
 export type LandingCopy = {
     nav: {
@@ -19,56 +22,24 @@ export type LandingCopy = {
     };
     hero: {
         badge: string;
-        /** Two sentences: what the artist does, then what the viewer does. */
+        /** One sentence: what you watch here and where it comes from. */
         title: string;
-        /** What is shown here and on what terms. */
+        /** The terms in the viewer's words: one ticket, one work, at home, no subscription. */
         lead: string;
         /** One line under each hero button, saying who it is for or what follows. */
         hints: { notify: string; apply: string };
+        /** Labels of the button that pauses and resumes the background video. */
+        video: { pause: string; play: string };
         /** The text link under the buttons while the opening programme is shown. */
         openingProgrammeLink: string;
         openingArtistsLink: string;
     };
-    /**
-     * The labelled template of a screening page beside the hero. It is decorative (aria-hidden); the
-     * caption and the copy around it carry the meaning. Placeholders only: no work, artist or price.
-     * Its player frame is where a promo video can later play.
-     */
-    template: {
-        caption: string;
-        url: string;
-        account: string;
-        kind: string;
-        title: string;
-        artist: string;
-        code: string;
-        time: string;
-        terms: readonly string[];
-        /** `pay` shows the checkout box (English); `owned` shows a ticket already on the account (interim Turkish page). */
-        ticket: { mode: 'pay' | 'owned'; label: string; value: string; line: string; action: string; note: string };
-        pins: { url: string; frame: string; ticket: string };
-    };
-    /** How a work gets from the artist to the viewer: three stops, each with a small template of the real screen. */
-    how: {
+    /** What you will find on youtick: one card per kind of work, each with a stock photo and its description. */
+    works: {
         eyebrow: string;
         title: string;
-        side: string;
-        labels: { artist: string; viewer: string };
-        /** Each caption is one sentence: `lead` is set in bold, `rest` follows it. */
-        steps: readonly { who: 'artist' | 'viewer'; lead: string; rest: string }[];
-        upload: {
-            title: string;
-            status: string;
-            fields: readonly { label: string; value: string; tone: 'done' | 'text' | 'placeholder' }[];
-            published: string;
-            link: string;
-        };
-        share: {
-            newsletter: { meta: string; subject: string; link: string };
-            message: { meta: string; text: string; card: string };
-            profile: { meta: string; button: string };
-        };
-        watch: { kind: string; title: string; code: string; time: string; note: string };
+        lead: string;
+        items: readonly { kind: LandingWorkKind; title: string; text: string; alt: string }[];
     };
     openingProgramme: {
         eyebrow: string;
@@ -77,10 +48,10 @@ export type LandingCopy = {
         workTypes: Record<OpeningWorkType, string>;
         screeningPage: string;
     };
-    /** The viewer panel: the returning visitor's questions, answered in order. */
-    viewers: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string };
-    /** The artist panel: their situation, then what we do, what they keep and how to apply. */
-    artists: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string };
+    /** The viewer section: how watching works, answered for the visitor who comes back to the root page. */
+    viewers: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string; alt: string };
+    /** The artist section: their situation, then what we do, what they keep and how to apply. */
+    artists: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string; alt: string };
     footer: {
         description: string;
         faq: string;
@@ -92,34 +63,33 @@ export type LandingCopy = {
         support: string;
     };
     ctas: {
-        /** The opening notice (viewers): hero, viewer panel and navbar. */
+        /** The opening notice (viewers): hero, viewer section and navbar. */
         notify: string;
-        /** The artist application: hero and artist panel. */
+        /** The artist application: hero and artist section. */
         apply: string;
     };
 };
 
 /**
- * Landing copy (rewrite of 2026-11-28; the owner rejected the context, the telling and the design of the
- * previous page). The page tells one story for both readers: an artist shares the link to a finished
- * film or concert recording, a viewer watches it with a ticket. The hero says it in two sentences beside
- * a labelled template of a screening page; "How it works" follows the link from the artist to the viewer
- * with a template of each real screen; one panel answers the returning viewer, one answers the artist.
- * Every sentence speaks to one reader about their situation or a decision, never about mechanism. Facts
- * come from the FAQ, the terms and the owner's decisions; nothing is invented (no works, artists, prices,
- * counts or quotes). Public copy never names the card payment provider, a rehearsal, beta, test or
- * invitation phase, USDC or crypto, Livepeer or NEAR. The Turkish layer is the interim version: no payment,
- * price, refund, card or chain wording and no purchase call until the Turkish counsel opinion (K6, X4);
- * what cannot be said is left out, not paraphrased, and the Turkish template shows a ticket already on the
- * account instead of a checkout. `shared` is the copy every launch stage renders; the stage overrides stay
- * available but empty.
+ * Landing copy (third telling, 2026-11-29). The owner rejected a page built on link mechanics ("an artist
+ * shares a link": every app does that) and placeholder templates, and asked for real imagery. The page now
+ * says what youtick is for in one sentence: independent films, documentaries and concert recordings, straight
+ * from the people who made them, one ticket for one work, watched at home. A muted stock concert video sits
+ * behind the hero; three photo cards show the kinds of work; one section answers the viewer and one the
+ * artist, each beside a photo. The photos and video are licensed stock that illustrate (components/landing/
+ * media/SOURCES.md); no caption presents them as works on youtick. Every fact comes from the FAQ, the terms or
+ * an owner decision; nothing is invented. Public copy never names the card payment provider, a rehearsal,
+ * beta, test or invitation phase, USDC or crypto, Livepeer or NEAR. The Turkish layer is the interim version:
+ * no payment, price, refund, card or chain wording and no purchase call until the Turkish counsel opinion
+ * (K6, X4); what cannot be said is left out, not paraphrased. `shared` is the copy every launch stage renders;
+ * the stage overrides stay available but empty.
  */
 export const landingCopyLayers = {
     shared: {
         en: {
             nav: {
                 sections: [
-                    { hash: 'how', label: 'How it works' },
+                    { hash: 'works', label: 'The works' },
                     { hash: 'viewers', label: 'For viewers' },
                     { hash: 'artists', label: 'For artists' },
                 ],
@@ -130,68 +100,40 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Opening February 2027',
-                title: 'An artist shares a link to their film or concert recording. You buy a ticket and watch it at home.',
-                lead: 'On youtick, independent films, documentaries and concert recordings are shown by ticket. Each work is released by the artist who made it, and there is no subscription.',
+                title: 'Independent films, documentaries and concert recordings, straight from the people who made them.',
+                lead: 'One ticket for one work. Watch it at home when you like, with no subscription.',
                 hints: {
                     notify: 'We write to you once, when it opens.',
                     apply: 'For filmmakers, documentary makers and musicians.',
                 },
+                video: { pause: 'Pause the background video', play: 'Play the background video' },
                 openingProgrammeLink: 'See the opening programme',
                 openingArtistsLink: 'See the opening artists',
             },
-            template: {
-                caption: 'Template of a screening page',
-                url: 'Screening link',
-                account: 'Sign in',
-                kind: 'Film',
-                title: 'Your film’s title',
-                artist: 'Artist name',
-                code: 'youtick · ABCD-1234',
-                time: '00:00:00',
-                terms: ['Watch when you like', 'Up to three devices at a time', 'Valid while the work is on youtick'],
-                ticket: {
-                    mode: 'pay',
-                    label: 'Ticket',
-                    value: 'Ticket price',
-                    line: 'I understand my 14-day right to cancel ends when I press play.',
-                    action: 'Pay by card',
-                    note: 'One ticket, for this work only.',
-                },
-                pins: { url: 'The link the artist shares', frame: 'The work plays here', ticket: 'Set by the artist' },
-            },
-            how: {
-                eyebrow: 'How it works',
-                title: 'How a work gets from the artist to you',
-                side: 'You start from the artist’s link. There is no catalogue to browse first.',
-                labels: { artist: 'Artist', viewer: 'Viewer' },
-                steps: [
-                    { who: 'artist', lead: 'The artist uploads the finished recording,', rest: 'sets the ticket price and gets the link to its screening page.' },
-                    { who: 'artist', lead: 'The artist sends the link', rest: 'where their audience already follows them: a newsletter, a message, a profile.' },
-                    { who: 'viewer', lead: 'You open the link,', rest: 'pay by card and watch in your browser, tonight or next month.' },
+            works: {
+                eyebrow: 'The works',
+                title: 'What you can watch here',
+                lead: 'We will list the opening programme on this page.',
+                items: [
+                    {
+                        kind: 'film',
+                        title: 'Independent films',
+                        text: 'Features and shorts by independent directors, including films after their festival run.',
+                        alt: 'A crew member holds a clapperboard in front of a film camera.',
+                    },
+                    {
+                        kind: 'documentary',
+                        title: 'Documentaries',
+                        text: 'Stories filmed in the field, from short documentaries to feature length.',
+                        alt: 'A camera operator and a second filmmaker work on a riverbank below the mountains.',
+                    },
+                    {
+                        kind: 'concert',
+                        title: 'Concert recordings',
+                        text: 'Full concerts and live sets, recorded on stage.',
+                        alt: 'A band plays on a lit stage in front of a crowd at night.',
+                    },
                 ],
-                upload: {
-                    title: 'Upload a screening',
-                    status: 'Published',
-                    fields: [
-                        { label: 'Video file', value: 'your-recording.mov', tone: 'done' },
-                        { label: 'Title', value: 'Your film’s title', tone: 'text' },
-                        { label: 'Ticket price', value: 'You set it', tone: 'placeholder' },
-                    ],
-                    published: 'Your screening is published',
-                    link: 'Screening link',
-                },
-                share: {
-                    newsletter: { meta: 'Newsletter · Artist name', subject: 'Your film’s title is out', link: 'Screening link' },
-                    message: { meta: 'Message', text: 'It’s out. You can watch it here:', card: 'Your film’s title' },
-                    profile: { meta: 'Profile link', button: 'Watch the film' },
-                },
-                watch: {
-                    kind: 'Film',
-                    title: 'Your film’s title',
-                    code: 'youtick · ABCD-1234',
-                    time: '00:12:48',
-                    note: 'Your ticket code is shown over the video while it plays.',
-                },
             },
             openingProgramme: {
                 eyebrow: 'February 2027',
@@ -214,18 +156,16 @@ export const landingCopyLayers = {
             },
             viewers: {
                 eyebrow: 'For viewers',
-                title: 'You followed an artist’s link, or you heard the name youtick.',
-                lead: 'You pay for one work, not a subscription, and the ticket stays on your account.',
+                title: 'How a ticket works',
+                lead: 'The ticket belongs to one work and stays on your account.',
                 facts: [
-                    {
-                        title: 'What you find here',
-                        text: 'Independent films, documentaries and concert recordings. You reach each one through its artist’s link, and we will list the opening programme here.',
-                    },
                     { title: 'Paying', text: 'Pay by credit or debit card on the work’s screening page. The price includes VAT where it applies.' },
                     { title: 'Watching', text: 'Watch when you like, on up to three devices at a time. The ticket stays valid while the work is on youtick.' },
                     { title: 'Changing your mind', text: 'Cancel within 14 days if you have not pressed play. Technical problems are refunded.' },
+                    { title: 'Your account', text: 'Your tickets stay on your account and appear on any device you sign in on.' },
                 ],
                 note: 'We use your email address for nothing else.',
+                alt: 'Friends on a sofa watch a film in a dim living room.',
             },
             artists: {
                 eyebrow: 'For artists',
@@ -241,6 +181,7 @@ export const landingCopyLayers = {
                     { title: 'Applying', text: 'Send your name, email, country, a link to the work and its kind. We reply by email within a few working days.' },
                 ],
                 note: 'Applying opens no account and commits you to nothing.',
+                alt: 'A video editor works on a film at a desktop computer.',
             },
             footer: {
                 description: 'youtick is run by YOUTICK LTD, registered in England and Wales, company number 17290900.',
@@ -259,7 +200,7 @@ export const landingCopyLayers = {
         tr: {
             nav: {
                 sections: [
-                    { hash: 'how', label: 'Nasıl işler' },
+                    { hash: 'works', label: 'Eserler' },
                     { hash: 'viewers', label: 'İzleyiciler için' },
                     { hash: 'artists', label: 'Sanatçılar için' },
                 ],
@@ -270,68 +211,41 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Şubat 2027’de açılıyor',
-                // Non-breaking spaces keep "ya da" and "Sen biletinle" together on one line.
-                title: 'Sanatçı, filminin ya\u00a0da konser kaydının bağlantısını paylaşır. Sen\u00a0biletinle evinde izlersin.',
-                lead: 'youtick’te bağımsız filmler, belgeseller ve konser kayıtları biletle izlenir. Her eseri onu yapan sanatçı yayınlar; abonelik yoktur.',
+                // The non-breaking space keeps "onları yapanlardan" on one line.
+                title: 'Bağımsız filmler, belgeseller ve konser kayıtları, doğrudan onları yapanlardan.',
+                lead: 'Her eser için tek bilet. Evinde, dilediğin zaman izle; abonelik yok.',
                 hints: {
                     notify: 'Açıldığında sana bir kez yazarız.',
                     apply: 'Yönetmenler, belgeselciler ve müzisyenler için.',
                 },
+                video: { pause: 'Arka plan videosunu durdur', play: 'Arka plan videosunu oynat' },
                 openingProgrammeLink: 'Açılış programına göz at',
                 openingArtistsLink: 'Açılış sanatçılarına göz at',
             },
-            template: {
-                caption: 'Gösterim sayfası şablonu',
-                url: 'Gösterim bağlantısı',
-                account: 'Giriş yapıldı',
-                kind: 'Film',
-                title: 'Filminin adı',
-                artist: 'Sanatçı adı',
-                code: 'youtick · ABCD-1234',
-                time: '00:00:00',
-                terms: ['Dilediğin zaman izle', 'Aynı anda üç cihaza kadar', 'Eser youtick’te kaldıkça geçerli'],
-                ticket: {
-                    mode: 'owned',
-                    label: 'Bilet',
-                    value: 'Hesabında',
-                    line: 'Bilet sana özeldir; başkasına devredilemez.',
-                    action: 'Oynat',
-                    note: 'Giriş yaptığın her cihazda görünür.',
-                },
-                pins: { url: 'Sanatçının paylaştığı bağlantı', frame: 'Eser burada oynar', ticket: 'Hesabına bağlanır' },
-            },
-            how: {
-                eyebrow: 'Nasıl işler',
-                title: 'Bir eser sanatçıdan sana nasıl ulaşır',
-                side: 'Sanatçının paylaştığı bağlantıdan başlarsın; önce bir katalogda gezinmen gerekmez.',
-                labels: { artist: 'Sanatçı', viewer: 'İzleyici' },
-                steps: [
-                    { who: 'artist', lead: 'Sanatçı bitmiş kaydını yükler', rest: 've gösterim sayfasının bağlantısını alır.' },
-                    { who: 'artist', lead: 'Sanatçı bağlantıyı paylaşır:', rest: 'izleyicileri onu nerede takip ediyorsa orada; bülteninde, bir mesajda ya da profilinde.' },
-                    { who: 'viewer', lead: 'Bağlantıyı açıp giriş yaparsın;', rest: 'biletin hesabına bağlanır, tarayıcında dilediğin zaman izlersin.' },
+            works: {
+                eyebrow: 'Eserler',
+                title: 'Burada neler izleyebilirsin',
+                lead: 'Açılış programını bu sayfada duyuracağız.',
+                items: [
+                    {
+                        kind: 'film',
+                        title: 'Bağımsız filmler',
+                        text: 'Bağımsız yönetmenlerin uzun ve kısa filmleri; festival yolculuğunu tamamlamış filmler de dahil.',
+                        alt: 'Bir film ekibi üyesi, kameranın önünde klaket tutuyor.',
+                    },
+                    {
+                        kind: 'documentary',
+                        title: 'Belgeseller',
+                        text: 'Sahada çekilmiş hikâyeler; kısa belgesellerden uzun metrajlara.',
+                        alt: 'Bir kameraman ve bir ekip arkadaşı, dağların eteğinde bir nehir kıyısında çalışıyor.',
+                    },
+                    {
+                        kind: 'concert',
+                        title: 'Konser kayıtları',
+                        text: 'Sahnede kaydedilmiş konserler ve canlı setler.',
+                        alt: 'Bir grup, gece ışıklı bir sahnede kalabalığa çalıyor.',
+                    },
                 ],
-                upload: {
-                    title: 'Gösterim yükle',
-                    status: 'Yayında',
-                    fields: [
-                        { label: 'Video dosyası', value: 'kaydin.mov', tone: 'done' },
-                        { label: 'Başlık', value: 'Filminin adı', tone: 'text' },
-                    ],
-                    published: 'Gösterimin yayında',
-                    link: 'Gösterim bağlantısı',
-                },
-                share: {
-                    newsletter: { meta: 'Bülten · Sanatçı adı', subject: 'Filminin adı yayında', link: 'Gösterim bağlantısı' },
-                    message: { meta: 'Mesaj', text: 'Yayında, buradan izleyebilirsin:', card: 'Filminin adı' },
-                    profile: { meta: 'Profil bağlantısı', button: 'Filmi izle' },
-                },
-                watch: {
-                    kind: 'Film',
-                    title: 'Filminin adı',
-                    code: 'youtick · ABCD-1234',
-                    time: '00:12:48',
-                    note: 'Video oynarken bilet kodun görüntünün üzerinde görünür.',
-                },
             },
             openingProgramme: {
                 eyebrow: 'Şubat 2027',
@@ -354,23 +268,21 @@ export const landingCopyLayers = {
             },
             viewers: {
                 eyebrow: 'İzleyiciler için',
-                title: 'Bir sanatçının bağlantısından geldin ya da youtick adını bir yerde duydun.',
-                lead: 'Burada abonelik yok. Bilet tek bir esere aittir ve hesabında durur.',
+                title: 'Bilet nasıl işler',
+                lead: 'Bilet tek bir esere aittir ve hesabında durur.',
                 facts: [
-                    {
-                        title: 'Burada ne var',
-                        text: 'Bağımsız filmler, belgeseller ve konser kayıtları. Her esere sanatçısının paylaştığı bağlantıdan ulaşırsın; açılış programını burada duyuracağız.',
-                    },
-                    { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür. Bilet sana özeldir; başkasına devredilemez.' },
+                    { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür.' },
                     { title: 'İzlemek', text: 'Dilediğin zaman, aynı anda üç cihaza kadar izlersin. Bilet, eser youtick’te kaldığı sürece geçerlidir.' },
+                    { title: 'Sana özel', text: 'Bilet sana özeldir; başkasına devredilemez. Video oynarken ekranda kısa bir bilet kodu görünür.' },
                     { title: 'Kim işletiyor', text: 'youtick’i İngiltere ve Galler’de kayıtlı YOUTICK LTD işletir. Bir sorunda contact@youtick.net adresine yazabilirsin.' },
                 ],
                 note: 'E-posta adresini başka hiçbir amaçla kullanmayız.',
+                alt: 'Arkadaşlar loş bir oturma odasında kanepede film izliyor.',
             },
             artists: {
                 eyebrow: 'Sanatçılar için',
-                title: 'Bir film, belgesel ya\u00a0da konser kaydını bitirdin ve seni takip eden bir kitlen var.',
-                lead: 'Festival gösterimlerin bitti ya da turnen sona erdi; insanlar hâlâ nerede izleyebileceklerini soruyor. Eserini burada biletli bir gösterim olarak yayınla; mağaza kurman da abonelik açman da gerekmez.',
+                title: 'Bir film, belgesel ya da konser kaydını bitirdin ve seni takip eden bir kitlen var.',
+                lead: 'Festival gösterimlerin bitti ya da turnen sona erdi; insanlar hâlâ nerede izleyebileceklerini soruyor. Eserini burada biletli bir gösterim olarak yayınla; mağaza ya da abonelik sistemi kurman gerekmez.',
                 facts: [
                     { title: 'Kimler için', text: 'Bağımsız film yönetmenleri, belgeselciler ve konserini kaydetmiş müzisyenler ya da gruplar.' },
                     { title: 'Hakların', text: 'Eserinin hakları sende kalır.' },
@@ -381,6 +293,7 @@ export const landingCopyLayers = {
                     { title: 'Sonrası', text: 'Birlikte çalışmaya karar verirsek hesabını yüklemeye açarız.' },
                 ],
                 note: 'Başvuru hesap açmaz ve seni hiçbir şeye bağlamaz.',
+                alt: 'Bir kurgucu, masaüstü bilgisayarda bir film üzerinde çalışıyor.',
             },
             footer: {
                 description: 'youtick’i İngiltere ve Galler’de kayıtlı YOUTICK LTD işletir (şirket numarası 17290900).',

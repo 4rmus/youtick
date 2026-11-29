@@ -1,4 +1,4 @@
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -17,6 +17,7 @@ import {
 } from '@/components/landing/landing-copy';
 import { openingProgrammeMode, type OpeningProgrammeEntry } from '@/components/landing/opening-programme';
 import { LAUNCH_STAGES, type LaunchStage } from '@/lib/constants';
+import { isPublicRootRequest } from '@/lib/public-routes';
 import { FORBIDDEN_IN_PUBLIC, FORBIDDEN_IN_TURKISH } from './public-copy-rules';
 
 vi.mock('next/image', () => ({
@@ -99,8 +100,8 @@ describe('bilingual landing', () => {
         for (const locale of LOCALES) {
             const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, stage: 'prova', programme: [] }));
             const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
-            expect(ids).toEqual(['how', 'viewers', 'artists']);
-            // Both readers get their button in the hero and again at the end of their own panel.
+            expect(ids).toEqual(['works', 'viewers', 'artists']);
+            // Both readers get their button in the hero and again at the end of their own section.
             expect(html.split(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`)).toHaveLength(3);
             expect(html.split(`href="${locale === 'tr' ? '/tr/apply' : '/apply'}"`)).toHaveLength(3);
             expect(html).toContain(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`);
@@ -114,54 +115,60 @@ describe('bilingual landing', () => {
         expect(renderToStaticMarkup(React.createElement(LandingPage, { locale: 'tr', stage: 'prova', programme: [] }))).not.toContain('refund-policy');
     });
 
-    it('tells one short story: a two-sentence hero, three stops, four answers for each reader', () => {
+    it('says what youtick is in one sentence, shows three kinds of work and answers each reader in four facts', () => {
         for (const locale of LOCALES) {
             const copy = getLandingCopy(locale);
-            expect(copy.hero.title.match(/[.!?]/g)).toHaveLength(2);
+            expect(copy.hero.title.match(/[.!?]/g)).toHaveLength(1);
             expect(copy.hero.lead.match(/[.!?]/g)).toHaveLength(2);
-            expect(copy.how.steps.map((step) => step.who)).toEqual(['artist', 'artist', 'viewer']);
+            expect(copy.works.items.map((item) => item.kind)).toEqual(['film', 'documentary', 'concert']);
             expect(copy.viewers.facts).toHaveLength(4);
             expect(copy.artists.facts).toHaveLength(4);
-            expect(copy.nav.sections.map((section) => section.hash)).toEqual(['how', 'viewers', 'artists']);
-            // Prose the reader reads, as opposed to labels inside the screen templates.
+            expect(copy.nav.sections.map((section) => section.hash)).toEqual(['works', 'viewers', 'artists']);
             const prose = [
-                copy.hero.title, copy.hero.lead, copy.how.title, copy.how.side,
-                ...copy.how.steps.map((step) => `${step.lead} ${step.rest}`),
+                copy.hero.title, copy.hero.lead, copy.works.title, copy.works.lead, ...copy.works.items.map((item) => item.text),
                 copy.viewers.title, copy.viewers.lead, ...copy.viewers.facts.map((fact) => fact.text),
                 copy.artists.title, copy.artists.lead, ...copy.artists.facts.map((fact) => fact.text),
             ];
             const proseWords = prose.join(' ').split(/\s+/).length;
-            expect(proseWords, `${locale}: ${proseWords} prose words`).toBeLessThan(400);
+            expect(proseWords, `${locale}: ${proseWords} prose words`).toBeLessThan(380);
             const words = copyText(copy).join(' ').split(/\s+/).length;
-            expect(words, `${locale}: ${words} words`).toBeLessThan(680);
+            expect(words, `${locale}: ${words} words`).toBeLessThan(600);
             for (const sentence of prose.flatMap((text) => text.split(/(?<=[.?;])\s+/))) {
                 expect(sentence.split(/\s+/).length, sentence).toBeLessThanOrEqual(18);
             }
+            // Owner, 2026-11-29: the first screen sells the works, not link sharing ("every app has that"),
+            // and the page carries no template or placeholder wording.
+            const firstScreens = [copy.hero.title, copy.hero.lead, copy.works.title, copy.works.lead, ...copy.works.items.map((item) => item.text)].join(' ');
+            expect(firstScreens).not.toMatch(/\blink|bağlant/i);
+            expect(copyText(copy).join(' ')).not.toMatch(/template|şablon|placeholder|Your film’s title|Filminin adı/i);
         }
-        // The English artist panel carries the fee; the interim Turkish panel carries no payment line at all.
+        // The English artist section carries the fee; the interim Turkish section carries no payment line at all.
         expect(getLandingCopy('en').artists.facts.map((fact) => fact.title)).toContain('Your share');
         expect(getLandingCopy('tr').artists.facts.map((fact) => fact.text).join(' ')).not.toMatch(/%|pay|ücret/);
     });
 
-    it('shows a labelled template of the product, never a picture, a work or a price', () => {
+    it('illustrates with licensed stock photos and a muted background video that plays only from script', async () => {
         for (const locale of LOCALES) {
             const copy = getLandingCopy(locale);
             const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, stage: 'prova', programme: [] }));
-            expect(html).not.toContain('<img');
-            expect(html).toContain(`<figcaption`);
-            expect(html).toContain(copy.template.caption);
-            // The hero template and the upload, share and player screens are decorative; the captions carry the meaning.
-            expect(html.match(/aria-hidden="true" class="lp-rise/g)).toHaveLength(1);
-            expect((html.match(/aria-hidden="true"/g) ?? []).length).toBeGreaterThanOrEqual(4);
-            expect(html.match(/data-video-slot="hero"/g)).toHaveLength(1);
-            // Placeholders only: apart from the template ticket code, the timecodes and the 14-day rule, no digit or currency sign.
-            const templateText = copyText({ template: copy.template, how: copy.how }).join(' ');
-            expect(templateText.replace(/ABCD-1234|\d{2}:\d{2}:\d{2}|14-day/g, '')).not.toMatch(/\d|[$€£₺]|\bTL\b/);
+            // One described photo per kind of work and one per reader; the alt text is landing copy and obeys its rules.
+            const alts = Array.from(html.matchAll(/<img alt="([^"]*)"/g), (match) => match[1].replace(/&#x27;|&#39;/g, '’'));
+            expect(alts).toEqual([...copy.works.items.map((item) => item.alt), copy.viewers.alt, copy.artists.alt]);
+            // The video is decorative and has no source in the server HTML: it never plays without script,
+            // and the script leaves it on its poster under reduced motion or Save-Data.
+            const video = html.match(/<video[^>]*>[\s\S]*?<\/video>/)?.[0] ?? '';
+            expect(video).toContain('aria-hidden="true"');
+            expect(video).toContain('playsInline');
+            expect(video).toContain('loop');
+            expect(video).not.toContain('<source');
+            expect(video).not.toMatch(/autoplay/i);
         }
-        // The interim Turkish template shows a ticket already on the account, not a checkout.
-        expect(getLandingCopy('en').template.ticket.mode).toBe('pay');
-        expect(getLandingCopy('tr').template.ticket.mode).toBe('owned');
-        expect(renderLandingText('tr', 'prova')).not.toContain('Pay by card');
+        const [video, sources] = await Promise.all([stat('public/brand/landing/hero.mp4'), readFile('components/landing/media/SOURCES.md', 'utf8')]);
+        expect(video.size).toBeLessThan(4 * 1024 * 1024);
+        expect(sources).toContain('https://www.pexels.com/license/');
+        for (const file of ['hero.mp4', 'hero-poster.jpg', 'film.jpg', 'documentary.jpg', 'concert.jpg', 'home.jpg', 'artist.jpg']) expect(sources).toContain(file);
+        // The root-host gate already serves the brand folder, so the video plays on youtick.net without a gate change.
+        expect(isPublicRootRequest('/brand/landing/hero.mp4', 'GET')).toBe(true);
     });
 
     it('publishes no rehearsal, provider, crypto or never-used wording at any stage', () => {
@@ -211,8 +218,8 @@ describe('bilingual landing', () => {
         expect(programme).toContain('Açılış programına göz at');
 
         const en = getLandingCopy('en');
-        expect(landingNavSections(en, 'hidden').map((section) => section.hash)).toEqual(['how', 'viewers', 'artists']);
-        expect(landingNavSections(en, 'programme').map((section) => section.hash)).toEqual(['opening-programme', 'how', 'viewers', 'artists']);
+        expect(landingNavSections(en, 'hidden').map((section) => section.hash)).toEqual(['works', 'viewers', 'artists']);
+        expect(landingNavSections(en, 'programme').map((section) => section.hash)).toEqual(['opening-programme', 'works', 'viewers', 'artists']);
         expect(landingNavSections(en, 'programme')[0]).toEqual({ hash: 'opening-programme', label: 'Opening programme' });
         expect(landingNavSections(en, 'artists')[0]).toEqual({ hash: 'opening-programme', label: 'Opening artists' });
         expect(heroProgrammeLink(en, 'hidden')).toBeNull();

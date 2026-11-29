@@ -1,8 +1,10 @@
+import Image, { type StaticImageData } from 'next/image';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { LAUNCH_STAGE, type LaunchStage } from '@/lib/constants';
 import { cn } from '@/lib/utils';
+import { HeroVideo } from './HeroVideo';
 import {
     faqHref,
     getLandingCopy,
@@ -13,8 +15,13 @@ import {
     type LandingCtas,
     type LandingFact,
     type LandingLocale,
+    type LandingWorkKind,
 } from './landing-copy';
-import { ScreeningTemplate, ShareScreen, UploadScreen, WatchScreen } from './landing-screens';
+import artistPhoto from './media/artist.jpg';
+import concertPhoto from './media/concert.jpg';
+import documentaryPhoto from './media/documentary.jpg';
+import filmPhoto from './media/film.jpg';
+import homePhoto from './media/home.jpg';
 import { OPENING_PROGRAMME, openingProgrammeMode, type OpeningProgrammeEntry } from './opening-programme';
 
 type Props = {
@@ -28,83 +35,81 @@ type Props = {
 };
 
 /*
- * Design (2026-11-28): a light page that shows the product instead of a metaphor. The hero sets the
- * two-sentence story beside a labelled template of a screening page; "How it works" follows the link
- * through three templates of the real screens; two panels answer the viewer and the artist; one black
- * footer closes the page. Type is Instrument Sans (width axis) with the system monospace for system data; the one
- * accent, link blue, marks the link and the template notes. Every animation sits behind
- * prefers-reduced-motion: no-preference and the page is complete without it.
+ * Design (2026-11-29): a dark, photographic page. A muted stock concert loop fills the hero behind the one
+ * sentence of what youtick is; three photo cards show the kinds of work; the viewer and artist sections each
+ * sit beside a photo; one black footer closes the page. Photos and video are licensed stock that illustrate
+ * (./media/SOURCES.md). Type is Instrument Sans (width axis); link blue marks the opening badge.
  */
+
+const WORK_PHOTOS: Record<LandingWorkKind, StaticImageData> = { film: filmPhoto, documentary: documentaryPhoto, concert: concertPhoto };
 
 const wrap = 'mx-auto w-full max-w-[1280px] px-4 sm:px-8 lg:px-12';
 const display = 'font-semibold tracking-[-0.03em] [font-stretch:90%] text-balance';
-const eyebrow = 'mb-4 flex items-center gap-2.5 font-landing-mono text-[13px] before:size-2 before:rounded-[2px] before:bg-current';
-const focus = 'focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-link';
-const button = cn('inline-flex min-h-13 items-center justify-center gap-2.5 rounded-[11px] px-6 text-base font-semibold transition-colors', focus);
-const primaryOnLight = cn(button, 'bg-ink text-white hover:bg-[#26262b]');
-const secondaryOnLight = cn(button, 'border-[1.5px] border-ink text-ink hover:bg-ink hover:text-white');
-const primaryOnDark = cn(button, 'bg-white text-ink hover:bg-zinc-200');
+const eyebrow = 'mb-4 text-sm font-medium uppercase tracking-[0.14em] text-zinc-400';
+const focus = 'focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white';
+const button = cn('inline-flex min-h-13 items-center justify-center gap-2.5 rounded-full px-7 text-base font-semibold transition-colors', focus);
+const primary = cn(button, 'bg-white text-black hover:bg-zinc-200');
+const secondary = cn(button, 'border border-white/40 text-white hover:border-white hover:bg-white/10');
 const footerLink = cn('inline-flex min-h-11 items-center text-[15px] text-zinc-300 hover:text-white', focus);
 
 function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingCtas; programmeLink: ReturnType<typeof heroProgrammeLink> }) {
     return (
-        <section className="bg-white">
-            <div className={cn(wrap, 'grid items-center gap-x-16 gap-y-14 pb-20 pt-10 sm:pt-16 lg:grid-cols-[minmax(0,11fr)_minmax(0,13fr)] lg:pb-28 lg:pt-20')}>
-                <div>
-                    <p className="mb-7 inline-flex items-center gap-2.5 rounded-full border border-hairline bg-white py-2 pl-3 pr-3.5 font-landing-mono text-[13px] leading-none text-ink-2">
-                        <span aria-hidden="true" className="size-2 rounded-full bg-link" />
-                        {copy.hero.badge}
-                    </p>
-                    <h1 className={cn(display, 'text-[clamp(2.25rem,3.6vw,3.3rem)] leading-[1.03] text-ink')}>{copy.hero.title}</h1>
-                    <p className="mt-6 max-w-[34em] text-lg leading-relaxed text-ink-2 sm:text-xl">{copy.hero.lead}</p>
-                    {/* Each button keeps its own one-line hint; on wider screens the hint wraps under its button. */}
-                    <div className="mt-9 grid gap-5 sm:grid-cols-[repeat(2,max-content)] sm:gap-x-4">
-                        <div className="grid content-start gap-2 sm:justify-items-start">
-                            <Link href={ctas.primary.href} className={primaryOnLight}>{ctas.primary.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
-                            <p className="text-sm leading-snug text-ink-3 sm:max-w-[15rem]">{copy.hero.hints.notify}</p>
-                        </div>
-                        <div className="grid content-start gap-2 sm:justify-items-start">
-                            <Link href={ctas.secondary.href} className={secondaryOnLight}>{ctas.secondary.label}</Link>
-                            <p className="text-sm leading-snug text-ink-3 sm:max-w-[15rem]">{copy.hero.hints.apply}</p>
-                        </div>
+        <section className="relative isolate flex min-h-[min(92svh,900px)] items-end overflow-hidden bg-black">
+            <HeroVideo labels={copy.hero.video} />
+            {/* Keeps the text readable over any frame of the video. */}
+            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.35)_0%,rgba(0,0,0,0.15)_35%,rgba(0,0,0,0.85)_100%),linear-gradient(90deg,rgba(0,0,0,0.6)_0%,rgba(0,0,0,0)_70%)]" />
+            <div className={cn(wrap, 'relative z-10 pb-16 pt-32 sm:pb-20 lg:pb-24')}>
+                <p className="mb-6 inline-flex items-center gap-2.5 rounded-full border border-white/25 bg-black/30 px-4 py-2 text-sm text-zinc-100 backdrop-blur-sm">
+                    <span aria-hidden="true" className="size-2 rounded-full bg-link" />
+                    {copy.hero.badge}
+                </p>
+                <h1 className={cn(display, 'max-w-[18ch] text-[clamp(2.4rem,5.6vw,5rem)] leading-[1.02] text-white')}>{copy.hero.title}</h1>
+                <p className="mt-6 max-w-[36em] text-lg leading-relaxed text-zinc-200 sm:text-xl">{copy.hero.lead}</p>
+                <div className="mt-9 grid gap-5 sm:grid-cols-[repeat(2,max-content)] sm:gap-x-4">
+                    <div className="grid content-start gap-2 sm:justify-items-start">
+                        <Link href={ctas.primary.href} className={primary}>{ctas.primary.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
+                        <p className="text-sm leading-snug text-zinc-300 sm:max-w-[16rem]">{copy.hero.hints.notify}</p>
                     </div>
-                    {programmeLink && (
-                        <Link href={`#${programmeLink.hash}`} className={cn('mt-6 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-ink underline-offset-4 hover:underline', focus)}>
-                            {programmeLink.label}<ArrowRight aria-hidden="true" className="size-4" />
-                        </Link>
-                    )}
+                    <div className="grid content-start gap-2 sm:justify-items-start">
+                        <Link href={ctas.secondary.href} className={secondary}>{ctas.secondary.label}</Link>
+                        <p className="text-sm leading-snug text-zinc-300 sm:max-w-[16rem]">{copy.hero.hints.apply}</p>
+                    </div>
                 </div>
-                <ScreeningTemplate copy={copy.template} />
+                {programmeLink && (
+                    <Link href={`#${programmeLink.hash}`} className={cn('mt-6 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-white underline-offset-4 hover:underline', focus)}>
+                        {programmeLink.label}<ArrowRight aria-hidden="true" className="size-4" />
+                    </Link>
+                )}
             </div>
         </section>
     );
 }
 
-function HowItWorks({ copy }: { copy: LandingCopy['how'] }) {
-    const screens = [<UploadScreen key="upload" copy={copy.upload} />, <ShareScreen key="share" copy={copy.share} />, <WatchScreen key="watch" copy={copy.watch} />];
+function Works({ copy }: { copy: LandingCopy['works'] }) {
     return (
-        <section id="how" className="border-t border-hairline bg-white">
+        <section id="works" className="bg-[#0b0b0c]">
             <div className={cn(wrap, 'py-20 lg:py-28')}>
-                <div className="mb-14 grid gap-5 lg:mb-16 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-end lg:gap-16">
-                    <div>
-                        <p className={cn(eyebrow, 'text-ink-3')}>{copy.eyebrow}</p>
-                        <h2 className={cn(display, 'text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.04] text-ink')}>{copy.title}</h2>
-                    </div>
-                    <p className="max-w-[32em] text-lg leading-relaxed text-ink-2">{copy.side}</p>
+                <div className="mb-12 max-w-3xl lg:mb-14">
+                    <p className={eyebrow}>{copy.eyebrow}</p>
+                    <h2 className={cn(display, 'text-[clamp(2rem,3.6vw,3.25rem)] leading-[1.04] text-white')}>{copy.title}</h2>
+                    <p className="mt-5 text-lg leading-relaxed text-zinc-300">{copy.lead}</p>
                 </div>
-                <ol className="lp-journey relative grid gap-11 pl-[34px] lg:grid-cols-3 lg:gap-7 lg:pl-0">
-                    {copy.steps.map((step, index) => (
-                        <li key={step.lead} className="relative flex min-w-0 flex-col">
-                            <p className="lp-stop -ml-[34px] mb-7 flex h-8 items-center gap-3 lg:ml-0">
-                                <span className={cn('relative z-10 rounded-full border px-3 py-2 font-landing-mono text-[12.5px] leading-none', step.who === 'viewer' ? 'border-ink bg-ink text-white' : 'border-hairline bg-white text-ink')}>
-                                    {copy.labels[step.who]}
-                                </span>
-                            </p>
-                            <div className="max-w-[520px] lg:h-[340px] lg:max-w-none">{screens[index]}</div>
-                            <p className="mt-5 max-w-[24em] text-[17px] leading-normal text-ink-2"><b className="font-semibold text-ink">{step.lead}</b> {step.rest}</p>
+                <ul className="grid gap-x-5 gap-y-10 md:grid-cols-3">
+                    {copy.items.map((item) => (
+                        <li key={item.kind}>
+                            <div className="overflow-hidden rounded-2xl bg-zinc-900">
+                                <Image
+                                    src={WORK_PHOTOS[item.kind]}
+                                    alt={item.alt}
+                                    sizes="(min-width: 768px) 33vw, 100vw"
+                                    className="aspect-[4/3] w-full object-cover md:aspect-[4/5]"
+                                />
+                            </div>
+                            <h3 className="mt-5 text-2xl font-semibold tracking-[-0.02em] text-white">{item.title}</h3>
+                            <p className="mt-2 text-[15.5px] leading-relaxed text-zinc-300">{item.text}</p>
                         </li>
                     ))}
-                </ol>
+                </ul>
             </div>
         </section>
     );
@@ -115,24 +120,24 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     if (mode === 'hidden') return null;
     const intro = mode === 'programme' ? copy.programme : copy.artists;
     return (
-        <section id="opening-programme" className="border-t border-hairline bg-white">
+        <section id="opening-programme" className="border-t border-white/10 bg-[#0b0b0c]">
             <div className={cn(wrap, 'py-20 lg:py-28')}>
                 <div className="mb-12 max-w-3xl">
-                    <p className={cn(eyebrow, 'text-ink-3')}>{copy.eyebrow}</p>
-                    <h2 className={cn(display, 'mb-5 text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.04] text-ink')}>{intro.title}</h2>
-                    <p className="text-lg leading-relaxed text-ink-2">{intro.description}</p>
+                    <p className={eyebrow}>{copy.eyebrow}</p>
+                    <h2 className={cn(display, 'mb-5 text-[clamp(2rem,3.6vw,3.25rem)] leading-[1.04] text-white')}>{intro.title}</h2>
+                    <p className="text-lg leading-relaxed text-zinc-300">{intro.description}</p>
                 </div>
                 <div className="grid gap-x-8 sm:grid-cols-2 lg:grid-cols-4">
                     {entries.map((entry) => {
                         const work = mode === 'programme' ? entry.work : undefined;
                         return (
-                            <article key={`${entry.artist}-${work?.title ?? ''}`} className="border-t border-ink/20 py-6">
-                                {work && <p className="mb-3 font-landing-mono text-xs text-ink-3">{copy.workTypes[work.type]}</p>}
-                                <h3 className="text-xl font-semibold leading-tight tracking-[-0.02em] text-ink">{work?.title ?? entry.artist}</h3>
-                                {work && <p className="mt-1.5 text-[15px] text-ink-2">{entry.artist}</p>}
-                                {work?.note && <p className="mt-3 text-[15px] leading-relaxed text-ink-2">{work.note[locale]}</p>}
+                            <article key={`${entry.artist}-${work?.title ?? ''}`} className="border-t border-white/20 py-6">
+                                {work && <p className="mb-3 text-xs font-medium uppercase tracking-[0.14em] text-zinc-400">{copy.workTypes[work.type]}</p>}
+                                <h3 className="text-xl font-semibold leading-tight tracking-[-0.02em] text-white">{work?.title ?? entry.artist}</h3>
+                                {work && <p className="mt-1.5 text-[15px] text-zinc-300">{entry.artist}</p>}
+                                {work?.note && <p className="mt-3 text-[15px] leading-relaxed text-zinc-300">{work.note[locale]}</p>}
                                 {work?.href && (
-                                    <Link href={work.href} className={cn('mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-ink underline-offset-4 hover:underline', focus)}>
+                                    <Link href={work.href} className={cn('mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-white underline-offset-4 hover:underline', focus)}>
                                         {copy.screeningPage}<ArrowRight aria-hidden="true" className="size-4" />
                                     </Link>
                                 )}
@@ -145,29 +150,75 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     );
 }
 
-/** One reader's panel: the heading speaks to their situation, four short answers, then their button. */
-function AudiencePanel({ id, tone, block, action }: {
-    id: string; tone: 'light' | 'dark'; block: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string }; action: { label: string; href: string };
-}) {
-    const dark = tone === 'dark';
+type AudienceBlock = { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string; alt: string };
+
+function Facts({ facts }: { facts: readonly LandingFact[] }) {
     return (
-        <article id={id} className={cn('flex min-w-0 flex-col rounded-[22px] px-6 pb-8 pt-9 sm:px-12 sm:pb-12 sm:pt-[52px]', dark ? 'bg-ink text-zinc-100' : 'bg-band text-ink')}>
-            <p className={cn(eyebrow, dark ? 'text-screen-mute' : 'text-ink-3')}>{block.eyebrow}</p>
-            <h2 className={cn(display, 'mb-4 text-[clamp(1.65rem,2.3vw,2.15rem)] leading-[1.06]')}>{block.title}</h2>
-            <p className={cn('max-w-[30em] text-lg leading-relaxed', dark ? 'text-zinc-300' : 'text-ink-2')}>{block.lead}</p>
-            <dl className="my-9 grid gap-x-8 gap-y-6 sm:my-11 sm:grid-cols-2 sm:gap-y-8">
-                {block.facts.map((fact) => (
-                    <div key={fact.title} className={cn('border-t pt-4', dark ? 'border-[#2e2e33]' : 'border-[#d6d6da]')}>
-                        <dt className="mb-1.5 text-base font-semibold tracking-[-0.01em]">{fact.title}</dt>
-                        <dd className={cn('text-[15.5px] leading-relaxed', dark ? 'text-zinc-300' : 'text-ink-2')}>{fact.text}</dd>
-                    </div>
-                ))}
-            </dl>
-            <div className="mt-auto flex flex-wrap items-center gap-x-5 gap-y-3.5">
-                <Link href={action.href} className={cn(dark ? primaryOnDark : primaryOnLight, 'w-full sm:w-auto')}>{action.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
-                <p className={cn('max-w-[30em] text-[14.5px] leading-snug', dark ? 'text-screen-mute' : 'text-ink-3')}>{block.note}</p>
+        <dl className="grid gap-x-8 gap-y-7 sm:grid-cols-2">
+            {facts.map((fact) => (
+                <div key={fact.title} className="border-t border-white/15 pt-4">
+                    <dt className="mb-1.5 text-base font-semibold text-white">{fact.title}</dt>
+                    <dd className="text-[15.5px] leading-relaxed text-zinc-300">{fact.text}</dd>
+                </div>
+            ))}
+        </dl>
+    );
+}
+
+function Action({ action, note }: { action: { label: string; href: string }; note: string }) {
+    return (
+        <div className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-3.5">
+            <Link href={action.href} className={cn(primary, 'w-full sm:w-auto')}>{action.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
+            <p className="max-w-[30em] text-[14.5px] leading-snug text-zinc-400">{note}</p>
+        </div>
+    );
+}
+
+/** The viewer section: a photo beside the heading, four short answers and the notice button. */
+function ViewerSection({ block, action }: { block: AudienceBlock; action: { label: string; href: string } }) {
+    return (
+        <section id="viewers" className="border-t border-white/10 bg-[#0b0b0c]">
+            <div className={cn(wrap, 'grid items-center gap-10 py-20 lg:grid-cols-2 lg:gap-16 lg:py-28')}>
+                <div className="overflow-hidden rounded-2xl bg-zinc-900">
+                    <Image src={homePhoto} alt={block.alt} sizes="(min-width: 1024px) 50vw, 100vw" className="aspect-[4/3] w-full object-cover lg:aspect-[5/6]" />
+                </div>
+                <div>
+                    <p className={eyebrow}>{block.eyebrow}</p>
+                    <h2 className={cn(display, 'text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.05] text-white')}>{block.title}</h2>
+                    <p className="mb-10 mt-5 max-w-[34em] text-lg leading-relaxed text-zinc-300">{block.lead}</p>
+                    <Facts facts={block.facts} />
+                    <Action action={action} note={block.note} />
+                </div>
             </div>
-        </article>
+        </section>
+    );
+}
+
+/** The artist section: a wide photo band carrying the heading, then the situation, four answers and the apply button. */
+function ArtistSection({ block, action }: { block: AudienceBlock; action: { label: string; href: string } }) {
+    return (
+        <section id="artists" className="border-t border-white/10 bg-[#0b0b0c]">
+            <div className={cn(wrap, 'py-20 lg:py-28')}>
+                <div className="relative">
+                    <div className="relative overflow-hidden rounded-2xl bg-zinc-900">
+                        {/* Weighted left so the editor, not the monitor, holds the crop. */}
+                        <Image src={artistPhoto} alt={block.alt} sizes="(min-width: 1280px) 1184px, 100vw" className="aspect-[4/3] w-full object-cover object-[22%_40%] sm:aspect-[16/9] lg:aspect-[21/9]" />
+                        <div aria-hidden="true" className="absolute inset-0 hidden bg-[linear-gradient(180deg,rgba(0,0,0,0)_25%,rgba(0,0,0,0.85)_100%)] sm:block" />
+                    </div>
+                    <div className="mt-8 sm:absolute sm:inset-x-0 sm:bottom-0 sm:mt-0 sm:p-10 lg:p-12">
+                        <p className={eyebrow}>{block.eyebrow}</p>
+                        <h2 className={cn(display, 'max-w-[22ch] text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.05] text-white')}>{block.title}</h2>
+                    </div>
+                </div>
+                <div className="mt-10 grid gap-10 lg:mt-14 lg:grid-cols-12 lg:gap-16">
+                    <div className="lg:col-span-5">
+                        <p className="text-lg leading-relaxed text-zinc-300">{block.lead}</p>
+                        <Action action={action} note={block.note} />
+                    </div>
+                    <div className="lg:col-span-7"><Facts facts={block.facts} /></div>
+                </div>
+            </div>
+        </section>
     );
 }
 
@@ -181,7 +232,7 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
         { href: '/report', label: copy.footer.report },
     ];
     return (
-        <footer className="bg-black text-zinc-300">
+        <footer className="border-t border-white/10 bg-black text-zinc-300">
             <div className={cn(wrap, 'pb-10 pt-16')}>
                 <div className="grid gap-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
                     <div>
@@ -193,8 +244,8 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
                         <a href="mailto:contact@youtick.net" className={footerLink}>{copy.footer.support}</a>
                     </nav>
                 </div>
-                <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[#1f1f23] pt-6 font-landing-mono text-[13px]">
-                    <p className="inline-flex items-center gap-2.5 rounded-full border border-[#2a2a2f] py-2 pl-3 pr-3.5 leading-none text-zinc-300">
+                <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6 text-sm">
+                    <p className="inline-flex items-center gap-2.5 rounded-full border border-white/15 px-4 py-2 leading-none text-zinc-300">
                         <span aria-hidden="true" className="size-2 rounded-full bg-link" />{copy.hero.badge}
                     </p>
                     <Link href={landingHomeHref(other)} hrefLang={other} lang={other} className={footerLink}>{copy.nav.language.label}</Link>
@@ -210,16 +261,12 @@ export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_
     const programmeLink = heroProgrammeLink(copy, openingProgrammeMode(programme));
 
     return (
-        <div lang={locale} dir="ltr" className={cn(fontClassName, 'bg-white font-landing text-ink antialiased selection:bg-link selection:text-white')}>
+        <div lang={locale} dir="ltr" className={cn(fontClassName, 'bg-[#0b0b0c] font-landing text-white antialiased selection:bg-white selection:text-black')}>
             <Hero copy={copy} ctas={ctas} programmeLink={programmeLink} />
-            <HowItWorks copy={copy.how} />
+            <Works copy={copy.works} />
             <OpeningProgramme copy={copy.openingProgramme} entries={programme} locale={locale} />
-            <section className="bg-white pb-20 lg:pb-28">
-                <div className={cn(wrap, 'grid gap-5 lg:grid-cols-2')}>
-                    <AudiencePanel id="viewers" tone="light" block={copy.viewers} action={ctas.primary} />
-                    <AudiencePanel id="artists" tone="dark" block={copy.artists} action={ctas.secondary} />
-                </div>
-            </section>
+            <ViewerSection block={copy.viewers} action={ctas.primary} />
+            <ArtistSection block={copy.artists} action={ctas.secondary} />
             <LandingFooter copy={copy} locale={locale} />
         </div>
     );
