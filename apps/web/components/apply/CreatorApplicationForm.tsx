@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Check, ChevronDown, Loader2 } from 'lucide-react';
+import { publicPage } from '@/components/PageShell';
 import {
     CREATOR_APPLICATION_LIMITS,
     CREATOR_APPLICATION_TURNSTILE_ACTION,
@@ -48,10 +47,6 @@ function errorCode(value: unknown): CreatorApplicationError {
     return ERROR_CODES.find((known) => known === code) ?? 'unavailable';
 }
 
-const fieldClass = 'border-white/15 bg-black text-white';
-const labelClass = 'mb-2 block text-sm font-semibold text-zinc-200';
-const hintClass = 'mt-1 text-xs text-zinc-500';
-
 /** The site key is a build-time public value; without it the page shows the e-mail fallback instead of the form. */
 export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocale; siteKey: string | null }) {
     const copy = applyCopy[locale];
@@ -86,17 +81,18 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
 
     if (!siteKey) {
         return (
-            <p className="rounded-xl border border-white/10 bg-zinc-950 p-5 text-sm leading-relaxed text-zinc-300">
-                {copy.unavailable} <a className="text-emerald-300" href={`mailto:${CREATOR_APPLICATION_CONTACT}`}>{CREATOR_APPLICATION_CONTACT}</a>
+            <p className="text-[15.5px] leading-relaxed text-zinc-300">
+                {copy.unavailable} <a className={publicPage.inlineLink} href={`mailto:${CREATOR_APPLICATION_CONTACT}`}>{CREATOR_APPLICATION_CONTACT}</a>
             </p>
         );
     }
 
     if (state === 'sent') {
         return (
-            <div role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-400/5 p-6">
-                <h2 className="text-xl font-bold text-white">{copy.sent.title}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-zinc-300">{copy.sent.body}</p>
+            <div role="status">
+                <span aria-hidden="true" className="mb-5 inline-flex size-11 items-center justify-center rounded-full bg-white text-black"><Check className="size-5" /></span>
+                <h2 className="text-2xl font-semibold tracking-[-0.02em] text-white">{copy.sent.title}</h2>
+                <p className="mt-2 text-[15.5px] leading-relaxed text-zinc-300">{copy.sent.body}</p>
             </div>
         );
     }
@@ -136,64 +132,68 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
     }
 
     const sending = state === 'sending';
+    const optional = <span className="font-normal text-zinc-400">({copy.fields.optional})</span>;
     return (
-        <form onSubmit={onSubmit} className="space-y-6">
-            <div className="grid gap-6 sm:grid-cols-2">
+        <form onSubmit={onSubmit} className="space-y-7">
+            <div className="grid gap-7 sm:grid-cols-2 sm:gap-x-5">
                 <div>
-                    <label htmlFor="apply-name" className={labelClass}>{copy.fields.name}</label>
-                    <Input id="apply-name" name="name" required maxLength={CREATOR_APPLICATION_LIMITS.name} autoComplete="name" className={fieldClass} />
+                    <label htmlFor="apply-name" className={publicPage.label}>{copy.fields.name}</label>
+                    <input id="apply-name" name="name" required maxLength={CREATOR_APPLICATION_LIMITS.name} autoComplete="name" className={publicPage.field} />
                 </div>
                 <div>
-                    <label htmlFor="apply-email" className={labelClass}>{copy.fields.email}</label>
-                    <Input id="apply-email" name="email" type="email" required maxLength={CREATOR_APPLICATION_LIMITS.email} autoComplete="email" className={fieldClass} />
+                    <label htmlFor="apply-email" className={publicPage.label}>{copy.fields.email}</label>
+                    <input id="apply-email" name="email" type="email" required maxLength={CREATOR_APPLICATION_LIMITS.email} autoComplete="email" className={publicPage.field} />
                 </div>
                 <div>
-                    <label htmlFor="apply-country" className={labelClass}>{copy.fields.country}</label>
-                    <Input id="apply-country" name="country" required maxLength={CREATOR_APPLICATION_LIMITS.country} autoComplete="country-name" className={fieldClass} />
+                    <label htmlFor="apply-country" className={publicPage.label}>{copy.fields.country}</label>
+                    <input id="apply-country" name="country" required maxLength={CREATOR_APPLICATION_LIMITS.country} autoComplete="country-name" className={publicPage.field} />
                 </div>
                 <div>
-                    <label htmlFor="apply-work-type" className={labelClass}>{copy.fields.workType}</label>
-                    <select
-                        id="apply-work-type"
-                        value={workType}
-                        onChange={(event) => setWorkType(event.target.value as CreatorWorkType)}
-                        className="flex min-h-10 w-full rounded-md border border-white/15 bg-black px-3 py-2 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green md:text-sm"
-                    >
-                        {CREATOR_WORK_TYPES.map((type) => <option key={type} value={type}>{copy.workTypes[type]}</option>)}
-                    </select>
+                    <label htmlFor="apply-work-type" className={publicPage.label}>{copy.fields.workType}</label>
+                    <div className="relative">
+                        <select
+                            id="apply-work-type"
+                            value={workType}
+                            onChange={(event) => setWorkType(event.target.value as CreatorWorkType)}
+                            className={`${publicPage.field} cursor-pointer appearance-none pr-11`}
+                        >
+                            {CREATOR_WORK_TYPES.map((type) => <option key={type} value={type} className="bg-zinc-900 text-white">{copy.workTypes[type]}</option>)}
+                        </select>
+                        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-zinc-300" />
+                    </div>
                 </div>
             </div>
             <div>
-                <label htmlFor="apply-work-link" className={labelClass}>{copy.fields.workLink}</label>
-                <Input id="apply-work-link" name="workLink" type="url" required pattern="https://.*" maxLength={CREATOR_APPLICATION_LIMITS.workLink} placeholder="https://" className={fieldClass} aria-describedby="apply-work-link-hint" />
-                <p id="apply-work-link-hint" className={hintClass}>{copy.fields.workLinkHint}</p>
+                <label htmlFor="apply-work-link" className={publicPage.label}>{copy.fields.workLink}</label>
+                <input id="apply-work-link" name="workLink" type="url" required pattern="https://.*" maxLength={CREATOR_APPLICATION_LIMITS.workLink} placeholder="https://" className={publicPage.field} aria-describedby="apply-work-link-hint" />
+                <p id="apply-work-link-hint" className={publicPage.hint}>{copy.fields.workLinkHint}</p>
             </div>
             <div>
-                <label htmlFor="apply-planned" className={labelClass}>{copy.fields.plannedRelease} <span className="font-normal text-zinc-500">({copy.fields.optional})</span></label>
-                <Input id="apply-planned" name="plannedRelease" maxLength={CREATOR_APPLICATION_LIMITS.plannedRelease} className={fieldClass} aria-describedby="apply-planned-hint" />
-                <p id="apply-planned-hint" className={hintClass}>{copy.fields.plannedReleaseHint}</p>
+                <label htmlFor="apply-planned" className={publicPage.label}>{copy.fields.plannedRelease} {optional}</label>
+                <input id="apply-planned" name="plannedRelease" maxLength={CREATOR_APPLICATION_LIMITS.plannedRelease} className={publicPage.field} aria-describedby="apply-planned-hint" />
+                <p id="apply-planned-hint" className={publicPage.hint}>{copy.fields.plannedReleaseHint}</p>
             </div>
             <div>
-                <label htmlFor="apply-message" className={labelClass}>{copy.fields.message} <span className="font-normal text-zinc-500">({copy.fields.optional})</span></label>
+                <label htmlFor="apply-message" className={publicPage.label}>{copy.fields.message} {optional}</label>
                 <textarea
                     id="apply-message"
                     name="message"
                     rows={5}
                     maxLength={CREATOR_APPLICATION_LIMITS.message}
                     aria-describedby="apply-message-hint"
-                    className="flex w-full rounded-md border border-white/15 bg-black px-3 py-2 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green md:text-sm"
+                    className={`${publicPage.field} resize-y`}
                 />
-                <p id="apply-message-hint" className={hintClass}>{copy.fields.messageHint}</p>
+                <p id="apply-message-hint" className={publicPage.hint}>{copy.fields.messageHint}</p>
             </div>
-            <label className="flex gap-3 text-sm leading-relaxed text-zinc-300">
-                <input type="checkbox" name="consent" required className="mt-1 h-4 w-4 shrink-0 accent-emerald-400" />
-                <span>{copy.consent} <Link href="/privacy#creator-applications" className="text-emerald-300">{copy.privacyLink}</Link></span>
+            <label className={publicPage.consent}>
+                <input type="checkbox" name="consent" required className={publicPage.checkbox} />
+                <span>{copy.consent} <Link href="/privacy#creator-applications" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>
             <div ref={widgetElement} />
-            {error && <p role="alert" className="text-sm text-red-300">{copy.errors[error]}</p>}
-            <Button type="submit" size="lg" disabled={sending} className="w-full rounded-full bg-white px-8 py-6 text-base font-bold text-black hover:bg-zinc-200 sm:w-auto">
-                {sending ? <><Loader2 aria-hidden="true" className="animate-spin" />{copy.sending}</> : copy.submit}
-            </Button>
+            {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]}</p>}
+            <button type="submit" disabled={sending} className={`${publicPage.primary} w-full sm:w-auto`}>
+                {sending ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />{copy.sending}</> : copy.submit}
+            </button>
         </form>
     );
 }

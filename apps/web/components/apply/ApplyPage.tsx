@@ -1,5 +1,7 @@
 import Link from 'next/link';
-import { PageShell } from '@/components/PageShell';
+import { ArrowLeft } from 'lucide-react';
+import { PublicPageShell, publicPage } from '@/components/PageShell';
+import { cn } from '@/lib/utils';
 import { CreatorApplicationForm } from './CreatorApplicationForm';
 import { applyCopy, type ApplyLocale } from './apply-copy';
 
@@ -7,19 +9,26 @@ export function creatorApplicationSiteKey(raw = process.env.NEXT_PUBLIC_CREATOR_
     return raw?.trim() || null;
 }
 
-export function ApplyPage({ locale }: { locale: ApplyLocale }) {
+/** The artist application: the heading beside the form on wide screens, in the landing's dark page and type. */
+export function ApplyPage({ locale, fontClassName }: { locale: ApplyLocale; fontClassName?: string }) {
     const copy = applyCopy[locale];
     return (
-        <PageShell className="max-w-2xl">
-            <div lang={locale} className="space-y-8 text-zinc-300">
-                <div>
-                    <p className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">{copy.eyebrow}</p>
-                    <h1 className="text-3xl font-black text-white md:text-5xl">{copy.title}</h1>
-                    <p className="mt-5 text-base leading-relaxed text-zinc-400 md:text-lg">{copy.intro}</p>
+        <PublicPageShell locale={locale} fontClassName={fontClassName}>
+            <div className="grid gap-10 lg:grid-cols-12 lg:gap-16">
+                <header className="lg:sticky lg:top-24 lg:col-span-5 lg:self-start">
+                    <p className={publicPage.eyebrow}>{copy.eyebrow}</p>
+                    <h1 className={cn(publicPage.display, 'text-[clamp(2.2rem,4.4vw,3.75rem)] leading-[1.04]')}>{copy.title}</h1>
+                    <p className={cn(publicPage.lead, 'mt-6 max-w-[34em]')}>{copy.intro}</p>
+                </header>
+                <div className="lg:col-span-7">
+                    <div className={publicPage.panel}>
+                        <CreatorApplicationForm locale={locale} siteKey={creatorApplicationSiteKey()} />
+                    </div>
+                    <Link href={locale === 'tr' ? '/tr' : '/'} className={cn(publicPage.link, 'mt-8')}>
+                        <ArrowLeft aria-hidden="true" className="size-4" />{copy.back}
+                    </Link>
                 </div>
-                <CreatorApplicationForm locale={locale} siteKey={creatorApplicationSiteKey()} />
-                <Link href={locale === 'tr' ? '/tr' : '/'} className="inline-block text-emerald-300">{copy.back}</Link>
             </div>
-        </PageShell>
+        </PublicPageShell>
     );
 }

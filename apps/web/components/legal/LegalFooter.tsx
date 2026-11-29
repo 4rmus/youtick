@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
+import { cn } from '@/lib/utils';
 
 /** The landing pages end in their own footer with these links, so the strip would repeat them. */
 const PAGES_WITH_OWN_FOOTER = ['/', '/tr'];
@@ -26,9 +28,12 @@ export const LEGAL_LINKS = {
 export function LegalFooter({ lang }: { lang: 'en' | 'tr' }) {
     const pathname = usePathname();
     if (pathname && PAGES_WITH_OWN_FOOTER.includes(pathname)) return null;
+    // Pages with the landing navigation line the strip up with its grid; the app pages keep their container.
+    const grid = pathname && LANDING_NAV_PATHS.includes(pathname) ? 'mx-auto w-full max-w-[1280px] px-4 sm:px-8 lg:px-12' : 'container mx-auto px-4';
     return <footer className="border-t border-white/10 bg-black">
-        <nav aria-label={lang === 'tr' ? 'Yasal' : 'Legal'} className="container mx-auto flex flex-wrap gap-x-5 gap-y-2 px-4 py-4 text-xs text-zinc-500">
-            {LEGAL_LINKS[lang].map((item) => <Link key={item.href} href={item.href} className="inline-flex min-h-11 items-center hover:text-zinc-300">{item.label}</Link>)}
+        {/* zinc-400 on black keeps the 12px links above 4.5:1. */}
+        <nav aria-label={lang === 'tr' ? 'Yasal' : 'Legal'} className={cn(grid, 'flex flex-wrap gap-x-5 gap-y-2 py-4 text-xs text-zinc-400')}>
+            {LEGAL_LINKS[lang].map((item) => <Link key={item.href} href={item.href} className="inline-flex min-h-11 items-center hover:text-white focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">{item.label}</Link>)}
         </nav>
     </footer>;
 }
