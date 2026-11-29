@@ -11,9 +11,12 @@ import {
     canonicalJson,
     compareFingerprints,
     fingerprintUrl,
+    linkedStylesheets,
+    nextFontClasses,
     runFormsSmoke,
     runReleaseSmoke,
     runRootSmoke,
+    undefinedFontClasses,
 } from './release-smoke.mjs';
 
 async function serve(handler) {
@@ -236,6 +239,7 @@ test('release smoke retries workers.dev propagation and proves disabled Bridge c
                 tr_status: 200,
                 near_rpc_status: 200,
                 browser: { channel: 'fixture', routes: ['/', '/tr'] },
+                font_classes: { '/': 0, '/tr': 0 },
             },
             bridge: {
                 health_status: 200,
@@ -975,6 +979,7 @@ test('root smoke proves the public set, the closed gate and a clean browser load
                 public_pages: ROOT_PUBLIC_PAGES.length,
                 gated_paths: ROOT_GATED_PATHS.length + 1,
                 browser: { channel: 'fixture', routes: ['/', '/tr'] },
+                font_classes: Object.fromEntries(ROOT_PUBLIC_PAGES.map((path) => [path, 0])),
             }],
         });
     } finally {
@@ -1173,4 +1178,204 @@ test('forms smoke only posts to the three form routes of one origin', async () =
 test('forms smoke routes are open to POST on the root hosts', () => {
     const source = readFileSync(new URL('../apps/web/lib/public-routes.ts', import.meta.url), 'utf8');
     for (const path of FORM_ROUTES) assert.ok(source.includes(`'${path}': ['POST']`), path);
+});
+
+// next/font output as Deploy Preview served it on 2026-11-29: the class sits on an element and in the
+// escaped RSC payload, and the page links the stylesheets that should define it.
+function fontHtml({ lang = 'en', classes, links = [], head = '' }) {
+    const list = classes.join(' ');
+    const tags = links.map((href) => `<link rel="stylesheet" href="${href}" nonce="n0" data-precedence="next"/>`).join('');
+    return `<!doctype html><html lang="${lang}"><head>${tags}${head}</head>`
+        + `<body><div lang="${lang}" class="${list} font-landing antialiased">youtick</div>`
+        + `<script>self.__next_f.push([1,"{\\"className\\":\\"${list} font-landing\\"}"])</script></body></html>`;
+}
+
+const fontCss = (...classes) => classes.map((name) => `.${name}{--font-landing:'x'}`).join('');
+
+test('next/font classes are read from the markup and the RSC payload, once each', () => {
+    const html = fontHtml({ classes: ['__variable_38ccc2', '__className_d5501b'] })
+        + '<script>self.__next_f.push([1,"{\\"className\\":\\"__variable_38ccc2 __variable_4fa899\\"}"])</script>'
+        + '<p class="my__variable_abcdef __variable_zzzzzz __style_abcdef __variable_abcdef-x"></p>';
+    assert.deepEqual(nextFontClasses(html), ['__className_d5501b', '__variable_38ccc2', '__variable_4fa899']);
+    assert.deepEqual(nextFontClasses('<!doctype html><main>ok</main>'), []);
+});
+
+test('linked stylesheets are the stylesheet links and style preloads, in any attribute order', () => {
+    const html = '<link rel="stylesheet" href="/_next/static/css/a.css" nonce="n" data-precedence="next"/>'
+        + '<link data-precedence="next" href="/_next/static/css/b.css?dpl=x&amp;v=1" rel="stylesheet">'
+        + "<link rel='preload' as='style' href='https://cdn.test/c.css'>"
+        + '<link rel="preload" as="font" href="/_next/static/media/f.p.woff2" crossorigin=""/>'
+        + '<link rel="icon" href="/icon.svg"/><link rel="modulepreload" href="/_next/static/chunks/x.js"/>'
+        + '<link rel="stylesheet" href="/_next/static/css/a.css"/>';
+    assert.deepEqual(linkedStylesheets(html), [
+        '/_next/static/css/a.css',
+        '/_next/static/css/b.css?dpl=x&v=1',
+        'https://cdn.test/c.css',
+    ]);
+});
+
+test('a next/font class the served CSS does not define is reported (Deploy Preview 2026-11-29)', () => {
+    // Run 46243684866: the Turkish landing carried the server compilation's class, the CSS the client's.
+    const html = fontHtml({ lang: 'tr', classes: ['__variable_4fa899', '__variable_ecaa47'] });
+    assert.deepEqual(
+        undefinedFontClasses(html, [fontCss('__className_83e52d', '__variable_83e52d'), fontCss('__variable_ecaa47')]),
+        ['__variable_4fa899'],
+    );
+    assert.deepEqual(undefinedFontClasses(html, [fontCss('__variable_4fa899'), fontCss('__variable_ecaa47')]), []);
+});
+
+test('only a CSS rule of the exact class defines it', () => {
+    const html = fontHtml({ classes: ['__variable_38ccc2'] });
+    assert.deepEqual(undefinedFontClasses(html, [`/* .__variable_38ccc2 */${fontCss('__variable_38ccc2ff')}`]), ['__variable_38ccc2']);
+    assert.deepEqual(undefinedFontClasses(html, ['.__variable_38ccc2{--font-landing:x}']), []);
+    // A rule inlined in the page is served CSS as well.
+    assert.deepEqual(undefinedFontClasses(fontHtml({ classes: ['__variable_38ccc2'], head: `<style>${fontCss('__variable_38ccc2')}</style>` }), []), []);
+    assert.deepEqual(undefinedFontClasses('<!doctype html><main>ok</main>', []), []);
+});
+
+const SMOKE_ALLOWED_ORIGIN = 'https://allowed.test';
+const SMOKE_CORS_MUTATIONS = new Set([
+    '/v1/upload-intents', '/v1/playback-tokens', '/v2/playback-tokens', '/v1/creator-fee-quotes/near',
+    '/v1/sponsored-upload-quotes', '/v1/sponsored-upload-relays',
+]);
+
+// A disabled Bridge that answers every probe of the release smoke as intended.
+function disabledBridge(url, init) {
+    if (url.pathname === '/__health') {
+        return Response.json({
+            stage: 'DISABLED', providerMutationEnabled: false, newUploadReady: false, playbackReady: false,
+            playbackV2Ready: false, playbackShadowV2Ready: false, operatorMutationEnabled: false,
+            sponsoredUploadQuoteReady: false, sponsoredUploadRelayReady: false, versionId: 'version-123',
+        });
+    }
+    if (init.method === 'OPTIONS') {
+        return init.headers.get('Origin') === SMOKE_ALLOWED_ORIGIN
+            ? new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': SMOKE_ALLOWED_ORIGIN } })
+            : Response.json({ error: 'origin_denied' }, { status: 403 });
+    }
+    return Response.json({ error: 'control_plane_disabled' }, {
+        status: 503,
+        headers: SMOKE_CORS_MUTATIONS.has(url.pathname) ? { 'Access-Control-Allow-Origin': SMOKE_ALLOWED_ORIGIN } : {},
+    });
+}
+
+function fontSmokeFetch({ pages, styles, seen }) {
+    return async (value, init = {}) => {
+        const url = new URL(value);
+        if (url.hostname === 'bridge.test') return disabledBridge(url, init);
+        if (url.pathname === '/api/near-rpc') return Response.json({ jsonrpc: '2.0', result: { chain_id: 'testnet' } });
+        if (url.hostname === 'web.test' && Object.hasOwn(pages, url.pathname)) {
+            return new Response(pages[url.pathname], { headers: { 'Content-Type': 'text/html' } });
+        }
+        const style = styles[url.href];
+        seen.push(`${url.href} ${init.headers.get('cloudflare-workers-version-overrides') ?? '-'}`);
+        return style === undefined
+            ? new Response('not found', { status: 404, headers: { 'Content-Type': 'text/html' } })
+            : new Response(style, { headers: { 'Content-Type': 'text/css' } });
+    };
+}
+
+function fontSmokeSite() {
+    return {
+        pages: {
+            '/': fontHtml({
+                classes: ['__variable_170ff8', '__variable_8eaea4', '__variable_38ccc2'],
+                links: ['/_next/static/css/app.css', '/_next/static/css/site.css'],
+            }),
+            '/tr': fontHtml({
+                lang: 'tr',
+                classes: ['__variable_4994ab', '__variable_ecaa47', '__variable_d5501b'],
+                links: ['/_next/static/css/app.css', '/_next/static/css/tr.css', 'https://cdn.test/landing-tr.css'],
+            }),
+        },
+        styles: {
+            'https://web.test/_next/static/css/app.css': 'body{margin:0}',
+            'https://web.test/_next/static/css/site.css': fontCss('__variable_170ff8', '__variable_8eaea4', '__variable_38ccc2'),
+            'https://web.test/_next/static/css/tr.css': fontCss('__variable_4994ab', '__variable_ecaa47'),
+            'https://cdn.test/landing-tr.css': fontCss('__className_d5501b', '__variable_d5501b'),
+        },
+    };
+}
+
+const fontSmokeInput = (fetchImpl) => ({
+    webUrl: 'https://web.test',
+    bridgeUrl: 'https://bridge.test',
+    allowedOrigin: SMOKE_ALLOWED_ORIGIN,
+    deniedOrigin: 'https://denied.test',
+    overrideWorker: 'bridge-worker',
+    overrideVersion: 'version-123',
+    fetchImpl,
+    browserRunner: async () => ({ channel: 'fixture', routes: ['/', '/tr'] }),
+});
+
+test('release smoke proves every next/font class of / and /tr is defined by the CSS the page links', async () => {
+    const seen = [];
+    const result = await runReleaseSmoke(fontSmokeInput(fontSmokeFetch({ ...fontSmokeSite(), seen })));
+    assert.deepEqual(result.web.font_classes, { '/': 3, '/tr': 3 });
+    // Each stylesheet is read once; the version override goes to the web origin only, as in the browser.
+    assert.deepEqual(seen, [
+        'https://web.test/_next/static/css/app.css bridge-worker="version-123"',
+        'https://web.test/_next/static/css/site.css bridge-worker="version-123"',
+        'https://web.test/_next/static/css/tr.css bridge-worker="version-123"',
+        'https://cdn.test/landing-tr.css -',
+    ]);
+});
+
+test('release smoke fails when the served CSS does not define a next/font class of the page', async () => {
+    const site = fontSmokeSite();
+    site.styles['https://web.test/_next/static/css/tr.css'] = fontCss('__variable_83e52d', '__variable_ecaa47');
+    await assert.rejects(
+        runReleaseSmoke(fontSmokeInput(fontSmokeFetch({ ...site, seen: [] }))),
+        /^Error: release_smoke_font_class_undefined path=\/tr classes=__variable_4994ab$/,
+    );
+});
+
+test('release smoke fails when a stylesheet the page links is not served', async () => {
+    const site = fontSmokeSite();
+    delete site.styles['https://web.test/_next/static/css/site.css'];
+    await assert.rejects(
+        runReleaseSmoke(fontSmokeInput(fontSmokeFetch({ ...site, seen: [] }))),
+        /release_smoke_font_css_status_404 path=\/ href=https:\/\/web\.test\/_next\/static\/css\/site\.css/,
+    );
+    site.pages['/'] = fontHtml({ classes: ['__variable_38ccc2'], links: ['data:text/css,.__variable_38ccc2{}'] });
+    await assert.rejects(
+        runReleaseSmoke(fontSmokeInput(fontSmokeFetch({ ...site, seen: [] }))),
+        /release_smoke_font_css_url_invalid path=\//,
+    );
+});
+
+test('root smoke checks the next/font classes of every public page it serves', async (t) => {
+    const css = { '/_next/static/css/site.css': fontCss('__variable_170ff8') };
+    const fontPages = (overrides) => ({ method, path }) => {
+        if (method === 'GET' && Object.hasOwn(css, path)) return { status: 200, headers: { 'Content-Type': 'text/css' }, body: css[path] };
+        if (method !== 'GET' || !Object.hasOwn(overrides, path)) return null;
+        return { status: 200, body: fontHtml({ lang: path.startsWith('/tr') ? 'tr' : 'en', classes: overrides[path], links: ['/_next/static/css/site.css'] }) };
+    };
+    await t.test('defined classes pass', async () => {
+        const server = await serveRoot(fontPages({ '/': ['__variable_170ff8'], '/tr/faq': ['__variable_170ff8'] }));
+        try {
+            const result = await runRootSmoke({
+                origins: [server.origin],
+                browserRunner: async () => ({ channel: 'fixture', routes: ['/', '/tr'] }),
+            });
+            assert.deepEqual(result.origins[0].font_classes, {
+                ...Object.fromEntries(ROOT_PUBLIC_PAGES.map((path) => [path, 0])),
+                '/': 1,
+                '/tr/faq': 1,
+            });
+        } finally {
+            await server.close();
+        }
+    });
+    await t.test('an undefined class on a form page fails', async () => {
+        const server = await serveRoot(fontPages({ '/': ['__variable_170ff8'], '/tr/apply': ['__variable_4fa899'] }));
+        try {
+            await assert.rejects(runRootSmoke({
+                origins: [server.origin],
+                browserRunner: async () => ({ channel: 'fixture', routes: ['/', '/tr'] }),
+            }), /release_smoke_font_class_undefined path=\/tr\/apply classes=__variable_4fa899/);
+        } finally {
+            await server.close();
+        }
+    });
 });
