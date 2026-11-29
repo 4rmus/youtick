@@ -8,11 +8,10 @@ import { BrandWordmark } from '@/components/BrandWordmark';
 import { useWallet } from '@/components/providers/WalletProvider';
 import { Button } from '@/components/ui/button';
 import { getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
+import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
 import { FEATURE_FLAGS, LAUNCH_STAGE } from '@/lib/constants';
 
-/** Public pages that use the landing navigation: the landing, the application, opening-notice and FAQ pages, and the legal pages. */
-const LANDING_NAV_PATHS = ['/', '/tr', '/apply', '/tr/apply', '/notify', '/tr/notify', '/faq', '/tr/faq', '/privacy', '/terms', '/refund-policy', '/report'];
 const TURKISH_PATHS = ['/tr', '/tr/apply', '/tr/notify', '/tr/faq'];
 /** Public pages that exist in both languages, mapped to their counterpart; the legal pages are English only. */
 const LANGUAGE_COUNTERPARTS: Readonly<Record<string, string>> = {

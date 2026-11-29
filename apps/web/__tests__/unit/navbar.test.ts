@@ -105,4 +105,15 @@ describe('Navbar', () => {
         navState.pathname = '/faq';
         expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }))).toContain('href="/terms"');
     });
+
+    it('lines the legal strip up with the landing grid under the landing navigation only', () => {
+        for (const pathname of ['/apply', '/tr/notify', '/faq', '/terms']) {
+            navState.pathname = pathname;
+            const footer = renderToStaticMarkup(React.createElement(LegalFooter, { lang: pathname.startsWith('/tr') ? 'tr' : 'en' }));
+            expect(footer, pathname).toContain('max-w-[1280px] px-4 sm:px-8 lg:px-12');
+            expect(footer, pathname).not.toContain('text-zinc-500');
+        }
+        navState.pathname = '/discover';
+        expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }))).toContain('container mx-auto px-4');
+    });
 });
