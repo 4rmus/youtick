@@ -43,13 +43,15 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
             if (stopped || !visible || document.hidden) element.pause();
             else void element.play().catch(() => setPlaying(false));
         };
-        const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); }, { threshold: 0.1 });
+        const observer = new IntersectionObserver((entries) => { visible = entries[entries.length - 1].isIntersecting; sync(); }, { threshold: 0.1 });
         observer.observe(element);
         document.addEventListener('visibilitychange', sync);
         sync();
         return () => {
             observer.disconnect();
             document.removeEventListener('visibilitychange', sync);
+            // Stops the loop when playback stops being allowed (reduced motion switched on) or on unmount.
+            element.pause();
         };
     }, [allowed, stopped]);
 
@@ -72,7 +74,17 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
             {allowed && (
                 <button
                     type="button"
-                    onClick={() => setStopped((value) => !value)}
+                    onClick={() => {
+                        // Follows what the viewer sees: if the browser refused to start the video, this press starts it.
+                        const element = video.current;
+                        if (!element) return;
+                        if (playing) {
+                            setStopped(true);
+                        } else {
+                            setStopped(false);
+                            void element.play().catch(() => setPlaying(false));
+                        }
+                    }}
                     aria-label={playing ? labels.pause : labels.play}
                     className="absolute right-4 top-20 z-20 flex size-11 items-center justify-center rounded-full border border-white/25 bg-black/40 text-white backdrop-blur-sm transition-colors hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white sm:bottom-8 sm:right-8 sm:top-auto"
                 >

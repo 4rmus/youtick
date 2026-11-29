@@ -89,7 +89,7 @@ export const landingCopyLayers = {
         en: {
             nav: {
                 sections: [
-                    { hash: 'works', label: 'What’s on youtick' },
+                    { hash: 'works', label: 'The works' },
                     { hash: 'viewers', label: 'For viewers' },
                     { hash: 'artists', label: 'For artists' },
                 ],
@@ -111,9 +111,9 @@ export const landingCopyLayers = {
                 openingArtistsLink: 'See the opening artists',
             },
             works: {
-                eyebrow: 'What’s on youtick',
-                title: 'Work that independent artists release themselves',
-                lead: 'Each work is put on youtick by the people who made it. You choose the one you want to see.',
+                eyebrow: 'The works',
+                title: 'What you can watch here',
+                lead: 'We will list the opening programme on this page.',
                 items: [
                     {
                         kind: 'film',
@@ -124,13 +124,13 @@ export const landingCopyLayers = {
                     {
                         kind: 'documentary',
                         title: 'Documentaries',
-                        text: 'Stories filmed in the field and released by the people who shot them.',
-                        alt: 'A camera operator films beside a lake below the mountains.',
+                        text: 'Stories filmed in the field, from short documentaries to feature length.',
+                        alt: 'A camera operator and a second filmmaker work on a riverbank below the mountains.',
                     },
                     {
                         kind: 'concert',
                         title: 'Concert recordings',
-                        text: 'Concerts and live sets, recorded and released by the musicians themselves.',
+                        text: 'Full concerts and live sets, recorded on stage.',
                         alt: 'A band plays on a lit stage in front of a crowd at night.',
                     },
                 ],
@@ -156,13 +156,13 @@ export const landingCopyLayers = {
             },
             viewers: {
                 eyebrow: 'For viewers',
-                title: 'Watch at home, when you like',
-                lead: 'You pay for one work, not a subscription, and the ticket stays on your account.',
+                title: 'How a ticket works',
+                lead: 'The ticket belongs to one work and stays on your account.',
                 facts: [
                     { title: 'Paying', text: 'Pay by credit or debit card on the work’s screening page. The price includes VAT where it applies.' },
                     { title: 'Watching', text: 'Watch when you like, on up to three devices at a time. The ticket stays valid while the work is on youtick.' },
                     { title: 'Changing your mind', text: 'Cancel within 14 days if you have not pressed play. Technical problems are refunded.' },
-                    { title: 'Finding a work', text: 'Artists announce their works to their own audience, and we will list the opening programme here.' },
+                    { title: 'Your account', text: 'Your tickets stay on your account and appear on any device you sign in on.' },
                 ],
                 note: 'We use your email address for nothing else.',
                 alt: 'Friends on a sofa watch a film in a dim living room.',
@@ -200,7 +200,7 @@ export const landingCopyLayers = {
         tr: {
             nav: {
                 sections: [
-                    { hash: 'works', label: 'youtick’te neler var' },
+                    { hash: 'works', label: 'Eserler' },
                     { hash: 'viewers', label: 'İzleyiciler için' },
                     { hash: 'artists', label: 'Sanatçılar için' },
                 ],
@@ -223,9 +223,9 @@ export const landingCopyLayers = {
                 openingArtistsLink: 'Açılış sanatçılarına göz at',
             },
             works: {
-                eyebrow: 'youtick’te neler var',
-                title: 'Bağımsız sanatçıların kendi yayınladığı eserler',
-                lead: 'Her eseri youtick’e onu yapanlar koyar. Sen izlemek istediğini seçersin.',
+                eyebrow: 'Eserler',
+                title: 'Burada neler izleyebilirsin',
+                lead: 'Açılış programını bu sayfada duyuracağız.',
                 items: [
                     {
                         kind: 'film',
@@ -236,13 +236,13 @@ export const landingCopyLayers = {
                     {
                         kind: 'documentary',
                         title: 'Belgeseller',
-                        text: 'Sahada çekilmiş, onları çekenlerin yayınladığı hikâyeler.',
-                        alt: 'Bir kameraman, dağların eteğindeki bir göl kıyısında çekim yapıyor.',
+                        text: 'Sahada çekilmiş hikâyeler; kısa belgesellerden uzun metrajlara.',
+                        alt: 'Bir kameraman ve bir ekip arkadaşı, dağların eteğinde bir nehir kıyısında çalışıyor.',
                     },
                     {
                         kind: 'concert',
                         title: 'Konser kayıtları',
-                        text: 'Müzisyenlerin kendi kaydedip yayınladığı konserler ve sahne performansları.',
+                        text: 'Sahnede kaydedilmiş konserler ve canlı setler.',
                         alt: 'Bir grup, gece ışıklı bir sahnede kalabalığa çalıyor.',
                     },
                 ],
@@ -268,12 +268,12 @@ export const landingCopyLayers = {
             },
             viewers: {
                 eyebrow: 'İzleyiciler için',
-                title: 'Evinde, dilediğin zaman izle',
-                lead: 'Burada abonelik yok. Bilet tek bir esere aittir ve hesabında durur.',
+                title: 'Bilet nasıl işler',
+                lead: 'Bilet tek bir esere aittir ve hesabında durur.',
                 facts: [
-                    { title: 'Eserleri bulmak', text: 'Sanatçılar eserlerini kendi izleyicilerine duyurur; açılış programını burada duyuracağız.' },
-                    { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür. Bilet sana özeldir; başkasına devredilemez.' },
+                    { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür.' },
                     { title: 'İzlemek', text: 'Dilediğin zaman, aynı anda üç cihaza kadar izlersin. Bilet, eser youtick’te kaldığı sürece geçerlidir.' },
+                    { title: 'Sana özel', text: 'Bilet sana özeldir; başkasına devredilemez. Video oynarken ekranda kısa bir bilet kodu görünür.' },
                     { title: 'Kim işletiyor', text: 'youtick’i İngiltere ve Galler’de kayıtlı YOUTICK LTD işletir. Bir sorunda contact@youtick.net adresine yazabilirsin.' },
                 ],
                 note: 'E-posta adresini başka hiçbir amaçla kullanmayız.',
@@ -282,7 +282,7 @@ export const landingCopyLayers = {
             artists: {
                 eyebrow: 'Sanatçılar için',
                 title: 'Bir film, belgesel ya da konser kaydını bitirdin ve seni takip eden bir kitlen var.',
-                lead: 'Festival gösterimlerin bitti ya da turnen sona erdi; insanlar hâlâ nerede izleyebileceklerini soruyor. Eserini burada biletli bir gösterim olarak yayınla; mağaza kurman da abonelik açman da gerekmez.',
+                lead: 'Festival gösterimlerin bitti ya da turnen sona erdi; insanlar hâlâ nerede izleyebileceklerini soruyor. Eserini burada biletli bir gösterim olarak yayınla; mağaza ya da abonelik sistemi kurman gerekmez.',
                 facts: [
                     { title: 'Kimler için', text: 'Bağımsız film yönetmenleri, belgeselciler ve konserini kaydetmiş müzisyenler ya da gruplar.' },
                     { title: 'Hakların', text: 'Eserinin hakları sende kalır.' },

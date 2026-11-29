@@ -161,7 +161,7 @@ describe('bilingual landing', () => {
             expect(video).toContain('playsInline');
             expect(video).toContain('loop');
             expect(video).not.toContain('<source');
-            expect(video).not.toContain('autoplay');
+            expect(video).not.toMatch(/autoplay/i);
         }
         const [video, sources] = await Promise.all([stat('public/brand/landing/hero.mp4'), readFile('components/landing/media/SOURCES.md', 'utf8')]);
         expect(video.size).toBeLessThan(4 * 1024 * 1024);

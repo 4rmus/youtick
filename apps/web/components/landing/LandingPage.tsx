@@ -96,13 +96,13 @@ function Works({ copy }: { copy: LandingCopy['works'] }) {
                 </div>
                 <ul className="grid gap-x-5 gap-y-10 md:grid-cols-3">
                     {copy.items.map((item) => (
-                        <li key={item.kind} className="group">
+                        <li key={item.kind}>
                             <div className="overflow-hidden rounded-2xl bg-zinc-900">
                                 <Image
                                     src={WORK_PHOTOS[item.kind]}
                                     alt={item.alt}
                                     sizes="(min-width: 768px) 33vw, 100vw"
-                                    className="aspect-[4/3] w-full object-cover transition-transform duration-700 motion-safe:group-hover:scale-[1.03] md:aspect-[4/5]"
+                                    className="aspect-[4/3] w-full object-cover md:aspect-[4/5]"
                                 />
                             </div>
                             <h3 className="mt-5 text-2xl font-semibold tracking-[-0.02em] text-white">{item.title}</h3>
@@ -150,36 +150,72 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     );
 }
 
-/** One reader's section: a photo on one side, their heading, four short answers and their button on the other. */
-function AudienceSection({ id, block, photo, action, flip = false }: {
-    id: string;
-    block: { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string; alt: string };
-    photo: StaticImageData;
-    action: { label: string; href: string };
-    flip?: boolean;
-}) {
+type AudienceBlock = { eyebrow: string; title: string; lead: string; facts: readonly LandingFact[]; note: string; alt: string };
+
+function Facts({ facts }: { facts: readonly LandingFact[] }) {
     return (
-        <section id={id} className="border-t border-white/10 bg-[#0b0b0c]">
+        <dl className="grid gap-x-8 gap-y-7 sm:grid-cols-2">
+            {facts.map((fact) => (
+                <div key={fact.title} className="border-t border-white/15 pt-4">
+                    <dt className="mb-1.5 text-base font-semibold text-white">{fact.title}</dt>
+                    <dd className="text-[15.5px] leading-relaxed text-zinc-300">{fact.text}</dd>
+                </div>
+            ))}
+        </dl>
+    );
+}
+
+function Action({ action, note }: { action: { label: string; href: string }; note: string }) {
+    return (
+        <div className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-3.5">
+            <Link href={action.href} className={cn(primary, 'w-full sm:w-auto')}>{action.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
+            <p className="max-w-[30em] text-[14.5px] leading-snug text-zinc-400">{note}</p>
+        </div>
+    );
+}
+
+/** The viewer section: a photo beside the heading, four short answers and the notice button. */
+function ViewerSection({ block, action }: { block: AudienceBlock; action: { label: string; href: string } }) {
+    return (
+        <section id="viewers" className="border-t border-white/10 bg-[#0b0b0c]">
             <div className={cn(wrap, 'grid items-center gap-10 py-20 lg:grid-cols-2 lg:gap-16 lg:py-28')}>
-                <div className={cn('overflow-hidden rounded-2xl bg-zinc-900', flip && 'lg:order-2')}>
-                    <Image src={photo} alt={block.alt} sizes="(min-width: 1024px) 50vw, 100vw" className="aspect-[4/3] w-full object-cover lg:aspect-[5/6]" />
+                <div className="overflow-hidden rounded-2xl bg-zinc-900">
+                    <Image src={homePhoto} alt={block.alt} sizes="(min-width: 1024px) 50vw, 100vw" className="aspect-[4/3] w-full object-cover lg:aspect-[5/6]" />
                 </div>
                 <div>
                     <p className={eyebrow}>{block.eyebrow}</p>
                     <h2 className={cn(display, 'text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.05] text-white')}>{block.title}</h2>
-                    <p className="mt-5 max-w-[34em] text-lg leading-relaxed text-zinc-300">{block.lead}</p>
-                    <dl className="mt-10 grid gap-x-8 gap-y-7 sm:grid-cols-2">
-                        {block.facts.map((fact) => (
-                            <div key={fact.title} className="border-t border-white/15 pt-4">
-                                <dt className="mb-1.5 text-base font-semibold text-white">{fact.title}</dt>
-                                <dd className="text-[15.5px] leading-relaxed text-zinc-300">{fact.text}</dd>
-                            </div>
-                        ))}
-                    </dl>
-                    <div className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-3.5">
-                        <Link href={action.href} className={cn(primary, 'w-full sm:w-auto')}>{action.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
-                        <p className="max-w-[30em] text-[14.5px] leading-snug text-zinc-400">{block.note}</p>
+                    <p className="mb-10 mt-5 max-w-[34em] text-lg leading-relaxed text-zinc-300">{block.lead}</p>
+                    <Facts facts={block.facts} />
+                    <Action action={action} note={block.note} />
+                </div>
+            </div>
+        </section>
+    );
+}
+
+/** The artist section: a wide photo band carrying the heading, then the situation, four answers and the apply button. */
+function ArtistSection({ block, action }: { block: AudienceBlock; action: { label: string; href: string } }) {
+    return (
+        <section id="artists" className="border-t border-white/10 bg-[#0b0b0c]">
+            <div className={cn(wrap, 'py-20 lg:py-28')}>
+                <div className="relative">
+                    <div className="relative overflow-hidden rounded-2xl bg-zinc-900">
+                        {/* Weighted left so the editor, not the monitor, holds the crop. */}
+                        <Image src={artistPhoto} alt={block.alt} sizes="(min-width: 1280px) 1184px, 100vw" className="aspect-[4/3] w-full object-cover object-[22%_40%] sm:aspect-[16/9] lg:aspect-[21/9]" />
+                        <div aria-hidden="true" className="absolute inset-0 hidden bg-[linear-gradient(180deg,rgba(0,0,0,0)_25%,rgba(0,0,0,0.85)_100%)] sm:block" />
                     </div>
+                    <div className="mt-8 sm:absolute sm:inset-x-0 sm:bottom-0 sm:mt-0 sm:p-10 lg:p-12">
+                        <p className={eyebrow}>{block.eyebrow}</p>
+                        <h2 className={cn(display, 'max-w-[22ch] text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.05] text-white')}>{block.title}</h2>
+                    </div>
+                </div>
+                <div className="mt-10 grid gap-10 lg:mt-14 lg:grid-cols-12 lg:gap-16">
+                    <div className="lg:col-span-5">
+                        <p className="text-lg leading-relaxed text-zinc-300">{block.lead}</p>
+                        <Action action={action} note={block.note} />
+                    </div>
+                    <div className="lg:col-span-7"><Facts facts={block.facts} /></div>
                 </div>
             </div>
         </section>
@@ -229,8 +265,8 @@ export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_
             <Hero copy={copy} ctas={ctas} programmeLink={programmeLink} />
             <Works copy={copy.works} />
             <OpeningProgramme copy={copy.openingProgramme} entries={programme} locale={locale} />
-            <AudienceSection id="viewers" block={copy.viewers} photo={homePhoto} action={ctas.primary} />
-            <AudienceSection id="artists" block={copy.artists} photo={artistPhoto} action={ctas.secondary} flip />
+            <ViewerSection block={copy.viewers} action={ctas.primary} />
+            <ArtistSection block={copy.artists} action={ctas.secondary} />
             <LandingFooter copy={copy} locale={locale} />
         </div>
     );
