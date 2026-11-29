@@ -1,22 +1,31 @@
 import Link from 'next/link';
-import { PageShell } from '@/components/PageShell';
+import { ArrowLeft } from 'lucide-react';
+import { PublicPageShell, publicPage } from '@/components/PageShell';
+import { cn } from '@/lib/utils';
 import { notifyCopy, type NotifyLocale } from './notify-copy';
 import { OpeningNoticeForm } from './OpeningNoticeForm';
 import { openingNoticeSiteKey } from './site-key';
 
-export function NotifyPage({ locale }: { locale: NotifyLocale }) {
+/** The opening notice: the heading beside the form on wide screens, in the landing's dark page and type. */
+export function NotifyPage({ locale, fontClassName }: { locale: NotifyLocale; fontClassName?: string }) {
     const copy = notifyCopy[locale];
     return (
-        <PageShell className="max-w-2xl">
-            <div lang={locale} className="space-y-8 text-zinc-300">
-                <div>
-                    <p className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">{copy.eyebrow}</p>
-                    <h1 className="text-3xl font-black text-white md:text-5xl">{copy.title}</h1>
-                    <p className="mt-5 text-base leading-relaxed text-zinc-400 md:text-lg">{copy.intro}</p>
+        <PublicPageShell locale={locale} fontClassName={fontClassName}>
+            <div className="grid gap-10 lg:grid-cols-12 lg:gap-16">
+                <header className="lg:col-span-6">
+                    <p className={publicPage.eyebrow}>{copy.eyebrow}</p>
+                    <h1 className={cn(publicPage.display, 'text-[clamp(2.2rem,4.4vw,3.75rem)] leading-[1.04]')}>{copy.title}</h1>
+                    <p className={cn(publicPage.lead, 'mt-6 max-w-[34em]')}>{copy.intro}</p>
+                </header>
+                <div className="lg:col-span-6">
+                    <div className={publicPage.panel}>
+                        <OpeningNoticeForm locale={locale} siteKey={openingNoticeSiteKey()} />
+                    </div>
+                    <Link href={locale === 'tr' ? '/tr' : '/'} className={cn(publicPage.link, 'mt-8')}>
+                        <ArrowLeft aria-hidden="true" className="size-4" />{copy.back}
+                    </Link>
                 </div>
-                <OpeningNoticeForm locale={locale} siteKey={openingNoticeSiteKey()} />
-                <Link href={locale === 'tr' ? '/tr' : '/'} className="inline-block text-emerald-300">{copy.back}</Link>
             </div>
-        </PageShell>
+        </PublicPageShell>
     );
 }

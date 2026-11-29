@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Check, Loader2 } from 'lucide-react';
+import { publicPage } from '@/components/PageShell';
 import { OPENING_NOTICE_LIMITS, OPENING_NOTICE_TURNSTILE_ACTION, type OpeningNoticeError } from '@/lib/opening-notice';
 import { notifyCopy, OPENING_NOTICE_CONTACT, type NotifyLocale } from './notify-copy';
 
@@ -74,17 +73,18 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
 
     if (!siteKey) {
         return (
-            <p className="rounded-xl border border-white/10 bg-zinc-950 p-5 text-sm leading-relaxed text-zinc-300">
-                {copy.unavailable} <a className="text-emerald-300" href={`mailto:${OPENING_NOTICE_CONTACT}`}>{OPENING_NOTICE_CONTACT}</a>
+            <p className="text-[15.5px] leading-relaxed text-zinc-300">
+                {copy.unavailable} <a className={publicPage.inlineLink} href={`mailto:${OPENING_NOTICE_CONTACT}`}>{OPENING_NOTICE_CONTACT}</a>
             </p>
         );
     }
 
     if (state === 'sent') {
         return (
-            <div role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-400/5 p-6">
-                <h2 className="text-xl font-bold text-white">{copy.sent.title}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-zinc-300">{copy.sent.body}</p>
+            <div role="status">
+                <span aria-hidden="true" className="mb-5 inline-flex size-11 items-center justify-center rounded-full bg-white text-black"><Check className="size-5" /></span>
+                <h2 className="text-2xl font-semibold tracking-[-0.02em] text-white">{copy.sent.title}</h2>
+                <p className="mt-2 text-[15.5px] leading-relaxed text-zinc-300">{copy.sent.body}</p>
             </div>
         );
     }
@@ -119,20 +119,20 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
 
     const sending = state === 'sending';
     return (
-        <form onSubmit={onSubmit} className="space-y-6">
+        <form onSubmit={onSubmit} className="space-y-7">
             <div>
-                <label htmlFor="notify-email" className="mb-2 block text-sm font-semibold text-zinc-200">{copy.email}</label>
-                <Input id="notify-email" name="email" type="email" required maxLength={OPENING_NOTICE_LIMITS.email} autoComplete="email" className="border-white/15 bg-black text-white" />
+                <label htmlFor="notify-email" className={publicPage.label}>{copy.email}</label>
+                <input id="notify-email" name="email" type="email" required maxLength={OPENING_NOTICE_LIMITS.email} autoComplete="email" className={publicPage.field} />
             </div>
-            <label className="flex gap-3 text-sm leading-relaxed text-zinc-300">
-                <input type="checkbox" name="consent" required className="mt-1 h-4 w-4 shrink-0 accent-emerald-400" />
-                <span>{copy.consent} <Link href="/privacy#opening-notices" className="text-emerald-300">{copy.privacyLink}</Link></span>
+            <label className={publicPage.consent}>
+                <input type="checkbox" name="consent" required className={publicPage.checkbox} />
+                <span>{copy.consent} <Link href="/privacy#opening-notices" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>
             <div ref={widgetElement} />
-            {error && <p role="alert" className="text-sm text-red-300">{copy.errors[error]}</p>}
-            <Button type="submit" size="lg" disabled={sending} className="w-full rounded-full bg-white px-8 py-6 text-base font-bold text-black hover:bg-zinc-200 sm:w-auto">
-                {sending ? <><Loader2 aria-hidden="true" className="animate-spin" />{copy.sending}</> : copy.submit}
-            </Button>
+            {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]}</p>}
+            <button type="submit" disabled={sending} className={`${publicPage.primary} w-full sm:w-auto`}>
+                {sending ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />{copy.sending}</> : copy.submit}
+            </button>
         </form>
     );
 }
