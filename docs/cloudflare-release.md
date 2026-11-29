@@ -159,6 +159,16 @@ endpoint'leri, CORS, exact Worker version ID ve manifest SHA eşleşmesini kontr
 öncesi/sonrası `youtick.net` parmak izi aynı olmalıdır; tek istisna, kökü Production web Worker'ının
 sunduğu bir Production release'idir (bkz. "Kök alan adı").
 
+Smoke ayrıca `/` ve `/tr` HTML'indeki her next/font sınıfının (`__className_<hash>`, `__variable_<hash>`)
+sayfanın bağladığı stylesheet'lerde veya satır içi `<style>` içinde tanımlı olduğunu kontrol eder; kök duman
+testi aynı kontrolü bütün açık sayfalarda yapar. Tanımsız sınıf `release_smoke_font_class_undefined`,
+sunulmayan stylesheet `release_smoke_font_css_status_<status>` ile release'i durdurur. Sebep: Deploy
+Preview koşusu 46243684866'da (2026-11-29) CI derlemesinin server ve client aşamaları Geist Mono'ya farklı
+sınıf adı verdi ve font değişkeni boş kaldı. Kontrol tarayıcı adımından sonra çalışır; terfiden sonra henüz
+yayılmamış bir stylesheet önce orada 404 olarak görünür ve terfi sonrası tekrar denemeye girer. Kontrol
+yalnız sunulan HTML ve CSS'i okur, fontun tarayıcıda yüklendiğini kanıtlamaz. next/font sınıf adlandırması
+değişirse sınıf bulamaz ve geçer; smoke çıktısındaki `font_classes` sayıları bunu gösterir.
+
 Production akışı önceki version ID'yi kaydeder; yeni sürüm sonrası eski sürüme yüzde 100 dönüşü ve tekrar
 yeni sürüme çıkışı dark alanlarda test eder. İlk bootstrap'ta aynı exact-SHA artifact'inden ikinci bir
 candidate version oluşturulur; böylece trafik rollback mekanizması ilk manuel çalıştırmada da test edilir.
