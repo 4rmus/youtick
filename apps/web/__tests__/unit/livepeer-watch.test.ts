@@ -133,6 +133,27 @@ describe('Livepeer ticket payment recovery', () => {
         if (state.entitlementError) expect(state.refetch).toHaveBeenCalledOnce();
     });
 
+    it('does not advertise the ticket price to someone who can already watch', () => {
+        state.entitlement = true;
+        const html = renderToStaticMarkup(React.createElement(LivepeerWatch, { jobId: PUBLICATION.publication_id }));
+        expect(html).toContain(PUBLICATION.title);
+        expect(html).not.toContain('USDC');
+        expect(state.paymentPanel).not.toHaveBeenCalled();
+    });
+
+    it.each(['TAKEDOWN', 'SALES_SUSPENDED'])('hides purchase actions and price during %s', (availability) => {
+        const previous = PUBLICATION.availability;
+        try {
+            PUBLICATION.availability = availability;
+            const html = renderToStaticMarkup(React.createElement(LivepeerWatch, { jobId: PUBLICATION.publication_id }));
+            expect(html).not.toContain('USDC');
+            expect(html).not.toContain('Ticket required');
+            expect(state.paymentPanel).not.toHaveBeenCalled();
+        } finally {
+            PUBLICATION.availability = previous;
+        }
+    });
+
     it('starts the entitlement query while publication data is still loading', () => {
         state.publicationReady = false;
         renderToStaticMarkup(React.createElement(LivepeerWatch, { jobId: PUBLICATION.publication_id }));

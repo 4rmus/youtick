@@ -299,6 +299,16 @@ describe('playback v3 client', () => {
             baseDecode(key.sessionPublicKey.slice(8)))).toBe(true);
     });
 
+    it('stops retrying a pending first play after the viewer closes the player', async () => {
+        const controller = new AbortController();
+        const { fetcher, calls } = fakeFetch([[503, { error: 'playback_pending' }]]);
+        await expect(requestPlaybackV3Token({
+            bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: await device(),
+            fetch: fetcher, signal: controller.signal, sleep: async () => controller.abort(), now: () => NOW,
+        })).rejects.toMatchObject({ name: 'AbortError' });
+        expect(calls).toHaveLength(1);
+    });
+
     it('surfaces denials and refuses malformed token responses', async () => {
         const key = await device();
         const run = (responses: Array<[number, unknown]>) => requestPlaybackV3Token({
