@@ -1,0 +1,94 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { UploadForm, studioPrice, uploadErrorMessage } from '@/components/v2/UploadForm';
+import { fingerprintLivepeerSource, readStoredUploadDraft, writeLivepeerUploadDraft } from '@/lib/livepeer-upload';
+import { checkStudioUpload, validUploadTitle } from '@/lib/v2/upload';
+
+vi.mock('next/image', () => ({ default: () => null }));
+vi.mock('@/lib/constants', async (original) => {
+    const constants = await original<typeof import('@/lib/constants')>();
+    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, enablePaidMediaLivepeerV1: true } };
+});
+vi.mock('@/components/v2/NearAuthV2Provider', () => ({
+    useNearAuthV2: () => ({
+        config: { marketContractId: 'market.testnet' },
+        session: { status: 'signed_in', accountId: 'artist.testnet' },
+    }),
+}));
+vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: '5000000' }) }));
+
+describe('Studio upload details', () => {
+    it('checks the trimmed UTF-8 title before requesting approval', () => {
+        expect(validUploadTitle('  ' + 'ş'.repeat(100) + '  ')).toBe(true);
+        for (const title of ['ş'.repeat(101), 'a'.repeat(201), 'a\tb', '   ']) {
+            expect(validUploadTitle(title)).toBe(false);
+        }
+    });
+
+    it('uses the V2 minimum and the full supported price precision', () => {
+        expect(studioPrice('5')).toBe('5000000');
+        expect(studioPrice('5.123456')).toBe('5123456');
+        for (const price of ['', '4.999999', '5.1234567', '5,5', '1e2', '-10']) expect(studioPrice(price)).toBeNull();
+    });
+
+    it('shows the accepted formats and distinguishes ticket price from the upload fee', () => {
+        const html = renderToStaticMarkup(createElement(UploadForm));
+        expect(html).toContain('20 GB');
+        expect(html).toContain('MP4, MOV, AVI, WebM, WMV, MKV, FLV');
+        expect(html).toContain('Ticket price');
+        expect(html).toContain('Upload fee');
+        expect(html).toMatch(/<button[^>]*disabled/);
+    });
+});
+
+describe('Studio recovery', () => {
+    const file = new File(['movie'], 'clip.mp4', { type: 'video/mp4', lastModified: 42 });
+    const job = { job_id: 'lp-saved', status: 'Authorized', creator_id: 'artist.testnet', title: 'Film', price_usdc: '5000000', expected_source_bytes: '5' };
+    async function save(stage: 'uploading' | 'payment_pending', attempted = false) {
+        writeLivepeerUploadDraft(job.creator_id, {
+            schema: 'youtick.livepeer-ui-draft.v2', jobId: job.job_id, stage, paymentAttempted: attempted,
+            sourceName: file.name, sourceBytes: file.size, sourceLastModified: file.lastModified,
+            sourceFingerprintSha256: await fingerprintLivepeerSource(file), title: job.title, price: '5',
+        });
+    }
+    it('restores a matching job only for the original file and creator', async () => {
+        await save('uploading');
+        const view = vi.fn(async () => job);
+        const check = (picked: File) => checkStudioUpload(view as never, 'market.testnet', job.creator_id, picked);
+        expect(await check(file)).toMatchObject({ state: 'paid', jobId: job.job_id });
+        expect(view).toHaveBeenCalledWith('market.testnet', 'get_media_job', { job_id: job.job_id });
+        await expect(check(new File(['other'], file.name, { type: file.type, lastModified: 42 }))).rejects.toThrow('livepeer_resume_file_mismatch');
+        view.mockResolvedValueOnce({ ...job, creator_id: 'other.testnet' });
+        await expect(check(file)).rejects.toThrow('livepeer_paid_job_conflict');
+        view.mockResolvedValueOnce({ ...job, price_usdc: '6000000' });
+        await expect(check(file)).rejects.toThrow('livepeer_paid_job_conflict');
+        view.mockResolvedValueOnce({ ...job, status: 'Published' });
+        expect(await check(file)).toMatchObject({ state: 'published' });
+    });
+
+    it('lets a new file replace a completed job but never a paid job still in progress', async () => {
+        await save('uploading');
+        const other = new File(['next'], 'new.mp4', { type: file.type });
+        const view = vi.fn().mockResolvedValueOnce(job).mockResolvedValueOnce({ ...job, status: 'Published' });
+        await expect(checkStudioUpload(view, 'market.testnet', job.creator_id, other)).rejects.toThrow('livepeer_resume_file_mismatch');
+        expect(readStoredUploadDraft(job.creator_id)?.jobId).toBe(job.job_id);
+        expect(await checkStudioUpload(view, 'market.testnet', job.creator_id, other)).toBeNull();
+        expect(readStoredUploadDraft(job.creator_id)).toBeNull();
+    });
+
+    it('distinguishes an unconfirmed attempt from a form that never reached payment', async () => {
+        const missing = async () => null as never;
+        sessionStorage.clear();
+        await save('payment_pending');
+        expect(await checkStudioUpload(missing, 'market.testnet', job.creator_id, file)).toBeNull();
+        await save('payment_pending', true);
+        expect(await checkStudioUpload(missing, 'market.testnet', job.creator_id, file)).toMatchObject({ state: 'pending' });
+    });
+
+    it('does not claim refunds or display raw error details when the outcome is unknown', () => {
+        expect(uploadErrorMessage(new Error('upload_not_confirmed'))).not.toMatch(/returned|refund/);
+        expect(uploadErrorMessage(new Error('private-marker'), true)).not.toContain('private-marker');
+        expect(uploadErrorMessage(new Error('private-marker'), true)).toMatch(/Resume/);
+    });
+});

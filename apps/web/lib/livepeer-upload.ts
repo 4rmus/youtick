@@ -198,14 +198,15 @@ export function selectCreatorFeeAsset(input: {
     return { selected: usdcUsable ? 'USDC' : nearUsable ? 'NEAR' : null, usable };
 }
 
+export function livepeerSourceMaxBytes(): number {
+    return FEATURE_FLAGS.publicTestnetBeta ? 1_000_000_000 : MEDIA_UPLOAD_POLICY.paidSourceMaxBytes;
+}
+
 export function validateLivepeerSourceFile(
     file: Pick<File, 'size' | 'type'> & Partial<Pick<File, 'name'>>,
 ): LivepeerSourceValidation {
     if (!Number.isSafeInteger(file.size) || file.size < 1) return { ok: false, error: 'empty_file' };
-    const maxBytes = FEATURE_FLAGS.publicTestnetBeta
-        ? 1_000_000_000
-        : MEDIA_UPLOAD_POLICY.paidSourceMaxBytes;
-    if (file.size > maxBytes) {
+    if (file.size > livepeerSourceMaxBytes()) {
         return { ok: false, error: 'source_limit_exceeded' };
     }
     const sourceType = livepeerSourceType(file);
@@ -287,7 +288,7 @@ function draftStorage(accountId: string) {
         : { storage: sessionStorage, key: `${LIVEPEER_DRAFT_STORAGE_PREFIX}${accountId}` };
 }
 
-function readStoredUploadDraft(accountId: string): LivepeerUploadDraft | null {
+export function readStoredUploadDraft(accountId: string): LivepeerUploadDraft | null {
     try {
         return requireStoredUploadDraft(accountId);
     } catch {
