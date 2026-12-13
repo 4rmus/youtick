@@ -161,7 +161,11 @@ describe('instant-access consent at checkout', () => {
         const html = renderToStaticMarkup(React.createElement(InstantAccessConsent, { checked: false, onChange: () => undefined }));
         expect(html).toContain('type="checkbox"');
         expect(html).not.toMatch(/checked=""/);
-        expect(html).toContain('href="/refund-policy"');
+        for (const path of ['/terms', '/refund-policy']) {
+            const link = html.match(new RegExp(`<a[^>]*href="${path}"[^>]*>`))?.[0];
+            expect(link).toContain('target="_blank"');
+            expect(link).toContain('noopener');
+        }
     });
 
     it('keeps the card button disabled until the consent is ticked', () => {

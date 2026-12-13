@@ -3,14 +3,16 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowRightLeft, Globe, LogOut, Menu, User, X } from 'lucide-react';
+import { ArrowRightLeft, Clapperboard, Globe, LogOut, Menu, Ticket, User, X } from 'lucide-react';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { useWallet } from '@/components/providers/WalletProvider';
 import { Button } from '@/components/ui/button';
 import { faqHref, getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
 import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
-import { FEATURE_FLAGS, LAUNCH_STAGE } from '@/lib/constants';
+import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
+import { v2Config } from '@/lib/v2/config';
+import { FEATURE_FLAGS, LAUNCH_STAGE, NEAR_CONFIG } from '@/lib/constants';
 
 const TURKISH_PATHS = ['/tr', '/tr/apply', '/tr/notify', '/tr/faq'];
 /** Public pages that exist in both languages, mapped to their counterpart; the legal pages are English only. */
@@ -27,10 +29,35 @@ const LINKS = [
     { href: '/profile', label: 'Profile' },
 ];
 
+function TicketNavigation({ pathname, market }: { pathname: string; market: string }) {
+    const { turkish } = useBrowserLanguages();
+    const studio = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === market;
+    const discover = FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel;
+    const link = 'inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap text-sm font-medium text-zinc-300 hover:text-white aria-[current]:text-white aria-[current]:underline aria-[current]:decoration-indigo-400 aria-[current]:underline-offset-8';
+    return <nav lang={turkish ? 'tr' : 'en'} className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur">
+        <div className="container mx-auto flex min-h-16 items-center gap-2 px-4 min-[360px]:gap-4 sm:gap-7">
+            <Link href="/" className="mr-auto inline-flex min-h-11 items-center text-lg sm:text-[22px]"><BrandWordmark /></Link>
+            {discover && <Link href="/discover" aria-current={pathname === '/discover' ? 'page' : undefined} className={link}>
+                {turkish ? 'Keşfet' : 'Discover'}
+            </Link>}
+            <Link href="/tickets" aria-current={pathname === '/tickets' ? 'page' : undefined} className={link}>
+                <Ticket className="hidden size-4 text-indigo-300 min-[360px]:block" aria-hidden="true" />{turkish ? 'Biletlerim' : 'My tickets'}
+            </Link>
+            {studio && <Link href="/studio" aria-current={pathname === '/studio' ? 'page' : undefined} className={`${link} min-w-11`}>
+                <Clapperboard className="size-4" aria-hidden="true" /><span className="sr-only sm:not-sr-only">{turkish ? 'Stüdyo' : 'Studio'}</span>
+            </Link>}
+        </div>
+    </nav>;
+}
+
 export function Navbar() {
     const pathname = usePathname();
     const { accountId, connect, isReady, signOut } = useWallet();
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+    if (['/discover', '/tickets', '/tickets/buy', '/studio', '/invite'].includes(pathname)) {
+        const config = v2Config();
+        if (config) return <TicketNavigation pathname={pathname} market={config.marketContractId} />;
+    }
     // The public pages use the landing navigation in their own language.
     const isLanding = LANDING_NAV_PATHS.includes(pathname);
     const locale: LandingLocale = TURKISH_PATHS.includes(pathname) ? 'tr' : 'en';

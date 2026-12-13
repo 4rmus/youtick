@@ -11,8 +11,8 @@ export function InstantAccessConsent({ checked, onChange, disabled }: { checked:
                 checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
             <span>{INSTANT_ACCESS_CONSENT_TEXT}</span>
         </label>
-        <p className="pl-7 text-xs text-white/50">
-            See the <Link className="underline" href="/terms">terms</Link> and the <Link className="underline" href="/refund-policy">refund policy</Link>.
+        <p className="pl-7 text-sm text-zinc-400">
+            See the <Link className="text-zinc-200 underline underline-offset-2" target="_blank" rel="noopener noreferrer" href="/terms">terms</Link> and the <Link className="text-zinc-200 underline underline-offset-2" target="_blank" rel="noopener noreferrer" href="/refund-policy">refund policy</Link> (opens in a new tab).
         </p>
     </div>;
 }

@@ -32,7 +32,7 @@ export function refundRequestMailto(input: { ticketId: string; reason: string; a
 export const TAKEDOWN_REASON = 'The video was removed (takedown).';
 
 export function RefundRequest(props: {
-    binding: MarketBinding; ticket: TicketKey; accountId: string; paymentServiceUrl: string | null; takenDown?: boolean;
+    binding: MarketBinding; ticket: TicketKey; accountId: string; paymentServiceUrl: string | null; takenDown?: boolean; turkish?: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const [reason, setReason] = useState(props.takenDown ? TAKEDOWN_REASON : '');
@@ -43,7 +43,7 @@ export function RefundRequest(props: {
 
     if (!open) {
         return <Button variant="outline" className="min-h-11" onClick={() => setOpen(true)}>
-            {props.takenDown ? 'Get your money back' : 'Request a refund'}
+            {props.turkish ? 'İade iste' : (props.takenDown ? 'Get your money back' : 'Request a refund')}
         </Button>;
     }
 
@@ -79,7 +79,7 @@ export function RefundRequest(props: {
         }
     }
 
-    return <div className="space-y-3 rounded border border-white/15 p-4">
+    return <div lang="en" className="space-y-3 rounded border border-white/15 p-4">
         {props.takenDown
             ? <p className="text-sm text-white/80">
                 This video was removed, so the full price is refunded without review. There is no deadline. The refund goes

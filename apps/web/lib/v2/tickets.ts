@@ -109,12 +109,19 @@ export function refundRequestable(ticket: MarketTicket, nowMs: number, takenDown
     return takenDown || Number(ticket.purchased_at_ms) + REFUND_WINDOW_MS - REFUND_DECISION_MS > nowMs;
 }
 
-/** The publications among `publicationIds` that are taken down, read from Market V2. */
-export async function takenDownPublications(view: ViewContract, contractId: string, publicationIds: readonly string[]): Promise<Set<string>> {
-    const takenDown = new Set<string>();
+export interface TicketPublication {
+    publication_id: string;
+    title?: string;
+    generation?: number;
+    availability: string;
+}
+
+/** Reuse the takedown check to identify the work on every ticket. */
+export async function ticketPublications(view: ViewContract, contractId: string, publicationIds: readonly string[]) {
+    const publications = new Map<string, TicketPublication>();
     for (const publicationId of new Set(publicationIds)) {
-        const publication = await view<{ publication_id?: string; availability?: string } | null>(contractId, 'get_publication', { publication_id: publicationId });
-        if (publication?.publication_id === publicationId && publication.availability === 'TAKEDOWN') takenDown.add(publicationId);
+        const item = await view<TicketPublication | null>(contractId, 'get_publication', { publication_id: publicationId });
+        if (item?.publication_id === publicationId) publications.set(publicationId, item);
     }
-    return takenDown;
+    return publications;
 }

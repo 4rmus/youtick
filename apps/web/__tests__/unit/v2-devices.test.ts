@@ -13,6 +13,7 @@ import { DEVICE_LINK_HINT, DeviceLink, evictionNotice } from '@/components/v2/De
 import { linkedUntilNotice, TicketDeviceArea, UNLINKED_DEVICE_NOTICE } from '@/components/v2/MyTickets';
 
 vi.unmock('near-api-js');
+vi.mock('next/image', () => ({ default: () => null }));
 
 const DAY = 24 * 60 * 60 * 1000;
 const { fixture } = vectors;
