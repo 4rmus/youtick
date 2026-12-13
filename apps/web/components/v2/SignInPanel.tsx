@@ -13,20 +13,33 @@ const ERRORS: Record<string, string> = {
     rate_limited: 'Too many attempts. Please wait a minute and try again.',
 };
 
-export function signInErrorMessage(code: string): string {
+const ERRORS_TR: Record<string, string> = {
+    popup_blocked: 'Giriş penceresi engellendi. Açılır pencerelere izin verip tekrar dene.',
+    near_auth_login_cancelled: 'Giriş iptal edildi.',
+    near_auth_access_denied: 'Giriş onaylanmadı.',
+    daily_limit_reached: 'Bugün yeni hesap açılamıyor. Lütfen yarın tekrar dene.',
+    identity_limit_reached: 'Bu hesap için günlük giriş sınırına ulaştın. Lütfen yarın tekrar dene.',
+    rate_limited: 'Çok fazla deneme yaptın. Lütfen bir dakika sonra tekrar dene.',
+};
+
+export function signInErrorMessage(code: string, turkish = false): string {
+    if (turkish) return ERRORS_TR[code] ?? 'Giriş tamamlanamadı. Lütfen tekrar dene.';
     return ERRORS[code] ?? 'Sign-in did not complete. Please try again.';
 }
 
-export function SignInPanel({ label = 'Sign in with Google or a passkey', inviteCode }: { label?: string; inviteCode?: string }) {
+export function SignInPanel({ label, inviteCode, turkish = false }: { label?: string; inviteCode?: string; turkish?: boolean }) {
     const { session, signIn } = useNearAuthV2();
     const busy = session.status === 'signing_in';
     return <div className="min-w-0 space-y-3">
-        <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={busy} onClick={() => signIn({ inviteCode })}>
+        <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full text-balance" disabled={busy} onClick={() => signIn({ inviteCode })}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogIn className="h-4 w-4" aria-hidden="true" />}
-            {busy ? 'Signing in…' : label}
+            {busy ? (turkish ? 'Giriş yapılıyor…' : 'Signing in…')
+                : label ?? (turkish ? 'Google veya geçiş anahtarıyla gir' : 'Sign in with Google or a passkey')}
         </Button>
-        {busy && <p className="text-sm text-white/60" role="status">This can take up to a minute the first time while your account is set up.</p>}
-        {session.status === 'error' && <p className="text-sm text-red-300" role="alert">{signInErrorMessage(session.error)}</p>}
+        {busy && <p className="text-sm text-white/60" role="status">{turkish
+            ? 'İlk girişte hesabının hazırlanması bir dakika sürebilir.'
+            : 'This can take up to a minute the first time while your account is set up.'}</p>}
+        {session.status === 'error' && <p className="text-sm text-red-300" role="alert">{signInErrorMessage(session.error, turkish)}</p>}
     </div>;
 }
 

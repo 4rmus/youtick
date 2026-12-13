@@ -2,11 +2,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const navState = vi.hoisted(() => ({ publicTestnetVideoV1: false, menuOpen: false, pathname: '/', accountId: 'creator.testnet' as string | null, connect: vi.fn(), signOut: vi.fn() }));
+const navState = vi.hoisted(() => ({ v2: false, publicTestnetVideoV1: false, menuOpen: false, pathname: '/', accountId: 'creator.testnet' as string | null, connect: vi.fn(), signOut: vi.fn() }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), useState: () => [navState.menuOpen, vi.fn()] }));
 
 vi.mock('next/navigation', () => ({ usePathname: () => navState.pathname }));
-vi.mock('@/lib/constants', () => ({ LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { enablePaidMediaLivepeerV1: true, get publicTestnetVideoV1() { return navState.publicTestnetVideoV1; } } }));
+vi.mock('@/lib/v2/config', () => ({ v2Config: () => navState.v2 ? { marketContractId: 'market.testnet' } : null }));
+vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { enablePaidMediaLivepeerV1: true, get publicTestnetVideoV1() { return navState.publicTestnetVideoV1; } } }));
 vi.mock('@/components/providers/WalletProvider', () => ({
     useWallet: () => ({
         accountId: navState.accountId,
@@ -21,8 +22,32 @@ import { LegalFooter } from '@/components/legal/LegalFooter';
 
 describe('Navbar', () => {
     afterEach(() => {
-        navState.publicTestnetVideoV1 = false; navState.menuOpen = false; navState.pathname = '/'; navState.accountId = 'creator.testnet';
+        navState.v2 = false; navState.publicTestnetVideoV1 = false; navState.menuOpen = false; navState.pathname = '/'; navState.accountId = 'creator.testnet';
         vi.clearAllMocks();
+    });
+
+    it.each(['/discover', '/tickets', '/tickets/buy', '/studio', '/invite'])('links to V2 tickets without a competing wallet login on %s', (pathname) => {
+        navState.v2 = true;
+        navState.pathname = pathname;
+        for (const accountId of [null, 'creator.testnet']) {
+            navState.accountId = accountId;
+            const html = renderToStaticMarkup(React.createElement(Navbar));
+            expect(html).toContain('href="/tickets"');
+            expect(html).toContain('href="/discover"');
+            expect(html).toContain('href="/studio"');
+            expect(html).not.toMatch(/Connect|Disconnect|creator.testnet|href="\/upload"/);
+        }
+    });
+
+    it('keeps V2 navigation off the public site and out of the wallet flow', () => {
+        navState.accountId = null;
+        navState.v2 = true;
+        expect(renderToStaticMarkup(React.createElement(Navbar))).not.toContain('href="/tickets"');
+        navState.v2 = false;
+        navState.pathname = '/discover';
+        const html = renderToStaticMarkup(React.createElement(Navbar));
+        expect(html).not.toContain('href="/tickets"');
+        expect(html).toContain('Connect');
     });
 
     it.each([false, true])('separates account switch and disconnect with mobile menu=%s', mobile => {

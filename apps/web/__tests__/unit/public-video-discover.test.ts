@@ -81,10 +81,15 @@ it('shows public limits and self-service token guidance without the legacy campa
 });
 
 it('sends a V2 Discover card to the NEAR Auth ticket page, not the wallet watch page', async () => {
-    vi.doMock('@/lib/v2/config', () => ({ v2Config: () => ({ marketContractId: 'market-v2.testnet' }) }));
+    vi.doMock('@/lib/v2/config', () => ({ v2Config: () => ({ marketContractId: 'market-v2.testnet', paymentServiceUrl: 'https://pay.example' }) }));
     const { VideoCard } = await import('@/components/VideoCard');
     const html = renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as unknown as LivepeerPublication }));
     expect(html).toContain('href="/tickets/buy?publication=new-video"');
     expect(html).not.toContain('/watch?job=');
+    expect(html).not.toContain('USDC');
+    const card = (languages: string[]) => renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as LivepeerPublication, languages }));
+    expect(card(['en'])).toContain('2 USDC');
+    expect(card(['tr-TR'])).toContain('Yeni bilet alınamıyor');
+    expect(card(['en', 'tr'])).not.toContain('USDC');
     vi.doUnmock('@/lib/v2/config');
 });

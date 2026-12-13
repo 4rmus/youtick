@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Loader2, Ticket } from 'lucide-react';
 import { ScreenState } from '@/components/ScreenState';
@@ -9,9 +9,10 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { NEAR_CONFIG } from '@/lib/constants';
 import { formatUsdc } from '@/lib/livepeer-publication';
-import { cardPriceLabel, cardRailFromEnv } from '@/lib/v2/card-checkout';
+import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
+import { CARD_RAIL, ticketOffer } from '@/lib/v2/ticket-offer';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
-import { cryptoRailEnabled, fundingAvailable } from '@/lib/v2/funding';
+import { fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import { buyTicket, CheckoutError } from '@/lib/v2/purchase';
@@ -51,9 +52,6 @@ const ERRORS: Record<string, string> = {
     card_payment_timeout: 'We have not seen your card payment yet. If you paid, your ticket will appear in My tickets once it is confirmed.',
 };
 
-/** NEXT_PUBLIC_V2_CARD_RAIL, fixed at build time; null keeps the card option hidden. */
-const CARD_RAIL = cardRailFromEnv();
-
 interface PublicationView extends TicketPublication {
     price_usdc: string;
 }
@@ -70,19 +68,6 @@ function TicketPanel({ item, children }: { item: PublicationView; children: Reac
     </Card>;
 }
 
-function subscribeBrowserLanguages(onChange: () => void): () => void {
-    window.addEventListener('languagechange', onChange);
-    return () => window.removeEventListener('languagechange', onChange);
-}
-
-function browserCryptoRail(): boolean {
-    return cryptoRailEnabled(navigator.languages?.length ? navigator.languages : [navigator.language]);
-}
-
-function serverCryptoRail(): null {
-    return null;
-}
-
 export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     const { config, session, view } = useNearAuthV2();
     const signedIn = session.status === 'signed_in';
@@ -94,8 +79,7 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     // Unticked by default; every purchase button stays disabled until the buyer ticks it.
     const [consented, setConsented] = useState(false);
     const reserved = useRef(new Set<number>());
-    // Read from the browser, never on the server: the server snapshot is null, so the server render never guesses the language.
-    const cryptoRail = useSyncExternalStore(subscribeBrowserLanguages, browserCryptoRail, serverCryptoRail);
+    const { languages, turkish } = useBrowserLanguages();
     const valid = Boolean(publicationId && /^[A-Za-z0-9._:-]{1,128}$/.test(publicationId));
 
     useEffect(() => {
@@ -116,6 +100,8 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: (session as { accountId: string }).accountId }),
         enabled: signedIn,
     });
+    // A failed refresh can leave a stale amount in the query cache.
+    const balanceValue = balance.isError ? undefined : balance.data;
     const refetchBalance = balance.refetch;
     const refreshBalance = useCallback(() => { void refetchBalance(); }, [refetchBalance]);
 
@@ -128,9 +114,10 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
         }
         trackFunnelStep(config.paymentServiceUrl, step, code, undefined, rail);
     }, [config.paymentServiceUrl]);
-    const onSale = config.paymentServiceUrl && publication.data?.publication_id === publicationId && publication.data?.availability === 'ACTIVE' && (cryptoRail === true || (cryptoRail !== null && CARD_RAIL !== null));
-    const balanceLow = signedIn && publication.data != null && balance.data !== undefined
-        && BigInt(balance.data) < BigInt(publication.data.price_usdc);
+    const { cryptoRail, cardPrice, price: priceLabel } = ticketOffer(publication.data, languages, config.paymentServiceUrl);
+    const onSale = publication.data?.publication_id === publicationId && priceLabel !== null;
+    const balanceLow = signedIn && publication.data != null && balanceValue !== undefined
+        && BigInt(balanceValue) < BigInt(publication.data.price_usdc);
     useEffect(() => {
         if (!onSale) return;
         track('checkout_view');
@@ -139,7 +126,7 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     }, [onSale, signedIn, balanceLow, cryptoRail, track]);
 
     if (!valid) return <ScreenState icon={<Ticket className="h-7 w-7" />} title="Screening not found" />;
-    if (cryptoRail === null || publication.isLoading) return <p className="text-center text-white/70" role="status">Loading screening…</p>;
+    if (languages === null || publication.isLoading) return <p className="text-center text-white/70" role="status">Loading screening…</p>;
     if (publication.isError) {
         return <ScreenState title="We couldn’t load this screening" actions={
             <Button className="min-h-11" disabled={publication.isFetching} onClick={() => void publication.refetch()}>Try again</Button>
@@ -147,19 +134,23 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     }
     const item = publication.data;
     if (!item || item.publication_id !== publicationId) return <ScreenState icon={<Ticket className="size-7" />} title="Screening not found" />;
-    const cardPrice = CARD_RAIL ? cardPriceLabel(item.price_usdc) : null;
-    if (!onSale || (!cryptoRail && !cardPrice)) {
+    if (!onSale) {
+        const removed = item.availability === 'TAKEDOWN';
         return <TicketPanel item={item}>
-            <h2 className="text-2xl font-semibold">Tickets are unavailable</h2>
-            <p className="text-zinc-300">Already have a ticket? Check your library.</p>
-            <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">My tickets</Link></Button>
-            <a className="inline-flex min-h-11 items-center text-sm text-zinc-300 underline" href="mailto:contact@youtick.net">contact@youtick.net</a>
+            <div lang={turkish ? 'tr' : 'en'} className="space-y-4">
+                <h2 className="text-2xl font-semibold">{removed
+                    ? (turkish ? 'Gösterim kaldırıldı' : 'Screening removed')
+                    : (turkish ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}</h2>
+                <p className="text-zinc-300">{turkish ? 'Biletin varsa Biletlerim bölümünden durumunu kontrol edebilirsin.' : 'Already have a ticket? Check its status in My tickets.'}</p>
+                <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim' : 'My tickets'}</Link></Button>
+                <a className="inline-flex min-h-11 items-center text-sm text-zinc-300 underline" href="mailto:contact@youtick.net">contact@youtick.net</a>
+            </div>
         </TicketPanel>;
     }
 
     const price = <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-5">
         <span className="flex items-center gap-2 text-zinc-300"><Ticket className="size-5 text-indigo-300" aria-hidden="true" />Ticket price{signedIn && cryptoRail && ' (VAT included)'}</span>
-        <strong className="text-2xl tracking-tight">{cryptoRail ? `${formatUsdc(item.price_usdc)} USDC` : cardPrice}</strong>
+        <strong className="text-2xl tracking-tight">{priceLabel}</strong>
     </div>;
 
     if (!signedIn) {
@@ -171,7 +162,7 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
         </TicketPanel>;
     }
 
-    const enough = balance.data !== undefined && BigInt(balance.data) >= BigInt(item.price_usdc);
+    const enough = balanceValue !== undefined && BigInt(balanceValue) >= BigInt(item.price_usdc);
 
     /** The next unused ticket index of the current gate; this page never hands out one twice. */
     async function reserveIndex(): Promise<number> {
@@ -263,11 +254,11 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
         <SignedInBar busy={state === 'buying'} />
         {price}
         {balance.isError ? <p role="alert" className="text-sm text-amber-200">Balance unavailable.{' '}
-            <button className="min-h-11 underline" onClick={refreshBalance}>Try again</button>
+            <button className="min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>Try again</button>
         </p> : <p className="text-sm text-zinc-300">
-            Your youtick balance: {balance.data === undefined ? '…' : `${formatUsdc(balance.data)} USDC`}
+            Your youtick balance: {balanceValue === undefined ? '…' : `${formatUsdc(balanceValue)} USDC`}
         </p>}
-        {!enough && balance.data !== undefined && (fundingAvailable()
+        {!enough && balanceValue !== undefined && (fundingAvailable()
             ? <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
             : <p className="text-sm text-amber-200">
                 Your balance is too low for this ticket. On testnet, send test USDC to your account <code className="break-all">{session.accountId}</code>.
