@@ -1,0 +1,18 @@
+import Image from 'next/image';
+import { Film } from 'lucide-react';
+import { livepeerPublicationCoverUrl } from '@/lib/livepeer-publication';
+import type { TicketPublication } from '@/lib/v2/tickets';
+
+export function screeningTitle(item: TicketPublication | undefined, id: string): string {
+    return (typeof item?.title === 'string' && item.title.trim()) || `Screening · ${id}`;
+}
+
+export function ScreeningCover({ item }: { item?: TicketPublication }) {
+    const generation = item?.generation;
+    const url = item && item.availability !== 'TAKEDOWN' && generation && Number.isSafeInteger(generation) && generation > 0
+        ? livepeerPublicationCoverUrl({ publication_id: item.publication_id, generation }) : null;
+    return <div aria-hidden="true" className="absolute inset-0 grid place-items-center bg-gradient-to-br from-slate-800 to-zinc-950">
+        <Film className="size-8 text-slate-400" />
+        {url && <Image key={url} fill unoptimized src={url} alt="" className="object-cover" onError={(event) => { event.currentTarget.hidden = true; }} />}
+    </div>;
+}

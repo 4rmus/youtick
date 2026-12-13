@@ -20,8 +20,8 @@ export function signInErrorMessage(code: string): string {
 export function SignInPanel({ label = 'Sign in with Google or a passkey', inviteCode }: { label?: string; inviteCode?: string }) {
     const { session, signIn } = useNearAuthV2();
     const busy = session.status === 'signing_in';
-    return <div className="space-y-3">
-        <Button className="min-h-11 gap-2" disabled={busy} onClick={() => signIn({ inviteCode })}>
+    return <div className="min-w-0 space-y-3">
+        <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={busy} onClick={() => signIn({ inviteCode })}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogIn className="h-4 w-4" aria-hidden="true" />}
             {busy ? 'Signing in…' : label}
         </Button>
@@ -40,8 +40,8 @@ export function SignedInBar({ busy = false }: { busy?: boolean }) {
     const { session, signOut } = useNearAuthV2();
     if (session.status !== 'signed_in') return null;
     return <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-white/60">
-        <span>Signed in as <code className="text-white/80" title={session.accountId}>{shortAccountId(session.accountId)}</code></span>
-        <Button variant="outline" size="sm" className="gap-2" disabled={busy} onClick={signOut}>
+        <span>Signed in as <code className="break-all text-white/80" title={session.accountId}>{shortAccountId(session.accountId)}</code></span>
+        <Button variant="outline" size="sm" className="min-h-11 gap-2" disabled={busy} onClick={signOut}>
             <LogOut className="h-4 w-4" aria-hidden="true" />Sign out
         </Button>
     </div>;

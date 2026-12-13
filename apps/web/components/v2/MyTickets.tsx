@@ -2,8 +2,9 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Loader2, LogOut, Ticket } from 'lucide-react';
-import { ScreenState } from '@/components/ScreenState';
+import Link from 'next/link';
+import { Loader2, LogOut, Play, Ticket } from 'lucide-react';
+import { FEATURE_FLAGS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatUsdc } from '@/lib/livepeer-publication';
@@ -11,10 +12,11 @@ import type { TicketKey } from '@/lib/ticket-keys/keys';
 import { cardPriceLabel } from '@/lib/v2/card-checkout';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
-import { findOwnedTickets, playableStatus, refundRequestable, takenDownPublications, type TicketStatus } from '@/lib/v2/tickets';
+import { findOwnedTickets, playableStatus, refundRequestable, ticketPublications, type TicketStatus } from '@/lib/v2/tickets';
 import { DeviceLink } from './DeviceLink';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
+import { ScreeningCover, screeningTitle } from './ScreeningCover';
 import { SignInPanel } from './SignInPanel';
 import { TicketPlayer } from './TicketPlayer';
 
@@ -61,8 +63,8 @@ export function TicketDeviceArea(props: {
         return props.linkEnabled ? props.link(plan) : <p className="text-sm text-white/60">{UNLINKED_DEVICE_NOTICE}</p>;
     }
     return <>
-        {props.open ? props.player() : <Button className="gap-2" disabled={props.renewing} onClick={props.onWatch}>
-            {props.renewing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+        {props.open ? props.player() : <Button className="min-h-11 gap-2 rounded-full px-3 sm:px-6" disabled={props.renewing} onClick={props.onWatch}>
+            {props.renewing ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4 fill-current" aria-hidden="true" />}
             Watch
         </Button>}
         {props.linkEnabled && <p className="text-xs text-white/50">{linkedUntilNotice(plan.expiresAtMs)}</p>}
@@ -95,8 +97,8 @@ export function MyTickets() {
             signedIn ? session.gateKeys.map((key) => key.gateAccountId).join(',') : ''],
         queryFn: async () => {
             const found = await findOwnedTickets(view, config.marketContractId, signedIn ? session.gateKeys : []);
-            const takenDown = await takenDownPublications(view, config.marketContractId, found.tickets.map(({ ticket }) => ticket.publication_id));
-            return { ...found, takenDown };
+            const publications = await ticketPublications(view, config.marketContractId, found.tickets.map(({ ticket }) => ticket.publication_id));
+            return { ...found, publications };
         },
         enabled: signedIn,
         staleTime: 30_000,
@@ -127,21 +129,33 @@ export function MyTickets() {
     }
 
     if (!signedIn) {
-        return <ScreenState icon={<Ticket className="h-7 w-7" />} title="My tickets"
-            description="Sign in to see the tickets you bought. Your tickets are found again on any device you sign in on.">
-            <div className="mt-6 flex justify-center"><SignInPanel /></div>
-        </ScreenState>;
+        return <Card className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
+            <div aria-hidden="true" className="min-h-36 bg-[url('/hero-concert.webp')] bg-cover bg-center min-[360px]:min-h-52 md:min-h-96" />
+            <div className="min-w-0 space-y-4 self-center p-4 sm:space-y-5 sm:p-9">
+                <Ticket className="size-7 text-indigo-300" aria-hidden="true" />
+                <h1 className="text-3xl font-semibold tracking-tight">My tickets</h1>
+                <p className="leading-relaxed text-zinc-300">Sign in with the account you used to get your tickets. You’ll find your screenings here.</p>
+                <SignInPanel />
+            </div>
+        </Card>;
     }
 
-    return <div className="mx-auto max-w-3xl space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold">My tickets</h1>
-            <Button variant="outline" className="gap-2" onClick={signOut}><LogOut className="h-4 w-4" aria-hidden="true" />Sign out</Button>
+    return <div className="mx-auto max-w-4xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+            <h1 className="text-3xl font-semibold tracking-tight">My tickets</h1>
+            <Button variant="ghost" className="min-h-11 gap-2 text-zinc-300" onClick={signOut}><LogOut className="size-4" aria-hidden="true" />Sign out</Button>
         </div>
         {tickets.isLoading && <p className="flex items-center gap-2 text-white/70" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Looking for your tickets…</p>}
-        {tickets.isError && <p className="text-red-300" role="alert">Your tickets could not be loaded. Please try again.</p>}
+        {tickets.isError && <p className="text-red-300" role="alert">Your tickets could not be loaded.{' '}
+            <button className="min-h-11 underline" disabled={tickets.isFetching} onClick={() => void tickets.refetch()}>Try again</button>
+        </p>}
         {deviceError && <p className="text-red-300" role="alert">This browser cannot create a playback key, so tickets cannot be played here.</p>}
-        {tickets.data && tickets.data.tickets.length === 0 && <p className="text-white/70">You have no tickets yet.</p>}
+        {tickets.data?.tickets.length === 0 && !tickets.isError && pendingGates.length === 0 && <Card className="space-y-4 rounded-2xl p-8 text-center">
+            <Ticket className="mx-auto size-8 text-indigo-300" aria-hidden="true" />
+            <p className="text-lg font-medium">You have no tickets yet.</p>
+            {(FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel) &&
+                <Button asChild className="min-h-11 rounded-full"><Link href="/discover">Browse screenings</Link></Button>}
+        </Card>}
         {pendingGates.length > 0 && <Card className="space-y-3 p-5">
             <p className="text-sm text-white/80">
                 Tickets bought before a security update of our sign-in may need one more sign-in to show up here. It opens the same
@@ -162,31 +176,37 @@ export function MyTickets() {
         </Card>}
         {tickets.data?.tickets.map(({ key, ticket }) => {
             const plan = device ? devicePlan(ticket, device.sessionPublicKey, tickets.dataUpdatedAt) : null;
-            const takenDown = tickets.data.takenDown.has(ticket.publication_id);
+            const item = tickets.data.publications.get(ticket.publication_id);
+            const takenDown = item?.availability === 'TAKEDOWN';
             // A taken-down video cannot be played; the Bridge refuses it too.
             const playable = playableStatus(ticket.status) && !takenDown;
-            return <Card key={ticket.ticket_id} className="space-y-3 p-5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                        <p className="font-medium">{ticket.publication_id}</p>
-                        <p className="text-sm text-white/60">
+            return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
+                <div className="flex flex-wrap items-center gap-4">
+                    <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-44"><ScreeningCover item={item} /></div>
+                    <div className="min-w-0 flex-1 basis-40">
+                        <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{screeningTitle(item, ticket.publication_id)}</h2>
+                        <p className="mt-1 text-sm text-zinc-400">
                             {ticketPrice(ticket.rail, ticket.gross_usdc_micro)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString()}
                         </p>
                     </div>
-                    <span className="rounded border border-white/15 px-2 py-1 text-xs text-white/80">{STATUS_LABELS[ticket.status]}</span>
+                    <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200">
+                        {takenDown && playableStatus(ticket.status) ? 'Removed' : STATUS_LABELS[ticket.status]}
+                    </span>
                 </div>
-                {playable && plan && device && <TicketDeviceArea linkEnabled={DEVICE_LINK_ENABLED} plan={plan}
-                    open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
-                    onWatch={() => void watch(ticket.ticket_id, key, plan)}
-                    player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
-                        ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'} />}
-                    link={(linkPlan) => <DeviceLink config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
-                        onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
-                        onStale={async () => { await tickets.refetch(); }} />} />}
-                {takenDown && <p className="text-sm text-amber-200">This video was removed and can no longer be watched.</p>}
-                {session.status === 'signed_in' && refundRequestable(ticket, tickets.dataUpdatedAt, takenDown) && <RefundRequest
-                    binding={{ network: config.auth.network, contractId: config.marketContractId }}
-                    ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl} takenDown={takenDown} />}
+                <div className="flex flex-wrap items-center gap-3 empty:hidden [&>div]:w-full">
+                    {playable && plan && device && <TicketDeviceArea linkEnabled={DEVICE_LINK_ENABLED} plan={plan}
+                        open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
+                        onWatch={() => void watch(ticket.ticket_id, key, plan)}
+                        player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
+                            ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'} />}
+                        link={(linkPlan) => <DeviceLink config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
+                            onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
+                            onStale={async () => { await tickets.refetch(); }} />} />}
+                    {takenDown && <p className="text-sm text-amber-200">This video was removed and can no longer be watched.</p>}
+                    {session.status === 'signed_in' && refundRequestable(ticket, tickets.dataUpdatedAt, takenDown) && <RefundRequest
+                        binding={{ network: config.auth.network, contractId: config.marketContractId }}
+                        ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl} takenDown={takenDown} />}
+                </div>
             </Card>;
         })}
     </div>;
