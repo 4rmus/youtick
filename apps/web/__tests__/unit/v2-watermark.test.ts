@@ -45,6 +45,14 @@ describe('V2 ticket player overlay copy', () => {
             device: {} as never, firstPlay: true,
         }));
         expect(html).toContain('Your ticket code A1B2-C3D4 is shown over the video while it plays.');
+        expect(html).toContain('Starting playback uses your ticket.');
+        expect(html).toMatch(/<button[^>]*aria-describedby=/);
+        expect(html).not.toMatch(/<video[^>]* (?:src|autoPlay)=/i);
+        const repeat = renderToStaticMarkup(React.createElement(TicketPlayer, {
+            bridgeUrl: 'https://bridge.example', network: 'testnet', contractId: 'market.testnet', ticketId: TICKET,
+            device: {} as never, firstPlay: false,
+        }));
+        expect(repeat).not.toContain('Starting playback uses your ticket.');
         // The overlay itself appears only once playback has started.
         expect(html).not.toContain('youtick · ');
         for (const claim of [/forensic/i, /per[- ]viewer/i, /traced/i, /unique to (?:each|every) viewer/i, /recording (?:is )?(?:blocked|prevented)/i]) {
