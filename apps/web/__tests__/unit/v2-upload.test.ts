@@ -6,6 +6,7 @@ import type { OidcEnvironment, PopupLike } from '@/lib/near-auth/oidc';
 import type { V2Config } from '@/lib/v2/config';
 
 vi.unmock('near-api-js');
+vi.mock('next/image', () => ({ default: () => null }));
 
 const featureFlags = vi.hoisted(() => ({
     enablePaidMediaLivepeerV1: true,

@@ -46,7 +46,7 @@ export const DELEGATE_TTL_BLOCKS = 600n;
 export const MIN_TICKET_PRICE_USDC = 5_000_000n;
 /** How long a fresh upload key stays valid; the Bridge's upload window is shorter. */
 export const UPLOAD_KEY_LIFETIME_MS = 24 * 60 * 60 * 1000;
-const MAX_TITLE_BYTES = 200;
+export const MAX_TITLE_BYTES = 200;
 const MAX_SOURCE_BYTES = 20_000_000_000n;
 /**
  * How long /studio waits for processing and the on-chain publication once the source is sent;
@@ -139,15 +139,18 @@ export interface UploadDeps {
 
 export class UploadError extends Error {}
 
+export function validUploadTitle(value: string): boolean {
+    const title = value.trim();
+    return hasTitleContent(title) && new TextEncoder().encode(title).length <= MAX_TITLE_BYTES && !/[\p{Cc}]/u.test(title);
+}
+
 /** The `create_paid_job` message with its keys in protocol order; the relayer refuses any other. */
 export function buildUploadMessage(input: {
     jobId: string; title: string; priceUsdc: string; expectedSourceBytes: string; profileConfigSha256: string;
     uploadPublicKey: string; uploadKeyExpiresAtMs: string;
 }): string {
     const title = input.title.trim();
-    if (!hasTitleContent(title) || new TextEncoder().encode(title).length > MAX_TITLE_BYTES || /[\p{Cc}]/u.test(title)) {
-        throw new UploadError('invalid_title');
-    }
+    if (!validUploadTitle(title)) throw new UploadError('invalid_title');
     if (!/^[1-9][0-9]{0,38}$/.test(input.priceUsdc) || BigInt(input.priceUsdc) < MIN_TICKET_PRICE_USDC) throw new UploadError('invalid_ticket_price');
     if (!/^[1-9][0-9]{0,19}$/.test(input.expectedSourceBytes) || BigInt(input.expectedSourceBytes) > MAX_SOURCE_BYTES) {
         throw new UploadError('source_limit_exceeded');
