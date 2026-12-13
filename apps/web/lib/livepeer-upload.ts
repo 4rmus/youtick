@@ -288,7 +288,7 @@ function draftStorage(accountId: string) {
         : { storage: sessionStorage, key: `${LIVEPEER_DRAFT_STORAGE_PREFIX}${accountId}` };
 }
 
-function readStoredUploadDraft(accountId: string): LivepeerUploadDraft | null {
+export function readStoredUploadDraft(accountId: string): LivepeerUploadDraft | null {
     try {
         return requireStoredUploadDraft(accountId);
     } catch {

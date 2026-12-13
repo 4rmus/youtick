@@ -14,10 +14,15 @@ import { V2_MEDIA_CONFIG, type V2MediaProfile } from '../constants';
 import { readLivepeerUploadProgress, type LivepeerMediaJob } from '../livepeer-publication';
 import {
     STREAM_PROFILE_HASH,
+    clearLivepeerJobSessionKey,
+    clearLivepeerUploadDraft,
+    forgetLivepeerUploadJob,
     livepeerUploadFeeUsdc,
     loadLivepeerJobSessionKey,
     persistLivepeerJobSessionKey,
     readLivepeerUploadDraft,
+    readStoredUploadDraft,
+    parseLivepeerPriceUsdc,
     requestLivepeerUploadIntent,
     setUploadDraftFlag,
     validateJobSessionIdentity,
@@ -128,6 +133,8 @@ export interface MediaJobView {
 
 export interface UploadDeps {
     view: ViewContract;
+    /** Mark the draft after approval, before a fee request can leave the tab. */
+    beforeFeeRelay?: () => void;
     /** Final-state access key of the user's account: nonce and the block height it was read at. */
     accessKey: (accountId: string, publicKey: string) => Promise<{ nonce: bigint; blockHeight: bigint }>;
     fetch?: typeof fetch;
@@ -253,6 +260,7 @@ async function relayApproval(input: RelayInput, bytes: Uint8Array, fields: { non
         issuer: config.auth.provider.issuer, clientId: config.auth.clientId, redirectUri: input.redirectUri,
         nonce: deps.randomNonce?.() ?? crypto.randomUUID(), audience: config.auth.provider.signingAudience, delegateBytes: bytes,
     }, deps.oidc);
+    if (input.path === '/v1/uploads') deps.beforeFeeRelay?.();
     let relayed = await postJson(fetcher, `${config.relayerUrl}${input.path}`, {
         access_token: accessToken, args: fields.args, nonce: fields.nonce.toString(), max_block_height: fields.maxBlockHeight.toString(),
     });
@@ -260,6 +268,8 @@ async function relayApproval(input: RelayInput, bytes: Uint8Array, fields: { non
     const uploadId = relayed.value.uploadId;
     for (let attempt = 0; relayed.status !== 200; attempt += 1) {
         if (relayed.status !== 202 || typeof uploadId !== 'string' || !/^[0-9a-f]{64}$/.test(uploadId) || attempt >= 20) {
+            // A failed status read does not undo a fee the relay already accepted.
+            if (input.path === '/v1/uploads' && attempt > 0) throw new UploadError('upload_pending');
             throw new UploadError(errorCode(relayed.value, 'upload_pending'));
         }
         await sleep(3_000);
@@ -270,6 +280,35 @@ async function relayApproval(input: RelayInput, bytes: Uint8Array, fields: { non
 
 async function readJob(deps: UploadDeps, marketContractId: string, jobId: string): Promise<MediaJobView | null> {
     return deps.view<MediaJobView | null>(marketContractId, 'get_media_job', { job_id: jobId });
+}
+
+export function clearStudioUpload(accountId: string, jobId: string) {
+    if (readStoredUploadDraft(accountId)?.jobId === jobId) clearLivepeerUploadDraft(accountId);
+    clearLivepeerJobSessionKey(accountId, jobId);
+    forgetLivepeerUploadJob(accountId, jobId);
+}
+
+/**
+ * A saved draft is a hint, never proof of payment. Check the same job on Market V2 before
+ * replacing the draft or offering Resume. The original file is verified by its fingerprint.
+ */
+export async function checkStudioUpload(view: ViewContract, contractId: string, accountId: string, file: File) {
+    const stored = readStoredUploadDraft(accountId);
+    if (!stored) return null;
+    const job = await view<MediaJobView | null>(contractId, 'get_media_job', { job_id: stored.jobId });
+    if (!job && stored.stage === 'payment_pending' && !stored.paymentAttempted) return null;
+    const draft = await readLivepeerUploadDraft(accountId, file);
+    if (job?.status === 'Published' && job.creator_id === accountId && job.job_id === stored.jobId && !draft) {
+        clearStudioUpload(accountId, stored.jobId);
+        return null;
+    }
+    if (!draft || draft.jobId !== stored.jobId) throw new UploadError('livepeer_resume_file_mismatch');
+    if (job && (job.job_id !== draft.jobId || job.creator_id !== accountId || job.title !== draft.title
+        || job.price_usdc !== parseLivepeerPriceUsdc(draft.price) || job.expected_source_bytes !== String(file.size))) {
+        throw new UploadError('livepeer_paid_job_conflict');
+    }
+    const state = job?.status === 'Published' ? 'published' : job?.status === 'Authorized' ? 'paid' : 'pending';
+    return { state, jobId: draft.jobId, title: draft.title, price: draft.price, processing: draft.stage === 'provider_processing' };
 }
 
 /** Polls final state until the job carries `uploadPublicKey` for this creator. */

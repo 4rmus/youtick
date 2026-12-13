@@ -16,17 +16,16 @@ import {
     LivepeerAdmissionDeniedError,
     advanceLivepeerUploadDraftStage,
     cancelLivepeerUpload,
-    clearLivepeerJobSessionKey,
-    clearLivepeerUploadDraft,
     createLivepeerJobId,
     fingerprintLivepeerSource,
-    forgetLivepeerUploadJob,
     heartbeatLivepeerUploadLease,
     livepeerSourceMaxBytes,
     livepeerUploadFeeUsdc,
     parseLivepeerPriceUsdc,
     preflightLivepeerUpload,
+    readStoredUploadDraft,
     requestLivepeerUploadIntent,
+    setUploadDraftFlag,
     uploadLivepeerSource,
     validateLivepeerSourceFile,
     writeLivepeerUploadDraft,
@@ -35,13 +34,13 @@ import {
 } from '@/lib/livepeer-upload';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
-    authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
+    authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
     MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, v2ProfileOf, v2UploadProfileHash, type ProcessingProbe,
 } from '@/lib/v2/upload';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
-const FORMATS = LIVEPEER_SOURCE_ACCEPT.replaceAll('.', '').toUpperCase().split(',').join(', ');
+const FORMATS = LIVEPEER_SOURCE_ACCEPT.replaceAll('.', '').toUpperCase().replace('WEBM', 'WebM').split(',').join(', ');
 const MIN_PRICE = formatUsdc(String(MIN_TICKET_PRICE_USDC));
 
 export function studioPrice(price: string): string | null {
@@ -81,13 +80,17 @@ const ERRORS: Record<string, string> = {
     media_provider_not_ready: 'Uploads are not available right now. No fee was taken; please try again later.',
     profile_not_allowed: 'This version of the app can no longer start uploads; reload or update. No fee was taken.',
     job_conflict: 'This upload id is already in use. Reload the page and start again.',
-    upload_not_confirmed: 'The fee was returned, so no upload was created. Please try again.',
-    upload_pending: 'Your payment is still being processed. Wait a minute, then use Resume.',
-    livepeer_processing_timeout: 'The fee is paid and the video is still being processed. Leave this page and come back later; Resume shows where it stands.',
+    draft_check_failed: 'We couldn’t check your previous upload. Select the video again to retry.',
+    upload_not_confirmed: 'We couldn’t confirm the upload. Check its status before trying again.',
+    livepeer_draft_write_failed: 'Your browser could not save this upload. Check that site storage is available.',
+    livepeer_pending_upload_exists: 'Another upload is waiting. Select its original file to check the status.',
+    livepeer_paid_job_conflict: 'The saved upload does not match the account or screening. Contact support before continuing.',
+    livepeer_job_missing: 'The upload is not visible yet. Check again in a minute.',
+    livepeer_processing_timeout: 'The fee is paid and the video is still being processed. Keep this tab open and check again later.',
     livepeer_upload_expired: 'This upload expired before the video was processed. The fee is not refunded; start a new upload.',
     livepeer_provider_failed: 'The video could not be processed. The fee is not refunded; start a new upload with another file.',
-    provider_recovery_not_ready: 'This upload cannot be resumed from here. Start a new upload.',
-    livepeer_resume_required: 'This upload was already paid. Use Resume to continue it.',
+    provider_recovery_not_ready: 'This upload is not ready to resume. Please check again later.',
+    livepeer_resume_required: 'Check the original upload before continuing.',
     upload_cancel_denied: 'This upload can no longer be discarded: the video was already received, or the job has ended. Use Resume to see where it stands.',
     livepeer_already_published: 'This screening is already published.',
     livepeer_resume_file_mismatch: 'Choose the same file you started this upload with.',
@@ -108,7 +111,14 @@ const PAID_ERRORS: Record<string, string> = {
     provider_admission_closed: 'Uploads are at capacity right now. Your fee is paid and this upload stays here; use Resume later.',
 };
 
-type Step = 'idle' | 'checking' | 'paying' | 'resuming' | 'uploading' | 'processing' | 'discarding' | 'published' | 'error';
+// Only definite refusals let the creator retry after a fee request left the browser.
+const FEE_REFUSALS = new Set([
+    'insufficient_balance', 'delegate_stale', 'approval_mismatch', 'approval_rejected', 'approval_expired',
+    'identity_limit_reached', 'daily_limit_reached', 'rate_limited', 'uploads_paused', 'quote_required',
+    'upload_invalid', 'upload_key_expired', 'profile_not_allowed', 'uploads_misconfigured', 'fee_mismatch',
+]);
+
+type Step = 'idle' | 'checking' | 'paying' | 'confirming' | 'resuming' | 'uploading' | 'processing' | 'discarding' | 'published' | 'error';
 
 export function uploadErrorMessage(error: unknown, feePaid = false): string {
     if (error instanceof LivepeerAdmissionDeniedError && error.reason && ADMISSION_ERRORS[error.reason]) {
@@ -116,12 +126,37 @@ export function uploadErrorMessage(error: unknown, feePaid = false): string {
     }
     const code = error instanceof UploadError || error instanceof Error ? error.message : '';
     return (feePaid ? PAID_ERRORS[code] : undefined) ?? ERRORS[code]
-        ?? `The upload did not complete (${code || 'unknown'}). Nothing was published; please try again.`;
+        ?? (feePaid ? 'The upload was interrupted. Use Resume to check the same upload.'
+            : 'We couldn’t complete the upload. Check your connection and try again.');
 }
 
 export function UploadForm() {
-    const { config, session, view } = useNearAuthV2();
-    const signedIn = session.status === 'signed_in';
+    const { config, session } = useNearAuthV2();
+    // The V1 upload client signs its Bridge envelopes with NEAR_CONFIG.marketContractId; V2 uploads
+    // need that to be Market V2, which the V2 web environment sets.
+    const configured = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === config.marketContractId;
+
+    if (!configured) {
+        return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title="Uploads are not open here"
+            description="This environment is not configured for V2 uploads." />;
+    }
+    if (session.status !== 'signed_in') {
+        return <Card className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
+            <Image src={artistPhoto} alt="" className="aspect-video w-full object-cover object-left md:h-full" />
+            <div className="min-w-0 space-y-5 self-center p-5 sm:p-9 md:py-14">
+                <p className="flex items-center gap-2 text-sm font-medium text-indigo-200"><Clapperboard aria-hidden="true" className="size-5" />Creator studio</p>
+                <h1 className="text-3xl font-semibold tracking-tight">Upload a screening</h1>
+                <p className="leading-relaxed text-zinc-300">Choose a video and set your ticket price. You’ll see the upload fee before you approve it.</p>
+                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel /></div>
+                <p className="text-sm text-zinc-400">Need creator access? <Link href="/apply" className="text-white underline underline-offset-4">Apply as an artist</Link></p>
+            </div>
+        </Card>;
+    }
+    return <ScreeningUpload key={session.accountId} session={session} />;
+}
+
+function ScreeningUpload({ session }: { session: { accountId: string; publicKey: string } }) {
+    const { config, view } = useNearAuthV2();
     const [file, setFile] = useState<File | null>(null);
     const [title, setTitle] = useState('');
     const [price, setPrice] = useState(MIN_PRICE);
@@ -129,14 +164,17 @@ export function UploadForm() {
     const [progress, setProgress] = useState(0);
     const [error, setError] = useState('');
     const [jobId, setJobId] = useState<string | null>(null);
-    const [resumable, setResumable] = useState(false);
+    const [recovery, setRecovery] = useState<'new' | 'pending' | 'paid' | 'processing'>('new');
+    const resumable = recovery === 'paid' || recovery === 'processing';
+    const pending = recovery === 'pending';
+    const discardDialog = useRef<HTMLDialogElement>(null);
+    const [savedName, setSavedName] = useState(() => readStoredUploadDraft(session.accountId)?.sourceName);
     const operation = useRef<AbortController | null>(null);
     useEffect(() => () => operation.current?.abort(), []);
 
     const balance = useQuery({
-        queryKey: ['v2UsdcBalance', signedIn ? session.accountId : null],
-        queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: (session as { accountId: string }).accountId }),
-        enabled: signedIn,
+        queryKey: ['v2UsdcBalance', session.accountId],
+        queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: session.accountId }),
     });
     const source = file && validateLivepeerSourceFile(file);
     const fee = file && source?.ok ? livepeerUploadFeeUsdc(file.size) : null;
@@ -145,16 +183,51 @@ export function UploadForm() {
     const priceUsdc = studioPrice(price);
     const titleBytes = new TextEncoder().encode(title.trim()).length;
     const titleValid = validUploadTitle(title);
-    const ready = enough && titleValid && priceUsdc !== null;
+    const ready = recovery === 'new' && enough && titleValid && priceUsdc !== null;
 
-    // The V1 upload client signs its Bridge envelopes with NEAR_CONFIG.marketContractId; V2 uploads
-    // need that to be Market V2, which the V2 web environment sets.
-    const configured = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === config.marketContractId;
-
-    const fail = useCallback((reason: unknown, feePaid = false) => {
+    function fail(reason: unknown, feePaid = false) {
         setStep('error');
         setError(uploadErrorMessage(reason, feePaid));
-    }, []);
+    }
+
+    async function selectFile(selected: File | null) {
+        if (operation.current) return;
+        setFile(selected);
+        setError('');
+        setStep('idle');
+        if (!selected || !validateLivepeerSourceFile(selected).ok) return;
+
+        const controller = new AbortController();
+        operation.current = controller;
+        setStep('checking');
+        try {
+            const saved = await checkStudioUpload(view, config.marketContractId, session.accountId, selected);
+            if (controller.signal.aborted) return;
+            if (saved) {
+                setJobId(saved.jobId);
+                setTitle(saved.title);
+                setPrice(saved.price);
+                if (saved.state === 'published') {
+                    clearStudioUpload(session.accountId, saved.jobId);
+                    setStep('published');
+                    return;
+                }
+                setRecovery(saved.state === 'pending' ? 'pending' : saved.processing ? 'processing' : 'paid');
+            } else if (pending) {
+                throw new UploadError('upload_not_confirmed');
+            } else {
+                setJobId(null);
+                setSavedName(undefined);
+            }
+            setStep('idle');
+        } catch (reason) {
+            if (controller.signal.aborted) return;
+            if (!pending) setFile(null);
+            fail(reason instanceof UploadError ? reason : new UploadError(pending ? 'upload_not_confirmed' : 'draft_check_failed'));
+        } finally {
+            if (operation.current === controller) operation.current = null;
+        }
+    }
 
     /** The Bridge state probe of the processing wait, for the file this tab holds. */
     const probeFor = useCallback(async (accountId: string, activeJobId: string, profileConfigSha256: string): Promise<ProcessingProbe> => {
@@ -174,20 +247,21 @@ export function UploadForm() {
     const awaitPublication = useCallback(async (accountId: string, activeJobId: string, controller: AbortController, waitMs: number, probe: ProcessingProbe) => {
         setProgress(100);
         setStep('processing');
+        setRecovery('processing');
         try {
             await awaitV2Publication({ accountId, jobId: activeJobId, waitMs, probe, signal: controller.signal });
         } catch (reason) {
             if (reason instanceof UploadError && reason.message !== 'livepeer_processing_timeout') {
-                setResumable(false);
+                clearStudioUpload(accountId, activeJobId);
+                setSavedName(undefined);
+                setRecovery('new');
                 setJobId(null);
             }
             // On the timeout the fee stays paid and the job stays resumable; only this page stops waiting.
             throw reason;
         }
-        clearLivepeerUploadDraft(accountId);
-        clearLivepeerJobSessionKey(accountId, activeJobId);
-        forgetLivepeerUploadJob(accountId, activeJobId);
-        setResumable(false);
+        clearStudioUpload(accountId, activeJobId);
+        setRecovery('new');
         setStep('published');
     }, []);
 
@@ -208,7 +282,7 @@ export function UploadForm() {
     }, [file, awaitPublication]);
 
     async function start() {
-        if (!signedIn || !file || !source?.ok || !ready || !priceUsdc || resumable || operation.current) return;
+        if (!file || !source?.ok || !ready || !priceUsdc || operation.current) return;
         // Opened in the click handler so the browser does not block the approval window.
         const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
         if (!popup) return fail(new UploadError('popup_blocked'));
@@ -217,30 +291,48 @@ export function UploadForm() {
         setError('');
         setProgress(0);
         const accountId = session.accountId;
+        let submittedJob: string | null = null;
         let feePaid = false;
         try {
             setStep('checking');
             const activeJobId = jobId ?? createLivepeerJobId();
+            const fingerprint = await fingerprintLivepeerSource(file);
+            controller.signal.throwIfAborted();
+            const previous = readStoredUploadDraft(accountId);
+            if (previous && previous.jobId !== activeJobId && (previous.paymentAttempted || previous.stage !== 'payment_pending')) {
+                setSavedName(previous.sourceName);
+                setFile(null);
+                throw new UploadError('livepeer_pending_upload_exists');
+            }
             setJobId(activeJobId);
             writeLivepeerUploadDraft(accountId, {
                 schema: 'youtick.livepeer-ui-draft.v2', stage: 'payment_pending', jobId: activeJobId, title: title.trim(), price,
                 sourceBytes: file.size, sourceName: file.name, sourceLastModified: file.lastModified,
-                sourceFingerprintSha256: await fingerprintLivepeerSource(file),
+                sourceFingerprintSha256: fingerprint,
             });
             await preflightLivepeerUpload({ accountId, jobId: activeJobId, generation: 1, expectedSourceBytes: file.size });
             setStep('paying');
             const paid = await authorizeV2PaidJob({
                 config, usdcContractId: NEAR_CONFIG.usdcContractId, session: { accountId, publicKey: session.publicKey },
                 jobId: activeJobId, title, priceUsdc, expectedSourceBytes: file.size, popup, redirectUri: window.location.origin,
-                deps: { view, accessKey: readAccessKey }, signal: controller.signal,
+                deps: {
+                    view, accessKey: readAccessKey,
+                    beforeFeeRelay: () => {
+                        controller.signal.throwIfAborted();
+                        setUploadDraftFlag(accountId, activeJobId, 'paymentAttempted', true);
+                        submittedJob = activeJobId;
+                        setStep('confirming');
+                    },
+                },
+                signal: controller.signal,
             });
             feePaid = true;
-            setResumable(true);
+            setRecovery('paid');
             advanceLivepeerUploadDraftStage(accountId, activeJobId, 'authorized');
             void balance.refetch();
             const intent = await requestLivepeerUploadIntent({
                 accountId, jobId: activeJobId, generation: 1, expectedSourceBytes: file.size,
-                sourceFingerprintSha256: await fingerprintLivepeerSource(file), sourceType: source.sourceType, signal: controller.signal,
+                sourceFingerprintSha256: fingerprint, sourceType: source.sourceType, signal: controller.signal,
                 // The hash the chain job carries (a reused job keeps its own).
                 profileId: PROFILE_ID, profileConfigSha256: paid.profileConfigSha256,
             });
@@ -248,7 +340,21 @@ export function UploadForm() {
                 await probeFor(accountId, activeJobId, paid.profileConfigSha256));
         } catch (reason) {
             if (!popup.closed) popup.close();
-            if (!controller.signal.aborted) fail(reason, feePaid);
+            if (controller.signal.aborted) return;
+            const code = reason instanceof Error ? reason.message : '';
+            if (!feePaid && submittedJob && FEE_REFUSALS.has(code)) {
+                try {
+                    clearStudioUpload(accountId, submittedJob);
+                    setJobId(null);
+                } catch {
+                    setRecovery('pending');
+                    return fail(new UploadError('upload_not_confirmed'));
+                }
+            } else if (!feePaid && (submittedJob || code === 'livepeer_resume_required')) {
+                setRecovery('pending');
+                return fail(new UploadError('upload_not_confirmed'));
+            }
+            fail(reason, feePaid);
         } finally {
             if (operation.current === controller) operation.current = null;
         }
@@ -260,7 +366,7 @@ export function UploadForm() {
      * Refused once the video was received (then Resume follows the publication) or the job has ended.
      */
     async function discard() {
-        if (!signedIn || !jobId || operation.current) return;
+        if (!jobId || recovery !== 'paid' || operation.current) return;
         const controller = new AbortController();
         operation.current = controller;
         const accountId = session.accountId;
@@ -276,17 +382,16 @@ export function UploadForm() {
         } finally {
             if (operation.current === controller) operation.current = null;
         }
-        clearLivepeerUploadDraft(accountId);
-        clearLivepeerJobSessionKey(accountId, activeJobId);
-        forgetLivepeerUploadJob(accountId, activeJobId);
-        setResumable(false);
+        clearStudioUpload(accountId, activeJobId);
+        setRecovery('new');
         setJobId(null);
+        setSavedName(undefined);
         setProgress(0);
         setStep('idle');
     }
 
     async function resume() {
-        if (!signedIn || !file || !jobId || operation.current) return;
+        if (!file || !jobId || !resumable || operation.current) return;
         const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
         if (!popup) return fail(new UploadError('popup_blocked'));
         const controller = new AbortController();
@@ -303,45 +408,31 @@ export function UploadForm() {
             const waitMs = processingWaitMs();
             const probe = await probeFor(session.accountId, jobId, v2UploadProfileHash());
             if ('state' in result) {
-                if (result.state === 'ONCHAIN_PUBLISHED') {
-                    await awaitPublication(session.accountId, jobId, controller, waitMs, probe);
-                } else if (TERMINAL_UPLOAD_STATES.includes(result.state)) {
+                if (TERMINAL_UPLOAD_STATES.includes(result.state)) {
                     // Nothing more can happen on this job; the next attempt is a new job.
-                    setResumable(false);
+                    clearStudioUpload(session.accountId, jobId);
+                    setSavedName(undefined);
+                    setRecovery('new');
                     setJobId(null);
                     throw new UploadError(terminalUploadErrorCode(result.state));
-                } else {
-                    // Source received; only media processing and the Bridge's publication remain.
-                    await awaitPublication(session.accountId, jobId, controller, waitMs, probe);
                 }
+                await awaitPublication(session.accountId, jobId, controller, waitMs, probe);
             } else {
                 await transfer(session.accountId, jobId, result, controller, waitMs, probe);
             }
         } catch (reason) {
             if (!popup.closed) popup.close();
             // A resumed upload was paid for.
-            if (!controller.signal.aborted) fail(reason, true);
+            if (controller.signal.aborted) return;
+            if (reason instanceof UploadError && reason.message === 'livepeer_already_published') {
+                setRecovery('pending');
+            }
+            fail(reason, true);
         } finally {
             if (operation.current === controller) operation.current = null;
         }
     }
 
-    if (!configured) {
-        return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title="Uploads are not open here"
-            description="This environment is not configured for V2 uploads." />;
-    }
-    if (!signedIn) {
-        return <Card className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
-            <Image src={artistPhoto} alt="" className="aspect-video w-full object-cover object-left md:h-full" />
-            <div className="min-w-0 space-y-5 self-center p-5 sm:p-9 md:py-14">
-                <p className="flex items-center gap-2 text-sm font-medium text-indigo-200"><Clapperboard aria-hidden="true" className="size-5" />Creator studio</p>
-                <h1 className="text-3xl font-semibold tracking-tight">Upload a screening</h1>
-                <p className="leading-relaxed text-zinc-300">Choose a video and set your ticket price. You’ll see the upload fee before you approve it.</p>
-                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel /></div>
-                <p className="text-sm text-zinc-400">Need creator access? <Link href="/apply" className="text-white underline underline-offset-4">Apply as an artist</Link></p>
-            </div>
-        </Card>;
-    }
     if (step === 'published') {
         return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title="Your screening is published"
             description="Open the ticket page to check how your screening appears.">
@@ -351,7 +442,7 @@ export function UploadForm() {
     }
 
     const busy = step !== 'idle' && step !== 'error';
-    const locked = busy || resumable;
+    const locked = busy || recovery !== 'new';
     const field = 'min-h-12 w-full rounded-xl border border-white/40 bg-black/50 px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:text-zinc-400';
     const action = 'min-h-12 w-full gap-2 whitespace-normal rounded-full px-5 text-base font-semibold';
     return <div className="mx-auto max-w-5xl space-y-4 sm:space-y-6">
@@ -366,12 +457,16 @@ export function UploadForm() {
                     <label className="relative flex min-h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-indigo-300/60 bg-indigo-400/[0.06] p-4 text-center focus-within:ring-2 focus-within:ring-indigo-300 hover:border-indigo-200 sm:min-h-48 sm:gap-2 sm:p-5">
                         <input type="file" aria-label="Video file" aria-describedby="studio-formats" accept={LIVEPEER_SOURCE_ACCEPT} disabled={locked}
                             className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
-                            onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(''); }} />
+                            onChange={(event) => {
+                                void selectFile(event.target.files?.[0] ?? null);
+                                event.target.value = '';
+                            }} />
                         {file ? <FileVideo className="size-7 text-indigo-300" aria-hidden="true" /> : <CloudUpload className="size-8 text-indigo-300" aria-hidden="true" />}
                         <span className="max-w-full text-lg font-semibold [overflow-wrap:anywhere]">{file ? file.name : 'Choose a video'}</span>
                         {file && <span className="text-sm text-zinc-300">{fileSize(file.size)}{!locked && <span className="ml-3 underline underline-offset-4">Change file</span>}</span>}
                         <span id="studio-formats" className={source?.ok ? 'sr-only sm:not-sr-only sm:text-sm sm:text-zinc-400' : 'text-sm text-zinc-400'}>{FORMATS} · Up to {fileSize(livepeerSourceMaxBytes())}</span>
                     </label>
+                    {savedName && !file && <p className="mt-2 text-sm text-indigo-200 [overflow-wrap:anywhere]">To check your previous upload, choose {savedName}.</p>}
                     {source && !source.ok && <p role="alert" className="mt-2 text-sm text-red-300">{ERRORS[source.error]}</p>}
                 </div>
                 <div>
@@ -398,48 +493,61 @@ export function UploadForm() {
             </div>
             <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:space-y-5 sm:p-7">
                 <h2 className="hidden text-xl font-semibold tracking-tight sm:block">Upload summary</h2>
-                <dl className="space-y-2 text-sm sm:space-y-4 text-zinc-300">
+                <dl className="space-y-2 text-sm text-zinc-300 sm:space-y-4">
                     <div className="flex flex-wrap justify-between gap-2">
                         <dt>Ticket price</dt><dd className="font-medium text-white">{priceUsdc ? `${formatUsdc(priceUsdc)} USDC` : '—'}</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
                         <dt>Your balance</dt><dd className="font-medium text-white">{availableBalance !== undefined ? `${formatUsdc(availableBalance)} USDC` : balance.isError ? 'Unavailable' : 'Checking…'}</dd>
                     </div>
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-white/15 pt-3 text-base sm:pt-5 font-medium text-white">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-white/15 pt-3 text-base font-medium text-white sm:pt-5">
                         <dt>Upload fee</dt><dd className="text-xl font-semibold">{fee ? `${formatUsdc(fee)} USDC` : '—'}</dd>
                     </div>
                 </dl>
-                {!resumable && !busy && balance.isError && <p role="alert" className="text-sm text-amber-200">
+                {!locked && balance.isError && <p role="alert" className="text-sm text-amber-200">
                     We couldn’t check your balance. <button className="min-h-11 underline" onClick={() => void balance.refetch()} disabled={balance.isFetching}>Try again</button>
                 </p>}
-                {!resumable && !busy && fee && availableBalance !== undefined && !enough && <p role="alert" className="text-sm text-amber-200">
+                {!locked && fee && availableBalance !== undefined && !enough && <p role="alert" className="text-sm text-amber-200">
                     Your balance is short by {formatUsdc(String(BigInt(fee) - BigInt(availableBalance)))} USDC.{' '}
                     {NEAR_NETWORK === 'testnet'
                         ? <>Send test USDC to your account <code className="break-all">{session.accountId}</code>.</>
                         : 'Please write to contact@youtick.net.'}
                     <button className="block min-h-11 underline" disabled={balance.isFetching} onClick={() => void balance.refetch()}>Refresh balance</button>
                 </p>}
-                {!busy && !resumable && source?.ok && !title && <p className="text-sm text-zinc-300">Enter a screening title to continue.</p>}
+                {!locked && source?.ok && !title && <p className="text-sm text-zinc-300">Enter a screening title to continue.</p>}
                 {step === 'error' && error && <p className="text-sm text-red-300" role="alert">{error}</p>}
+                {!pending && <p className="text-sm leading-relaxed text-zinc-400">{resumable
+                    ? 'Fee paid. Keep this tab open. You can resume without paying again.'
+                    : 'The processing fee is non-refundable. Keep this tab open until the upload finishes.'}</p>}
                 {busy ? <div role="status" className="space-y-3">
                     <p className="flex items-center gap-2 font-medium"><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
                         {step === 'checking' && 'Checking your video…'}
                         {step === 'paying' && 'Waiting for your approval…'}
+                        {step === 'confirming' && 'Confirming the upload fee…'}
                         {step === 'resuming' && 'Checking your upload…'}
                         {step === 'uploading' && `Uploading video · ${progress}%`}
                         {step === 'processing' && 'Upload complete. Processing your video…'}
                         {step === 'discarding' && 'Discarding upload…'}
                     </p>
-                    {step === 'uploading' && <progress className="w-full accent-indigo-300" value={progress} max={100} aria-label="Upload progress" />}
-                </div> : resumable ? <>
-                    <Button className={action} onClick={() => void resume()}>Resume this upload</Button>
-                    <Button variant="outline" className={action} onClick={() => void discard()}>Discard this upload</Button>
+                    {step === 'uploading' && <progress className="block h-2 w-full appearance-none overflow-hidden rounded-full bg-zinc-700 [&::-moz-progress-bar]:bg-indigo-300 [&::-webkit-progress-bar]:bg-zinc-700 [&::-webkit-progress-value]:bg-indigo-300" value={progress} max={100} aria-label="Upload progress" />}
+                </div> : pending ? <>
+                    {!error && <p role="status" className="text-sm text-amber-200">The upload is still unconfirmed. Check again in a minute.</p>}
+                    <Button className={action} onClick={() => void selectFile(file)}>Check upload status</Button>
+                    <p className="text-sm text-zinc-300">Don’t pay again. If the status doesn’t change, <a href="mailto:contact@youtick.net" className="underline">contact support</a>.</p>
+                </> : resumable ? <>
+                    <Button className={action} onClick={() => void resume()}>{recovery === 'processing' ? 'Check processing status' : 'Resume this upload'}</Button>
+                    {recovery === 'paid' && <Button variant="ghost" className="min-h-11 w-full text-zinc-300" onClick={() => discardDialog.current?.showModal()}>Discard this upload</Button>}
                 </> : <Button className={action} disabled={!ready} onClick={() => void start()}>
                     {fee ? `Pay ${formatUsdc(fee)} USDC and upload` : 'Pay and upload'}
                 </Button>}
-                <p className="text-sm leading-relaxed text-zinc-400">{resumable
-                    ? 'The upload fee is paid. Resume continues the same upload without another fee.'
-                    : 'The upload fee covers processing and is non-refundable. Keep this tab open until the upload finishes.'}</p>
+                <dialog ref={discardDialog} aria-labelledby="discard-title" className="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-2xl border border-white/15 bg-zinc-950 p-6 text-white backdrop:bg-black/75">
+                    <h2 id="discard-title" className="text-xl font-semibold">Discard this upload?</h2>
+                    <p className="text-zinc-300">You won’t be able to resume this upload. The fee will not be refunded.</p>
+                    <div className="flex flex-wrap justify-end gap-3">
+                        <Button variant="outline" className="min-h-11" onClick={() => discardDialog.current?.close()}>Keep upload</Button>
+                        <Button className="min-h-11 bg-red-300 text-black hover:bg-red-200" onClick={() => { discardDialog.current?.close(); void discard(); }}>Discard permanently</Button>
+                    </div>
+                </dialog>
             </Card>
         </div>
     </div>;

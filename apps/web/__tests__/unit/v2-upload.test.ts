@@ -160,14 +160,20 @@ describe('NEAR Auth upload fee', () => {
     it('asks for approval of the exact delegate, relays it and confirms the job key on chain', async () => {
         let uploadKey = '';
         const h = harness({ job: (reads) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: uploadKey } : null) });
+        const beforeFeeRelay = vi.fn(() => {
+            expect(h.requests.some((request) => request.url.endsWith('/oauth/token'))).toBe(true);
+            expect(h.requests.some((request) => request.url.endsWith('/v1/uploads'))).toBe(false);
+        });
         const pending = authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'Stüdyo kaydı', priceUsdc: '5000000', expectedSourceBytes: 2_000_000_000,
-            popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps,
+            popup: h.popup, redirectUri: 'https://youtick.test', deps: { ...h.deps, beforeFeeRelay },
         });
         pending.catch(() => undefined);
         await vi.waitFor(() => { const key = loadLivepeerJobSessionKey(session.accountId, JOB); expect(key).not.toBeNull(); uploadKey = key!.keyPair.getPublicKey().toString(); });
+        expect(beforeFeeRelay).not.toHaveBeenCalled();
         h.approve();
         expect(await pending).toEqual({ publicKey: uploadKey, profileConfigSha256: LEGACY_HASH });
+        expect(beforeFeeRelay).toHaveBeenCalledTimes(1);
         const relay = h.requests.find((request) => request.url === 'https://relayer.test/v1/uploads')!;
         const args = relay.body.args as { receiver_id: string; amount: string; msg: string };
         expect(args.receiver_id).toBe(MARKET);
