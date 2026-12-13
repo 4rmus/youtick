@@ -1,38 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { Check, Loader2 } from 'lucide-react';
+import { useFormVerification } from '@/hooks/useFormVerification';
 import { publicPage } from '@/components/PageShell';
 import { OPENING_NOTICE_LIMITS, OPENING_NOTICE_TURNSTILE_ACTION, type OpeningNoticeError } from '@/lib/opening-notice';
 import { notifyCopy, OPENING_NOTICE_CONTACT, type NotifyLocale } from './notify-copy';
-
-const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-
-type Turnstile = {
-    render(element: HTMLElement, options: Record<string, unknown>): string;
-    reset(widgetId: string): void;
-    remove(widgetId: string): void;
-};
-
-let turnstileScript: Promise<Turnstile> | null = null;
-
-function loadTurnstile(): Promise<Turnstile> {
-    const existing = (window as { turnstile?: Turnstile }).turnstile;
-    if (existing) return Promise.resolve(existing);
-    turnstileScript ??= new Promise<Turnstile>((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = TURNSTILE_SCRIPT;
-        script.async = true;
-        script.onload = () => {
-            const loaded = (window as { turnstile?: Turnstile }).turnstile;
-            if (loaded) resolve(loaded); else reject(new Error('turnstile_missing'));
-        };
-        script.onerror = () => { turnstileScript = null; reject(new Error('turnstile_load_failed')); };
-        document.head.appendChild(script);
-    });
-    return turnstileScript;
-}
 
 const ERROR_CODES: readonly OpeningNoticeError[] = ['invalid_request', 'consent_required', 'verification_failed', 'rate_limited', 'unavailable'];
 
@@ -43,41 +17,17 @@ function errorCode(value: unknown): OpeningNoticeError {
 
 export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; siteKey: string | null }) {
     const copy = notifyCopy[locale];
-    const widgetElement = useRef<HTMLDivElement>(null);
-    const widgetId = useRef<string | null>(null);
-    const [token, setToken] = useState<string | null>(null);
     const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
-    const [error, setError] = useState<OpeningNoticeError | 'verification_pending' | null>(null);
+    const [error, setError] = useState<OpeningNoticeError | null>(null);
+    const { widgetElement, token, failed, reset } = useFormVerification(state === 'sent' ? null : siteKey, OPENING_NOTICE_TURNSTILE_ACTION, locale);
+    const contact = <a className={publicPage.inlineLink} href={`mailto:${OPENING_NOTICE_CONTACT}`}>{OPENING_NOTICE_CONTACT}</a>;
+    const fallback = (
+        <p className="text-[15.5px] leading-relaxed text-zinc-300">
+            {copy.unavailable} {contact}
+        </p>
+    );
 
-    useEffect(() => {
-        if (!siteKey || state === 'sent') return;
-        let cancelled = false;
-        loadTurnstile().then((turnstile) => {
-            if (cancelled || !widgetElement.current || widgetId.current) return;
-            widgetId.current = turnstile.render(widgetElement.current, {
-                sitekey: siteKey,
-                action: OPENING_NOTICE_TURNSTILE_ACTION,
-                language: locale,
-                theme: 'dark',
-                callback: (value: string) => setToken(value),
-                'expired-callback': () => setToken(null),
-                'error-callback': () => setToken(null),
-            });
-        }).catch(() => { if (!cancelled) setError('unavailable'); });
-        return () => {
-            cancelled = true;
-            if (widgetId.current) (window as { turnstile?: Turnstile }).turnstile?.remove(widgetId.current);
-            widgetId.current = null;
-        };
-    }, [siteKey, locale, state]);
-
-    if (!siteKey) {
-        return (
-            <p className="text-[15.5px] leading-relaxed text-zinc-300">
-                {copy.unavailable} <a className={publicPage.inlineLink} href={`mailto:${OPENING_NOTICE_CONTACT}`}>{OPENING_NOTICE_CONTACT}</a>
-            </p>
-        );
-    }
+    if (!siteKey) return fallback;
 
     if (state === 'sent') {
         return (
@@ -91,7 +41,7 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
 
     async function onSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!token) { setError('verification_pending'); return; }
+        if (!token || state === 'sending') return;
         const form = new FormData(event.currentTarget);
         setState('sending');
         setError(null);
@@ -106,33 +56,40 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
                     turnstileToken: token,
                 }),
             });
-            if (response.ok) { setState('sent'); return; }
+            if (response.ok) {
+                setState('sent');
+                window.scrollTo({ top: 0, behavior: 'instant' });
+                return;
+            }
             setError(errorCode(await response.json().catch(() => null)));
         } catch {
             setError('unavailable');
         }
-        // A Turnstile token is single-use: get a fresh one before the next attempt.
-        setToken(null);
-        if (widgetId.current) (window as { turnstile?: Turnstile }).turnstile?.reset(widgetId.current);
+        reset();
         setState('idle');
     }
 
     const sending = state === 'sending';
     return (
-        <form onSubmit={onSubmit} className="space-y-7">
+        <form onSubmit={onSubmit} className="space-y-5">
             <div>
                 <label htmlFor="notify-email" className={publicPage.label}>{copy.email}</label>
                 <input id="notify-email" name="email" type="email" required maxLength={OPENING_NOTICE_LIMITS.email} autoComplete="email" className={publicPage.field} />
             </div>
             <label className={publicPage.consent}>
                 <input type="checkbox" name="consent" required className={publicPage.checkbox} />
-                <span>{copy.consent} <Link href="/privacy#opening-notices" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
+                <span>{copy.consent} <Link href="/privacy#opening-notices" target="_blank" rel="noopener noreferrer" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>
             <div ref={widgetElement} />
-            {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]}</p>}
-            <button type="submit" disabled={sending} className={`${publicPage.primary} w-full sm:w-auto`}>
-                {sending ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />{copy.sending}</> : copy.submit}
-            </button>
+            {failed ? <div role="alert" className={publicPage.alert}>{fallback}</div> : (
+                <>
+                    {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]} {error === 'unavailable' && contact}</p>}
+                    {!token && !sending && <p role="status" className={publicPage.hint}>{copy.errors.verification_pending} {contact}</p>}
+                    <button type="submit" disabled={sending || !token} className={`${publicPage.primary} w-full`}>
+                        {sending ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />{copy.sending}</> : copy.submit}
+                    </button>
+                </>
+            )}
         </form>
     );
 }

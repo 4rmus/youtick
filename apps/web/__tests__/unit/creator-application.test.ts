@@ -96,6 +96,13 @@ describe('creator application parsing', () => {
 });
 
 describe('creator application route', () => {
+    it('forwards a documentary as its own work type', async () => {
+        const context = deps();
+        const response = await handleCreatorApplication(request({ ...valid, workType: 'documentary' }), context);
+        expect(response.status).toBe(200);
+        expect(context.sent[0].text).toContain('Work type: Documentary');
+    });
+
     it('stays closed until the Turnstile secret and the mail sender are configured', async () => {
         for (const missing of [{ turnstileSecret: null }, { send: null }]) {
             const context = deps(missing);
@@ -162,6 +169,14 @@ describe('creator application route', () => {
 });
 
 describe('creator application pages', () => {
+    it.each([['en', 'Documentary'], ['tr', 'Belgesel']] as const)('requires a deliberate work type in %s', (locale, label) => {
+        const html = renderToStaticMarkup(React.createElement(CreatorApplicationForm, { locale, siteKey: 'site-key' }));
+        expect(html).toMatch(/<select[^>]*name="workType"[^>]*required/);
+        expect(html).toMatch(/<option[^>]*value=""[^>]*selected/);
+        expect(html).toMatch(new RegExp(`<option[^>]*value="documentary"[^>]*>${label}</option>`));
+        expect(html).toMatch(/<a[^>]*target="_blank"[^>]*href="\/privacy#creator-applications"/);
+    });
+
     it('links both landings to their application page', () => {
         expect(creatorApplyHref('en')).toBe('/apply');
         expect(creatorApplyHref('tr')).toBe('/tr/apply');

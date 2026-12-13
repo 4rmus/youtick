@@ -1,7 +1,7 @@
 // Creator applications: validation, Turnstile check, rate limit and the mail to the youtick inbox.
 // Nothing is stored; the inbox is the only record (privacy notice, "Creator applications").
 
-export const CREATOR_WORK_TYPES = ['concert', 'film', 'festival', 'other'] as const;
+export const CREATOR_WORK_TYPES = ['film', 'documentary', 'concert', 'festival', 'other'] as const;
 export type CreatorWorkType = (typeof CREATOR_WORK_TYPES)[number];
 
 export type CreatorApplication = {
@@ -120,6 +120,7 @@ export type CreatorApplicationMail = {
 const WORK_TYPE_LABELS: Record<CreatorWorkType, string> = {
     concert: 'Concert recording',
     film: 'Independent film',
+    documentary: 'Documentary',
     festival: 'Festival selection',
     other: 'Other',
 };

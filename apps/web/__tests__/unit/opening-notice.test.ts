@@ -125,6 +125,8 @@ describe('opening notice page', () => {
         const form = renderToStaticMarkup(React.createElement(OpeningNoticeForm, { locale: 'tr', siteKey: 'key' }));
         expect(form).toContain('<form');
         expect(form).toContain('href="/privacy#opening-notices"');
+        expect(form).toMatch(/<a[^>]*target="_blank"[^>]*href="\/privacy#opening-notices"/);
+        expect(form).toContain('İngilizce');
         expect(form).toContain('Bana haber ver');
     });
 

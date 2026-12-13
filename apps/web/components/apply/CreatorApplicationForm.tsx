@@ -1,44 +1,17 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { Check, ChevronDown, Loader2 } from 'lucide-react';
+import { useFormVerification } from '@/hooks/useFormVerification';
 import { publicPage } from '@/components/PageShell';
 import {
     CREATOR_APPLICATION_LIMITS,
     CREATOR_APPLICATION_TURNSTILE_ACTION,
     CREATOR_WORK_TYPES,
     type CreatorApplicationError,
-    type CreatorWorkType,
 } from '@/lib/creator-application';
 import { applyCopy, CREATOR_APPLICATION_CONTACT, type ApplyLocale } from './apply-copy';
-
-const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-
-type Turnstile = {
-    render(element: HTMLElement, options: Record<string, unknown>): string;
-    reset(widgetId: string): void;
-    remove(widgetId: string): void;
-};
-
-declare global {
-    interface Window { turnstile?: Turnstile }
-}
-
-let turnstileScript: Promise<Turnstile> | null = null;
-
-function loadTurnstile(): Promise<Turnstile> {
-    if (window.turnstile) return Promise.resolve(window.turnstile);
-    turnstileScript ??= new Promise<Turnstile>((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = TURNSTILE_SCRIPT;
-        script.async = true;
-        script.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('turnstile_missing')));
-        script.onerror = () => { turnstileScript = null; reject(new Error('turnstile_load_failed')); };
-        document.head.appendChild(script);
-    });
-    return turnstileScript;
-}
 
 const ERROR_CODES: readonly CreatorApplicationError[] = ['invalid_request', 'consent_required', 'verification_failed', 'rate_limited', 'unavailable'];
 
@@ -50,42 +23,17 @@ function errorCode(value: unknown): CreatorApplicationError {
 /** The site key is a build-time public value; without it the page shows the e-mail fallback instead of the form. */
 export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocale; siteKey: string | null }) {
     const copy = applyCopy[locale];
-    const widgetElement = useRef<HTMLDivElement>(null);
-    const widgetId = useRef<string | null>(null);
-    const [token, setToken] = useState<string | null>(null);
     const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
-    const [error, setError] = useState<CreatorApplicationError | 'verification_pending' | null>(null);
-    const [workType, setWorkType] = useState<CreatorWorkType>('concert');
+    const [error, setError] = useState<CreatorApplicationError | null>(null);
+    const { widgetElement, token, failed, reset } = useFormVerification(state === 'sent' ? null : siteKey, CREATOR_APPLICATION_TURNSTILE_ACTION, locale);
+    const contact = <a className={publicPage.inlineLink} href={`mailto:${CREATOR_APPLICATION_CONTACT}`}>{CREATOR_APPLICATION_CONTACT}</a>;
+    const fallback = (
+        <p className="text-[15.5px] leading-relaxed text-zinc-300">
+            {copy.unavailable} {contact}
+        </p>
+    );
 
-    useEffect(() => {
-        if (!siteKey || state === 'sent') return;
-        let cancelled = false;
-        loadTurnstile().then((turnstile) => {
-            if (cancelled || !widgetElement.current || widgetId.current) return;
-            widgetId.current = turnstile.render(widgetElement.current, {
-                sitekey: siteKey,
-                action: CREATOR_APPLICATION_TURNSTILE_ACTION,
-                language: locale,
-                theme: 'dark',
-                callback: (value: string) => setToken(value),
-                'expired-callback': () => setToken(null),
-                'error-callback': () => setToken(null),
-            });
-        }).catch(() => { if (!cancelled) setError('unavailable'); });
-        return () => {
-            cancelled = true;
-            if (widgetId.current) window.turnstile?.remove(widgetId.current);
-            widgetId.current = null;
-        };
-    }, [siteKey, locale, state]);
-
-    if (!siteKey) {
-        return (
-            <p className="text-[15.5px] leading-relaxed text-zinc-300">
-                {copy.unavailable} <a className={publicPage.inlineLink} href={`mailto:${CREATOR_APPLICATION_CONTACT}`}>{CREATOR_APPLICATION_CONTACT}</a>
-            </p>
-        );
-    }
+    if (!siteKey) return fallback;
 
     if (state === 'sent') {
         return (
@@ -99,7 +47,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
 
     async function onSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!token) { setError('verification_pending'); return; }
+        if (!token || state === 'sending') return;
         const form = new FormData(event.currentTarget);
         setState('sending');
         setError(null);
@@ -113,87 +61,110 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
                     email: form.get('email'),
                     country: form.get('country'),
                     workLink: form.get('workLink'),
-                    workType,
+                    workType: form.get('workType'),
                     plannedRelease: form.get('plannedRelease'),
                     message: form.get('message'),
                     consent: form.get('consent') === 'on',
                     turnstileToken: token,
                 }),
             });
-            if (response.ok) { setState('sent'); return; }
+            if (response.ok) {
+                setState('sent');
+                window.scrollTo({ top: 0, behavior: 'instant' });
+                return;
+            }
             setError(errorCode(await response.json().catch(() => null)));
         } catch {
             setError('unavailable');
         }
-        // A Turnstile token is single-use: get a fresh one before the next attempt.
-        setToken(null);
-        if (widgetId.current) window.turnstile?.reset(widgetId.current);
+        reset();
         setState('idle');
     }
 
     const sending = state === 'sending';
-    const optional = <span className="font-normal text-zinc-400">({copy.fields.optional})</span>;
     return (
-        <form onSubmit={onSubmit} className="space-y-7">
-            <div className="grid gap-7 sm:grid-cols-2 sm:gap-x-5">
+        <form onSubmit={onSubmit} className="space-y-5">
+            <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2">
+                <legend className={publicPage.legend}>{copy.fields.contact}</legend>
                 <div>
                     <label htmlFor="apply-name" className={publicPage.label}>{copy.fields.name}</label>
                     <input id="apply-name" name="name" required maxLength={CREATOR_APPLICATION_LIMITS.name} autoComplete="name" className={publicPage.field} />
                 </div>
                 <div>
-                    <label htmlFor="apply-email" className={publicPage.label}>{copy.fields.email}</label>
-                    <input id="apply-email" name="email" type="email" required maxLength={CREATOR_APPLICATION_LIMITS.email} autoComplete="email" className={publicPage.field} />
-                </div>
-                <div>
                     <label htmlFor="apply-country" className={publicPage.label}>{copy.fields.country}</label>
                     <input id="apply-country" name="country" required maxLength={CREATOR_APPLICATION_LIMITS.country} autoComplete="country-name" className={publicPage.field} />
                 </div>
-                <div>
-                    <label htmlFor="apply-work-type" className={publicPage.label}>{copy.fields.workType}</label>
-                    <div className="relative">
-                        <select
-                            id="apply-work-type"
-                            value={workType}
-                            onChange={(event) => setWorkType(event.target.value as CreatorWorkType)}
-                            className={`${publicPage.field} cursor-pointer appearance-none pr-11`}
-                        >
-                            {CREATOR_WORK_TYPES.map((type) => <option key={type} value={type} className="bg-zinc-900 text-white">{copy.workTypes[type]}</option>)}
-                        </select>
-                        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-zinc-300" />
+                <div className="sm:col-span-2">
+                    <label htmlFor="apply-email" className={publicPage.label}>{copy.fields.email}</label>
+                    <input id="apply-email" name="email" type="email" required maxLength={CREATOR_APPLICATION_LIMITS.email} autoComplete="email" className={publicPage.field} />
+                </div>
+            </fieldset>
+            <div className="border-t border-white/10 pt-5">
+                <fieldset className="grid min-w-0 gap-4">
+                    <legend className={publicPage.legend}>{copy.fields.work}</legend>
+                    <div>
+                        <label htmlFor="apply-work-type" className={publicPage.label}>{copy.fields.workType}</label>
+                        <div className="relative">
+                            <select
+                                id="apply-work-type"
+                                name="workType"
+                                required
+                                defaultValue=""
+                                className={`${publicPage.field} cursor-pointer appearance-none pr-11`}
+                            >
+                                <option value="" disabled>{copy.fields.chooseType}</option>
+                                {CREATOR_WORK_TYPES.map((type) => <option key={type} value={type} className="bg-zinc-900 text-white">{copy.workTypes[type]}</option>)}
+                            </select>
+                            <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-zinc-300" />
+                        </div>
+                    </div>
+                    <div>
+                        <label htmlFor="apply-work-link" className={publicPage.label}>{copy.fields.workLink}</label>
+                        <input id="apply-work-link" name="workLink" type="url" required pattern="https://.*" maxLength={CREATOR_APPLICATION_LIMITS.workLink} placeholder="https://" className={publicPage.field} aria-describedby="apply-work-link-hint" />
+                        <p id="apply-work-link-hint" className={publicPage.hint}>{copy.fields.workLinkHint}</p>
+                    </div>
+                </fieldset>
+            </div>
+            <details className="group border-y border-white/10 py-1">
+                <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-[15px] font-medium text-zinc-100">
+                    <span>{copy.fields.extras} <span className="font-normal text-zinc-400">({copy.fields.optional})</span></span>
+                    <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+                </summary>
+                <div className="space-y-4 pb-4 pt-2">
+                    <div>
+                        <label htmlFor="apply-planned" className={publicPage.label}>{copy.fields.plannedRelease}</label>
+                        <input id="apply-planned" name="plannedRelease" maxLength={CREATOR_APPLICATION_LIMITS.plannedRelease} className={publicPage.field} aria-describedby="apply-planned-hint" />
+                        <p id="apply-planned-hint" className={publicPage.hint}>{copy.fields.plannedReleaseHint}</p>
+                    </div>
+                    <div>
+                        <label htmlFor="apply-message" className={publicPage.label}>{copy.fields.message}</label>
+                        <textarea
+                            id="apply-message"
+                            name="message"
+                            rows={3}
+                            maxLength={CREATOR_APPLICATION_LIMITS.message}
+                            aria-describedby="apply-message-hint"
+                            className={`${publicPage.field} resize-y`}
+                        />
+                        <p id="apply-message-hint" className={publicPage.hint}>{copy.fields.messageHint}</p>
                     </div>
                 </div>
-            </div>
-            <div>
-                <label htmlFor="apply-work-link" className={publicPage.label}>{copy.fields.workLink}</label>
-                <input id="apply-work-link" name="workLink" type="url" required pattern="https://.*" maxLength={CREATOR_APPLICATION_LIMITS.workLink} placeholder="https://" className={publicPage.field} aria-describedby="apply-work-link-hint" />
-                <p id="apply-work-link-hint" className={publicPage.hint}>{copy.fields.workLinkHint}</p>
-            </div>
-            <div>
-                <label htmlFor="apply-planned" className={publicPage.label}>{copy.fields.plannedRelease} {optional}</label>
-                <input id="apply-planned" name="plannedRelease" maxLength={CREATOR_APPLICATION_LIMITS.plannedRelease} className={publicPage.field} aria-describedby="apply-planned-hint" />
-                <p id="apply-planned-hint" className={publicPage.hint}>{copy.fields.plannedReleaseHint}</p>
-            </div>
-            <div>
-                <label htmlFor="apply-message" className={publicPage.label}>{copy.fields.message} {optional}</label>
-                <textarea
-                    id="apply-message"
-                    name="message"
-                    rows={5}
-                    maxLength={CREATOR_APPLICATION_LIMITS.message}
-                    aria-describedby="apply-message-hint"
-                    className={`${publicPage.field} resize-y`}
-                />
-                <p id="apply-message-hint" className={publicPage.hint}>{copy.fields.messageHint}</p>
-            </div>
+            </details>
             <label className={publicPage.consent}>
                 <input type="checkbox" name="consent" required className={publicPage.checkbox} />
-                <span>{copy.consent} <Link href="/privacy#creator-applications" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
+                <span>{copy.consent} <Link href="/privacy#creator-applications" target="_blank" rel="noopener noreferrer" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>
             <div ref={widgetElement} />
-            {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]}</p>}
-            <button type="submit" disabled={sending} className={`${publicPage.primary} w-full sm:w-auto`}>
-                {sending ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />{copy.sending}</> : copy.submit}
-            </button>
+            {failed ? <div role="alert" className={publicPage.alert}>{fallback}</div> : (
+                <>
+                    {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]} {error === 'unavailable' && contact}</p>}
+                    {!token && !sending && <p role="status" className={publicPage.hint}>{copy.errors.verification_pending} {contact}</p>}
+                    <button type="submit" disabled={sending || !token} className={`${publicPage.primary} w-full`}>
+                        {sending ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />{copy.sending}</> : copy.submit}
+                    </button>
+                    <p className="text-center text-sm text-zinc-400">{copy.assurance}</p>
+                </>
+            )}
         </form>
     );
 }

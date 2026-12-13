@@ -26,7 +26,7 @@ const focus = 'focus-visible:outline-2 focus-visible:outline-offset-3 focus-visi
 export const publicPage = {
     wrap: 'mx-auto w-full max-w-[1280px] px-4 sm:px-8 lg:px-12',
     display: 'font-semibold tracking-[-0.03em] [font-stretch:90%] text-balance text-white',
-    eyebrow: 'mb-4 text-sm font-medium uppercase tracking-[0.14em] text-zinc-400',
+    eyebrow: 'mb-3 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.13em] text-zinc-200 before:size-2 before:rounded-full before:bg-[#708bff] before:shadow-[0_0_12px_#4466ff] sm:mb-5 sm:text-sm',
     lead: 'text-lg leading-relaxed text-zinc-300',
     focus,
     primary: cn('inline-flex min-h-13 items-center justify-center gap-2.5 rounded-full bg-white px-7 text-base font-semibold text-black transition-colors hover:bg-zinc-200 disabled:cursor-wait disabled:opacity-70', focus),
@@ -34,7 +34,8 @@ export const publicPage = {
     link: cn('inline-flex min-h-11 items-center gap-2 text-[15px] font-semibold text-white underline-offset-4 hover:underline', focus),
     /** A link inside a sentence. */
     inlineLink: cn('font-medium text-white underline decoration-white/40 underline-offset-4 hover:decoration-white', focus),
-    panel: 'rounded-2xl border border-white/10 bg-white/[0.035] p-5 sm:p-8 lg:p-10',
+    panel: 'rounded-2xl border border-white/10 bg-white/[0.035] p-4 sm:p-8',
+    legend: 'mb-4 text-xl font-semibold tracking-[-0.02em] text-white',
     label: 'mb-2 block text-[15px] font-medium text-zinc-100',
     hint: 'mt-2 text-sm leading-snug text-zinc-400',
     field: 'block min-h-12 w-full rounded-xl border border-white/40 bg-[#0b0b0c] px-4 py-3 text-base text-white transition-colors placeholder:text-zinc-400 hover:border-white/60 focus-visible:border-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white',
@@ -50,7 +51,7 @@ export const publicPage = {
 export function PublicPageShell({ locale, fontClassName, children }: { locale: 'en' | 'tr'; fontClassName?: string; children: ReactNode }) {
     return (
         <div lang={locale} dir="ltr" className={cn(fontClassName, 'min-h-[calc(100svh-4rem)] bg-[#0b0b0c] font-landing text-zinc-300 antialiased [color-scheme:dark] selection:bg-white selection:text-black')}>
-            <div className={cn(publicPage.wrap, 'py-16 sm:py-20 lg:py-24')}>{children}</div>
+            <div className={cn(publicPage.wrap, 'py-9 sm:py-14 lg:py-20')}>{children}</div>
         </div>
     );
 }
