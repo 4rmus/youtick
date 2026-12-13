@@ -3,11 +3,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowRightLeft, LogOut, Menu, User, X } from 'lucide-react';
+import { ArrowRightLeft, Globe, LogOut, Menu, User, X } from 'lucide-react';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { useWallet } from '@/components/providers/WalletProvider';
 import { Button } from '@/components/ui/button';
-import { getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
+import { faqHref, getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
 import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
 import { FEATURE_FLAGS, LAUNCH_STAGE } from '@/lib/constants';
@@ -43,28 +43,46 @@ export function Navbar() {
     const appLinks = accountId ? LINKS : LINKS.filter((link) => link.href !== '/profile');
 
     if (isLanding && !accountId) {
+        const showNotice = ![landingHome, ctas.primary.href, ctas.secondary.href].includes(pathname);
+        const links = [
+            ...sections.map(({ hash, label }) => ({ href: `${landingHome}#${hash}`, label })),
+            { href: faqHref(locale), label: locale === 'tr' ? 'SSS' : 'FAQ' },
+        ].map(({ href, label }) => (
+            <Link
+                key={href}
+                href={href}
+                aria-current={pathname === href ? 'page' : undefined}
+                className="flex min-h-12 items-center text-base font-medium text-zinc-300 hover:text-white aria-[current]:text-white lg:px-3 lg:text-sm"
+            >
+                {label}
+            </Link>
+        ));
         return (
             <nav className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur">
                 {/* The same grid as the landing (components/landing/LandingPage.tsx), so the wordmark lines up with the page. */}
-                <div className="mx-auto flex min-h-16 w-full max-w-[1280px] flex-wrap items-center justify-between gap-4 px-4 py-2 sm:px-8 lg:px-12">
-                    <Link href={landingHome} className="inline-flex min-h-11 items-center text-lg"><BrandWordmark /></Link>
-                    <div className="hidden items-center gap-1 lg:flex">
-                        {sections.map((section) => (
-                            <Link key={section.hash} href={`${landingHome}#${section.hash}`} className="inline-flex min-h-11 items-center rounded-md px-2.5 text-sm text-zinc-400 hover:text-white">{section.label}</Link>
-                        ))}
-                    </div>
-                    <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+                <div className="mx-auto flex min-h-16 w-full max-w-[1280px] items-center justify-between gap-2 px-4 py-2 sm:px-8 lg:px-12">
+                    <Link href={landingHome} className="inline-flex min-h-11 items-center text-[22px]"><BrandWordmark /></Link>
+                    <div className="hidden items-center lg:flex">{links}</div>
+                    <div className="flex items-center gap-1 sm:gap-3">
                         {counterpart && (
-                            <Link href={counterpart} hrefLang={otherLocale} lang={otherLocale} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-sm text-zinc-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green">
+                            <Link href={counterpart} hrefLang={otherLocale} lang={otherLocale} className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium text-zinc-200 hover:text-white">
+                                <Globe aria-hidden="true" className="size-4" />
                                 <span className="sm:hidden">{copy.nav.language.short}</span>{' '}
                                 <span className="sr-only sm:not-sr-only">{copy.nav.language.label}</span>
                             </Link>
                         )}
-                        <Button asChild size="sm" className="min-h-11 px-3.5 text-[13px]"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>
+                        {showNotice && <Button asChild size="sm" className="hidden min-h-11 rounded-full px-4 text-[13px] lg:inline-flex"><Link href={ctas.primary.href}>{ctas.primary.label}</Link></Button>}
                         {FEATURE_FLAGS.enablePaidMediaLivepeerV1 && (
                             <Button size="sm" className="min-h-11 px-3.5 text-[13px]" disabled={!isReady} onClick={() => void connect()}>{copy.nav.connect}</Button>
                         )}
+                        <button type="button" popoverTarget="public-menu" aria-label={locale === 'tr' ? 'Menü' : 'Menu'} className="grid size-11 place-items-center lg:hidden">
+                            <Menu aria-hidden="true" className="size-5" />
+                        </button>
                     </div>
+                </div>
+                <div id="public-menu" popover="auto" onClick={(event) => event.currentTarget.hidePopover()} className="fixed inset-x-0 top-16 m-0 max-h-[calc(100dvh-4rem)] w-full divide-y divide-white/10 overflow-y-auto border-b border-white/15 bg-black px-4 py-2 shadow-xl sm:px-8 lg:hidden">
+                    {links}
+                    {showNotice && <Link href={ctas.primary.href} className="flex min-h-12 items-center font-semibold text-white">{ctas.primary.label}</Link>}
                 </div>
             </nav>
         );
