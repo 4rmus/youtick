@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Loader2, LogOut, Play, Ticket } from 'lucide-react';
+import { Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
@@ -197,27 +197,33 @@ export function MyTickets() {
             const takenDown = item?.availability === 'TAKEDOWN';
             // A taken-down video cannot be played; the Bridge refuses it too.
             const playable = playableStatus(ticket.status) && !takenDown;
+            const showingPlayer = playable && plan && plan.kind !== 'link' && open === ticket.ticket_id;
+            const name = screeningTitle(item, ticket.publication_id);
             return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-center gap-4">
-                    <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-44"><ScreeningCover item={item} /></div>
+                    {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-44"><ScreeningCover item={item} /></div>}
                     <div className="min-w-0 flex-1 basis-40">
-                        <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{screeningTitle(item, ticket.publication_id)}</h2>
-                        <p className="mt-1 text-sm text-zinc-400">
+                        <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{name}</h2>
+                        {!showingPlayer && <p className="mt-1 text-sm text-zinc-400">
                             {ticketPrice(ticket.rail, ticket.gross_usdc_micro)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString()}
-                        </p>
+                        </p>}
                     </div>
-                    <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200">
+                    {showingPlayer ? <Button variant="ghost" size="icon" className="size-11 rounded-full"
+                        aria-label={turkish ? 'Oynatıcıyı kapat' : 'Close player'} onClick={() => setOpen(null)}>
+                        <X aria-hidden="true" />
+                    </Button> : <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200">
                         {takenDown && playableStatus(ticket.status)
                             ? (turkish ? 'Kaldırıldı' : 'Removed')
                             : (turkish ? STATUS_LABELS_TR : STATUS_LABELS)[ticket.status]}
-                    </span>
+                    </span>}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 empty:hidden [&>div]:w-full">
                     {playable && plan && device && <TicketDeviceArea turkish={turkish} linkEnabled={DEVICE_LINK_ENABLED} plan={plan}
                         open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
                         onWatch={() => void watch(ticket.ticket_id, key, plan)}
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
-                            ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'} />}
+                            ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
+                            title={name} cover={<ScreeningCover item={item} />} onFirstPlay={() => void tickets.refetch()} />}
                         link={(linkPlan) => <DeviceLink config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}

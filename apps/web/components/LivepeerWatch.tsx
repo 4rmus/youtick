@@ -170,22 +170,22 @@ export function LivepeerWatch({ jobId }: { jobId: string }) {
 
     const canPlay = entitlementQuery.data === true && publication.availability !== 'TAKEDOWN';
     const salesOpen = publication.availability === 'ACTIVE';
-    const coverUrl = livepeerPublicationCoverUrl(publication);
+    const coverUrl = publication.availability === 'TAKEDOWN' ? null : livepeerPublicationCoverUrl(publication);
 
     return (
         <PageShell className="max-w-5xl">
-            <Link href="/discover" className="mb-6 inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-white">
-                <ArrowLeft className="h-4 w-4" /> Discover
+            <Link href="/discover" className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm text-zinc-300 hover:text-white">
+                <ArrowLeft className="h-4 w-4" /> {language === 'tr' ? 'Keşfet' : 'Discover'}
             </Link>
-            <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-                <div>
-                    <h1 className="text-3xl font-bold">{publication.title}</h1>
-                    <p className="mt-2 text-sm text-zinc-400">{publication.creator_id}</p>
-                </div>
-                <p className="text-xl font-bold">{formatUsdc(publication.price_usdc)} USDC</p>
-            </div>
+            <header className="mb-5">
+                <h1 className="text-balance text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">{publication.title}</h1>
+                <p className="mt-2 break-all text-sm text-zinc-400">{publication.creator_id}</p>
+            </header>
 
-            {canPlay && accountId ? (
+            {publication.availability === 'TAKEDOWN' ? (
+                <ScreenState icon={<Video aria-hidden="true" className="size-7" />} title={language === 'tr' ? 'Gösterim kaldırıldı' : 'Screening removed'}
+                    description={language === 'tr' ? 'Bu video artık izlenemiyor.' : 'This video can no longer be watched.'} />
+            ) : canPlay && accountId ? (
                 <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-black">
                     <LivepeerPlayer
                         accountId={accountId}
@@ -205,7 +205,7 @@ export function LivepeerWatch({ jobId }: { jobId: string }) {
                 </div>
             ) : (
                 <div className="mx-auto max-w-3xl space-y-4">
-                    <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 p-4 text-center sm:p-8">
+                    <div className="relative flex min-h-64 items-center justify-center overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 px-4 py-8 text-center sm:min-h-80 sm:p-8">
                         {coverUrl && (
                             <Image
                                 fill
@@ -221,19 +221,17 @@ export function LivepeerWatch({ jobId }: { jobId: string }) {
                         <div aria-hidden="true" className="absolute inset-0 bg-black/70" />
                         <div className="relative max-w-lg">
                             <Lock className="mx-auto mb-3 h-8 w-8 text-zinc-300 sm:mb-4 sm:h-10 sm:w-10" />
-                            <h2 className="text-lg font-semibold">Ticket required</h2>
+                            <h2 className="text-xl font-semibold">{salesOpen ? 'Ticket required' : 'Ticket sales are paused'}</h2>
                             <p className="mt-2 text-sm text-zinc-300">
-                                {publication.availability === 'TAKEDOWN'
-                                    ? 'This video is unavailable.'
-                                    : publication.availability === 'SALES_SUSPENDED'
-                                        ? 'Ticket sales are paused. Existing ticket holders can still watch.'
-                                        : 'Connect your wallet to buy a ticket with USDC.'}
+                                {!salesOpen ? 'Existing ticket holders can still watch.' : accountId
+                                    ? 'One ticket for this screening.'
+                                    : `Connect your wallet to buy a ticket for ${formatUsdc(publication.price_usdc)} USDC.`}
                             </p>
                             {!accountId ? (
-                                <Button className="mt-4 sm:mt-6" onClick={() => void connect()} disabled={!isReady}>Connect wallet</Button>
-                            ) : (
+                                <Button className="mt-4 min-h-11 rounded-full sm:mt-6" onClick={() => void connect()} disabled={!isReady}>Connect wallet</Button>
+                            ) : salesOpen && (
                                 <>
-                                    <Button className="mt-4 sm:mt-6" disabled={!salesOpen || busy || entitlementQuery.isLoading} onClick={() => void purchase()}>
+                                    <Button className="mt-4 min-h-12 whitespace-normal rounded-full sm:mt-6" disabled={busy || entitlementQuery.isLoading} onClick={() => void purchase()}>
                                         {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                         Pay {formatUsdc(publication.price_usdc)} USDC · 1 payment approval
                                     </Button>
@@ -245,7 +243,7 @@ export function LivepeerWatch({ jobId }: { jobId: string }) {
                             {error && <p role="alert" className="mt-4 text-sm text-red-400">{error}</p>}
                         </div>
                     </div>
-                    {accountId && (
+                    {accountId && salesOpen && (
                         <MultiAssetPaymentPanel
                             accountId={accountId}
                             getWallet={getWallet}

@@ -50,6 +50,7 @@ export async function requestPlaybackV3Token(input: {
     ticketId: string;
     origin: string;
     device: DeviceKey;
+    signal?: AbortSignal;
     fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
@@ -62,20 +63,24 @@ export async function requestPlaybackV3Token(input: {
     const now = input.now ?? (() => Date.now());
     const retries = input.pendingRetries ?? 10;
     for (let attempt = 0; ; attempt += 1) {
+        input.signal?.throwIfAborted();
         const nowMs = now();
         const body = await buildPlaybackV3Body({
             network: input.network, contract_id: input.contractId, ticket_id: input.ticketId,
             session_public_key: input.device.sessionPublicKey, origin: input.origin, device_nonce: playbackDeviceNonce(),
             expires_at_ms: String(nowMs + MAX_PLAYBACK_REQUEST_TTL_MS - 30_000),
         }, input.device.sign, nowMs);
+        input.signal?.throwIfAborted();
+        const timeout = AbortSignal.timeout(30_000);
         let response: Response;
         try {
             response = await fetcher(`${input.bridgeUrl}/v3/playback-tokens`, {
                 method: 'POST', cache: 'no-store', credentials: 'omit',
                 headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-                signal: AbortSignal.timeout(30_000),
+                signal: input.signal ? AbortSignal.any([input.signal, timeout]) : timeout,
             });
         } catch {
+            input.signal?.throwIfAborted();
             throw new PlaybackV3Error('playback_unavailable', 0);
         }
         const value = await response.json().catch(() => ({})) as Record<string, unknown>;

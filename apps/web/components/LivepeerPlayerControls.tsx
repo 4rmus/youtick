@@ -8,7 +8,7 @@ import type { PlayerQuality } from '@/lib/livepeer-player-media';
 import { LivepeerSeekPreview } from './LivepeerSeekPreview';
 
 const control = 'inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-white hover:bg-white/15 active:bg-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-near-green disabled:cursor-not-allowed disabled:opacity-50';
-const select = 'h-11 min-w-0 rounded-md border border-white/25 bg-zinc-900 px-2 text-white focus-visible:outline-2 focus-visible:outline-near-green disabled:cursor-not-allowed disabled:opacity-50';
+const select = 'h-11 w-full min-w-0 rounded-md border border-white/25 bg-zinc-900 px-1 sm:px-2 text-white focus-visible:outline-2 focus-visible:outline-near-green disabled:cursor-not-allowed disabled:opacity-50';
 
 export function LivepeerPlayerControls({ language, qualities, quality, onQuality, token, previewVttUrl }: {
     language: PlayerLanguage; qualities: PlayerQuality[]; quality: number; onQuality: (index: number) => void;
@@ -61,7 +61,7 @@ export function LivepeerPlayerControls({ language, qualities, quality, onQuality
                 onKeyDownCapture={event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) { setPointerPreview(null); setKeyboardPreview(true); } }}
                 onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setKeyboardPreview(false); }}>
             {preview && <LivepeerSeekPreview key={previewVttUrl ?? 'time'} time={preview.time} ratio={preview.ratio} token={token} vttUrl={previewVttUrl} />}
-            <Player.Seek aria-label={copy.seek} className="relative flex h-8 w-full touch-none select-none items-center focus-visible:outline-2 focus-visible:outline-near-green">
+            <Player.Seek aria-label={copy.seek} className="relative flex h-11 w-full touch-none select-none items-center focus-visible:outline-2 focus-visible:outline-near-green">
                 <Player.Track className="relative h-1 grow rounded-full bg-white/30">
                     <Player.SeekBuffer className="absolute h-full rounded-full bg-white/35" />
                     <Player.Range className="absolute h-full rounded-full bg-near-green" />
@@ -73,16 +73,18 @@ export function LivepeerPlayerControls({ language, qualities, quality, onQuality
                 <Player.PlayPauseTrigger className={control} aria-label={playing ? copy.pause : copy.play} title={playing ? copy.pause : copy.play}>
                     {playing ? <Pause aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}
                 </Player.PlayPauseTrigger>
+                <Player.MuteTrigger className={control} aria-label={muted ? copy.unmute : copy.mute} title={muted ? copy.unmute : copy.mute}>
+                    {muted ? <VolumeX aria-hidden="true" size={20} /> : <Volume2 aria-hidden="true" size={20} />}
+                </Player.MuteTrigger>
                 <div className="hidden items-center sm:flex">
-                    <Player.MuteTrigger className={control} aria-label={muted ? copy.unmute : copy.mute} title={muted ? copy.unmute : copy.mute}>
-                        {muted ? <VolumeX aria-hidden="true" size={20} /> : <Volume2 aria-hidden="true" size={20} />}
-                    </Player.MuteTrigger>
                     <Player.Volume aria-label={copy.volume} className="relative flex h-11 w-16 touch-none items-center focus-visible:outline-2 focus-visible:outline-near-green">
                         <Player.Track className="relative h-1 grow rounded-full bg-white/30"><Player.Range className="absolute h-full rounded-full bg-white" /></Player.Track>
                         <Player.Thumb className="block h-3 w-3 rounded-full bg-white" />
                     </Player.Volume>
                 </div>
-                <span className="min-w-0 flex-1 whitespace-nowrap px-1 text-[11px] tabular-nums sm:text-xs">{playerTime(progress)} / {playerTime(duration)}</span>
+                <span className="min-w-0 flex-1 whitespace-nowrap text-[11px] tabular-nums sm:px-1 sm:text-xs">
+                    {playerTime(progress)}<span className={duration >= 3600 ? 'hidden min-[380px]:inline' : ''}> / {playerTime(duration)}</span>
+                </span>
                 <details ref={menu} data-state={open ? 'open' : 'closed'} onToggle={event => setOpen(event.currentTarget.open)}
                     onKeyDown={event => {
                         if (event.key === 'Escape') {
@@ -94,27 +96,25 @@ export function LivepeerPlayerControls({ language, qualities, quality, onQuality
                     <summary className={`${control} cursor-pointer list-none [&::-webkit-details-marker]:hidden`} aria-label={copy.settings} title={copy.settings}>
                         <Settings aria-hidden="true" size={20} />
                     </summary>
-                    <div role="group" aria-label={copy.settings} style={{ maxHeight: 'calc(100% - 64px)' }} className="absolute bottom-14 right-2 grid w-60 max-w-[calc(100%-1rem)] gap-2 overflow-y-auto rounded-lg border border-white/20 bg-zinc-950 p-3 text-sm shadow-xl">
-                        <label className="grid grid-cols-[1fr_8rem] items-center gap-2">{copy.speed}
+                    <div role="group" aria-label={copy.settings} className="absolute inset-x-1 bottom-12 grid max-h-[calc(100%-3rem)] grid-cols-3 gap-x-1 overflow-y-auto rounded-lg border border-white/20 bg-zinc-950 p-1 text-xs leading-4 shadow-xl sm:bottom-14 sm:left-auto sm:right-2 sm:max-h-[calc(100%-4rem)] sm:w-60 sm:grid-cols-1 sm:gap-2 sm:p-3 sm:text-sm">
+                        <label className="grid min-w-0 items-center sm:grid-cols-[1fr_8rem] sm:gap-2">{copy.speed}
                             <select aria-label={copy.speed} className={select} value={rate} onChange={event => store.getState().__controlsFunctions.setPlaybackRate(Number(event.target.value))}>
                                 {[0.75, 1, 1.25, 1.5, 2].map(value => <option key={value} value={value}>{value.toLocaleString(language)}×</option>)}
                             </select>
                         </label>
-                        <label className="grid grid-cols-[1fr_8rem] items-center gap-2">{copy.quality}
+                        <label className="grid min-w-0 items-center sm:grid-cols-[1fr_8rem] sm:gap-2">{copy.quality}
                             <select aria-label={copy.quality} className={select} value={quality} disabled={!qualities.length} onChange={event => onQuality(Number(event.target.value))}>
                                 <option value={-1}>{copy.auto}</option>
                                 {qualities.map(item => <option key={item.index} value={item.index}>{item.label}</option>)}
                             </select>
                         </label>
-                        <label className="grid grid-cols-[1fr_8rem] items-center gap-2">{copy.language}
+                        <label className="grid min-w-0 items-center sm:grid-cols-[1fr_8rem] sm:gap-2">{copy.language}
                             <select aria-label={copy.language} className={select} value={language} onChange={event => setPlayerLanguage(event.target.value as PlayerLanguage)}>
                                 <option value="tr">Türkçe</option><option value="en">English</option>
                             </select>
                         </label>
-                        <div className="flex items-center gap-2 border-t border-white/15 pt-2">
-                            <Player.MuteTrigger className={control} aria-label={muted ? copy.unmute : copy.mute} title={muted ? copy.unmute : copy.mute}>
-                                {muted ? <VolumeX aria-hidden="true" size={20} /> : <Volume2 aria-hidden="true" size={20} />}
-                            </Player.MuteTrigger>
+                        <div className="col-span-3 flex items-center gap-2 sm:col-span-1 sm:border-t sm:border-white/15 sm:pt-2">
+                            <Volume2 aria-hidden="true" size={18} className="mx-1" />
                             <Player.Volume aria-label={copy.volume} className="relative flex h-11 flex-1 touch-none items-center">
                                 <Player.Track className="relative h-1 grow rounded-full bg-white/30"><Player.Range className="absolute h-full rounded-full bg-white" /></Player.Track>
                                 <Player.Thumb className="block h-3 w-3 rounded-full bg-white" />

@@ -83,7 +83,17 @@ export function LivepeerPlayerSurface({ input, title, poster, language, mode, to
         void openWatchProgress(input, controller.signal).then(progress => {
             if (controller.signal.aborted) { progress?.destroy(); return; }
             recorder.current = progress;
-            if (!savedRecovery && video.played.length === 0 && video.paused && video.currentTime === 0) setResume(progress?.position ?? null);
+            // The viewer already pressed Play. Let saved progress win even when media loads first.
+            if (savedRecovery || video.played.length || !video.paused || video.currentTime !== 0) return;
+            if (progress?.position) {
+                setResume(progress.position);
+                return;
+            }
+            const play = () => {
+                if (video.paused && video.played.length === 0) void video.play().catch(() => {});
+            };
+            if (video.readyState >= 1) play();
+            else video.addEventListener('loadedmetadata', play, { once: true, signal: controller.signal });
         });
         const snapshot = (force = false) => {
             if (invalidated || restoring || renewing.current || video.readyState < 2 || !Number.isFinite(video.duration)) return;
@@ -173,8 +183,8 @@ export function LivepeerPlayerSurface({ input, title, poster, language, mode, to
                 const side = event.clientX - rect.left < rect.width / 2 ? -1 : 1;
                 const now = performance.now();
                 if (tap.current?.side === side && now - tap.current.time < 300) {
-                    const controls = store.getState().__controlsFunctions;
-                    if (side < 0) controls.requestSeekBack(10_000); else controls.requestSeekForward(10_000);
+                    // The SDK progress event can lag behind two quick, opposite jumps.
+                    store.getState().__controlsFunctions.requestSeek(event.currentTarget.currentTime + side * 10);
                     setJump(side); tap.current = null;
                 } else tap.current = { time: now, side };
             }} />
@@ -182,17 +192,17 @@ export function LivepeerPlayerSurface({ input, title, poster, language, mode, to
             <Loader2 className="motion-safe:animate-spin" aria-hidden="true" size={20} />{copy.loading}
         </Player.LoadingIndicator>
         {jump !== null && <div role="status" className={`pointer-events-none absolute top-1/3 rounded-full bg-black/75 px-4 py-3 text-sm ${jump < 0 ? 'left-4' : 'right-4'}`}>{jump < 0 ? copy.back : copy.forward}</div>}
-        {resume && <div data-state="open" className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/80 p-4">
-            <button disabled={!durationReady} className="min-h-11 rounded-md bg-near-green px-4 text-sm font-medium text-black hover:bg-near-green/90 active:bg-near-green/80 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={() => chooseResume(resume.position)}>{copy.resume} {playerTime(resume.position)}</button>
+        {resume && <div data-state="open" className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-black/80 p-2 sm:p-4">
+            <button disabled={!durationReady} className="min-h-11 rounded-full bg-white px-5 text-sm font-medium text-black hover:bg-zinc-200 active:bg-zinc-300 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={() => chooseResume(resume.position)}>{copy.resume} {playerTime(resume.position)}</button>
             <button disabled={!durationReady} className="min-h-11 rounded-md px-4 text-sm text-white hover:bg-white/15 active:bg-white/25 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-near-green" onClick={() => chooseResume(0)}>{copy.restart}</button>
         </div>}
-        <LivepeerPlayerControls language={language} qualities={qualities} quality={quality} token={token} previewVttUrl={previewVttUrl} onQuality={index => {
+        {!resume && <LivepeerPlayerControls language={language} qualities={qualities} quality={quality} token={token} previewVttUrl={previewVttUrl} onQuality={index => {
             const hls = hlsRef.current;
             if (!hls || (index !== -1 && !qualities.some(item => item.index === index))) return;
             if (index === -1) hls.loadLevel = -1;
             else hls.nextLevel = index;
             setQuality(index);
-        }} />
+        }} />}
         <Player.ErrorIndicator matcher="all" role="alert" className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-black/85 p-5 text-center">
             <p className="text-sm">{copy.unavailable}</p>
             <button className="min-h-11 rounded-md border border-white/30 px-4 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-near-green" onClick={retry}>{copy.retry}</button>

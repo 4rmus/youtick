@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Loader2, Maximize, Minimize, Play, RotateCcw, RotateCw, Ticket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { V2_MEDIA_CONFIG } from '@/lib/constants';
@@ -39,6 +39,7 @@ const ticketCopy = {
 /** Only an explicit Play can request the first token, which marks the ticket watched. */
 export function TicketPlayer(props: {
     bridgeUrl: string; network: string; contractId: string; ticketId: string; device: DeviceKey; firstPlay: boolean;
+    title?: string; cover?: ReactNode; onFirstPlay?: () => void;
 }) {
     const language = useSyncExternalStore(subscribePlayerLanguage, playerLanguage, () => 'en' as const);
     const copy = playerCopy[language];
@@ -134,9 +135,11 @@ export function TicketPlayer(props: {
             setState('error');
             setError(message);
         };
+        const events = new AbortController();
+        cleanup.current = () => events.abort();
         const request = () => requestPlaybackV3Token({
             bridgeUrl: props.bridgeUrl, network: props.network, contractId: props.contractId, ticketId: props.ticketId,
-            origin: window.location.origin, device: props.device,
+            origin: window.location.origin, device: props.device, signal: events.signal,
         });
         try {
             // Check the browser before spending the first play.
@@ -146,13 +149,14 @@ export function TicketPlayer(props: {
             if (native && !video.canPlayType('application/vnd.apple.mpegurl')) return fail(copy.unsupported);
             const access: PlaybackV3Token = await request();
             if (stale()) return;
+            // The first token follows mark_watched. Refresh the library from Market, not on Watch.
+            if (firstPlay) props.onFirstPlay?.();
             setStarted(true);
             let token = access.token;
             const stream = access.provider === 'cloudflare-stream';
             const hls = native ? null : new Hls(stream
                 ? createStreamHlsConfig(V2_MEDIA_CONFIG.streamCustomerCode)
                 : createLivepeerHlsConfig(() => token, access.playbackId));
-            const events = new AbortController();
             const play = () => void video.play().catch((reason) => {
                 if (stale() || reason?.name === 'AbortError') return;
                 if (reason?.name === 'NotAllowedError') setBlocked(true);
@@ -214,7 +218,7 @@ export function TicketPlayer(props: {
     return <div lang={language} className="w-full min-w-0 space-y-2">
         <div ref={frameRef} className="group relative flex flex-col overflow-hidden rounded-xl border border-white/15 bg-black [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
             <div className={`relative grid min-h-0 place-items-center ${active ? 'aspect-video flex-1' : 'grow'}`}>
-                <video ref={videoRef} className="absolute inset-0 h-full w-full [&::-webkit-media-controls-fullscreen-button]:hidden" controls={active} playsInline
+                <video ref={videoRef} aria-label={props.title} className="absolute inset-0 h-full w-full [&::-webkit-media-controls-fullscreen-button]:hidden" controls={active} playsInline
                     controlsList="nofullscreen noremoteplayback noplaybackrate" disablePictureInPicture disableRemotePlayback
                     onWaiting={() => setBuffering(true)} onCanPlay={() => setBuffering(false)}
                     onPlaying={() => { setBlocked(false); setBuffering(false); }} />
@@ -228,7 +232,8 @@ export function TicketPlayer(props: {
                     </Button> : buffering && <div role="status" className="pointer-events-none relative flex items-center gap-2 rounded-full bg-black/80 px-4 py-2 text-sm">
                         <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />{copy.loading}
                     </div>}
-                </> : <div className="relative flex min-h-44 w-full flex-col items-center justify-center gap-4 bg-gradient-to-b from-slate-900 to-zinc-950 p-4 text-center sm:min-h-64 sm:p-6 lg:min-h-80">
+                </> : <div className="relative isolate flex min-h-48 w-full flex-col items-center justify-center gap-4 bg-gradient-to-b from-slate-900 to-zinc-950 p-4 text-center sm:min-h-64 sm:p-6 lg:min-h-80">
+                    {props.cover && <div className="absolute inset-0 -z-10">{props.cover}<div className="absolute inset-0 bg-black/75" /></div>}
                     {state === 'loading' ? <p role="status" className="flex items-center gap-2 text-sm text-zinc-200">
                         <Loader2 aria-hidden="true" className="size-5 motion-safe:animate-spin" />{copy.checking}
                     </p> : <>

@@ -34,7 +34,7 @@ function LivepeerPlayerGate(props: LivepeerPlayerProps) {
     return <div lang={language} className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-black p-6 text-center text-white">
         {props.poster && <Image fill priority unoptimized src={props.poster} alt="" sizes="(min-width: 1024px) 1024px, 100vw" className="object-cover" onError={event => { event.currentTarget.hidden = true; }} />}
         <div aria-hidden="true" className="absolute inset-0 bg-black/50" />
-        <Button className="relative min-h-11 gap-2" onClick={() => setStarted(true)}>
+        <Button className="relative min-h-12 gap-2 rounded-full px-6 text-base" onClick={() => setStarted(true)}>
             <Play size={20} aria-hidden="true" />{playerCopy[language].play}
         </Button>
     </div>;
@@ -198,7 +198,7 @@ function LivepeerPlayerSession({
         const publicActivation = FEATURE_FLAGS.publicTestnetVideoV1 && FEATURE_FLAGS.enablePlaybackAuthorizerV2;
         const canActivate = publicActivation && (error?.message === 'device_session_required' || error?.message === 'playback_denied' || activationPending);
         const primaryVerification = needsSession && !activationPending && (canActivate || !FEATURE_FLAGS.publicTestnetVideoV1);
-        return <div lang={language} className={`relative flex items-center justify-center overflow-hidden rounded-lg bg-black p-6 text-center text-white ${canActivate ? 'min-h-64 sm:aspect-video' : 'aspect-video'}`}>
+        return <div lang={language} className={`relative flex items-center justify-center overflow-hidden rounded-lg bg-black p-6 text-center text-white ${canActivate ? 'min-h-64 sm:min-h-80' : 'min-h-48 sm:min-h-64'}`}>
             {poster && <Image fill priority unoptimized src={poster} alt="" sizes="(min-width: 1024px) 1024px, 100vw" className="object-cover" onError={event => { event.currentTarget.hidden = true; }} />}
             <div aria-hidden="true" className="absolute inset-0 bg-black/75" />
             {error ? <div role="alert" className="relative max-w-sm">
@@ -216,7 +216,7 @@ function LivepeerPlayerSession({
 
     return <Player.Root key={attempt}
         src={mode === 'native' ? src.map(source => ({ ...source, type: 'video' as const })) : src}
-        playbackId={playbackId} jwt={accessToken} autoPlay preload="metadata" videoQuality="auto" storage={null}
+        playbackId={playbackId} jwt={accessToken} preload="metadata" videoQuality="auto" storage={null}
         onPlaybackEvents={recordVideoPlaybackEvents}>
         <LivepeerPlayerSurface input={input} title={title} poster={poster} language={language} mode={mode}
             token={accessToken} tokenRef={tokenRef} recoveryRef={recovery} retry={retry} previewVttUrl={previewVttUrl} />

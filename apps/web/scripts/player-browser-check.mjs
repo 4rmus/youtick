@@ -36,6 +36,9 @@ const native=new URL(location.href).searchParams.has('native');const url='https:
 window.logout=clearDeviceSession;
 function App(){const [attempt,setAttempt]=useState(0);const [token,setToken]=useState('aaa.bbb.ccc');const tokenRef=useRef(token);const recoveryRef=useRef(null);const [previewUrl,setPreviewUrl]=useState(new URL(location.href).searchParams.has('full-hd')?undefined:'https://playback.livepeer.studio/asset/hls/fixture1/preview.vtt');window.disablePreview=()=>setPreviewUrl(undefined);
 const language=useSyncExternalStore(subscribePlayerLanguage,playerLanguage,()=> 'en');
+// In the app the surface mounts only after the Play gate.
+const [started,setStarted]=useState(false);
+if(!started)return <button onClick={()=>setStarted(true)}>{language==='tr'?'Oynat':'Play'}</button>;
 window.renew=()=>{const next='aaa.bbb.'+Date.now();tokenRef.current=next;setToken(next);return next};window.retry=()=>setAttempt(n=>n+1);
 return <Player.Root key={attempt} src={getSrc(url).map(s=>native?{...s,type:'video'}:s)} playbackId="fixture1" jwt={token} preload="metadata" videoQuality="auto" storage={null} onPlaybackEvents={events=>{recordVideoPlaybackEvents(events);window.metricEvents=(window.metricEvents||[]).concat(events.map(event=>event.type))}}>
 <LivepeerPlayerSurface input={input} title="Local player check" language={language} mode={native?'native':'hls'} token={token} tokenRef={tokenRef} recoveryRef={recoveryRef} retry={window.retry} previewVttUrl={previewUrl}/></Player.Root>}
@@ -118,8 +121,14 @@ try {
   await limited.close();
   await page.setViewportSize({width:1000,height:760});
  }
- await page.goto(fullHd&&!extended?url+'?full-hd':url);await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);
- await page.getByRole('button',{name:'Play',exact:true}).click();await page.waitForFunction(()=>document.querySelector('video').currentTime>1);
+ const openPlayer=async(name='Play')=>{
+  await page.getByRole('button',{name,exact:true}).waitFor();
+  assert.equal(await page.locator('video').count(),0);
+  await page.getByRole('button',{name,exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);
+ };
+ await page.goto(fullHd&&!extended?url+'?full-hd':url);await openPlayer();
+ await page.waitForFunction(()=>document.querySelector('video').currentTime>1);
  if(fullHd) {
   await page.locator('video').hover();await page.getByLabel('Settings',{exact:true}).first().click();
   const dimensions=[];
@@ -174,15 +183,24 @@ try {
  await page.getByRole('combobox',{name:'Speed'}).focus();const before=await page.locator('video').evaluate(v=>v.currentTime);await page.keyboard.press('ArrowRight');assert.ok((await page.locator('video').evaluate(v=>v.currentTime))-before<2);await page.keyboard.press('Escape');
  await page.locator('video').evaluate(v=>{v.pause();v.currentTime=20});await page.waitForFunction(()=>document.querySelector('video').readyState>=2);await page.locator('video').evaluate(v=>v.dispatchEvent(new Event('pause')));
  await page.waitForFunction(async()=>{const request=indexedDB.open('youtick:device-session:v2:testnet:market.testnet:'+location.origin,1);return new Promise(resolve=>{request.onsuccess=()=>{const tx=request.result.transaction('sessions');const q=tx.objectStore('sessions').get('watch-progress:'+JSON.stringify(['buyer.testnet','fixture',1,'fixture1']));q.onsuccess=()=>resolve(q.result?.position>=19);tx.oncomplete=()=>request.result.close()}})});
- await page.reload();await page.getByRole('button',{name:/Continue from/}).waitFor();await page.reload();await page.getByRole('button',{name:/Continue from/}).click();await page.waitForFunction(()=>document.querySelector('video').currentTime>=19);
+ await page.reload();await openPlayer();await page.getByRole('button',{name:/Continue from/}).waitFor();
+ assert.ok(await page.locator('video').evaluate(v=>v.paused&&v.currentTime===0));
+ await page.reload();await openPlayer();await page.getByRole('button',{name:/Continue from/}).click();await page.waitForFunction(()=>document.querySelector('video').currentTime>=19);
  await page.locator('video').hover();await page.getByLabel('Settings',{exact:true}).first().click();await page.getByRole('combobox',{name:'Language'}).selectOption('tr');await page.setViewportSize({width:320,height:650});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=320));
- await page.screenshot({path:join(output,'player-mobile-settings.png')});await page.setViewportSize({width:1000,height:760});await page.screenshot({path:join(output,'player-desktop-settings.png')});
+ for(const name of ['Hız','Kalite','Dil'])await expect(page.getByRole('combobox',{name,exact:true})).toBeInViewport({ratio:0.95});
+ await page.screenshot({path:join(output,'player-mobile-settings.png')});
+ await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Sesi kapat',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('video').muted||document.querySelector('video').volume===0);
+ await page.getByRole('button',{name:'Sesi aç',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('video').muted&&document.querySelector('video').volume>0);
+ await page.getByLabel('Ayarlar',{exact:true}).first().click();await page.setViewportSize({width:1000,height:760});await page.screenshot({path:join(output,'player-desktop-settings.png')});
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'Tam ekran',exact:true}).click();await page.waitForFunction(()=>Boolean(document.fullscreenElement));await page.getByLabel('Ayarlar',{exact:true}).first().click();await page.screenshot({path:join(output,'player-fullscreen.png')});await page.getByLabel('Ayarlar',{exact:true}).first().click();await page.evaluate(()=>document.exitFullscreen());
  await page.locator('video').evaluate(v=>{v.pause();v.currentTime=20});await page.waitForFunction(()=>document.querySelector('video').readyState>=2);await page.setViewportSize({width:320,height:650});await page.touchscreen.tap(60,70);await page.touchscreen.tap(60,70);await page.waitForFunction(()=>Math.abs(document.querySelector('video').currentTime-10)<1);await page.touchscreen.tap(270,70);await page.touchscreen.tap(270,70);await page.waitForFunction(()=>Math.abs(document.querySelector('video').currentTime-20)<1);await page.setViewportSize({width:1000,height:760});
- await page.evaluate(()=>window.logout());await page.reload();await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);assert.equal(await page.getByRole('button',{name:/Devam et:/}).count(),0);
+ await page.evaluate(()=>window.logout());await page.reload();await openPlayer('Oynat');assert.equal(await page.getByRole('button',{name:/Devam et:/}).count(),0);
  // Local MP4 through native source handling verifies SDK renewal, not real Safari HLS support.
  const beforeTelemetry=telemetryRequests;
- await page.goto(url+'?native');await page.waitForFunction(()=>document.querySelector('video')?.readyState>=2);await page.getByRole('button',{name:'Oynat',exact:true}).click();await page.locator('video').evaluate(v=>{v.currentTime=20;v.playbackRate=1.5});await page.waitForFunction(()=>document.querySelector('video').currentTime>=20);
+ await page.goto(url+'?native');await openPlayer('Oynat');await page.waitForFunction(()=>!document.querySelector('video').paused);await page.locator('video').evaluate(v=>{v.currentTime=20;v.playbackRate=1.5});await page.waitForFunction(()=>document.querySelector('video').currentTime>=20);
  for(let i=0;i<2;i++){const previous=await page.locator('video').evaluate(v=>v.currentTime);const token=await page.evaluate(()=>window.renew());await page.waitForFunction(token=>document.querySelector('video').currentSrc.includes(token)&&document.querySelector('video').readyState>=2&&!document.querySelector('video').paused,token);assert.ok((await page.locator('video').evaluate(v=>v.currentTime))>=previous-1);assert.equal(await page.locator('video').evaluate(v=>v.playbackRate),1.5)}
  const originalVideo=await page.locator('video').elementHandle();await page.locator('video').evaluate(v=>v.pause());const pausedAt=await page.locator('video').evaluate(v=>v.currentTime);const pausedToken=await page.evaluate(()=>window.renew());await page.waitForFunction(t=>document.querySelector('video').currentSrc.includes(t)&&document.querySelector('video').readyState>=2,pausedToken);assert.equal(await originalVideo.evaluate(v=>v===document.querySelector('video')),true);assert.equal(await page.locator('video').evaluate(v=>v.paused),true);assert.ok(Math.abs((await page.locator('video').evaluate(v=>v.currentTime))-pausedAt)<1);
  await page.waitForFunction(()=>window.metricEvents?.includes('heartbeat'));assert.ok(nativeTokens.size>=4);assert.equal(telemetryRequests,beforeTelemetry);assert.deepEqual(errors,[]);assert.ok(mediaRequests>3);
