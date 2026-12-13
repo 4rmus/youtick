@@ -67,7 +67,7 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
                 poster={poster.src}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
-                className="absolute inset-0 h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover opacity-60 mix-blend-screen"
             >
                 {allowed && <source src={HERO_VIDEO_SRC} type="video/mp4" />}
             </video>
@@ -86,7 +86,7 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
                         }
                     }}
                     aria-label={playing ? labels.pause : labels.play}
-                    className="absolute right-4 top-20 z-20 flex size-11 items-center justify-center rounded-full border border-white/25 bg-black/40 text-white backdrop-blur-sm transition-colors hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white sm:bottom-8 sm:right-8 sm:top-auto"
+                    className="absolute right-4 top-5 z-20 flex size-11 items-center justify-center rounded-full border border-white/25 bg-black/40 text-white backdrop-blur-sm transition-colors hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white sm:bottom-10 sm:right-[max(2rem,calc((100vw-74rem)/2))] sm:top-auto"
                 >
                     {playing ? <Pause className="size-4 fill-current stroke-none" /> : <Play className="size-4 fill-current stroke-none" />}
                 </button>

@@ -22,12 +22,10 @@ export type LandingCopy = {
     };
     hero: {
         badge: string;
-        /** One sentence: what you watch here and where it comes from. */
+        /** One sentence naming the kinds of work on offer. */
         title: string;
         /** The terms in the viewer's words: one ticket, one work, at home, no subscription. */
         lead: string;
-        /** One line under each hero button, saying who it is for or what follows. */
-        hints: { notify: string; apply: string };
         /** Labels of the button that pauses and resumes the background video. */
         video: { pause: string; play: string };
         /** The text link under the buttons while the opening programme is shown. */
@@ -36,7 +34,6 @@ export type LandingCopy = {
     };
     /** What you will find on youtick: one card per kind of work, each with a stock photo and its description. */
     works: {
-        eyebrow: string;
         title: string;
         lead: string;
         items: readonly { kind: LandingWorkKind; title: string; text: string; alt: string }[];
@@ -63,7 +60,7 @@ export type LandingCopy = {
         support: string;
     };
     ctas: {
-        /** The opening notice (viewers): hero, viewer section and navbar. */
+        /** The opening notice (viewers): hero, viewer section and information pages. */
         notify: string;
         /** The artist application: hero and artist section. */
         apply: string;
@@ -100,18 +97,13 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Opening February 2027',
-                title: 'Independent films, documentaries and concert recordings, straight from the people who made them.',
-                lead: 'One ticket for one work. Watch it at home when you like, with no subscription.',
-                hints: {
-                    notify: 'We write to you once, when it opens.',
-                    apply: 'For filmmakers, documentary makers and musicians.',
-                },
+                title: 'Independent films, documentaries and concert recordings.',
+                lead: 'Straight from the artists to your home.\nOne ticket per work, no subscription.',
                 video: { pause: 'Pause the background video', play: 'Play the background video' },
                 openingProgrammeLink: 'See the opening programme',
                 openingArtistsLink: 'See the opening artists',
             },
             works: {
-                eyebrow: 'The works',
                 title: 'What you can watch here',
                 lead: 'We will list the opening programme on this page.',
                 items: [
@@ -169,7 +161,7 @@ export const landingCopyLayers = {
             },
             artists: {
                 eyebrow: 'For artists',
-                title: 'You finished a film, a documentary or a concert recording, and people follow your work.',
+                title: 'Give your work another screening.',
                 lead: 'Your festival run is over or your tour has ended, and people ask where they can see it. Show it to them by ticket, without building a shop or asking anyone to subscribe.',
                 facts: [
                     { title: 'Our part', text: 'We take the card payment, handle VAT and answer refund requests.' },
@@ -211,20 +203,14 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Şubat 2027’de açılıyor',
-                // The non-breaking space keeps "onları yapanlardan" on one line.
-                title: 'Bağımsız filmler, belgeseller ve konser kayıtları, doğrudan onları yapanlardan.',
-                lead: 'Her eser için tek bilet. Evinde, dilediğin zaman izle; abonelik yok.',
-                hints: {
-                    notify: 'Açıldığında sana bir kez yazarız.',
-                    apply: 'Yönetmenler, belgeselciler ve müzisyenler için.',
-                },
+                title: 'Bağımsız filmler, belgeseller ve konser kayıtları.',
+                lead: 'Sanatçılardan doğrudan evine.\nHer eser için tek bilet, abonelik yok.',
                 video: { pause: 'Arka plan videosunu durdur', play: 'Arka plan videosunu oynat' },
                 openingProgrammeLink: 'Açılış programına göz at',
                 openingArtistsLink: 'Açılış sanatçılarına göz at',
             },
             works: {
-                eyebrow: 'Eserler',
-                title: 'Burada neler izleyebilirsin',
+                title: 'Neler izleyebilirsin?',
                 lead: 'Açılış programını bu sayfada duyuracağız.',
                 items: [
                     {
@@ -268,7 +254,7 @@ export const landingCopyLayers = {
             },
             viewers: {
                 eyebrow: 'İzleyiciler için',
-                title: 'Bilet nasıl işler',
+                title: 'Bilet nasıl işler?',
                 lead: 'Bilet tek bir esere aittir ve hesabında durur.',
                 facts: [
                     { title: 'Biletin', text: 'Biletin, eserin gösterim sayfasında hesabına bağlanır ve giriş yaptığın her cihazda görünür.' },
@@ -281,8 +267,8 @@ export const landingCopyLayers = {
             },
             artists: {
                 eyebrow: 'Sanatçılar için',
-                title: 'Bir film, belgesel ya da konser kaydını bitirdin ve seni takip eden bir kitlen var.',
-                lead: 'Festival gösterimlerin bitti ya da turnen sona erdi; insanlar hâlâ nerede izleyebileceklerini soruyor. Eserini burada biletli bir gösterim olarak yayınla; mağaza ya da abonelik sistemi kurman gerekmez.',
+                title: 'Eserini yeniden izleyiciyle buluştur.',
+                lead: 'Festival ya da turne bitti ama hâlâ nerede izleyebileceklerini soranlar var. Filmini, belgeselini veya konser kaydını burada biletli gösterime aç.',
                 facts: [
                     { title: 'Kimler için', text: 'Bağımsız film yönetmenleri, belgeselciler ve konserini kaydetmiş müzisyenler ya da gruplar.' },
                     { title: 'Hakların', text: 'Eserinin hakları sende kalır.' },

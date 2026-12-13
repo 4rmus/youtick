@@ -86,7 +86,7 @@ describe('Navbar', () => {
         expect(link).toContain(`href="${target}"`);
         expect(link).toContain(label);
         // The short label shown on phones is part of the accessible name (WCAG 2.5.3).
-        expect(link).not.toContain('aria-hidden');
+        expect(link).toContain(`<span class="sm:hidden">${lang.toUpperCase()}</span>`);
     });
 
     it('offers no language link on the English-only legal pages', () => {
@@ -95,6 +95,25 @@ describe('Navbar', () => {
             navState.pathname = pathname;
             expect(renderToStaticMarkup(React.createElement(Navbar))).not.toContain('hrefLang=');
         }
+    });
+
+    it.each([
+        ['/', '/faq', '/#works', 'Menu'],
+        ['/tr', '/tr/faq', '/tr#works', 'Menü'],
+        ['/apply', '/faq', '/#works', 'Menu'],
+        ['/tr/apply', '/tr/faq', '/tr#works', 'Menü'],
+        ['/notify', '/faq', '/#works', 'Menu'],
+        ['/tr/notify', '/tr/faq', '/tr#works', 'Menü'],
+    ])('keeps the mobile menu available without a competing notice button on %s', (pathname, faq, works, label) => {
+        navState.pathname = pathname;
+        navState.accountId = null;
+        const html = renderToStaticMarkup(React.createElement(Navbar));
+        expect(html).toContain(`aria-label="${label}"`);
+        expect(html).toMatch(/popoverTarget="public-menu"/i);
+        const menu = html.split('id="public-menu"')[1];
+        expect(menu).toContain(`href="${works}"`);
+        expect(menu).toContain(`href="${faq}"`);
+        expect(html).not.toMatch(/Açılıştan haberdar ol|Notify me when it opens/);
     });
 
     it('leaves the legal strip to the landing footer on the landing pages only', () => {

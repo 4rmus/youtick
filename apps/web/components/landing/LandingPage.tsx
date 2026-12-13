@@ -1,6 +1,6 @@
 import Image, { type StaticImageData } from 'next/image';
 import Link from 'next/link';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Bell } from 'lucide-react';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { LAUNCH_STAGE, type LaunchStage } from '@/lib/constants';
 import { cn } from '@/lib/utils';
@@ -35,10 +35,8 @@ type Props = {
 };
 
 /*
- * Design (2026-11-29): a dark, photographic page. A muted stock concert loop fills the hero behind the one
- * sentence of what youtick is; three photo cards show the kinds of work; the viewer and artist sections each
- * sit beside a photo; one black footer closes the page. Photos and video are licensed stock that illustrate
- * (./media/SOURCES.md). Type is Instrument Sans (width axis); link blue marks the opening badge.
+ * The existing concert cover carries the hero. The muted loop adds moving light over it.
+ * The stock photos and video illustrate the page, not the opening programme (./media/SOURCES.md).
  */
 
 const WORK_PHOTOS: Record<LandingWorkKind, StaticImageData> = { film: filmPhoto, documentary: documentaryPhoto, concert: concertPhoto };
@@ -54,26 +52,20 @@ const footerLink = cn('inline-flex min-h-11 items-center text-[15px] text-zinc-3
 
 function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingCtas; programmeLink: ReturnType<typeof heroProgrammeLink> }) {
     return (
-        <section className="relative isolate flex min-h-[min(92svh,900px)] items-end overflow-hidden bg-black">
+        <section className="relative isolate overflow-hidden bg-[#0b0b0c]">
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[clamp(12rem,40svh,26rem)] bg-[url('/hero-concert.webp')] bg-cover bg-center max-sm:mask-b-from-60% max-sm:mask-b-to-90% sm:left-[25%] sm:h-full" />
             <HeroVideo labels={copy.hero.video} />
-            {/* Keeps the text readable over any frame of the video. */}
-            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.35)_0%,rgba(0,0,0,0.15)_35%,rgba(0,0,0,0.85)_100%),linear-gradient(90deg,rgba(0,0,0,0.6)_0%,rgba(0,0,0,0)_70%)]" />
-            <div className={cn(wrap, 'relative z-10 pb-16 pt-32 sm:pb-20 lg:pb-24')}>
-                <p className="mb-6 inline-flex items-center gap-2.5 rounded-full border border-white/25 bg-black/30 px-4 py-2 text-sm text-zinc-100 backdrop-blur-sm">
-                    <span aria-hidden="true" className="size-2 rounded-full bg-link" />
+            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(0deg,#0b0b0c_10%,transparent_85%)] sm:bg-[linear-gradient(0deg,#0b0b0c,transparent_28%),linear-gradient(90deg,#08080b_10%,#08080bea_35%,transparent_81%)]" />
+            <div className={cn(wrap, 'relative z-10 pb-8 pt-5 sm:py-16 lg:py-[clamp(5rem,10vh,8rem)]')}>
+                <p className="flex min-h-11 items-center gap-3 text-xs font-semibold uppercase tracking-[0.13em] text-zinc-100 sm:min-h-0 sm:text-sm">
+                    <span aria-hidden="true" className="size-2 rounded-full bg-[#708bff] shadow-[0_0_12px_#4466ff]" />
                     {copy.hero.badge}
                 </p>
-                <h1 className={cn(display, 'max-w-[18ch] text-[clamp(2.4rem,5.6vw,5rem)] leading-[1.02] text-white')}>{copy.hero.title}</h1>
-                <p className="mt-6 max-w-[36em] text-lg leading-relaxed text-zinc-200 sm:text-xl">{copy.hero.lead}</p>
-                <div className="mt-9 grid gap-5 sm:grid-cols-[repeat(2,max-content)] sm:gap-x-4">
-                    <div className="grid content-start gap-2 sm:justify-items-start">
-                        <Link href={ctas.primary.href} className={primary}>{ctas.primary.label}<ArrowRight aria-hidden="true" className="size-4" /></Link>
-                        <p className="text-sm leading-snug text-zinc-300 sm:max-w-[16rem]">{copy.hero.hints.notify}</p>
-                    </div>
-                    <div className="grid content-start gap-2 sm:justify-items-start">
-                        <Link href={ctas.secondary.href} className={secondary}>{ctas.secondary.label}</Link>
-                        <p className="text-sm leading-snug text-zinc-300 sm:max-w-[16rem]">{copy.hero.hints.apply}</p>
-                    </div>
+                <h1 className={cn(display, 'mt-[clamp(3rem,calc(28svh-4rem),12rem)] max-w-[17ch] text-[clamp(2.1rem,10.6vw,3.5rem)] leading-[1.02] text-white sm:mt-6 sm:text-[clamp(2.5rem,5.35vw,4.75rem)]')}>{copy.hero.title}</h1>
+                <p className="mt-4 max-w-[24em] text-base leading-normal whitespace-pre-line text-balance text-zinc-200 sm:mt-6 sm:max-w-[49%] sm:text-lg lg:max-w-[25em] lg:text-xl">{copy.hero.lead}</p>
+                <div className="mt-5 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:gap-4">
+                    <Link href={ctas.primary.href} className={primary}><Bell aria-hidden="true" className="size-[18px]" />{ctas.primary.label}</Link>
+                    <Link href={ctas.secondary.href} className={secondary}>{ctas.secondary.label}<ArrowUpRight aria-hidden="true" className="size-[18px]" /></Link>
                 </div>
                 {programmeLink && (
                     <Link href={`#${programmeLink.hash}`} className={cn('mt-6 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-white underline-offset-4 hover:underline', focus)}>
@@ -88,13 +80,12 @@ function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingC
 function Works({ copy }: { copy: LandingCopy['works'] }) {
     return (
         <section id="works" className="bg-[#0b0b0c]">
-            <div className={cn(wrap, 'py-20 lg:py-28')}>
-                <div className="mb-12 max-w-3xl lg:mb-14">
-                    <p className={eyebrow}>{copy.eyebrow}</p>
-                    <h2 className={cn(display, 'text-[clamp(2rem,3.6vw,3.25rem)] leading-[1.04] text-white')}>{copy.title}</h2>
-                    <p className="mt-5 text-lg leading-relaxed text-zinc-300">{copy.lead}</p>
+            <div className={cn(wrap, 'pb-16 pt-8 lg:pb-24 lg:pt-10')}>
+                <div className="mb-6 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+                    <h2 className={cn(display, 'text-[clamp(1.75rem,2.6vw,2.5rem)] leading-tight text-white')}>{copy.title}</h2>
+                    <p className="text-[15px] leading-relaxed text-zinc-400">{copy.lead}</p>
                 </div>
-                <ul className="grid gap-x-5 gap-y-10 md:grid-cols-3">
+                <ul className="grid gap-x-5 gap-y-8 md:grid-cols-3">
                     {copy.items.map((item) => (
                         <li key={item.kind}>
                             <div className="overflow-hidden rounded-2xl bg-zinc-900">
@@ -102,7 +93,7 @@ function Works({ copy }: { copy: LandingCopy['works'] }) {
                                     src={WORK_PHOTOS[item.kind]}
                                     alt={item.alt}
                                     sizes="(min-width: 768px) 33vw, 100vw"
-                                    className="aspect-[4/3] w-full object-cover md:aspect-[4/5]"
+                                    className="aspect-[16/10] w-full object-cover md:aspect-[4/3]"
                                 />
                             </div>
                             <h3 className="mt-5 text-2xl font-semibold tracking-[-0.02em] text-white">{item.title}</h3>
@@ -203,10 +194,10 @@ function ArtistSection({ block, action }: { block: AudienceBlock; action: { labe
                     <div className="relative overflow-hidden rounded-2xl bg-zinc-900">
                         {/* Weighted left so the editor, not the monitor, holds the crop. */}
                         <Image src={artistPhoto} alt={block.alt} sizes="(min-width: 1280px) 1184px, 100vw" className="aspect-[4/3] w-full object-cover object-[22%_40%] sm:aspect-[16/9] lg:aspect-[21/9]" />
-                        <div aria-hidden="true" className="absolute inset-0 hidden bg-[linear-gradient(180deg,rgba(0,0,0,0)_25%,rgba(0,0,0,0.85)_100%)] sm:block" />
+                        <div aria-hidden="true" className="absolute inset-0 hidden bg-[linear-gradient(180deg,transparent_15%,rgba(0,0,0,0.9)_100%)] sm:block" />
                     </div>
                     <div className="mt-8 sm:absolute sm:inset-x-0 sm:bottom-0 sm:mt-0 sm:p-10 lg:p-12">
-                        <p className={eyebrow}>{block.eyebrow}</p>
+                        <p className={cn(eyebrow, 'sm:text-zinc-100')}>{block.eyebrow}</p>
                         <h2 className={cn(display, 'max-w-[22ch] text-[clamp(1.9rem,3.2vw,2.9rem)] leading-[1.05] text-white')}>{block.title}</h2>
                     </div>
                 </div>
@@ -239,7 +230,7 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
                         <Link href={landingHomeHref(locale)} className={cn('inline-flex min-h-11 items-center text-[26px] text-white', focus)}><BrandWordmark /></Link>
                         <p className="mt-3 max-w-[28em] text-[15px] leading-relaxed text-zinc-400">{copy.footer.description}</p>
                     </div>
-                    <nav aria-label={locale === 'tr' ? 'Bilgi' : 'Information'} className="grid grid-cols-[repeat(2,max-content)] content-start gap-x-12 md:justify-end">
+                    <nav aria-label={locale === 'tr' ? 'Bilgi' : 'Information'} className="grid grid-cols-2 content-start gap-x-4 sm:grid-cols-[repeat(2,max-content)] sm:gap-x-12 md:justify-end">
                         {links.map((link) => <Link key={link.href} href={link.href} className={footerLink}>{link.label}</Link>)}
                         <a href="mailto:contact@youtick.net" className={footerLink}>{copy.footer.support}</a>
                     </nav>
