@@ -254,7 +254,12 @@ test('creator report separates pending, settled and reversed sales without expos
         pending: vectors.events.ticket_purchased.data[0].creator_usdc_micro, settled: '0' });
     assert.equal(initial.items.find(row => row.publication === 'empty').tickets, 0);
     assert.ok(!JSON.stringify(initial).includes(CRYPTO_TICKET));
+    db.sqlite.exec("UPDATE publications SET availability='TAKEDOWN' WHERE publication_id='job-001'");
+    const removed = (await report()).items.find(row => row.publication === 'job-001');
+    assert.deepEqual(removed, { ...work, pending: '0' });
+    db.sqlite.exec("UPDATE publications SET availability='ACTIVE' WHERE publication_id='job-001'");
     await applyFinalMarketBlock(db, parsed(802, [vectors.events.ticket_released, vectors.events.card_ticket_voided]));
+    db.sqlite.exec("UPDATE publications SET availability='TAKEDOWN' WHERE publication_id='job-001'");
     const huge = '99999999999999999999';
     db.sqlite.prepare("UPDATE market_v2_tickets SET creator_usdc_micro = ? WHERE rail = 'crypto'").run(huge);
     const after = (await report()).items.find(row => row.publication === 'job-001');

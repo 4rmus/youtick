@@ -1,7 +1,7 @@
 import type { ScreeningStats } from '../protocol/youtick-market-v2/creator-report';
 
 type Group = {
-    publication_id: string; generation: number; rail: 'crypto' | 'card' | null;
+    publication_id: string; generation: number; availability: string; rail: 'crypto' | 'card' | null;
     status: string | null; settled: number; share: string | null; tickets: number; starts: number;
 };
 
@@ -16,14 +16,14 @@ export async function readCreatorReport(db: D1Database, network: string, market:
                 FROM chain_events
                 WHERE network=? AND contract_id=? AND event_name='ticket_watched' AND event_version='2.0.0'
             )
-            SELECT p.publication_id, p.generation, t.rail, t.status, t.settled_at_ms IS NOT NULL AS settled,
+            SELECT p.publication_id, p.generation, p.availability, t.rail, t.status, t.settled_at_ms IS NOT NULL AS settled,
                    t.creator_usdc_micro AS share, COUNT(t.ticket_id) AS tickets, COUNT(s.ticket_id) AS starts
             FROM publications p
             LEFT JOIN market_v2_tickets t ON t.network=p.network AND t.contract_id=p.contract_id
                 AND t.creator_id=p.creator_id AND t.publication_id=p.publication_id
             LEFT JOIN starts s ON s.ticket_id=t.ticket_id
             WHERE p.network=? AND p.contract_id=? AND p.creator_id=?
-            GROUP BY p.publication_id, p.generation, t.rail, t.status, settled, share
+            GROUP BY p.publication_id, p.generation, p.availability, t.rail, t.status, settled, share
             LIMIT 1001
         `).bind(network, market, network, market, creator),
     ]);
@@ -41,7 +41,8 @@ export async function readCreatorReport(db: D1Database, network: string, market:
         row.starts += group.starts;
         if (group.rail === 'card') row.cards += group.tickets;
         if (group.status === 'refunded' || group.status === 'voided') row.reversed += group.tickets;
-        else if (group.rail === 'crypto') {
+        // Market skips taken-down works at release. Already settled shares remain historical.
+        else if (group.rail === 'crypto' && (group.settled || group.availability !== 'TAKEDOWN')) {
             // The card rail has no on-chain creator amount. Never SUM decimal text as floating point.
             const key = group.settled ? 'settled' : 'pending';
             row[key] = String(BigInt(row[key]) + BigInt(group.share!) * BigInt(group.tickets));
