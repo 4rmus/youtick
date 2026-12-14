@@ -8,7 +8,7 @@ import { buildCardPurchaseDevice, signatureExpiry } from '../ticket-keys/message
 import type { V2Config } from './config';
 import type { DeviceKey } from './device-key';
 import { CheckoutError } from './purchase';
-import { readTicket, type MarketTicket, type ViewContract } from './tickets';
+import { playableStatus, readTicket, type MarketTicket, type ViewContract } from './tickets';
 
 /** The card rail's provider environment; off unless set. Production waits for its own gate (E8.3). */
 export type CardRail = 'sandbox';
@@ -63,7 +63,7 @@ export interface CardCheckoutDeps {
 
 const STATUSES: CardOrder['status'][] = ['created', 'awaiting_payment', 'paid', 'issued', 'void_pending', 'voided', 'cancelled'];
 /** Ticket keys tried when an earlier, unpaid order already holds the next one. */
-const MAX_KEY_ATTEMPTS = 5;
+export const MAX_KEY_ATTEMPTS = 5;
 const POLL_MS = 4_000;
 
 function fetcherOf(deps: CardCheckoutDeps): typeof fetch {
@@ -119,6 +119,14 @@ export function parseCheckoutSession(value: unknown, rail: CardRail): CardChecko
     };
 }
 
+function sameOrder(value: Record<string, unknown>, expected: CardOrder) {
+    const next = parseCardOrder(value);
+    if (next.orderId !== expected.orderId || next.ticketId !== expected.ticketId || next.publicationId !== expected.publicationId
+        || next.paymentReferenceHmac !== expected.paymentReferenceHmac || next.currency !== expected.currency
+        || next.grossMinor !== expected.grossMinor) throw new CheckoutError('checkout_unavailable');
+    return next;
+}
+
 /** Signs `card_purchase` with the ticket key for this order and stores it with the payment service. */
 export async function signCardOrder(input: {
     config: V2Config; paymentServiceUrl: string; order: CardOrder; ticket: TicketKey; device: DeviceKey; deps: CardCheckoutDeps;
@@ -133,7 +141,7 @@ export async function signCardOrder(input: {
     });
     const signed = await request(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}/device`, 'POST', device);
     if (signed.status !== 200) throw new CheckoutError(errorCode(signed.value, 'checkout_unavailable'));
-    return parseCardOrder(signed.value);
+    return sameOrder(signed.value, order);
 }
 
 /**
@@ -142,7 +150,7 @@ export async function signCardOrder(input: {
  */
 export async function openCardOrder(input: {
     config: V2Config; paymentServiceUrl: string; rail: CardRail; ckdKey: Uint8Array; startIndex: number;
-    publicationId: string; device: DeviceKey; deps: CardCheckoutDeps;
+    publicationId: string; expectedPrice: string; device: DeviceKey; deps: CardCheckoutDeps;
     /** The instant-access consent version the buyer ticked; stored with the order. */
     consentVersion: string;
 }): Promise<{ order: CardOrder; ticket: TicketKey; ticketIndex: number; checkout: CardCheckoutSession }> {
@@ -157,16 +165,20 @@ export async function openCardOrder(input: {
         if (created.status === 409 && (created.value.error === 'ticket_key_used' || created.value.error === 'ticket_exists')) continue;
         if (created.status !== 201) throw new CheckoutError(errorCode(created.value, 'checkout_unavailable'));
         const checkout = parseCheckoutSession(created.value.checkout, input.rail);
-        const order = await signCardOrder({ ...input, order: parseCardOrder(created.value), ticket });
+        const draft = parseCardOrder(created.value);
+        if (draft.publicationId !== input.publicationId || draft.currency !== 'USD'
+            || cardPriceLabel(String(BigInt(draft.grossMinor) * 10_000n)) !== input.expectedPrice) throw new CheckoutError('price_mismatch');
+        const order = await signCardOrder({ ...input, order: draft, ticket });
         return { order, ticket, ticketIndex, checkout };
     }
     throw new CheckoutError('ticket_exists');
 }
 
 /** A new provider session for an order that is still open (the provider's expires after minutes). */
-export async function refreshCardCheckout(input: { paymentServiceUrl: string; rail: CardRail; orderId: string; deps: CardCheckoutDeps }): Promise<CardCheckoutSession> {
-    const refreshed = await request(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${input.orderId}/checkout`, 'POST', {});
+export async function refreshCardCheckout(input: { paymentServiceUrl: string; rail: CardRail; order: CardOrder; deps: CardCheckoutDeps }): Promise<CardCheckoutSession> {
+    const refreshed = await request(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${input.order.orderId}/checkout`, 'POST', {});
     if (refreshed.status !== 200) throw new CheckoutError(errorCode(refreshed.value, 'checkout_unavailable'));
+    sameOrder(refreshed.value, input.order);
     return parseCheckoutSession(refreshed.value.checkout, input.rail);
 }
 
@@ -189,8 +201,12 @@ export async function waitForCardTicket(input: {
         if (input.signal?.aborted) throw new CheckoutError('checkout_left');
         if (order.status === 'issued') {
             const onChain = await readTicket(input.deps.view, input.config.marketContractId, order.ticketId);
-            if (onChain && onChain.rail === 'card') return onChain;
-        } else if (order.status === 'cancelled' || order.status === 'void_pending' || order.status === 'voided') {
+            if (onChain && onChain.rail === 'card' && playableStatus(onChain.status) && onChain.ticket_public_key === input.ticket.publicKey
+                && onChain.publication_id === order.publicationId && onChain.card?.gross_minor === order.grossMinor
+                && onChain.card.currency === order.currency && onChain.card.payment_reference_hmac === order.paymentReferenceHmac) return onChain;
+        } else if (order.status === 'void_pending') {
+            throw new CheckoutError('card_void_pending');
+        } else if (order.status === 'cancelled' || order.status === 'voided') {
             throw new CheckoutError('card_payment_cancelled');
         } else if (order.needsSignature) {
             order = await signCardOrder({ ...input, order });
@@ -200,7 +216,7 @@ export async function waitForCardTicket(input: {
         await sleep(POLL_MS);
         const read = await request(fetcher, `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}`, 'GET');
         if (read.status === 200) {
-            order = parseCardOrder(read.value);
+            order = sameOrder(read.value, input.order);
             input.onStatus?.(order.status);
         }
     }

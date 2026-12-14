@@ -4,6 +4,7 @@
 // the payment operator does that from its own machine (scripts/refunds.mjs), and a request is
 // marked `refunded` only after the chain says so.
 import { PublicKey } from 'near-api-js';
+import { refundStatusMessage } from '../../../protocol/youtick-market-v2/refund-status';
 import type { View } from './market';
 
 export const TICKET_SIGNATURE_DOMAIN = 'youtick.market-v2.ticket-sig.v1';
@@ -36,6 +37,7 @@ export interface TicketView {
     rail: string;
     status: string;
     purchased_at_ms: string;
+    devices?: unknown[];
 }
 
 export interface RefundRow {
@@ -122,6 +124,40 @@ export async function verifyRefundRequest(view: View, input: RefundRequestInput,
     }
     if (!valid) fail('invalid_signature');
     return { ticket, windowClosesAtMs };
+}
+
+export async function refundStatus(db: D1Database, view: View, body: Record<string, unknown>,
+    context: { network: string; contractId: string; nowMs: number }) {
+    const { ticket_id: id, expires_at_ms: expiry, signature } = body;
+    if (Object.keys(body).sort().join(',') !== 'expires_at_ms,signature,ticket_id'
+        || typeof id !== 'string' || !TICKET_ID.test(id) || typeof expiry !== 'string' || !DECIMAL.test(expiry)
+        || typeof signature !== 'string' || !SIGNATURE.test(signature)) fail('invalid_request');
+    if (Number(expiry) <= context.nowMs) fail('signature_expired');
+    if (Number(expiry) > context.nowMs + 300_000) fail('signature_expiry_too_far');
+    const ticket = await view<TicketView | null>(context.contractId, 'get_ticket', { ticket_id: id });
+    if (!ticket || ticket.ticket_id !== id) fail('ticket_not_found');
+    if (ticket.rail !== 'crypto') fail('ticket_not_refundable');
+    const message = refundStatusMessage(context.network, context.contractId, id, expiry);
+    if (!PublicKey.from(ticket.ticket_public_key).verify(new TextEncoder().encode(message), base64Bytes(signature))) fail('invalid_signature');
+
+    const row = await db.prepare(`SELECT request_id, status, created_at_ms FROM refund_requests
+        WHERE ticket_id = ? AND publication_id = ?
+        ORDER BY (status = 'pending') DESC, created_at_ms DESC, rowid DESC LIMIT 1`)
+        .bind(id, ticket.publication_id).first<Pick<RefundRow, 'request_id' | 'status' | 'created_at_ms'>>();
+    if (!row) return { status: 'none' };
+    const result = { request_id: row.request_id, status: row.status };
+    // The contract sets refunded before the transfer callback and restores the ticket on failure.
+    if (ticket.status === 'refunded') {
+        return row.status === 'refunded' && ticket.devices?.length === 0 ? result : { ...result, status: 'processing' };
+    }
+    if (row.status === 'refunded') fail('refund_status_unavailable');
+    if (row.status === 'declined') return result;
+    const due = row.created_at_ms + ANSWER_WITHIN_MS;
+    const windowEnd = Number(ticket.purchased_at_ms) + REFUND_WINDOW_MS;
+    if (due <= windowEnd) return { ...result, answer_by_ms: String(due) };
+    const work = await view<{ availability: string } | null>(context.contractId, 'get_publication', { publication_id: ticket.publication_id });
+    if (!work) fail('refund_status_unavailable');
+    return { ...result, answer_by_ms: String(work.availability === 'TAKEDOWN' ? due : windowEnd) };
 }
 
 function randomId(): string {

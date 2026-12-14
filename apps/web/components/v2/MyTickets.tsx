@@ -3,17 +3,17 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
+import { ChevronDown, Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
-import { cardPriceLabel } from '@/lib/v2/card-checkout';
+import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
-import { findOwnedTickets, playableStatus, refundRequestable, ticketPublications, type TicketStatus } from '@/lib/v2/tickets';
+import { findOwnedTickets, playableStatus, ticketPublications, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
 import { DeviceLink } from './DeviceLink';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
@@ -25,8 +25,8 @@ const STATUS_LABELS: Record<TicketStatus, string> = {
     purchased: 'Not watched yet',
     watched: 'Watched',
     watched_in_escrow: 'Watched',
-    refunded: 'Refunded',
-    released: 'Watch window closed, still playable',
+    refunded: 'Ticket inactive',
+    released: 'Available to watch',
     voided: 'Cancelled',
 };
 
@@ -34,14 +34,16 @@ const STATUS_LABELS_TR: Record<TicketStatus, string> = {
     purchased: 'Henüz izlenmedi',
     watched: 'İzlendi',
     watched_in_escrow: 'İzlendi',
-    refunded: 'İade edildi',
+    refunded: 'Bilet kullanıma kapalı',
     released: 'İzlenebilir',
     voided: 'İptal edildi',
 };
 
-/** A card ticket shows the dollar price the buyer paid; a crypto ticket keeps its USDC amount. */
-function ticketPrice(rail: 'crypto' | 'card', grossUsdcMicro: string): string {
-    return (rail === 'card' ? cardPriceLabel(grossUsdcMicro) : null) ?? `${formatUsdc(grossUsdcMicro)} USDC`;
+function ticketPrice(ticket: MarketTicket, tr: boolean) {
+    if (ticket.rail === 'crypto') return `${formatUsdc(ticket.gross_usdc_micro)} USDC`;
+    if (ticket.card?.currency !== 'USD') return tr ? 'Kartla ödendi' : 'Paid by card';
+    const cents = BigInt(ticket.card.gross_minor);
+    return `$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
 }
 
 /** Shown instead of "Watch on this device" while device links are off (NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED). */
@@ -205,14 +207,15 @@ export function MyTickets() {
                     <div className="min-w-0 flex-1 basis-40">
                         <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{name}</h2>
                         {!showingPlayer && <p className="mt-1 text-sm text-zinc-400">
-                            {ticketPrice(ticket.rail, ticket.gross_usdc_micro)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString()}
+                            {ticketPrice(ticket, turkish)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString(turkish ? 'tr-TR' : 'en-GB')}
                         </p>}
                     </div>
                     {showingPlayer ? <Button variant="ghost" size="icon" className="size-11 rounded-full"
                         aria-label={turkish ? 'Oynatıcıyı kapat' : 'Close player'} onClick={() => setOpen(null)}>
                         <X aria-hidden="true" />
                     </Button> : <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200">
-                        {takenDown && playableStatus(ticket.status)
+                        {ticket.status === 'refunded' && ticket.devices.length > 0 ? (turkish ? 'İade işleniyor' : 'Refund processing')
+                            : takenDown && playableStatus(ticket.status)
                             ? (turkish ? 'Kaldırıldı' : 'Removed')
                             : (turkish ? STATUS_LABELS_TR : STATUS_LABELS)[ticket.status]}
                     </span>}
@@ -228,9 +231,15 @@ export function MyTickets() {
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
-                    {session.status === 'signed_in' && refundRequestable(ticket, tickets.dataUpdatedAt, takenDown) && <RefundRequest
-                        binding={{ network: config.auth.network, contractId: config.marketContractId }}
-                        ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl} takenDown={takenDown} turkish={turkish} />}
+                    {!showingPlayer && (ticket.rail === 'card' ? <details className="group w-full border-t border-white/10 text-sm">
+                        <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
+                        <p className="text-zinc-300">{turkish ? 'İade için bilet kodunla destek ekibine yaz. Onaylanan tutar ödeme yaptığın karta döner. Yanıtı e-postayla takip edebilirsin.'
+                            : 'Email support with your ticket code. Approved refunds go to your original card. Follow the response by e-mail.'}</p>
+                        <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {watermarkCode(ticket.ticket_id)}</p>
+                        <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:contact@youtick.net?subject=Ticket%20${watermarkCode(ticket.ticket_id)}`}>contact@youtick.net</a>
+                    </details> : <RefundRequest binding={{ network: config.auth.network, contractId: config.marketContractId }}
+                        purchase={ticket} ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl}
+                        takenDown={takenDown} turkish={turkish} onChange={() => void tickets.refetch()} />)}
                 </div>
             </Card>;
         })}

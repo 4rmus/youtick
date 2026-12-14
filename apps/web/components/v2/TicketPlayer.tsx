@@ -17,7 +17,7 @@ const control = 'inline-flex size-11 shrink-0 items-center justify-center rounde
 
 const ticketCopy = {
     en: {
-        first: 'Starting playback uses your ticket. After that, refunds are only for technical problems.',
+        first: 'Starting playback uses your ticket. You can still report technical problems or content that differs from the description.',
         code: (value: string) => `Your ticket code ${value} is shown over the video while it plays.`,
         pending: 'Your ticket is still being confirmed. Please try again in a moment.',
         denied: DEVICE_LINK_ENABLED
@@ -26,7 +26,7 @@ const ticketCopy = {
         expired: 'Your viewing session ended. Try again to continue.',
     },
     tr: {
-        first: 'Oynatınca biletin kullanılmış sayılır. Sonrasında yalnızca teknik sorunlar için iade isteyebilirsin.',
+        first: 'Oynatınca biletin kullanılmış sayılır. Teknik sorunları veya tanıtımdan farklı bir içeriği yine de bildirebilirsin.',
         code: (value: string) => `Bilet kodun (${value}) video oynarken ekranda görünür.`,
         pending: 'Biletin doğrulanıyor. Biraz sonra tekrar dene.',
         denied: DEVICE_LINK_ENABLED

@@ -55,7 +55,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
                 <ScreeningCover item={item} backdrop cover={details.cover} />
                 <div className="absolute inset-0 bg-[linear-gradient(0deg,#0b0b0c_0%,#0b0b0ce8_27%,#0b0b0c80_55%,transparent_85%)] lg:bg-[linear-gradient(0deg,#0b0b0c_0%,transparent_75%),linear-gradient(90deg,#060608c9_0%,#06060866_43%,transparent_80%)]" />
             </div>
-            <div className="container mx-auto grid items-end gap-6 px-4 pb-9 pt-[clamp(8rem,41vw,18rem)] sm:gap-8 sm:px-8 lg:min-h-[min(75svh,50rem)] lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-14 lg:px-12 lg:pb-16 lg:pt-28">
+            <div className="container mx-auto grid items-end gap-6 px-4 pb-9 pt-[clamp(8rem,41vw,18rem)] sm:gap-8 sm:px-8 lg:min-h-[min(75svh,50rem)] lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-14 lg:px-12 lg:pb-16 lg:pt-10">
                 <header className="min-w-0">
                     <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-white">
                         <span className="inline-flex min-w-0 items-center gap-2.5 [overflow-wrap:anywhere] font-mono text-xs uppercase tracking-[0.14em]">
@@ -74,7 +74,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
                     <div className="mt-5 sm:mt-6"><ScreeningActions key={trailer?.url ?? item.publication_id} publication={item.publication_id} title={title} trailer={trailer} tr={tr} /></div>
                 </header>
                 <aside className="min-w-0 rounded-2xl border border-white/20 bg-zinc-950/90 px-5 pb-3 pt-5 shadow-2xl backdrop-blur-xl sm:px-7 sm:pt-7">
-                    <div className="space-y-4">{children}</div>
+                    <div className="space-y-3">{children}</div>
                     <TicketTerms tr={tr} />
                 </aside>
             </div>

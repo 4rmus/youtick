@@ -49,13 +49,13 @@ export function shortAccountId(accountId: string): string {
 }
 
 /** The signed-in account and a way out. The session lives in memory only, so signing out forgets it. */
-export function SignedInBar({ busy = false }: { busy?: boolean }) {
+export function SignedInBar({ busy = false, tr = false }: { busy?: boolean; tr?: boolean }) {
     const { session, signOut } = useNearAuthV2();
     if (session.status !== 'signed_in') return null;
     return <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-white/60">
-        <span>Signed in as <code className="break-all text-white/80" title={session.accountId}>{shortAccountId(session.accountId)}</code></span>
+        <span>{tr ? 'Hesap' : 'Signed in as'} <code className="break-all text-white/80" title={session.accountId}>{shortAccountId(session.accountId)}</code></span>
         <Button variant="outline" size="sm" className="min-h-11 gap-2" disabled={busy} onClick={signOut}>
-            <LogOut className="h-4 w-4" aria-hidden="true" />Sign out
+            <LogOut className="h-4 w-4" aria-hidden="true" />{tr ? 'Çıkış yap' : 'Sign out'}
         </Button>
     </div>;
 }

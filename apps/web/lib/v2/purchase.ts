@@ -8,7 +8,7 @@ import { deriveRootKey, ticketKey } from '../ticket-keys/keys';
 import { buildPurchaseTransferArgs, signatureExpiry, type VatAttestation } from '../ticket-keys/messages';
 import type { V2Config } from './config';
 import type { DeviceKey } from './device-key';
-import { readTicket, type MarketTicket, type ViewContract } from './tickets';
+import { playableStatus, readTicket, type MarketTicket, type ViewContract } from './tickets';
 
 /** Must match workers/relayer/src/purchase.ts: the relayer rebuilds these exact bytes. */
 export const PURCHASE_GAS = 300_000_000_000_000n;
@@ -76,6 +76,7 @@ export async function buyTicket(input: {
     usdcContractId: string;
     session: { accountId: string; publicKey: string; ckdKey: Uint8Array };
     publicationId: string;
+    expectedPriceUsdc: string;
     ticketIndex: number;
     device: DeviceKey;
     popup: PopupLike;
@@ -99,6 +100,7 @@ export async function buyTicket(input: {
         });
         if (vat.status !== 200) throw new CheckoutError(errorCode(vat.value, 'vat_unavailable'));
         const attestation = vat.value as unknown as VatAttestation & { gross_usdc_micro: string };
+        if (attestation.gross_usdc_micro !== input.expectedPriceUsdc) throw new CheckoutError('price_mismatch');
         args = buildPurchaseTransferArgs({
             binding: { network: config.auth.network, contractId: config.marketContractId }, ticket, publicationId: input.publicationId,
             grossUsdcMicro: attestation.gross_usdc_micro,
@@ -122,21 +124,32 @@ export async function buyTicket(input: {
 
     // The signing token is sent once: it expires within about a minute, and the user's nonce moves
     // once the relay lands, so a pending purchase is followed by its id on the status route.
-    let relayed = await postJson(fetcher, `${config.relayerUrl}/v1/purchases`, {
+    const relay = (url: string, body: unknown) => postJson(fetcher, url, body).catch(() => {
+        throw new CheckoutError('purchase_pending');
+    });
+    let relayed = await relay(`${config.relayerUrl}/v1/purchases`, {
         access_token: accessToken, args, nonce: nonce.toString(), max_block_height: maxBlockHeight.toString(),
     });
-    const purchaseId = relayed.value.purchaseId;
+    const purchaseId = relayed.value?.purchaseId;
     for (let attempt = 0; relayed.status !== 200; attempt += 1) {
         if (relayed.status !== 202 || typeof purchaseId !== 'string' || !/^[0-9a-f]{64}$/.test(purchaseId) || attempt >= 20) {
-            throw new CheckoutError(errorCode(relayed.value, 'purchase_pending'));
+            if (relayed.status >= 500 || !relayed.value) throw new CheckoutError('purchase_pending');
+            const code = errorCode(relayed.value, 'purchase_pending');
+            // A failed status read cannot undo a relay that already accepted the approval.
+            if (attempt > 0 && !['approval_rejected', 'approval_expired'].includes(code)) throw new CheckoutError('purchase_pending');
+            throw new CheckoutError(code);
         }
         await sleep(3_000);
-        relayed = await postJson(fetcher, `${config.relayerUrl}/v1/purchases/status`, { purchase_id: purchaseId });
+        relayed = await relay(`${config.relayerUrl}/v1/purchases/status`, { purchase_id: purchaseId });
     }
     // The relay landed; only the chain says whether the Market accepted or refunded the transfer.
     for (let attempt = 0; attempt < 10; attempt += 1) {
-        const onChain = await readTicket(deps.view, config.marketContractId, ticket.ticketId);
-        if (onChain) return onChain;
+        const onChain = await readTicket(deps.view, config.marketContractId, ticket.ticketId).catch(() => null);
+        if (onChain) {
+            if (onChain.rail !== 'crypto' || onChain.ticket_public_key !== ticket.publicKey || onChain.publication_id !== input.publicationId
+                || onChain.gross_usdc_micro !== input.expectedPriceUsdc || !playableStatus(onChain.status)) throw new CheckoutError('purchase_not_confirmed');
+            return onChain;
+        }
         await sleep(2_000);
     }
     throw new CheckoutError('purchase_not_confirmed');

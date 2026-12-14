@@ -12,7 +12,7 @@ import { requestPlaybackV3Token } from '@/lib/v2/playback';
 import { createRelayerClient, relayerSubmitter } from '@/lib/v2/relayer-client';
 import { deviceIsListed, findOwnedTickets, parseTicket, playableStatus, refundRequestable, ticketPublications } from '@/lib/v2/tickets';
 import { refundRequestMailto } from '@/components/v2/RefundRequest';
-import { refundErrorMessage, submitRefundRequest } from '@/lib/v2/refunds';
+import { readRefundStatus, refundErrorMessage, submitRefundRequest, validRefundReason } from '@/lib/v2/refunds';
 import { addGateKey, canUnlock, pendingGates } from '@/lib/v2/gates';
 
 vi.unmock('near-api-js');
@@ -239,6 +239,31 @@ describe('V2 tickets', () => {
         expect(publications.get('gone')?.availability).toBe('TAKEDOWN');
         expect(publications.get('live')).toMatchObject({ title: 'live film', generation: 2, availability: 'ACTIVE' });
         expect(calls).toEqual(['get_publication:gone', 'get_publication:live', 'get_publication:missing', 'get_publication:wrong']);
+    });
+
+    it('checks the latest refund with a distinct read proof and rejects malformed results', async () => {
+        const ticket = ticketKey(deriveRootKey(new Uint8Array(32)), 2);
+        const binding = { network: 'testnet', contractId: MARKET };
+        const request = 'a'.repeat(32);
+        const { calls, fetcher } = fakeFetch([[200, { request_id: request, status: 'pending', answer_by_ms: '1792264200000' }],
+            [200, { status: 'none' }], [200, { request_id: 'bad', status: 'refunded' }], [200, { request_id: request, status: 'pending' }]]);
+        const read = () => readRefundStatus('https://pay.example', binding, ticket, fetcher);
+        expect(await read()).toEqual({ status: 'pending', requestId: request, answerByMs: 1792264200000 });
+        const proof = calls[0].body as { ticket_id: string; signature: string; expires_at_ms: string };
+        expect(calls[0].url).toBe('https://pay.example/v1/refund-requests/status');
+        expect(Object.keys(proof).sort()).toEqual(['expires_at_ms', 'signature', 'ticket_id']);
+        expect(proof.signature).toBe(ticket.sign(['youtick.refund-status.v1', 'testnet', MARKET, ticket.ticketId, proof.expires_at_ms].join('\n')));
+        expect(await read()).toEqual({ status: 'none' });
+        await expect(read()).rejects.toThrow();
+        await expect(read()).rejects.toThrow();
+    });
+
+    it('counts refund reasons like the inbox, not as UTF-16 units', () => {
+        expect(validRefundReason('     short    ')).toBe(false);
+        expect(validRefundReason('😀'.repeat(5))).toBe(false);
+        expect(validRefundReason('😀'.repeat(10))).toBe(true);
+        expect(validRefundReason('A broken\tvideo')).toBe(false);
+        expect(validRefundReason('a'.repeat(1001))).toBe(false);
     });
 
     it('posts the signed refund request with the reason to the payment service inbox', async () => {

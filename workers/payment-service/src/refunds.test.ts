@@ -35,7 +35,7 @@ function chain(overrides: { status?: string; rail?: string; purchasedAtMs?: numb
         if (method === 'get_ticket') {
             return (args.ticket_id === TICKET_ID ? {
                 ticket_id: TICKET_ID, ticket_public_key: ticketKey.getPublicKey().toString(), publication_id: 'lp-job',
-                rail: state.rail, status: state.status, purchased_at_ms: String(state.purchasedAtMs),
+                rail: state.rail, status: state.status, devices: [], purchased_at_ms: String(state.purchasedAtMs),
             } : null) as T;
         }
         if (method === 'get_publication') return { publication_id: 'lp-job', availability: state.availability } as T;
@@ -191,5 +191,61 @@ describe('refund request inbox', () => {
         expect(adminAuthorized(`Bearer ${ADMIN_TOKEN}`, ADMIN_TOKEN)).toBe(true);
         expect(adminAuthorized(`Bearer ${ADMIN_TOKEN}x`, ADMIN_TOKEN)).toBe(false);
         expect(cleanReason('  line one\r\nline two  ')).toBe('line one\nline two');
+    });
+});
+
+describe('buyer refund tracking', () => {
+    function lookup(key = ticketKey, expires = NOW + 60_000, origin = ORIGIN) {
+        const message = ['youtick.refund-status.v1', 'testnet', MARKET, TICKET_ID, String(expires)].join('\n');
+        const signature = btoa(String.fromCharCode(...key.sign(new TextEncoder().encode(message)).signature));
+        return new Request('https://pay.example/v1/refund-requests/status', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin },
+            body: JSON.stringify({ ticket_id: TICKET_ID, expires_at_ms: String(expires), signature }),
+        });
+    }
+
+    it('returns only the latest public status, even after the request window closes', async () => {
+        const e = env();
+        const { view, state } = chain();
+        const deps = { view, now: () => NOW };
+        const status = async () => {
+            const response = await handle(lookup(), e, deps);
+            expect(response.status).toBe(200);
+            expect(response.headers.get('cache-control')).toBe('no-store');
+            return response.json();
+        };
+        expect(await status()).toEqual({ status: 'none' });
+        const first = await (await handle(post(body()), e, deps)).json() as { request_id: string };
+        expect(await status()).toEqual({ request_id: first.request_id, status: 'pending', answer_by_ms: String(NOW + 72 * 3600000) });
+        await handle(internal(`/internal/refund-requests/${first.request_id}/decision`, {
+            method: 'POST', body: JSON.stringify({ decision: 'declined', note: 'internal only' }),
+        }), e, deps);
+        state.purchasedAtMs = NOW - 40 * DAY;
+        expect(await status()).toEqual({ request_id: first.request_id, status: 'declined' });
+        state.availability = 'TAKEDOWN';
+        const second = await (await handle(post(body()), e, deps)).json() as { request_id: string };
+        expect(await status()).toEqual({ request_id: second.request_id, status: 'pending', answer_by_ms: String(NOW + 72 * 3600000) });
+        state.status = 'refunded';
+        expect(await status()).toEqual({ request_id: second.request_id, status: 'processing' });
+        await handle(internal(`/internal/refund-requests/${second.request_id}/decision`, {
+            method: 'POST', body: JSON.stringify({ decision: 'refunded', tx_hash: TX }),
+        }), e, deps);
+        expect(await status()).toEqual({ request_id: second.request_id, status: 'refunded' });
+        state.status = 'purchased';
+        expect((await handle(lookup(), e, deps)).status).toBe(503);
+    });
+
+    it('requires a separate short-lived proof from the same crypto ticket and an allowed origin', async () => {
+        const e = env();
+        const call = (req: Request, rail = 'crypto') => handle(req, e, { view: chain({ rail }).view, now: () => NOW });
+        expect((await call(lookup(KeyPair.fromRandom('ed25519')))).status).toBe(400);
+        expect((await call(lookup(ticketKey, NOW))).status).toBe(400);
+        expect((await call(lookup(ticketKey, NOW + 301000))).status).toBe(400);
+        expect((await call(lookup(ticketKey, NOW + 60000, 'https://other.example'))).status).toBe(403);
+        expect((await call(lookup(), 'card')).status).toBe(409);
+        const proof = { ticket_id: TICKET_ID, expires_at_ms: String(NOW + 60000),
+            signature: sign({ expiresAtMs: String(NOW + 60000), refundTo: 'fan.testnet' }) };
+        const status = new Request(lookup().url, { method: 'POST', headers: lookup().headers, body: JSON.stringify(proof) });
+        expect((await call(status)).status).toBe(400);
     });
 });
