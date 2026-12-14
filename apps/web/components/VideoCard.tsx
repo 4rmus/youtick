@@ -1,13 +1,15 @@
 import Link from 'next/link';
 import Image from 'next/image';
-import { ArrowUpRight, Play, Ticket } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Play, Ticket } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import {
     formatUsdc,
     livepeerPublicationCoverUrl,
     type LivepeerPublication,
 } from '@/lib/livepeer-publication';
-import { FEATURE_FLAGS } from '@/lib/constants';
+import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
+import { ScreeningCover } from '@/components/v2/ScreeningCover';
+import { screeningInfo } from '@/lib/v2/screening-guide';
 import { ticketOffer } from '@/lib/v2/ticket-offer';
 import { v2Config } from '@/lib/v2/config';
 
@@ -17,10 +19,49 @@ export function publicationHref(publicationId: string): string | null {
     return FEATURE_FLAGS.enablePaidMediaLivepeerV1 ? `/watch?job=${encodeURIComponent(publicationId)}` : null;
 }
 
-export function VideoCard({ publication, languages = null }: { publication: LivepeerPublication; languages?: readonly string[] | null }) {
+export function VideoCard({ publication, languages = null, lead = false }: {
+    publication: LivepeerPublication; languages?: readonly string[] | null; lead?: boolean;
+}) {
     const config = v2Config();
-    const offer = config && ticketOffer(publication, languages, config.paymentServiceUrl);
-    const turkish = /^tr(?:-|$)/i.test(languages?.[0] ?? '');
+    const href = publicationHref(publication.publication_id);
+    if (config && href) {
+        const { price } = ticketOffer(publication, languages, config.paymentServiceUrl);
+        const tr = /^tr(?:-|$)/i.test(languages?.[0] ?? '');
+        const info = screeningInfo(publication, NEAR_CONFIG.marketContractId);
+        const artist = info?.artist.name ?? (/^[a-f0-9]{64}$/.test(publication.creator_id) ? null : publication.creator_id);
+        const work = info?.work;
+        const details = [artist, work?.genre?.[tr ? 'tr' : 'en'], work?.durationMinutes && `${work.durationMinutes} ${tr ? 'dk' : 'min'}`].filter(Boolean).join(' · ');
+        const availability = <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
+            <Ticket aria-hidden="true" className="size-4 shrink-0 text-indigo-300" />
+            {languages === null ? '…' : price ?? (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
+        </span>;
+
+        if (lead) return <Link href={href} className="group relative isolate col-span-full flex min-h-80 items-end overflow-hidden rounded-2xl p-5 focus-visible:outline-2 focus-visible:outline-offset-4 sm:min-h-96 sm:p-10">
+            <ScreeningCover item={publication} backdrop />
+            <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent sm:bg-[linear-gradient(90deg,#060609e0,transparent_95%),linear-gradient(0deg,#06060980,transparent_85%)]" />
+            <div className="relative min-w-0">
+                <h2 className="max-w-[22ch] text-[clamp(2rem,4.5vw,4rem)] font-semibold leading-tight tracking-[-0.04em] text-balance [overflow-wrap:anywhere]">{publication.title}</h2>
+                {details && <p className="mt-2 text-zinc-200 [overflow-wrap:anywhere]">{details}</p>}
+                <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
+                    <span className="inline-flex min-h-11 items-center gap-3 rounded-full bg-white px-5 text-sm font-semibold text-black group-hover:bg-zinc-200">
+                        {tr ? 'Gösterimi incele' : 'View screening'}<ArrowRight className="size-4" aria-hidden="true" />
+                    </span>
+                    {availability}
+                </div>
+            </div>
+        </Link>;
+
+        return <Link href={href} className="group min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4">
+            <div className="relative aspect-video overflow-hidden rounded-xl"><ScreeningCover item={publication} /></div>
+            <div className="mt-3 flex items-start justify-between gap-2">
+                <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] group-hover:text-indigo-200">{publication.title}</h2>
+                <ArrowUpRight aria-hidden="true" className="mt-1 size-5 shrink-0 text-zinc-400" />
+            </div>
+            {details && <p className="mt-1 text-sm text-zinc-400 [overflow-wrap:anywhere]">{details}</p>}
+            <div className="mt-3">{availability}</div>
+        </Link>;
+    }
+
     const coverUrl = livepeerPublicationCoverUrl(publication);
     const card = (
         <Card className="overflow-hidden transition group-hover:-translate-y-1 group-hover:border-emerald-400/40">
@@ -36,29 +77,20 @@ export function VideoCard({ publication, languages = null }: { publication: Live
                         onError={(event) => { event.currentTarget.hidden = true; }}
                     />
                 )}
-                {!offer && <>
-                    <span aria-hidden="true" className="absolute inset-0 bg-black/20" />
-                    <span className="relative flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-black/50">
-                        <Play className="h-6 w-6 fill-current" />
-                    </span>
-                </>}
+                <span aria-hidden="true" className="absolute inset-0 bg-black/20" />
+                <span className="relative flex h-14 w-14 items-center justify-center rounded-full border border-white/20 bg-black/50">
+                    <Play className="h-6 w-6 fill-current" />
+                </span>
             </div>
             <div className="p-4">
                 <div className="flex items-start justify-between gap-4">
                     <h2 className="font-semibold [overflow-wrap:anywhere] group-hover:text-emerald-300">{publication.title}</h2>
-                    {offer ? <ArrowUpRight aria-hidden="true" className="size-5 shrink-0 text-zinc-400" />
-                        : <span className="shrink-0 text-xs font-bold">{formatUsdc(publication.price_usdc)} USDC</span>}
+                    <span className="shrink-0 text-xs font-bold">{formatUsdc(publication.price_usdc)} USDC</span>
                 </div>
-                {(!offer || !/^[a-f0-9]{64}$/.test(publication.creator_id)) &&
-                    <p className="mt-3 truncate text-xs text-zinc-400">{publication.creator_id}</p>}
-                {offer && <p className="mt-4 flex items-center gap-2 border-t border-white/10 pt-3 text-sm font-medium text-zinc-200">
-                    <Ticket aria-hidden="true" className="size-4 text-indigo-300" />
-                    {languages === null ? '…' : offer.price ?? (turkish ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
-                </p>}
+                <p className="mt-3 truncate text-xs text-zinc-400">{publication.creator_id}</p>
             </div>
         </Card>
     );
-    const href = publicationHref(publication.publication_id);
     return href ? (
         <Link href={href} className="group rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
             {card}

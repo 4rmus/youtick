@@ -22,10 +22,10 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
     const tr = tickets && turkish;
     return (
         <div lang={tr ? 'tr' : 'en'} className="container mx-auto min-h-[calc(100vh-4rem)] px-4 py-10">
-            <div className="mb-8">
+            <div className={tickets ? 'mb-6 flex flex-wrap items-baseline justify-between gap-2' : 'mb-8'}>
                 {!tickets && <p className="text-sm uppercase tracking-[0.24em] text-emerald-300">Ticketed releases</p>}
-                <h1 className="mt-3 text-3xl font-bold">{tr ? 'Keşfet' : 'Discover'}</h1>
-                <p className="mt-3 text-sm text-zinc-400">{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
+                <h1 className={tickets ? 'text-4xl font-semibold tracking-tight' : 'mt-3 text-3xl font-bold'}>{tr ? 'Keşfet' : 'Discover'}</h1>
+                <p className={tickets ? 'text-zinc-300' : 'mt-3 text-sm text-zinc-400'}>{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
             </div>
 
             {query.warning && !query.error && <p role="status" className="mb-6 text-amber-300">{query.warning}</p>}
@@ -46,8 +46,8 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
                         : (tr ? 'Henüz gösterim yok.' : 'No releases are available yet.')}
                 </p>
             ) : (
-                <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                    {query.publications.map((publication) => <VideoCard key={publication.publication_id} publication={publication} languages={languages} />)}
+                <div className={tickets ? 'grid gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4' : 'grid gap-6 md:grid-cols-2 lg:grid-cols-3'}>
+                    {query.publications.map((publication, index) => <VideoCard key={publication.publication_id} publication={publication} languages={languages} lead={index === 0} />)}
                 </div>
             )}
             {!query.loading && query.hasNextPage && (

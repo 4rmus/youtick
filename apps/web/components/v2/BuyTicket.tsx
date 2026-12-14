@@ -1,12 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, Loader2, Ticket } from 'lucide-react';
 import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { NEAR_CONFIG } from '@/lib/constants';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
@@ -16,13 +15,14 @@ import { fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import { buyTicket, CheckoutError } from '@/lib/v2/purchase';
-import { findOwnedTickets, type TicketPublication } from '@/lib/v2/tickets';
+import { findOwnedTickets } from '@/lib/v2/tickets';
+import type { Screening } from '@/lib/v2/screening-guide';
 import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
 import { INSTANT_ACCESS_CONSENT_VERSION } from './instant-access-consent';
 import { FundBalance } from './FundBalance';
 import { useNearAuthV2 } from './NearAuthV2Provider';
-import { ScreeningCover, screeningTitle } from './ScreeningCover';
+import { ScreeningPage } from './ScreeningPage';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
 const ERRORS: Record<string, string> = {
@@ -52,28 +52,37 @@ const ERRORS: Record<string, string> = {
     card_payment_timeout: 'We have not seen your card payment yet. If you paid, your ticket will appear in My tickets once it is confirmed.',
 };
 
-interface PublicationView extends TicketPublication {
+interface PublicationView extends Screening {
     price_usdc: string;
 }
 
-function TicketPanel({ item, children }: { item: PublicationView; children: ReactNode }) {
-    return <Card className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="relative isolate flex min-h-40 items-end min-[360px]:min-h-52 md:min-h-96">
-            <ScreeningCover item={item} />
-            <h1 className="relative w-full bg-gradient-to-t from-black via-black/75 to-transparent px-4 pb-4 pt-16 text-balance text-3xl font-semibold tracking-tight text-white [overflow-wrap:anywhere] sm:px-8 sm:pb-8">
-                {screeningTitle(item, item.publication_id)}
-            </h1>
-        </div>
-        <div className="min-w-0 space-y-4 self-center p-4 sm:space-y-5 sm:p-8">{children}</div>
-    </Card>;
+export function BuyTicket({ publicationId }: { publicationId: string | null }) {
+    const { config, session } = useNearAuthV2();
+    // Each view step is counted once per page load; nothing identifies the user or the screening.
+    const counted = useRef(new Set<FunnelStep>());
+    const track = useCallback((step: FunnelStep, code?: string, rail: 'crypto' | 'card' = 'crypto') => {
+        if (step !== 'purchase_failed' && step !== 'approval_started' && step !== 'ticket_confirmed' && step !== 'purchase_submitted') {
+            if (counted.current.has(step)) return;
+            counted.current.add(step);
+        }
+        trackFunnelStep(config.paymentServiceUrl, step, code, undefined, rail);
+    }, [config.paymentServiceUrl]);
+
+    // Keep analytics scoped to the page, and consent and order state to the signed-in account.
+    return <Checkout key={session.status === 'signed_in' ? session.accountId : null} publicationId={publicationId} track={track} />;
 }
 
-export function BuyTicket({ publicationId }: { publicationId: string | null }) {
+function Checkout({ publicationId, track }: {
+    publicationId: string | null;
+    track: (step: FunnelStep, code?: string, rail?: 'crypto' | 'card') => void;
+}) {
     const { config, session, view } = useNearAuthV2();
     const signedIn = session.status === 'signed_in';
     const [device, setDevice] = useState<DeviceKey | null>(null);
     const [deviceError, setDeviceError] = useState(false);
     const [state, setState] = useState<'idle' | 'buying' | 'done' | 'error'>('idle');
+    const [cardBusy, setCardBusy] = useState(false);
+    const busy = state === 'buying' || cardBusy;
     const [paidBy, setPaidBy] = useState<'crypto' | 'card'>('crypto');
     const [error, setError] = useState('');
     // Unticked by default; every purchase button stays disabled until the buyer ticks it.
@@ -105,15 +114,6 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     const refetchBalance = balance.refetch;
     const refreshBalance = useCallback(() => { void refetchBalance(); }, [refetchBalance]);
 
-    // Each view step is counted once per page load; nothing identifies the user or the screening.
-    const counted = useRef(new Set<FunnelStep>());
-    const track = useCallback((step: FunnelStep, code?: string, rail: 'crypto' | 'card' = 'crypto') => {
-        if (step !== 'purchase_failed' && step !== 'approval_started' && step !== 'ticket_confirmed' && step !== 'purchase_submitted') {
-            if (counted.current.has(step)) return;
-            counted.current.add(step);
-        }
-        trackFunnelStep(config.paymentServiceUrl, step, code, undefined, rail);
-    }, [config.paymentServiceUrl]);
     const { cryptoRail, cardPrice, price: priceLabel } = ticketOffer(publication.data, languages, config.paymentServiceUrl);
     const onSale = publication.data?.publication_id === publicationId && priceLabel !== null;
     const balanceLow = signedIn && publication.data != null && balanceValue !== undefined
@@ -125,41 +125,41 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
         if (balanceLow && cryptoRail) track('balance_low');
     }, [onSale, signedIn, balanceLow, cryptoRail, track]);
 
-    if (!valid) return <ScreenState icon={<Ticket className="h-7 w-7" />} title="Screening not found" />;
-    if (languages === null || publication.isLoading) return <p className="text-center text-white/70" role="status">Loading screening…</p>;
+    if (!valid) return <ScreenState icon={<Ticket className="h-7 w-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
+    if (languages === null || publication.isLoading) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
     if (publication.isError) {
-        return <ScreenState title="We couldn’t load this screening" actions={
-            <Button className="min-h-11" disabled={publication.isFetching} onClick={() => void publication.refetch()}>Try again</Button>
+        return <ScreenState title={turkish ? 'Gösterim yüklenemedi' : 'We couldn’t load this screening'} actions={
+            <Button className="min-h-11" disabled={publication.isFetching} onClick={() => void publication.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</Button>
         } />;
     }
     const item = publication.data;
-    if (!item || item.publication_id !== publicationId) return <ScreenState icon={<Ticket className="size-7" />} title="Screening not found" />;
+    if (!item || item.publication_id !== publicationId) return <ScreenState icon={<Ticket className="size-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
     if (!onSale) {
         const removed = item.availability === 'TAKEDOWN';
-        return <TicketPanel item={item}>
+        return <ScreeningPage item={item}>
             <div lang={turkish ? 'tr' : 'en'} className="space-y-4">
                 <h2 className="text-2xl font-semibold">{removed
                     ? (turkish ? 'Gösterim kaldırıldı' : 'Screening removed')
                     : (turkish ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}</h2>
                 <p className="text-zinc-300">{turkish ? 'Biletin varsa Biletlerim bölümünden durumunu kontrol edebilirsin.' : 'Already have a ticket? Check its status in My tickets.'}</p>
                 <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim' : 'My tickets'}</Link></Button>
-                <a className="inline-flex min-h-11 items-center text-sm text-zinc-300 underline" href="mailto:contact@youtick.net">contact@youtick.net</a>
+                <a className="flex min-h-11 items-center justify-center text-sm text-zinc-300 underline underline-offset-4 hover:text-white" href="mailto:contact@youtick.net">{turkish ? 'Destek al' : 'Contact support'}</a>
             </div>
-        </TicketPanel>;
+        </ScreeningPage>;
     }
 
-    const price = <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-5">
-        <span className="flex items-center gap-2 text-zinc-300"><Ticket className="size-5 text-indigo-300" aria-hidden="true" />Ticket price{signedIn && cryptoRail && ' (VAT included)'}</span>
+    const price = <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-white/25 pb-4">
+        <span className="flex items-center gap-2 text-zinc-300"><Ticket className="size-5 text-indigo-300" aria-hidden="true" />{turkish ? 'Bilet' : 'Ticket price'}{signedIn && cryptoRail && ' (VAT included)'}</span>
         <strong className="text-2xl tracking-tight">{priceLabel}</strong>
     </div>;
 
     if (!signedIn) {
-        return <TicketPanel item={item}>
+        return <ScreeningPage item={item}>
             {price}
-            <h2 className="text-xl font-semibold tracking-tight min-[360px]:text-2xl">Sign in to get your ticket</h2>
-            <p className="leading-normal text-zinc-300">Review the details before you pay. Your ticket stays with your account.</p>
-            <SignInPanel />
-        </TicketPanel>;
+            <h2 className="text-xl font-semibold tracking-tight">{turkish ? 'Biletin için giriş yap' : 'Sign in to get your ticket'}</h2>
+            <p className="leading-normal text-zinc-300">{turkish ? 'Biletin giriş yaptığın hesaba kaydedilir.' : 'Review the details before you pay. Your ticket stays with your account.'}</p>
+            <SignInPanel turkish={turkish} />
+        </ScreeningPage>;
     }
 
     const enough = balanceValue !== undefined && BigInt(balanceValue) >= BigInt(item.price_usdc);
@@ -210,26 +210,27 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     }
 
     if (state === 'done') {
-        return <TicketPanel item={item}>
+        return <ScreeningPage item={item}>
             <CheckCircle2 className="size-8 text-emerald-300" aria-hidden="true" />
             <h2 role="status" className="text-2xl font-semibold">Your ticket is ready</h2>
             <p className="leading-relaxed text-zinc-300">{paidBy === 'card'
                 ? 'It is linked to this device. If the video does not play properly, write to contact@youtick.net with your ticket code.'
                 : 'It is linked to this device. If the video does not play properly, you can request a refund within 27 days.'}</p>
             <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">Go to My tickets</Link></Button>
-        </TicketPanel>;
+        </ScreeningPage>;
     }
 
     if (deviceError) {
-        return <TicketPanel item={item}>
+        return <ScreeningPage item={item}>
             <SignedInBar />
             <p role="alert">This browser could not prepare this device for playback. Try another browser to get your ticket.</p>
-        </TicketPanel>;
+        </ScreeningPage>;
     }
 
     const card = CARD_RAIL && cardPrice && session.ckdKey && <div className="space-y-2 border-t border-white/10 pt-4">
         <CardCheckout config={config} paymentServiceUrl={config.paymentServiceUrl!} rail={CARD_RAIL} ckdKey={session.ckdKey} device={device}
             publicationId={item.publication_id} priceLabel={cardPrice} consentVersion={consented ? INSTANT_ACCESS_CONSENT_VERSION : null} reserveIndex={reserveIndex} deps={{ view }}
+            onBusyChange={setCardBusy}
             onStep={(step) => track(step, undefined, 'card')}
             onDone={() => { track('ticket_confirmed', undefined, 'card'); setPaidBy('card'); setState('done'); }}
             onFailure={(code) => {
@@ -241,17 +242,17 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     </div>;
 
     if (!cryptoRail) {
-        return <TicketPanel item={item}>
-            <SignedInBar busy={state === 'buying'} />
+        return <ScreeningPage item={item} busy={busy}>
+            <SignedInBar busy={busy} />
             {price}
-            {card && <InstantAccessConsent checked={consented} onChange={setConsented} disabled={state === 'buying'} />}
+            {card && <InstantAccessConsent checked={consented} onChange={setConsented} disabled={busy} />}
             {card || <p className="text-sm text-white/70">Card payment is not available for this screening.</p>}
             {state === 'error' && <p className="text-sm text-red-300" role="alert">{error}</p>}
-        </TicketPanel>;
+        </ScreeningPage>;
     }
 
-    return <TicketPanel item={item}>
-        <SignedInBar busy={state === 'buying'} />
+    return <ScreeningPage item={item} busy={busy}>
+        <SignedInBar busy={busy} />
         {price}
         {balance.isError ? <p role="alert" className="text-sm text-amber-200">Balance unavailable.{' '}
             <button className="min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>Try again</button>
@@ -263,13 +264,13 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
             : <p className="text-sm text-amber-200">
                 Your balance is too low for this ticket. On testnet, send test USDC to your account <code className="break-all">{session.accountId}</code>.
             </p>)}
-        <InstantAccessConsent checked={consented} onChange={setConsented} disabled={state === 'buying'} />
-        <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
+        <InstantAccessConsent checked={consented} onChange={setConsented} disabled={busy} />
+        {!cardBusy && <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
             {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
             {state === 'buying' ? 'Waiting for your approval…' : `Buy for ${formatUsdc(item.price_usdc)} USDC`}
-        </Button>
+        </Button>}
         <p className="text-sm leading-relaxed text-zinc-400">A ticket you have not played can be refunded. After playback starts, refunds are for technical problems (the video does not play or is not as described). Ask from My tickets within 27 days of purchase.</p>
-        {card}
+        {state !== 'buying' && card}
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{error}</p>}
-    </TicketPanel>;
+    </ScreeningPage>;
 }

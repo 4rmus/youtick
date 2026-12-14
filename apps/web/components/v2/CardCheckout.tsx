@@ -78,6 +78,7 @@ export function CardCheckout(props: {
     /** The first unused ticket index for this purchase (recovery scan plus this page's reservations). */
     reserveIndex: () => Promise<number>;
     deps: CardCheckoutDeps;
+    onBusyChange?: (busy: boolean) => void;
     onDone: () => void;
     onFailure: (code: string) => void;
     onStep: (step: 'approval_started' | 'purchase_submitted') => void;
@@ -94,6 +95,7 @@ export function CardCheckout(props: {
         if (!props.device || !props.consentVersion) return;
         const consentVersion = props.consentVersion;
         setPhase('opening');
+        props.onBusyChange?.(true);
         onStep('approval_started');
         try {
             const opened = await openCardOrder({
@@ -116,6 +118,8 @@ export function CardCheckout(props: {
             setPhase('idle');
             setSession(null);
             onFailure(code);
+        } finally {
+            props.onBusyChange?.(false);
         }
     }
 
