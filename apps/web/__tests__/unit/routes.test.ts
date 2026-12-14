@@ -28,9 +28,22 @@ describe('Livepeer-only routes', () => {
         expect(source).not.toContain("get('cid')");
     });
 
+    it('shares one in-memory session across Discover and V2 without gating public discovery', async () => {
+        const root = 'app/(site)/(viewer)';
+        const shared = await readFile(root + '/layout.tsx', 'utf8');
+        expect(shared).toContain('<NearAuthV2Provider>{children}</NearAuthV2Provider>');
+        expect(shared).not.toContain('notFound(');
+        const gated = await readFile(root + '/(v2)/layout.tsx', 'utf8');
+        expect(gated).toContain('if (!v2Config()) notFound()');
+        expect(gated).not.toContain('NearAuthV2Provider');
+        for (const path of ['invite', 'studio', 'tickets', 'tickets/buy']) {
+            expect(await exists(root + '/(v2)/' + path + '/page.tsx')).toBe(true);
+        }
+    });
+
     it('opens publication reads without opening paid media actions', async () => {
         const [discover, profile, card] = await Promise.all([
-            readFile('app/(site)/discover/page.tsx', 'utf8'),
+            readFile('app/(site)/(viewer)/discover/page.tsx', 'utf8'),
             readFile('app/(site)/profile/page.tsx', 'utf8'),
             readFile('components/VideoCard.tsx', 'utf8'),
         ]);
