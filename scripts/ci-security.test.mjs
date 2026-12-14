@@ -10,6 +10,7 @@ import {
 } from './v2-testnet-bridge-release.mjs';
 import { MEDIA_ACCOUNT } from './v2-testnet-release.mjs';
 import { legacyBridgeStatus } from './v2-legacy-bridge-status.mjs';
+import { JOBS, retireStudioJob } from './legacy-studio/retire.mjs';
 
 const workflows = [
     'ci.yml',
@@ -19,11 +20,66 @@ const workflows = [
     'deploy-v2-testnet.yml',
     'deploy-v2-testnet-bridge.yml',
     'v2-legacy-bridge-status.yml',
+    'retire-legacy-studio-jobs.yml',
     'bootstrap-v2-testnet.yml',
     'bootstrap-public-testnet.yml',
     'preview-market-code-update.yml',
     'promote-production.yml',
 ];
+
+test('Studio cleanup only runs manually in the default testnet account and restores the original version', async () => {
+    const source = await readFile(new URL('../.github/workflows/retire-legacy-studio-jobs.yml', import.meta.url), 'utf8');
+    assert.match(source, /if: github.ref == 'refs\/heads\/main' && inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS'/);
+    assert.match(source, /environment:\n      name: v2-testnet/);
+    assert.match(source, /required_reviewers/);
+    assert.match(source, /ref: f0a73bf3de969e0524c1d98fb0c30c3312b6f4ce/);
+    assert.match(source, /if: always\(\).*candidate-id[\s\S]+maintenance.mjs restore/);
+    assert.deepEqual(new Set([...source.matchAll(/secrets\.(\w+)/g)].map(m => m[1])),
+        new Set(['V2_CLOUDFLARE_ACCOUNT_ID', 'V2_CLOUDFLARE_API_TOKEN']));
+    assert.doesNotMatch(source, /wrangler deploy (?!--dry-run)|\b(push|schedule|pull_request):/);
+});
+
+test('only the two matching retired Studio objects can erase their own storage', async () => {
+    const market = 'v2-market-261007.youtick-dev-v3.testnet';
+    assert.equal(JOBS.size, 2);
+    for (const [key, id] of JOBS) {
+        const actions = [];
+        const job = { jobId: id, generation: 1, network: 'testnet', contractId: market,
+            profileId: 'paid-media-livepeer-v1', profileConfigSha256: 'profile', state: 'ONCHAIN_PUBLISHED',
+            publication: { job_id: id, asset_id_hash: 'asset' } };
+        const final = { publication_id: id, generation: 1, profile_id: job.profileId, availability: 'TAKEDOWN',
+            profile_config_sha256: job.profileConfigSha256, asset_id_hash: 'asset' };
+        const records = new Map([['job:v1', job], ['reconcile:v1', {}]]);
+        const state = {
+            id: { toString: () => key, equals: name => name === `job:testnet:${market}:${id}:1` },
+            blockConcurrencyWhile: fn => fn(),
+            storage: { list: () => records, setAlarm: () => actions.push('defer'),
+                deleteAlarm: () => actions.push('cancel'), deleteAll: () => actions.push('erase') },
+        };
+        const env = { NEAR_NETWORK: 'testnet', MARKET_PROTOCOL: 'v2', VIDEO_ENVIRONMENT: 'v2-testnet',
+            MARKET_CONTRACT_ID: market, LIVEPEER_CONTROL: { idFromName: name => name } };
+        const run = async (overrides = {}, read = () => final) => {
+            await retireStudioJob(state, { ...env, ...overrides }, read, Date.now() + 60_000);
+            return actions.splice(0);
+        };
+        assert.equal(await retireStudioJob(state, env, () => final, 0), false);
+        assert.equal(await retireStudioJob({ id: 'operator' }, env, () => final, Infinity), false);
+        assert.deepEqual(await run({ NEAR_NETWORK: 'mainnet' }), []);
+        assert.deepEqual(await run({ LIVEPEER_CONTROL: { idFromName: () => 'other namespace' } }), []);
+        assert.deepEqual(await run({}, () => { throw Error('RPC'); }), ['defer']);
+        for (const change of [{ availability: 'ACTIVE' }, { profile_id: 'paid-media-v1' },
+            { publication_id: 'different' }, { generation: 2 }, { asset_id_hash: 'other' }]) {
+            assert.deepEqual(await run({}, () => ({ ...final, ...change })), ['defer']);
+        }
+        records.set('job:v1', { ...job, state: 'FINALIZE_RETRY' });
+        assert.deepEqual(await run(), ['defer']);
+        records.set('job:v1', job);
+        records.set('outbox:' + id + ':suspend-sales', { state: 'PENDING' });
+        assert.deepEqual(await run(), ['defer']);
+        records.delete('outbox:' + id + ':suspend-sales');
+        assert.deepEqual(await run(), ['cancel', 'erase']);
+    }
+});
 
 test('legacy V2 inspection is manual, main-only and limited to the protected operator credential', async () => {
     const source = await readFile(new URL('../.github/workflows/v2-legacy-bridge-status.yml', import.meta.url), 'utf8');
