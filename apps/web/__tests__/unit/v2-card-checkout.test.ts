@@ -74,7 +74,7 @@ describe('card order', () => {
             return Response.json(orderBody(second.ticketId, { status: 'awaiting_payment', needs_signature: false }));
         });
         const result = await openCardOrder({
-            config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 3, publicationId: 'lp-job', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+            config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 3, publicationId: 'lp-job', expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
             deps: { view: async () => null as never, fetch: fetcher, now: () => NOW },
         });
         expect(result.ticketIndex).toBe(4);
@@ -100,16 +100,29 @@ describe('card order', () => {
         for (const bad of [{ ...checkout, environment: 'production' }, { ...checkout, provider: 'other' }, { ...checkout, offer_id: 'x' }, undefined]) {
             const { fetcher } = service(() => Response.json({ ...orderBody(ticket.ticketId), checkout: bad }, { status: 201 }));
             await expect(openCardOrder({
-                config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+                config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job', expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
                 deps: { view: async () => null as never, fetch: fetcher, now: () => NOW },
             })).rejects.toThrow('checkout_unavailable');
+        }
+    });
+
+    it('never signs a different publication, amount or currency', async () => {
+        const ticket = ticketKey(root, 0);
+        for (const change of [{ publication_id: 'other' }, { gross_minor: '501' }, { currency: 'EUR' }]) {
+            const { fetcher, calls } = service(() => Response.json({ ...orderBody(ticket.ticketId, change), checkout }, { status: 201 }));
+            await expect(openCardOrder({
+                config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job',
+                expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+                deps: { view: async () => null as never, fetch: fetcher, now: () => NOW },
+            })).rejects.toThrow('price_mismatch');
+            expect(calls).toHaveLength(1);
         }
     });
 
     it('passes the service error code through', async () => {
         const { fetcher } = service(() => Response.json({ error: 'buyer_country_unknown' }, { status: 403 }));
         await expect(openCardOrder({
-            config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+            config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job', expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
             deps: { view: async () => null as never, fetch: fetcher, now: () => NOW },
         })).rejects.toThrow('buyer_country_unknown');
     });
@@ -123,7 +136,7 @@ describe('waiting for the card ticket', () => {
     };
     const chainTicket = {
         ticket_id: ticket.ticketId, publication_id: 'lp-job', creator_id: 'creator.testnet', ticket_public_key: ticket.publicKey, rail: 'card',
-        status: 'purchased', gross_usdc_micro: '5000000', purchased_at_ms: String(NOW), device_epoch: 0, devices: [],
+        status: 'purchased', gross_usdc_micro: '0', card: { gross_minor: '500', currency: 'USD', payment_reference_hmac: HMAC }, purchased_at_ms: String(NOW), device_epoch: 0, devices: [],
     };
 
     it('signs again after a late payment and returns only once the ticket is on chain', async () => {
@@ -145,6 +158,29 @@ describe('waiting for the card ticket', () => {
         expect(result.rail).toBe('card');
         expect(calls.filter((call) => call.url.endsWith('/device'))).toHaveLength(1);
         expect(view).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not follow a different order or treat a pending reversal as final', async () => {
+        for (const [change, code] of [
+            [{ status: 'issued', order_id: 'f'.repeat(32) }, 'checkout_unavailable'],
+            [{ status: 'void_pending' }, 'card_void_pending'],
+        ] as const) {
+            const { fetcher } = service(() => Response.json(orderBody(ticket.ticketId, change)));
+            await expect(waitForCardTicket({
+                config, paymentServiceUrl: SERVICE, order, ticket, device,
+                deps: { view: async () => chainTicket as never, fetch: fetcher, now: () => NOW, sleep: async () => undefined },
+            })).rejects.toThrow(code);
+        }
+    });
+
+    it('does not confirm another provider reference with the same ticket and amount', async () => {
+        const { fetcher } = service(() => Response.json(orderBody(ticket.ticketId, { status: 'issued', needs_signature: false })));
+        let clock = NOW;
+        await expect(waitForCardTicket({
+            config, paymentServiceUrl: SERVICE, order, ticket, device, timeoutMs: 10_000,
+            deps: { view: async () => ({ ...chainTicket, card: { ...chainTicket.card, payment_reference_hmac: 'b'.repeat(64) } }) as never,
+                fetch: fetcher, now: () => clock, sleep: async () => { clock += 4_000; } },
+        })).rejects.toThrow('card_payment_timeout');
     });
 
     it('ends on a refund, a timeout or a left page', async () => {

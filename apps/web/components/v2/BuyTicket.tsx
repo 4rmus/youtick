@@ -3,12 +3,14 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Loader2, Ticket } from 'lucide-react';
+import { CheckCircle2, Clock3, CreditCard, Loader2, Ticket, Wallet } from 'lucide-react';
 import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
 import { NEAR_CONFIG } from '@/lib/constants';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
+import { RECOVERY_GAP } from '@/lib/ticket-keys/recovery';
+import { MAX_KEY_ATTEMPTS } from '@/lib/v2/card-checkout';
 import { CARD_RAIL, ticketOffer } from '@/lib/v2/ticket-offer';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { fundingAvailable } from '@/lib/v2/funding';
@@ -19,7 +21,7 @@ import { findOwnedTickets } from '@/lib/v2/tickets';
 import type { Screening } from '@/lib/v2/screening-guide';
 import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
-import { INSTANT_ACCESS_CONSENT_VERSION } from './instant-access-consent';
+import { INSTANT_ACCESS_CONSENT_VERSION, INSTANT_ACCESS_CONSENT_VERSION_TR } from './instant-access-consent';
 import { FundBalance } from './FundBalance';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { ScreeningPage } from './ScreeningPage';
@@ -35,10 +37,10 @@ const ERRORS: Record<string, string> = {
     identity_limit_reached: 'You have reached today’s purchase limit.',
     daily_limit_reached: 'Purchases are paused for today. Please try again tomorrow.',
     rate_limited: 'Too many attempts. Please wait a minute and try again.',
-    purchase_not_confirmed: 'The payment was returned, so no ticket was issued. Please try again.',
+    purchase_not_confirmed: 'The ticket has not been confirmed yet.',
     publication_unavailable: 'This screening is not on sale right now.',
-    price_mismatch: 'The price of this screening changed. Please reload the page.',
-    ticket_exists: 'Something went wrong preparing your ticket. Please try again.',
+    price_mismatch: 'The order did not match the screening or price. Check the updated details before paying.',
+    ticket_exists: 'Check My tickets before starting another purchase.',
     signature_expired: 'The purchase took too long. Please try again.',
     approval_rejected: 'The purchase was not approved. Please try again.',
     approval_expired: 'The approval expired. Please try again.',
@@ -48,8 +50,35 @@ const ERRORS: Record<string, string> = {
     provider_unavailable: 'The card payment service is not reachable right now. Please try again in a few minutes.',
     checkout_unavailable: 'The card payment service is not reachable right now. Please try again in a few minutes.',
     card_order_closed: 'This payment was closed. Please start again.',
-    card_payment_cancelled: 'The card payment was refunded or cancelled, so no ticket was issued.',
-    card_payment_timeout: 'We have not seen your card payment yet. If you paid, your ticket will appear in My tickets once it is confirmed.',
+    card_payment_cancelled: 'This card order was cancelled. Contact support if you were charged.',
+    card_payment_timeout: 'Card payment status could not be confirmed.',
+    card_void_pending: 'A card reversal is in progress.',
+    popup_blocked: 'Allow pop-ups for this site and try again.',
+};
+
+const ERRORS_TR: Record<string, string> = {
+    publication_not_available: 'Bu gösterimin satışı kapalı.',
+    publication_unavailable: 'Bu gösterimin satışı kapalı.',
+    price_below_minimum: 'Bu gösterim mevcut fiyatla satılamıyor.',
+    insufficient_balance: 'Bilet için bakiyen yetersiz.',
+    near_auth_login_cancelled: 'Ödemeyi iptal ettin.',
+    near_auth_access_denied: 'Ödeme onaylanmadı.',
+    approval_rejected: 'Ödeme onaylanmadı.',
+    delegate_stale: 'Onay süresi doldu. Tekrar dene.',
+    approval_expired: 'Onay süresi doldu. Tekrar dene.',
+    signature_expired: 'İşlem süresi doldu. Tekrar dene.',
+    identity_limit_reached: 'Bugünkü satın alma sınırına ulaştın.',
+    daily_limit_reached: 'Bugün için satışlar durdu. Yarın tekrar dene.',
+    rate_limited: 'Çok fazla deneme yapıldı. Bir dakika sonra tekrar dene.',
+    price_mismatch: 'Sipariş, gösterim veya fiyatla eşleşmedi. Ödemeden önce güncel bilgileri kontrol et.',
+    ticket_exists: 'Önce Biletlerim bölümünü kontrol et.',
+    account_not_ready: 'Hesabın hazırlanıyor. Bir dakika sonra tekrar dene.',
+    buyer_country_unknown: 'Bu bağlantıyla kart ödemesi yapılamıyor. VPN kullanıyorsan kapatıp tekrar dene.',
+    provider_unavailable: 'Kart hizmetine ulaşılamıyor. Birkaç dakika sonra tekrar dene.',
+    checkout_unavailable: 'Ödeme hizmetine ulaşılamıyor. Birkaç dakika sonra tekrar dene.',
+    card_order_closed: 'Ödeme formu kapandı. Ödeme yaptıysan Biletlerim bölümünü kontrol et.',
+    card_payment_cancelled: 'Kart siparişi iptal edildi. Ücret kesildiyse destek ekibine yaz.',
+    popup_blocked: 'Bu site için açılır pencerelere izin verip tekrar dene.',
 };
 
 interface PublicationView extends Screening {
@@ -80,13 +109,14 @@ function Checkout({ publicationId, track }: {
     const signedIn = session.status === 'signed_in';
     const [device, setDevice] = useState<DeviceKey | null>(null);
     const [deviceError, setDeviceError] = useState(false);
-    const [state, setState] = useState<'idle' | 'buying' | 'done' | 'error'>('idle');
+    const [state, setState] = useState<'idle' | 'buying' | 'done' | 'pending' | 'error'>('idle');
     const [cardBusy, setCardBusy] = useState(false);
     const busy = state === 'buying' || cardBusy;
     const [paidBy, setPaidBy] = useState<'crypto' | 'card'>('crypto');
     const [error, setError] = useState('');
     // Unticked by default; every purchase button stays disabled until the buyer ticks it.
-    const [consented, setConsented] = useState(false);
+    const [accepted, setAccepted] = useState<string | null>(null);
+    const [preferCard, setPreferCard] = useState(false);
     const reserved = useRef(new Set<number>());
     const { languages, turkish } = useBrowserLanguages();
     const valid = Boolean(publicationId && /^[A-Za-z0-9._:-]{1,128}$/.test(publicationId));
@@ -102,7 +132,7 @@ function Checkout({ publicationId, track }: {
     const publication = useQuery({
         queryKey: ['v2Publication', config.marketContractId, publicationId],
         queryFn: () => view<PublicationView | null>(config.marketContractId, 'get_publication', { publication_id: publicationId }),
-        enabled: valid,
+        enabled: valid, refetchOnWindowFocus: !busy, refetchOnReconnect: !busy,
     });
     const balance = useQuery({
         queryKey: ['v2UsdcBalance', signedIn ? session.accountId : null],
@@ -115,6 +145,10 @@ function Checkout({ publicationId, track }: {
     const refreshBalance = useCallback(() => { void refetchBalance(); }, [refetchBalance]);
 
     const { cryptoRail, cardPrice, price: priceLabel } = ticketOffer(publication.data, languages, config.paymentServiceUrl);
+    const byCard = !cryptoRail || (Boolean(cardPrice) && preferCard);
+    const consentVersion = turkish ? INSTANT_ACCESS_CONSENT_VERSION_TR : INSTANT_ACCESS_CONSENT_VERSION;
+    const scope = JSON.stringify([publicationId, publication.data?.generation, publication.data?.price_usdc, byCard, consentVersion]);
+    const consented = accepted === scope;
     const onSale = publication.data?.publication_id === publicationId && priceLabel !== null;
     const balanceLow = signedIn && publication.data != null && balanceValue !== undefined
         && BigInt(balanceValue) < BigInt(publication.data.price_usdc);
@@ -134,6 +168,24 @@ function Checkout({ publicationId, track }: {
     }
     const item = publication.data;
     if (!item || item.publication_id !== publicationId) return <ScreenState icon={<Ticket className="size-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
+    if (state === 'pending' || state === 'done') {
+        const done = state === 'done';
+        const reversing = error === 'card_void_pending';
+        return <ScreeningPage item={item}>
+            {done ? <CheckCircle2 className="size-8 text-emerald-300" /> : <Clock3 className="size-8 text-amber-200" />}
+            <h2 role="status" className="text-2xl font-semibold">{done ? (turkish ? 'Biletin hazır' : 'Your ticket is ready')
+                : reversing ? (turkish ? 'Kart işlemi geri alınıyor' : 'Card reversal in progress')
+                : (turkish ? 'Ödeme sonucu henüz doğrulanmadı' : 'Payment not yet confirmed')}</h2>
+            <p className="leading-relaxed text-zinc-300">{done
+                ? paidBy === 'card'
+                    ? (turkish ? 'Biletlerim’den izlemeye başlayabilir ve kart iadesi için destek alabilirsin.' : 'Start watching or find card refund support in My tickets.')
+                    : (turkish ? 'Biletlerim’den izlemeye başlayabilir ve iade başvurunu takip edebilirsin.' : 'Start watching or track refund requests in My tickets.')
+                : (turkish ? 'Tekrar ödeme yapma. Biletlerim’i kontrol et. Ücret kesildiği halde biletin görünmüyorsa destek al.'
+                    : 'Do not pay again. Check My tickets. Contact support if you were charged but no ticket appears.')}</p>
+            <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim’e git' : 'Go to My tickets'}</Link></Button>
+            {!done && <a className="flex min-h-11 items-center justify-center underline" href="mailto:contact@youtick.net">{turkish ? 'Destek al' : 'Contact support'}</a>}
+        </ScreeningPage>;
+    }
     if (!onSale) {
         const removed = item.availability === 'TAKEDOWN';
         return <ScreeningPage item={item}>
@@ -148,21 +200,34 @@ function Checkout({ publicationId, track }: {
         </ScreeningPage>;
     }
 
-    const price = <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-white/25 pb-4">
-        <span className="flex items-center gap-2 text-zinc-300"><Ticket className="size-5 text-indigo-300" aria-hidden="true" />{turkish ? 'Bilet' : 'Ticket price'}{signedIn && cryptoRail && ' (VAT included)'}</span>
-        <strong className="text-2xl tracking-tight">{priceLabel}</strong>
+    const price = <div className="space-y-2 border-y border-dashed border-white/25 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 basis-32">
+                <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-indigo-300" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
+                <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{item.title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
+            </div>
+            <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{byCard ? cardPrice : priceLabel}</strong>
+        </div>
+        <p className="text-sm text-zinc-300">{byCard
+            ? (turkish ? 'Vergi eklenebilir. Son tutarı kart formunda kontrol et.' : 'Tax may be added. Check the total on the card form.')
+            : (turkish ? 'KDV dahil · youtick bakiyenden ödenir.' : 'VAT included · Paid from your youtick balance.')}</p>
     </div>;
+    const rights = <p className="text-sm leading-relaxed text-zinc-300">{turkish
+        ? 'Eser yayında kaldıkça tekrar izleyebilirsin. İzlemeye başlamadan önce ilk 14 gün içinde cayabilirsin.'
+        : 'Watch again while the work is available. You can cancel within 14 days if you haven’t started playback.'}</p>;
 
     if (!signedIn) {
         return <ScreeningPage item={item}>
             {price}
             <h2 className="text-xl font-semibold tracking-tight">{turkish ? 'Biletin için giriş yap' : 'Sign in to get your ticket'}</h2>
             <p className="leading-normal text-zinc-300">{turkish ? 'Biletin giriş yaptığın hesaba kaydedilir.' : 'Review the details before you pay. Your ticket stays with your account.'}</p>
+            {rights}
             <SignInPanel turkish={turkish} />
         </ScreeningPage>;
     }
 
-    const enough = balanceValue !== undefined && BigInt(balanceValue) >= BigInt(item.price_usdc);
+    const remainder = balanceValue === undefined ? null : BigInt(balanceValue) - BigInt(item.price_usdc);
+    const enough = remainder !== null && remainder >= 0n;
 
     /** The next unused ticket index of the current gate; this page never hands out one twice. */
     async function reserveIndex(): Promise<number> {
@@ -172,18 +237,20 @@ function Checkout({ publicationId, track }: {
         let index = scan.nextIndex;
         while (reserved.current.has(index)) index += 1;
         // A card order may skip a few keys an unpaid order holds; keep them out of later purchases.
-        for (let held = index; held < index + 5; held += 1) reserved.current.add(held);
+        const end = index + (byCard ? MAX_KEY_ATTEMPTS : 1);
+        if (end > scan.nextIndex + RECOVERY_GAP) throw new CheckoutError('ticket_exists');
+        for (let held = index; held < end; held += 1) reserved.current.add(held);
         return index;
     }
 
     async function buy() {
-        if (!signedIn || !device || !item || !consented) return;
+        if (!signedIn || !device || !item || !consented || byCard || busy || !enough) return;
         // Opened in the click handler so the browser does not block the approval window.
         const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
         if (!popup) {
             track('purchase_failed', 'popup_blocked');
             setState('error');
-            setError('Your browser blocked the approval window. Allow pop-ups for this site and try again.');
+            setError('popup_blocked');
             return;
         }
         setState('buying');
@@ -194,7 +261,7 @@ function Checkout({ publicationId, track }: {
             await buyTicket({
                 config, paymentServiceUrl: config.paymentServiceUrl!, usdcContractId: NEAR_CONFIG.usdcContractId,
                 session: { accountId: session.accountId, publicKey: session.publicKey, ckdKey: session.ckdKey },
-                publicationId: item.publication_id, ticketIndex: index, device, popup, redirectUri: window.location.origin,
+                publicationId: item.publication_id, expectedPriceUsdc: item.price_usdc, ticketIndex: index, device, popup, redirectUri: window.location.origin,
                 deps: { view, accessKey: readAccessKey },
             });
             track('ticket_confirmed');
@@ -202,75 +269,74 @@ function Checkout({ publicationId, track }: {
             setState('done');
             void balance.refetch();
         } catch (failure) {
-            setState('error');
-            const code = failure instanceof CheckoutError || failure instanceof Error ? failure.message : '';
-            track('purchase_failed', ERRORS[code] ? code : 'other');
-            setError(ERRORS[code] ?? 'The purchase did not complete. No ticket was issued; please try again.');
+            if (!popup.closed) popup.close();
+            failed(failure instanceof CheckoutError || failure instanceof Error ? failure.message : '', 'crypto');
         }
     }
 
-    if (state === 'done') {
-        return <ScreeningPage item={item}>
-            <CheckCircle2 className="size-8 text-emerald-300" aria-hidden="true" />
-            <h2 role="status" className="text-2xl font-semibold">Your ticket is ready</h2>
-            <p className="leading-relaxed text-zinc-300">{paidBy === 'card'
-                ? 'It is linked to this device. If the video does not play properly, write to contact@youtick.net with your ticket code.'
-                : 'It is linked to this device. If the video does not play properly, you can request a refund within 27 days.'}</p>
-            <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">Go to My tickets</Link></Button>
-        </ScreeningPage>;
+    function failed(code: string, rail: 'crypto' | 'card') {
+        track('purchase_failed', Object.hasOwn(ERRORS, code) ? code : 'other', rail);
+        setState(['purchase_pending', 'purchase_not_confirmed', 'card_payment_timeout', 'card_void_pending'].includes(code) ? 'pending' : 'error');
+        setError(code);
+        if (code === 'price_mismatch') { setAccepted(null); void publication.refetch(); }
     }
 
     if (deviceError) {
         return <ScreeningPage item={item}>
-            <SignedInBar />
-            <p role="alert">This browser could not prepare this device for playback. Try another browser to get your ticket.</p>
+            <SignedInBar tr={turkish} />
+            <p role="alert">{turkish ? 'Bu tarayıcı oynatma için hazırlanamadı. Başka bir tarayıcı dene.'
+                : 'This browser could not prepare this device for playback. Try another browser.'}</p>
         </ScreeningPage>;
     }
 
-    const card = CARD_RAIL && cardPrice && session.ckdKey && <div className="space-y-2 border-t border-white/10 pt-4">
-        <CardCheckout config={config} paymentServiceUrl={config.paymentServiceUrl!} rail={CARD_RAIL} ckdKey={session.ckdKey} device={device}
-            publicationId={item.publication_id} priceLabel={cardPrice} consentVersion={consented ? INSTANT_ACCESS_CONSENT_VERSION : null} reserveIndex={reserveIndex} deps={{ view }}
-            onBusyChange={setCardBusy}
-            onStep={(step) => track(step, undefined, 'card')}
-            onDone={() => { track('ticket_confirmed', undefined, 'card'); setPaidBy('card'); setState('done'); }}
-            onFailure={(code) => {
-                track('purchase_failed', ERRORS[code] ? code : 'other', 'card');
-                setState('error');
-                setError(ERRORS[code] ?? 'The card payment did not complete. No ticket was issued; please try again.');
-            }} />
-        <p className="text-sm leading-relaxed text-zinc-400">Your card payment is processed by our card payment provider, which may add tax for your country.</p>
-    </div>;
-
-    if (!cryptoRail) {
-        return <ScreeningPage item={item} busy={busy}>
-            <SignedInBar busy={busy} />
-            {price}
-            {card && <InstantAccessConsent checked={consented} onChange={setConsented} disabled={busy} />}
-            {card || <p className="text-sm text-white/70">Card payment is not available for this screening.</p>}
-            {state === 'error' && <p className="text-sm text-red-300" role="alert">{error}</p>}
-        </ScreeningPage>;
-    }
-
+    const message = turkish ? ERRORS_TR : ERRORS;
     return <ScreeningPage item={item} busy={busy}>
-        <SignedInBar busy={busy} />
+        <SignedInBar busy={busy} tr={turkish} />
+        {cryptoRail && cardPrice && <fieldset disabled={busy} className="min-w-0">
+            <legend className="mb-2 text-sm font-medium">{turkish ? 'Ödeme yöntemi' : 'Payment method'}</legend>
+            <div className="grid grid-cols-2 gap-2">
+                {[false, true].map(card => <label key={String(card)} className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2 text-sm has-focus-visible:ring-2 ${byCard === card ? 'border-indigo-300 bg-indigo-400/15' : 'border-white/30'}`}>
+                    <input className="sr-only" type="radio" name="payment" checked={byCard === card} onChange={() => {
+                        setPreferCard(card); setAccepted(null); setState('idle'); setError('');
+                    }} />
+                    {card ? <CreditCard className="size-4" /> : <Wallet className="size-4" />}
+                    {card ? (turkish ? 'Kart' : 'Card') : 'USDC'}
+                </label>)}
+            </div>
+        </fieldset>}
         {price}
-        {balance.isError ? <p role="alert" className="text-sm text-amber-200">Balance unavailable.{' '}
-            <button className="min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>Try again</button>
-        </p> : <p className="text-sm text-zinc-300">
-            Your youtick balance: {balanceValue === undefined ? '…' : `${formatUsdc(balanceValue)} USDC`}
-        </p>}
-        {!enough && balanceValue !== undefined && (fundingAvailable()
+        {!byCard && (balance.isError ? <p role="alert" className="text-sm text-amber-200">{turkish ? 'Bakiye alınamadı.' : 'Balance unavailable.'}{' '}
+            <button className="min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>{turkish ? 'Tekrar dene' : 'Try again'}</button>
+        </p> : <p className="text-sm text-zinc-300">{turkish ? 'Bakiyen' : 'Your balance'} · {balanceValue === undefined ? '…' : `${formatUsdc(balanceValue)} USDC`}
+            {enough && <span className="block text-zinc-400">{turkish ? 'Ödeme sonrası' : 'After payment'} · {formatUsdc(String(remainder))} USDC</span>}</p>)}
+        {!byCard && !enough && balanceValue !== undefined && (fundingAvailable()
             ? <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
             : <p className="text-sm text-amber-200">
-                Your balance is too low for this ticket. On testnet, send test USDC to your account <code className="break-all">{session.accountId}</code>.
+                {turkish ? 'Bakiyen bu bilet için yetersiz.' : 'Your balance is too low for this ticket.'}
+                {config.auth.network === 'testnet' && <> {turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.</>}
             </p>)}
-        <InstantAccessConsent checked={consented} onChange={setConsented} disabled={busy} />
-        {!cardBusy && <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
-            {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            {state === 'buying' ? 'Waiting for your approval…' : `Buy for ${formatUsdc(item.price_usdc)} USDC`}
-        </Button>}
-        <p className="text-sm leading-relaxed text-zinc-400">A ticket you have not played can be refunded. After playback starts, refunds are for technical problems (the video does not play or is not as described). Ask from My tickets within 27 days of purchase.</p>
-        {state !== 'buying' && card}
-        {state === 'error' && <p className="text-sm text-red-300" role="alert">{error}</p>}
+        {!cardBusy && <>
+            <p className="text-sm leading-relaxed text-zinc-300">
+                {turkish ? 'İzlemeye başlamadıysan 14 gün içinde cayabilirsin. ' : 'Cancel within 14 days if you haven’t started playback. '}
+                {byCard ? (turkish ? 'Kart iadesi için Biletlerim’deki kodla destek al.' : 'For a card refund, contact support with the code in My tickets.')
+                    : (turkish ? 'Teknik sorun veya içerik uyuşmazlığı için 27 gün içinde Biletlerim’den başvur. Yanıt süresi 72 saat.'
+                        : 'For technical issues or misdescribed content, apply in My tickets within 27 days. We reply within 72 hours.')}
+            </p>
+            <InstantAccessConsent tr={turkish} checked={consented} onChange={checked => setAccepted(checked ? scope : null)} disabled={busy} />
+        </>}
+        {byCard && CARD_RAIL && cardPrice ? <CardCheckout config={config} tr={turkish} paymentServiceUrl={config.paymentServiceUrl!}
+            rail={CARD_RAIL} ckdKey={session.ckdKey} device={device} publicationId={item.publication_id}
+            priceLabel={cardPrice} consentVersion={consented ? consentVersion : null} reserveIndex={reserveIndex} deps={{ view }}
+            onBusyChange={setCardBusy}
+            onStep={(step) => { setState('idle'); track(step, undefined, 'card'); }}
+            onDone={() => { track('ticket_confirmed', undefined, 'card'); setPaidBy('card'); setState('done'); }}
+            onFailure={code => failed(code, 'card')} />
+            : <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
+                {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                {state === 'buying' ? (turkish ? 'Ödeme doğrulanıyor…' : 'Confirming payment…')
+                    : turkish ? `Satın al · ${priceLabel}` : `Buy for ${priceLabel}`}
+            </Button>}
+        {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
+            : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}
     </ScreeningPage>;
 }

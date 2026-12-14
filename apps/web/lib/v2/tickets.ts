@@ -22,7 +22,7 @@ export interface MarketTicket {
     rail: 'crypto' | 'card';
     status: TicketStatus;
     gross_usdc_micro: string;
-    card?: { gross_minor: string; currency: string } | null;
+    card?: { gross_minor: string; currency: string; payment_reference_hmac?: string } | null;
     purchased_at_ms: string;
     device_epoch: number;
     devices: TicketDevice[];
@@ -50,10 +50,13 @@ export function parseTicket(value: unknown, ticketId: string): MarketTicket | nu
         throw new Error('invalid_ticket');
     }
     if (ticket.rail === 'card' && ticket.card != null) {
-        const { gross_minor, currency } = ticket.card;
+        const { gross_minor, currency, payment_reference_hmac } = ticket.card;
         if (typeof gross_minor !== 'string' || !/^[1-9]\d{0,19}$/.test(gross_minor)
             || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) throw new Error('invalid_ticket');
-        return { ...ticket, card: { gross_minor, currency } } as MarketTicket;
+        if (payment_reference_hmac !== undefined && (typeof payment_reference_hmac !== 'string' || !/^[a-f0-9]{64}$/.test(payment_reference_hmac))) {
+            throw new Error('invalid_ticket');
+        }
+        return { ...ticket, card: { gross_minor, currency, payment_reference_hmac } } as MarketTicket;
     }
     return ticket as MarketTicket;
 }
