@@ -24,7 +24,7 @@ vi.mock('@tanstack/react-query', () => ({
         if (queryKey[0] === 'v2Publication') return { data: state.publication };
         if (queryKey[0] === 'v2UsdcBalance') return { data: state.balanceError ? '1000000' : '8000000', isError: state.balanceError };
         return { data: {
-            tickets: [{ ticket: { ticket_id: 'test', publication_id: 'job-abc', status: 'purchased', rail: 'card', gross_usdc_micro: '5000000', purchased_at_ms: '1791360000000' } }],
+            tickets: [{ ticket: { ticket_id: 'a'.repeat(64), publication_id: 'job-abc', status: 'purchased', rail: 'card', gross_usdc_micro: '0', card: { currency: 'USD', gross_minor: '1234' }, purchased_at_ms: '1791360000000' } }],
             publications: new Map([['job-abc', state.publication]]),
         } };
     },
@@ -58,6 +58,9 @@ it('keeps the title and removal notice on a taken-down ticket without showing pl
     const html = renderToStaticMarkup(createElement(MyTickets));
     expect(html).toContain('The Last Encore');
     expect(html).toContain('can no longer be watched');
+    expect(html).toContain('$12.34');
+    expect(html).not.toContain('0 USDC');
+    expect(html).toContain('AAAA-AAAA');
     expect(html).not.toContain('Not watched yet');
     expect(html).not.toContain('publication-covers');
     expect(html).not.toContain('>Watch<');
