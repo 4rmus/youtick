@@ -34,7 +34,8 @@ const APP_LINKS_TR = [
 export function LegalFooter({ lang }: { lang: 'en' | 'tr' }) {
     const pathname = usePathname();
     const { turkish } = useBrowserLanguages();
-    const appTr = turkish && Object.hasOwn(TURKISH_APP_TITLES, pathname) && !!v2Config();
+    const app = Object.hasOwn(TURKISH_APP_TITLES, pathname) && !!v2Config();
+    const appTr = app && turkish;
     const locale = appTr ? 'tr' : lang;
     const links = appTr ? APP_LINKS_TR : LEGAL_LINKS[lang];
     if (pathname && PAGES_WITH_OWN_FOOTER.includes(pathname)) return null;
@@ -43,7 +44,11 @@ export function LegalFooter({ lang }: { lang: 'en' | 'tr' }) {
     return <footer lang={locale} className="border-t border-white/10 bg-black">
         {/* zinc-400 on black keeps the 12px links above 4.5:1. */}
         <nav aria-label={locale === 'tr' ? 'Yasal' : 'Legal'} className={cn(grid, 'flex flex-wrap gap-x-5 gap-y-2 py-4 text-xs text-zinc-400')}>
-            {links.map((item) => <Link key={item.href} href={item.href} className="inline-flex min-h-11 items-center hover:text-white focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">{item.label}</Link>)}
+            {links.map((item) => <Link key={item.href} href={item.href} target={app ? '_blank' : undefined}
+                rel={app ? 'noopener noreferrer' : undefined}
+                className="inline-flex min-h-11 items-center hover:text-white focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white">
+                {item.label}{app && <span className="sr-only">{appTr ? ' (yeni sekme)' : ' (new tab)'}</span>}
+            </Link>)}
         </nav>
     </footer>;
 }

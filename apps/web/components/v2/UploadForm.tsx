@@ -142,6 +142,7 @@ const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
 
 /** Preflight refusals with a Bridge reason; any other reason keeps the `admission_denied` copy. */
 const ADMISSION_ERRORS: Partial<Record<LivepeerAdmissionReason, string>> = {
+    source_too_large: ERRORS.source_limit_exceeded,
     reservation_budget: 'Another upload is in progress on the platform. Please try again in a few minutes. No fee was taken.',
     active_upload: 'You already have an upload in progress. Finish it, or wait about 30 minutes after leaving it, before starting another. No fee was taken.',
     daily_limit: 'You have used today\'s upload attempts. Please try again after midnight UTC. No fee was taken.',
@@ -149,6 +150,7 @@ const ADMISSION_ERRORS: Partial<Record<LivepeerAdmissionReason, string>> = {
 };
 
 const ADMISSION_ERRORS_TR: Partial<Record<LivepeerAdmissionReason, string>> = {
+    source_too_large: ERRORS_TR.source_limit_exceeded,
     reservation_budget: 'Platformda başka bir yükleme devam ediyor. Birkaç dakika sonra tekrar dene. Ücret alınmadı.',
     active_upload: 'Devam eden bir yüklemen var. Önce onu tamamla veya kapattıktan sonra yaklaşık 30 dakika bekle. Ücret alınmadı.',
     daily_limit: 'Günlük yükleme hakkını kullandın. UTC ile gece yarısından sonra tekrar dene. Ücret alınmadı.',
@@ -173,6 +175,10 @@ export function uploadErrorMessage(error: unknown, feePaid = false, tr = false):
         return refusals[error.reason]!;
     }
     const code = error instanceof Error ? error.message : '';
+    if (feePaid && ['near_auth_login_cancelled', 'near_auth_access_denied', 'approval_rejected'].includes(code)) {
+        return tr ? 'Yüklemeye devam etme onayı alınamadı. Önceki ödemen geçerli.'
+            : 'Resuming the upload was not approved. Your earlier payment still applies.';
+    }
     if (feePaid && code === 'provider_admission_closed') {
         return tr ? 'Ücret ödendi. Şu anda kapasite dolu. Daha sonra aynı yüklemeye devam edebilirsin.' : PAID_CAPACITY;
     }

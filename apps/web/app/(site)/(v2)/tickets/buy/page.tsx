@@ -1,9 +1,12 @@
+import { appTitle } from '@/app/(site)/app-title';
 import { Instrument_Sans } from 'next/font/google';
 import { BuyTicket } from '@/components/v2/BuyTicket';
 
 const sans = Instrument_Sans({ subsets: ['latin', 'latin-ext'], axes: ['wdth'], variable: '--font-instrument-sans' });
 
-export const metadata = { title: 'Screening', robots: { index: false, follow: false } };
+export async function generateMetadata() {
+    return { title: await appTitle('/tickets/buy', 'Screening'), robots: { index: false, follow: false } };
+}
 
 export default async function BuyTicketPage({ searchParams }: { searchParams: Promise<{ publication?: string | string[] }> }) {
     const { publication } = await searchParams;

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
+import { displayPrice } from '@/lib/v2/ticket-offer';
 import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
@@ -40,10 +41,10 @@ const STATUS_LABELS_TR: Record<TicketStatus, string> = {
 };
 
 function ticketPrice(ticket: MarketTicket, tr: boolean) {
-    if (ticket.rail === 'crypto') return `${formatUsdc(ticket.gross_usdc_micro)} USDC`;
+    if (ticket.rail === 'crypto') return displayPrice(`${formatUsdc(ticket.gross_usdc_micro)} USDC`, tr);
     if (ticket.card?.currency !== 'USD') return tr ? 'Kartla ödendi' : 'Paid by card';
     const cents = BigInt(ticket.card.gross_minor);
-    return `$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
+    return displayPrice(`$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`, tr);
 }
 
 /** Shown instead of "Watch on this device" while device links are off (NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED). */

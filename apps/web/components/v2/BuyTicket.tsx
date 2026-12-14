@@ -11,7 +11,7 @@ import { formatUsdc } from '@/lib/livepeer-publication';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { RECOVERY_GAP } from '@/lib/ticket-keys/recovery';
 import { MAX_KEY_ATTEMPTS } from '@/lib/v2/card-checkout';
-import { CARD_RAIL, ticketOffer } from '@/lib/v2/ticket-offer';
+import { CARD_RAIL, displayPrice, ticketOffer } from '@/lib/v2/ticket-offer';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
@@ -206,7 +206,7 @@ function Checkout({ publicationId, track }: {
                 <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-indigo-300" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
                 <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{item.title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
             </div>
-            <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{byCard ? cardPrice : priceLabel}</strong>
+            <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{displayPrice(byCard ? cardPrice! : priceLabel!, turkish)}</strong>
         </div>
         <p className="text-sm text-zinc-300">{byCard
             ? (turkish ? 'Vergi eklenebilir. Son tutarı kart formunda kontrol et.' : 'Tax may be added. Check the total on the card form.')
@@ -307,8 +307,8 @@ function Checkout({ publicationId, track }: {
         {price}
         {!byCard && (balance.isError ? <p role="alert" className="text-sm text-amber-200">{turkish ? 'Bakiye alınamadı.' : 'Balance unavailable.'}{' '}
             <button className="min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>{turkish ? 'Tekrar dene' : 'Try again'}</button>
-        </p> : <p className="text-sm text-zinc-300">{turkish ? 'Bakiyen' : 'Your balance'} · {balanceValue === undefined ? '…' : `${formatUsdc(balanceValue)} USDC`}
-            {enough && <span className="block text-zinc-400">{turkish ? 'Ödeme sonrası' : 'After payment'} · {formatUsdc(String(remainder))} USDC</span>}</p>)}
+        </p> : <p className="text-sm text-zinc-300">{turkish ? 'Bakiyen' : 'Your balance'} · {balanceValue === undefined ? '…' : `${displayPrice(formatUsdc(balanceValue), turkish)} USDC`}
+            {enough && <span className="block text-zinc-400">{turkish ? 'Ödeme sonrası' : 'After payment'} · {displayPrice(formatUsdc(String(remainder)), turkish)} USDC</span>}</p>)}
         {!byCard && !enough && balanceValue !== undefined && (fundingAvailable()
             ? <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
             : <p className="text-sm text-amber-200">
@@ -334,7 +334,7 @@ function Checkout({ publicationId, track }: {
             : <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
                 {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {state === 'buying' ? (turkish ? 'Ödeme doğrulanıyor…' : 'Confirming payment…')
-                    : turkish ? `Satın al · ${priceLabel}` : `Buy for ${priceLabel}`}
+                    : turkish ? `Satın al · ${displayPrice(priceLabel!, true)}` : `Buy for ${priceLabel}`}
             </Button>}
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
             : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}

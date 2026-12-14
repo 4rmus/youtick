@@ -149,3 +149,11 @@ it('shows approved credits and a trailer control without fetching any video on p
     expect(html).not.toMatch(/<iframe|<video|abcdeFGH_12/);
     expect(html).not.toContain('playback-tokens');
 });
+
+it('formats the displayed card amount for the Turkish ticket holder', () => {
+    state.signedIn = true;
+    vi.stubGlobal('navigator', { languages: ['tr-TR'] });
+    const html = renderToStaticMarkup(createElement(MyTickets));
+    expect(html).toContain('12,34 USD');
+    expect(html).not.toContain('$12.34');
+});

@@ -37,6 +37,7 @@ export default function TurkishReportPage() {
             <h2 className="text-xl font-semibold text-white">Bildirimden sonra ne olur?</h2>
             <p>Ekibimiz bildirimi inceler ve gerekirse senden ek bilgi ister. İçerik koşullara veya yasalara aykırı görünüyorsa erişimi kısıtlayabilir veya içeriği kaldırabiliriz. Video sağlayıcısının içeriği kaldırması zaman alabilir.</p>
             <p>Yanıt verebilmesi için bildirimin içeriğini sanatçıyla paylaşabiliriz. İznin veya yasal bir zorunluluk olmadıkça e-posta adresini paylaşmayız. Sonucu sana e-postayla bildiririz.</p>
+            <p>Kaldırılan bir esere bilet aldıysan <Link className={link} href="/refund-policy#takedown">ilgili koşulları (İngilizce)</Link> inceleyebilirsin.</p>
         </section>
         <section className="space-y-4">
             <h2 className="text-xl font-semibold text-white">Bildirim gönder</h2>

@@ -50,6 +50,16 @@ describe('Navbar', () => {
         expect(footer).not.toContain('Report content');
     });
 
+    it('keeps the Turkish public menu localized with a connected wallet', () => {
+        navState.pathname = '/tr/report';
+        navState.menuOpen = navState.publicTestnetVideoV1 = true;
+        const menu = renderToStaticMarkup(React.createElement(Navbar));
+        for (const text of ['Hesap değiştir', 'Bağlantıyı kes', 'Menüyü kapat', 'href="/tr"', 'href="/report"', 'English']) {
+            expect(menu).toContain(text);
+        }
+        expect(menu).not.toMatch(/Disconnect|Switch account|Close menu/);
+    });
+
     it('keeps V2 navigation off the public site and out of the wallet flow', () => {
         navState.accountId = null;
         navState.v2 = true;

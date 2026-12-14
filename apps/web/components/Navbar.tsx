@@ -26,9 +26,9 @@ const LANGUAGE_COUNTERPARTS: Readonly<Record<string, string>> = {
 };
 
 const LINKS = [
-    { href: '/discover', label: 'Discover' },
-    { href: '/upload', label: 'Upload' },
-    { href: '/profile', label: 'Profile' },
+    { href: '/discover', label: 'Discover', tr: 'Keşfet' },
+    { href: '/upload', label: 'Upload', tr: 'Yükle' },
+    { href: '/profile', label: 'Profile', tr: 'Profil' },
 ];
 
 function TicketNavigation({ pathname, market }: { pathname: string; market: string }) {
@@ -36,15 +36,9 @@ function TicketNavigation({ pathname, market }: { pathname: string; market: stri
     useEffect(() => {
         if (!turkish) return;
         const language = document.documentElement.lang;
-        const title = document.title;
-        const translated = `${TURKISH_APP_TITLES[pathname]} | youtick`;
         document.documentElement.lang = 'tr';
-        document.title = translated;
-        return () => {
-            document.documentElement.lang = language;
-            if (document.title === translated) document.title = title;
-        };
-    }, [pathname, turkish]);
+        return () => { document.documentElement.lang = language; };
+    }, [turkish]);
     const studio = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === market;
     const discover = FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel;
     const link = 'inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap text-sm font-medium text-zinc-300 hover:text-white aria-[current]:text-white aria-[current]:underline aria-[current]:decoration-indigo-400 aria-[current]:underline-offset-8';
@@ -129,10 +123,19 @@ export function Navbar() {
         );
     }
 
+    const tr = locale === 'tr';
+    const changeAccount = tr ? 'Hesap değiştir' : 'Switch account';
+    const disconnect = tr ? 'Bağlantıyı kes' : 'Disconnect';
     return (
         <nav className="sticky top-0 z-50 w-full border-b border-white/10 bg-black/95 backdrop-blur-md">
             <div className="container relative mx-auto flex h-16 items-center justify-between px-4">
-                <Link href="/" className="text-xl text-white"><BrandWordmark /></Link>
+                <div className="flex items-center gap-4">
+                    <Link href={landingHome} className="text-xl text-white"><BrandWordmark /></Link>
+                    {counterpart && <Link href={counterpart} hrefLang={otherLocale} lang={otherLocale}
+                        className="inline-flex min-h-11 items-center gap-1.5 text-sm text-zinc-300">
+                        <Globe className="size-4" aria-hidden="true" />{copy.nav.language.label}
+                    </Link>}
+                </div>
 
                 <div className="absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 items-center gap-8 md:flex">
                     {appLinks.map((link) => (
@@ -141,7 +144,7 @@ export function Navbar() {
                             href={link.href}
                             className={pathname === link.href ? 'text-sm font-bold text-near-green' : 'text-sm font-medium text-zinc-400 transition-colors hover:text-near-green'}
                         >
-                            {link.label}
+                            {tr ? link.tr : link.label}
                         </Link>
                     ))}
                 </div>
@@ -152,13 +155,13 @@ export function Navbar() {
                             <User className="h-3 w-3 text-near-green" />
                             <span className="max-w-[100px] truncate font-mono text-xs text-zinc-400">{accountId}</span>
                             {FEATURE_FLAGS.publicTestnetVideoV1 && (
-                                <Button aria-label="Switch account" title="Switch account" size="icon" variant="ghost"
+                                <Button aria-label={changeAccount} title={changeAccount} size="icon" variant="ghost"
                                     className="h-11 w-11 rounded-full" disabled={!isReady} onClick={() => void connect()}>
                                     <ArrowRightLeft />
                                 </Button>
                             )}
                             <Button
-                                aria-label="Disconnect"
+                                aria-label={disconnect}
                                 size="icon"
                                 variant="ghost"
                                 className="h-11 w-11 rounded-full text-zinc-500 hover:bg-near-red/10 hover:text-near-red focus-visible:ring-near-red"
@@ -174,7 +177,7 @@ export function Navbar() {
 
                 <button
                     type="button"
-                    aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
+                    aria-label={isMenuOpen ? (tr ? 'Menüyü kapat' : 'Close menu') : (tr ? 'Menüyü aç' : 'Open menu')}
                     aria-expanded={isMenuOpen}
                     className="flex h-11 w-11 items-center justify-center rounded-md text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green md:hidden"
                     onClick={() => setIsMenuOpen((open) => !open)}
@@ -192,23 +195,23 @@ export function Navbar() {
                             onClick={() => setIsMenuOpen(false)}
                             className={pathname === link.href ? 'min-h-11 py-2 text-lg font-bold text-white' : 'min-h-11 py-2 text-lg font-medium text-zinc-400'}
                         >
-                            {link.label}
+                            {tr ? link.tr : link.label}
                         </Link>
                     ))}
                     <div className="h-px bg-white/10" />
                     <div className="flex min-h-11 items-center gap-4 text-sm">
-                        <Link href="/terms" onClick={() => setIsMenuOpen(false)} className="text-zinc-500 hover:text-zinc-300">Terms</Link>
-                        <Link href="/privacy" onClick={() => setIsMenuOpen(false)} className="text-zinc-500 hover:text-zinc-300">Privacy</Link>
+                        <Link href="/terms" onClick={() => setIsMenuOpen(false)} className="text-zinc-500 hover:text-zinc-300">{tr ? 'Koşullar (EN)' : 'Terms'}</Link>
+                        <Link href="/privacy" onClick={() => setIsMenuOpen(false)} className="text-zinc-500 hover:text-zinc-300">{tr ? 'Gizlilik (EN)' : 'Privacy'}</Link>
                     </div>
                     <div className="h-px bg-white/10" />
                     {accountId ? (
-                        <div className="flex min-h-11 items-center justify-between gap-4">
+                        <div className="flex min-h-11 flex-wrap items-center justify-between gap-4">
                             <span className="truncate font-mono text-xs text-zinc-400">{accountId}</span>
                             {FEATURE_FLAGS.publicTestnetVideoV1 && (
                                 <button type="button" disabled={!isReady} onClick={() => void connect()}
-                                    className="min-h-11 rounded-md text-near-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green disabled:opacity-50">Switch account</button>
+                                    className="min-h-11 rounded-md text-near-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green disabled:opacity-50">{changeAccount}</button>
                             )}
-                            <button type="button" onClick={() => void signOut()} className="min-h-11 rounded-md font-medium text-near-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-red">Disconnect</button>
+                            <button type="button" onClick={() => void signOut()} className="min-h-11 rounded-md font-medium text-near-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-red">{disconnect}</button>
                         </div>
                     ) : (
                         <button type="button" disabled={!isReady} onClick={() => void connect()} className="min-h-11 rounded-md text-left font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green disabled:opacity-50">Connect</button>

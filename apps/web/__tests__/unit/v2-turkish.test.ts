@@ -49,6 +49,9 @@ describe('Turkish creator screens', () => {
         expect(uploadErrorMessage(new Error('provider_admission_closed'), false, true)).toContain('Ücret alınmadı');
         expect(uploadErrorMessage(new Error('provider_admission_closed'), true, true)).toContain('Ücret ödendi');
         expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('daily_limit', null), false, true)).toContain('UTC');
+        expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('source_too_large', null), false, true)).toContain('boyutu');
+        expect(uploadErrorMessage(new Error('near_auth_login_cancelled'), true, true)).toContain('Önceki ödemen geçerli');
+        expect(uploadErrorMessage(new Error('near_auth_login_cancelled'), true)).not.toContain('payment was not approved');
         expect(uploadErrorMessage(new Error('internal-marker'), true, true)).not.toMatch(/internal-marker|Resume/);
     });
 
