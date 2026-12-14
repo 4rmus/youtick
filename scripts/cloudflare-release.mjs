@@ -113,7 +113,19 @@ const MANAGED_WORKERS = new Set([
 ]);
 const PREVIEW_READ_MODEL_ORIGIN = 'https://read-preview.youtick.net';
 
-function transientWebPropagationError(error) {
+// Chrome can reject the HTML 404 page as JavaScript. Only retry when the same
+// route also reports a 404 and a chunk load failure for this site's exact URL.
+function isHtmlChunk404(entry, entries, webUrl) {
+    const match = /^(\/(?:tr)?):console:Refused to execute script from '([^']+)' because its MIME type \('text\/html'\)/.exec(entry);
+    if (!match) return false;
+    const [, route, url] = match;
+    return url.startsWith(webUrl + '/_next/static/chunks/') && url.endsWith('.js')
+        && entries.some((line) => line.startsWith(route + ':console:Failed to load resource: the server responded with a status of 404'))
+        && entries.some((line) => line.startsWith(route + ':console:')
+            && line.includes('ChunkLoadError: Loading chunk ') && line.endsWith('\n(error: ' + url + ')'));
+}
+
+function transientWebPropagationError(error, webUrl) {
     const prefix = 'release_smoke_browser_errors\n';
     if (!(error instanceof Error) || !error.message.startsWith(prefix)) return false;
     const entries = error.message.slice(prefix.length)
@@ -134,6 +146,7 @@ function transientWebPropagationError(error) {
             hasPropagationSignal = true;
             continue;
         }
+        if (isHtmlChunk404(entry, entries, webUrl)) continue;
         if (entry.includes('Content Security Policy directive: "script-src \'self\' \'unsafe-inline\'"')) {
             hasPropagationSignal = true;
             continue;
@@ -152,7 +165,7 @@ async function runPostPromotionSmoke(smokeFn, input, sleepFn, createdDomains) {
         } catch (error) {
             const pendingDns = error?.cause?.code === 'ENOTFOUND'
                 && createdDomains.some((domain) => domain.hostname === error.cause.hostname);
-            if ((!transientWebPropagationError(error) && !pendingDns)
+            if ((!transientWebPropagationError(error, input.webUrl) && !pendingDns)
                 || attempt === POST_PROMOTION_SMOKE_RETRY_DELAYS_MS.length - 1) throw error;
         }
     }
