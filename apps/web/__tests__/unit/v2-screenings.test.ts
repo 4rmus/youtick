@@ -10,6 +10,7 @@ vi.mock('next/image', () => ({ default: ({ src }: { src: string }) => createElem
 const state = vi.hoisted(() => ({
     signedIn: false,
     balanceError: false,
+    ownership: 'none' as 'none' | 'owned' | 'checking' | 'error',
     publication: { publication_id: 'job-abc', title: 'The Last Encore', price_usdc: '5000000', availability: 'ACTIVE', generation: 3 },
 }));
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
@@ -22,6 +23,10 @@ vi.mock('@/components/v2/NearAuthV2Provider', () => ({
 vi.mock('@tanstack/react-query', () => ({
     useQuery: ({ queryKey }: { queryKey: string[] }) => {
         if (queryKey[0] === 'v2Publication') return { data: state.publication };
+        if (queryKey[0] === 'v2CheckoutTickets') return {
+            data: { owned: state.ownership === 'owned' },
+            isFetching: state.ownership === 'checking', isError: state.ownership === 'error',
+        };
         if (queryKey[0] === 'v2UsdcBalance') return { data: state.balanceError ? '1000000' : '8000000', isError: state.balanceError };
         return { data: {
             tickets: [{ ticket: { ticket_id: 'a'.repeat(64), publication_id: 'job-abc', status: 'purchased', rail: 'card', gross_usdc_micro: '0', card: { currency: 'USD', gross_minor: '1234' }, purchased_at_ms: '1791360000000' } }],
@@ -37,6 +42,7 @@ vi.mock('react', async (original) => ({
 afterEach(() => {
     state.signedIn = false;
     state.balanceError = false;
+    state.ownership = 'none';
     state.publication.availability = 'ACTIVE';
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -50,6 +56,25 @@ it.each([false, true])('identifies the selected work before and after sign-in (%
     expect(html).toContain('5 USDC');
     expect(html).not.toContain('>job-abc<');
     expect(html).toContain(signedIn ? 'instant-access-consent' : 'Sign in with Google');
+});
+
+it.each([['en', 'Watch from My tickets'], ['tr-TR', 'Biletlerim’den izle']])('sends an owner to the library in %s', (locale, action) => {
+    state.signedIn = true;
+    state.ownership = 'owned';
+    vi.stubGlobal('navigator', { languages: [locale] });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    expect(html).toContain(action);
+    expect(html).toContain('href="/tickets"');
+    expect(html).not.toMatch(/instant-access-consent|Buy for|Kartla öde|5 USDC/);
+});
+
+it.each([['checking', 'Checking your tickets'], ['error', 'Try again']] as const)('hides checkout during a ticket check or failure (%s)', (status, text) => {
+    state.signedIn = true;
+    state.ownership = status;
+    vi.stubGlobal('navigator', { languages: ['en'] });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    expect(html).toContain(text);
+    expect(html).not.toMatch(/instant-access-consent|Buy for/);
 });
 
 it('keeps the title and removal notice on a taken-down ticket without showing playback or a cover', () => {

@@ -10,7 +10,7 @@ import { v2Config } from '@/lib/v2/config';
 import { deviceCertificate, loadDeviceKey, type DeviceKeyBackend } from '@/lib/v2/device-key';
 import { requestPlaybackV3Token } from '@/lib/v2/playback';
 import { createRelayerClient, relayerSubmitter } from '@/lib/v2/relayer-client';
-import { deviceIsListed, findOwnedTickets, parseTicket, playableStatus, refundRequestable, ticketPublications } from '@/lib/v2/tickets';
+import { checkoutTickets, deviceIsListed, findOwnedTickets, parseTicket, playableStatus, refundRequestable, ticketPublications } from '@/lib/v2/tickets';
 import { refundRequestMailto } from '@/components/v2/RefundRequest';
 import { readRefundStatus, refundErrorMessage, submitRefundRequest, validRefundReason } from '@/lib/v2/refunds';
 import { addGateKey, canUnlock, pendingGates } from '@/lib/v2/gates';
@@ -138,6 +138,25 @@ describe('V2 tickets', () => {
         expect(result.tickets.map(({ key }) => key.index)).toEqual([0, 2]);
         expect(result.tickets.every((ticket) => ticket.gateAccountId === 'gate.testnet')).toBe(true);
         expect(result.nextIndex).toBe(3);
+    });
+
+    it.each([
+        ['purchased', true], ['watched', true], ['watched_in_escrow', true], ['released', true],
+        ['refunded', false], ['voided', false],
+    ] as const)('checks only playable tickets for this screening across unlocked gates (%s)', async (status, owned) => {
+        const current = hexDecode(vectors.key_derivation.ckd_key_hex);
+        const retired = new Uint8Array(32).fill(7);
+        const other = ticketKey(root, 0).ticketId;
+        const matching = ticketKey(deriveRootKey(retired), 2).ticketId;
+        const view = vi.fn(async (_contract: string, _method: string, { ticket_id }: Record<string, string>) => {
+            if (ticket_id === other) return ticketValue(other, { publication_id: 'another' });
+            if (ticket_id === matching) return ticketValue(matching, { status });
+            return null;
+        }) as unknown as Parameters<typeof findOwnedTickets>[0];
+        const result = await checkoutTickets(view, MARKET, [
+            { gateAccountId: 'new.testnet', ckdKey: current }, { gateAccountId: 'old.testnet', ckdKey: retired },
+        ], 'job-001');
+        expect(result).toEqual({ owned, nextIndex: 1 });
     });
 
     it('scans every gate secret of the session and takes the next index from the current gate only', async () => {

@@ -95,6 +95,12 @@ export async function findOwnedTickets(view: ViewContract, contractId: string, k
     return { tickets, nextIndex };
 }
 
+// Checkout needs no signing keys in its query result. Only the current gate supplies nextIndex.
+export async function checkoutTickets(view: ViewContract, contractId: string, keys: readonly GateKey[], publicationId: string) {
+    const { tickets, nextIndex } = await findOwnedTickets(view, contractId, keys);
+    return { owned: tickets.some(({ ticket }) => ticket.publication_id === publicationId && playableStatus(ticket.status)), nextIndex };
+}
+
 export function deviceIsListed(ticket: MarketTicket, sessionPublicKey: string, nowMs: number): boolean {
     return ticket.devices.some((device) => device.session_public_key === sessionPublicKey && Number(device.expires_at_ms) > nowMs);
 }

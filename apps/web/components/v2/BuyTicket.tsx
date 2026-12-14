@@ -17,7 +17,7 @@ import { fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import { buyTicket, CheckoutError } from '@/lib/v2/purchase';
-import { findOwnedTickets } from '@/lib/v2/tickets';
+import { checkoutTickets } from '@/lib/v2/tickets';
 import type { Screening } from '@/lib/v2/screening-guide';
 import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
@@ -134,6 +134,16 @@ function Checkout({ publicationId, track }: {
         queryFn: () => view<PublicationView | null>(config.marketContractId, 'get_publication', { publication_id: publicationId }),
         enabled: valid, refetchOnWindowFocus: !busy, refetchOnReconnect: !busy,
     });
+    const checkTickets = signedIn && valid && publication.data?.publication_id === publicationId
+        && publication.data.availability !== 'TAKEDOWN' && state !== 'pending' && state !== 'done';
+    const ownership = useQuery({
+        queryKey: ['v2CheckoutTickets', config.marketContractId, publicationId, signedIn ? session.accountId : null,
+            signedIn ? session.gateKeys.map(key => key.gateAccountId) : []],
+        queryFn: () => checkoutTickets(view, config.marketContractId, signedIn ? session.gateKeys : [], publicationId!),
+        enabled: checkTickets, gcTime: 0, staleTime: 0, retry: false,
+        // A background scan would unmount an in-progress balance top-up. Recheck on purchase instead.
+        refetchOnWindowFocus: false, refetchOnReconnect: false,
+    });
     const balance = useQuery({
         queryKey: ['v2UsdcBalance', signedIn ? session.accountId : null],
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: (session as { accountId: string }).accountId }),
@@ -153,11 +163,11 @@ function Checkout({ publicationId, track }: {
     const balanceLow = signedIn && publication.data != null && balanceValue !== undefined
         && BigInt(balanceValue) < BigInt(publication.data.price_usdc);
     useEffect(() => {
-        if (!onSale) return;
+        if (!onSale || (signedIn && ownership.data?.owned !== false)) return;
         track('checkout_view');
         if (!signedIn) track('sign_in_prompt');
         if (balanceLow && cryptoRail) track('balance_low');
-    }, [onSale, signedIn, balanceLow, cryptoRail, track]);
+    }, [onSale, signedIn, ownership.data?.owned, balanceLow, cryptoRail, track]);
 
     if (!valid) return <ScreenState icon={<Ticket className="h-7 w-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
     if (languages === null || publication.isLoading) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
@@ -185,6 +195,29 @@ function Checkout({ publicationId, track }: {
             <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim’e git' : 'Go to My tickets'}</Link></Button>
             {!done && <a className="flex min-h-11 items-center justify-center underline" href="mailto:contact@youtick.net">{turkish ? 'Destek al' : 'Contact support'}</a>}
         </ScreeningPage>;
+    }
+    if (checkTickets && !busy) {
+        if (ownership.isFetching || (!ownership.data && !ownership.isError)) {
+            return <ScreeningPage item={item}>
+                <SignedInBar tr={turkish} />
+                <p role="status">{turkish ? 'Biletlerin kontrol ediliyor…' : 'Checking your tickets…'}</p>
+            </ScreeningPage>;
+        }
+        if (ownership.isError) {
+            return <ScreeningPage item={item}>
+                <SignedInBar tr={turkish} />
+                <p role="alert">{turkish ? 'Biletlerin kontrol edilemedi.' : 'We couldn’t check your tickets.'}</p>
+                <Button className="min-h-12 w-full rounded-full" onClick={() => void ownership.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</Button>
+                <Link className="block text-center underline" href="/tickets">{turkish ? 'Biletlerim' : 'My tickets'}</Link>
+            </ScreeningPage>;
+        }
+        if (ownership.data?.owned) {
+            return <ScreeningPage item={item}>
+                <SignedInBar tr={turkish} />
+                <h2 role="status" className="text-2xl font-semibold">{turkish ? 'Bu gösterim için biletin var' : 'You already have a ticket for this screening'}</h2>
+                <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim’den izle' : 'Watch from My tickets'}</Link></Button>
+            </ScreeningPage>;
+        }
     }
     if (!onSale) {
         const removed = item.availability === 'TAKEDOWN';
@@ -232,8 +265,9 @@ function Checkout({ publicationId, track }: {
     /** The next unused ticket index of the current gate; this page never hands out one twice. */
     async function reserveIndex(): Promise<number> {
         if (!signedIn) throw new Error('checkout_failed');
-        // The index comes from the current gate's scan; purchases never use a retired gate.
-        const scan = await findOwnedTickets(view, config.marketContractId, session.gateKeys.slice(0, 1));
+        // Recheck before either payment rail in case a ticket appeared since opening the page.
+        const { data: scan } = await ownership.refetch({ throwOnError: true });
+        if (!scan || scan.owned) throw new CheckoutError('ticket_exists');
         let index = scan.nextIndex;
         while (reserved.current.has(index)) index += 1;
         // A card order may skip a few keys an unpaid order holds; keep them out of later purchases.
