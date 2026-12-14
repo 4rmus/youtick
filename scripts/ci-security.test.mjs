@@ -9,6 +9,7 @@ import {
     BASE_SECRETS, BRIDGE, DEFAULT_OPERATOR_KEY_SET, OPERATOR_KEY_SETS, OPTIONAL_STREAM_SECRETS, RETIRED_SECRETS, STREAM_SECRETS, bridgeHost,
 } from './v2-testnet-bridge-release.mjs';
 import { MEDIA_ACCOUNT } from './v2-testnet-release.mjs';
+import { legacyBridgeStatus } from './v2-legacy-bridge-status.mjs';
 
 const workflows = [
     'ci.yml',
@@ -17,11 +18,79 @@ const workflows = [
     'deploy-public-testnet.yml',
     'deploy-v2-testnet.yml',
     'deploy-v2-testnet-bridge.yml',
+    'v2-legacy-bridge-status.yml',
     'bootstrap-v2-testnet.yml',
     'bootstrap-public-testnet.yml',
     'preview-market-code-update.yml',
     'promote-production.yml',
 ];
+
+test('legacy V2 inspection is manual, main-only and limited to the protected operator credential', async () => {
+    const source = await readFile(new URL('../.github/workflows/v2-legacy-bridge-status.yml', import.meta.url), 'utf8');
+    assert.match(source, /\non:\n  workflow_dispatch:\s+permissions:\n  contents: read\n  actions: read\s+jobs:/);
+    assert.match(source, /if: github.ref == 'refs\/heads\/main'/);
+    assert.match(source, /environment:\n      name: v2-testnet\n/);
+    assert.match(source, /required_reviewers/);
+    assert.deepEqual([...source.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN']);
+    assert.doesNotMatch(source, /wrangler|upload-artifact|workflow_call|repository_dispatch/);
+});
+
+test('legacy V2 status sends only fixed GETs and reports counts without reservation details', async () => {
+    const origin = 'https://bridge-v2-testnet.youtick.net';
+    const token = 'a'.repeat(40);
+    const health = { service: 'livepeer-bridge', status: 'ok', stage: 'ENABLED',
+        versionId: 'f47cb1f9-1127-488d-9b35-1be55724ae77',
+        compactUpload: { network: 'testnet', market: 'v2-market-261007.youtick-dev-v3.testnet' } };
+    const outbox = { schema: 'youtick.livepeer-operator-outbox-status.v1', totalRecords: 4,
+        confirmedRecords: 4, invalidRecords: 0, scanActive: false };
+    const admission = { schema: 'youtick.livepeer-admission-status.v1', status: 'OPEN', reservations: {} };
+    const calls = [];
+    const probe = () => legacyBridgeStatus(token, async (url, init) => {
+        calls.push([url, init.method, init.redirect, init.headers?.Authorization]);
+        return Response.json([health, outbox, admission][(calls.length - 1) % 3]);
+    });
+    assert.deepEqual(await probe(), { totalRecords: 4, confirmedRecords: 4, invalidRecords: 0,
+        scanActive: false, reservations: 0, clear: true });
+    assert.deepEqual(calls, [
+        [origin + '/__health', 'GET', 'error', undefined],
+        [origin + '/v1/operations/operator-outbox-status', 'GET', 'error', 'Bearer ' + token],
+        [origin + '/v1/operations/admission-status', 'GET', 'error', 'Bearer ' + token],
+    ]);
+    outbox.confirmedRecords = 3;
+    outbox.invalidRecords = 1;
+    assert.equal((await probe()).clear, false);
+    outbox.invalidRecords = 0;
+    assert.equal((await probe()).clear, false);
+    outbox.confirmedRecords = 4;
+    outbox.scanActive = true;
+    assert.equal((await probe()).clear, false);
+    outbox.scanActive = false;
+    outbox.totalRecords = outbox.confirmedRecords = 256;
+    assert.equal((await probe()).clear, false);
+    outbox.totalRecords = outbox.confirmedRecords = 4;
+    admission.reservations = { privateJob: { creator: 'privateCreator' } };
+    const busy = await probe();
+    assert.equal(busy.clear, false);
+    assert.equal(busy.reservations, 1);
+    assert.doesNotMatch(JSON.stringify(busy), /private/);
+    admission.reservations = [];
+    await assert.rejects(probe, /invalid_status/);
+    admission.reservations = {};
+    outbox.invalidRecords = 1;
+    await assert.rejects(probe, /invalid_status/);
+    outbox.invalidRecords = 0;
+    outbox.totalRecords = '4';
+    await assert.rejects(probe, /invalid_status/);
+    await assert.rejects(() => legacyBridgeStatus(token, async (_, init) => init.headers.Authorization
+        ? new Response('private', { status: 403 }) : Response.json(health)), /^Error: outbox_unavailable$/);
+    health.versionId = 'wrong';
+    calls.length = 0;
+    await assert.rejects(() => legacyBridgeStatus('', () => calls.push('unexpected')), /operator_token_invalid/);
+    assert.equal(calls.length, 0);
+    await assert.rejects(probe, /wrong_bridge/);
+    assert.equal(calls.length, 1);
+    await assert.rejects(() => legacyBridgeStatus(token, async () => { throw Error('private'); }), /health_unavailable/);
+});
 
 test('every third-party GitHub Action is pinned to a full commit SHA', async () => {
     for (const workflow of workflows) {
