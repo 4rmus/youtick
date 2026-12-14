@@ -202,7 +202,7 @@ export function MyTickets() {
             // A taken-down video cannot be played; the Bridge refuses it too.
             const playable = playableStatus(ticket.status) && !takenDown;
             const showingPlayer = playable && plan && plan.kind !== 'link' && open === ticket.ticket_id;
-            const name = screeningTitle(item, ticket.publication_id);
+            const name = screeningTitle(item, ticket.publication_id, turkish);
             return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-center gap-4">
                     {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-44"><ScreeningCover item={item} /></div>}

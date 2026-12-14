@@ -35,7 +35,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
     const bio = details.data ? details.data.bio : info?.artist.bio?.[lang];
     const synopsis = details.data ? details.data.synopsis : work?.synopsis?.[lang];
     const trailer = parseTrailer(details.data ? details.data.trailer : work?.trailer);
-    const title = screeningTitle(item, item.publication_id);
+    const title = screeningTitle(item, item.publication_id, tr);
     const creator = details.data?.name ?? info?.artist.name ?? (item.creator_id && !/^[0-9a-f]{64}$/.test(item.creator_id) ? item.creator_id : null);
     const published = item.published_at_ms && Number.isSafeInteger(item.published_at_ms) && item.published_at_ms > 0 && item.published_at_ms < 8.64e15
         ? new Date(item.published_at_ms).toLocaleDateString(lang === 'tr' ? 'tr-TR' : 'en-GB', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })

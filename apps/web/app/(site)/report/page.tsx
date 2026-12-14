@@ -8,7 +8,7 @@ import { contentReportSiteKey } from './site-key';
 export const metadata: Metadata = {
     title: 'Report content',
     description: 'How rights holders and viewers can ask youtick to review or take down a video.',
-    alternates: { canonical: '/report' },
+    alternates: { canonical: '/report', languages: { en: '/report', tr: '/tr/report', 'x-default': '/report' } },
 };
 
 const link = 'text-emerald-300 underline-offset-2 hover:underline';

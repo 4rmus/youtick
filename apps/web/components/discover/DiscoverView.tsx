@@ -36,7 +36,7 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
                 <p className={tickets ? 'text-zinc-300' : 'mt-3 text-sm text-zinc-400'}>{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
             </div>
 
-            {query.warning && !query.error && <p role="status" className="mb-6 text-amber-300">{query.warning}</p>}
+            {query.warning && !query.error && <p role="status" className="mb-6 text-amber-300">{tr ? 'Katalog güncelleniyor. Son doğrulanan gösterimler listeleniyor.' : query.warning}</p>}
             {query.error && (
                 <div role="alert" className="mb-6 rounded-lg border border-red-500/30 bg-red-500/10 p-6">
                     <p>{query.publications.length > 0
