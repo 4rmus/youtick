@@ -12,10 +12,10 @@ export function creatorApplicationSiteKey(raw = process.env.NEXT_PUBLIC_CREATOR_
 }
 
 /** The artist application: the heading beside the form on wide screens, in the landing's dark page and type. */
-export function ApplyPage({ locale, fontClassName }: { locale: ApplyLocale; fontClassName?: string }) {
+export function ApplyPage({ locale }: { locale: ApplyLocale }) {
     const copy = applyCopy[locale];
     return (
-        <PublicPageShell locale={locale} fontClassName={fontClassName}>
+        <PublicPageShell locale={locale}>
             <div className="grid gap-6 lg:grid-cols-12 lg:gap-16">
                 <header className="lg:sticky lg:top-24 lg:col-span-5 lg:self-start">
                     <p className={publicPage.eyebrow}>{copy.eyebrow}</p>

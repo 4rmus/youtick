@@ -1,6 +1,8 @@
 import Image, { type StaticImageData } from 'next/image';
 import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, Bell } from 'lucide-react';
+import { buttonVariants } from '@/components/ui/button';
+import { display, focus, frame as wrap } from '@/components/ui/styles';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { LAUNCH_STAGE, type LaunchStage } from '@/lib/constants';
 import { cn } from '@/lib/utils';
@@ -30,8 +32,6 @@ type Props = {
     stage?: LaunchStage;
     /** The opening programme to render; defaults to the configured list (empty hides the section). */
     programme?: readonly OpeningProgrammeEntry[];
-    /** Classes that set the landing font variables (`next/font`, loaded by the two landing pages only). */
-    fontClassName?: string;
 };
 
 /*
@@ -41,24 +41,20 @@ type Props = {
 
 const WORK_PHOTOS: Record<LandingWorkKind, StaticImageData> = { film: filmPhoto, documentary: documentaryPhoto, concert: concertPhoto };
 
-const wrap = 'mx-auto w-full max-w-[1280px] px-4 sm:px-8 lg:px-12';
-const display = 'font-semibold tracking-[-0.03em] [font-stretch:90%] text-balance';
 const eyebrow = 'mb-4 text-sm font-medium uppercase tracking-[0.14em] text-zinc-400';
-const focus = 'focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white';
-const button = cn('inline-flex min-h-13 items-center justify-center gap-2.5 rounded-full px-7 text-base font-semibold transition-colors', focus);
-const primary = cn(button, 'bg-white text-black hover:bg-zinc-200');
-const secondary = cn(button, 'border border-white/40 text-white hover:border-white hover:bg-white/10');
+const primary = buttonVariants({ size: 'lg' });
+const secondary = cn(buttonVariants({ size: 'lg', variant: 'outline' }), 'border-white/50 bg-black/25 hover:bg-black/60');
 const footerLink = cn('inline-flex min-h-11 items-center text-[15px] text-zinc-300 hover:text-white', focus);
 
 function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingCtas; programmeLink: ReturnType<typeof heroProgrammeLink> }) {
     return (
-        <section className="relative isolate overflow-hidden bg-[#0b0b0c]">
+        <section className="relative isolate overflow-hidden bg-background">
             <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[clamp(12rem,40svh,26rem)] bg-[url('/hero-concert.webp')] bg-cover bg-center max-sm:mask-b-from-60% max-sm:mask-b-to-90% sm:left-[25%] sm:h-full" />
             <HeroVideo labels={copy.hero.video} />
-            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(0deg,#0b0b0c_10%,transparent_85%)] sm:bg-[linear-gradient(0deg,#0b0b0c,transparent_28%),linear-gradient(90deg,#08080b_10%,#08080bea_35%,transparent_81%)]" />
+            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(0deg,var(--background)_10%,transparent_85%)] sm:bg-[linear-gradient(0deg,var(--background),transparent_28%),linear-gradient(90deg,#08080b_10%,#08080bea_35%,transparent_81%)]" />
             <div className={cn(wrap, 'relative z-10 pb-8 pt-5 sm:py-16 lg:py-[clamp(5rem,10vh,8rem)]')}>
                 <p className="flex min-h-11 items-center gap-3 text-xs font-semibold uppercase tracking-[0.13em] text-zinc-100 sm:min-h-0 sm:text-sm">
-                    <span aria-hidden="true" className="size-2 rounded-full bg-[#708bff] shadow-[0_0_12px_#4466ff]" />
+                    <span aria-hidden="true" className="size-2 rounded-full bg-link shadow-[0_0_12px_#4466ff]" />
                     {copy.hero.badge}
                 </p>
                 <h1 className={cn(display, 'mt-[clamp(3rem,calc(28svh-4rem),12rem)] max-w-[17ch] text-[clamp(2.1rem,10.6vw,3.5rem)] leading-[1.02] text-white sm:mt-6 sm:text-[clamp(2.5rem,5.35vw,4.75rem)]')}>{copy.hero.title}</h1>
@@ -79,7 +75,7 @@ function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingC
 
 function Works({ copy }: { copy: LandingCopy['works'] }) {
     return (
-        <section id="works" className="bg-[#0b0b0c]">
+        <section id="works" className="bg-background">
             <div className={cn(wrap, 'pb-16 pt-8 lg:pb-24 lg:pt-10')}>
                 <div className="mb-6 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
                     <h2 className={cn(display, 'text-[clamp(1.75rem,2.6vw,2.5rem)] leading-tight text-white')}>{copy.title}</h2>
@@ -111,7 +107,7 @@ function OpeningProgramme({ copy, entries, locale }: { copy: LandingCopy['openin
     if (mode === 'hidden') return null;
     const intro = mode === 'programme' ? copy.programme : copy.artists;
     return (
-        <section id="opening-programme" className="border-t border-white/10 bg-[#0b0b0c]">
+        <section id="opening-programme" className="border-t border-white/10 bg-background">
             <div className={cn(wrap, 'py-20 lg:py-28')}>
                 <div className="mb-12 max-w-3xl">
                     <p className={eyebrow}>{copy.eyebrow}</p>
@@ -168,7 +164,7 @@ function Action({ action, note }: { action: { label: string; href: string }; not
 /** The viewer section: a photo beside the heading, four short answers and the notice button. */
 function ViewerSection({ block, action }: { block: AudienceBlock; action: { label: string; href: string } }) {
     return (
-        <section id="viewers" className="border-t border-white/10 bg-[#0b0b0c]">
+        <section id="viewers" className="border-t border-white/10 bg-background">
             <div className={cn(wrap, 'grid items-center gap-10 py-20 lg:grid-cols-2 lg:gap-16 lg:py-28')}>
                 <div className="overflow-hidden rounded-2xl bg-zinc-900">
                     <Image src={homePhoto} alt={block.alt} sizes="(min-width: 1024px) 50vw, 100vw" className="aspect-[4/3] w-full object-cover lg:aspect-[5/6]" />
@@ -188,7 +184,7 @@ function ViewerSection({ block, action }: { block: AudienceBlock; action: { labe
 /** The artist section: a wide photo band carrying the heading, then the situation, four answers and the apply button. */
 function ArtistSection({ block, action }: { block: AudienceBlock; action: { label: string; href: string } }) {
     return (
-        <section id="artists" className="border-t border-white/10 bg-[#0b0b0c]">
+        <section id="artists" className="border-t border-white/10 bg-background">
             <div className={cn(wrap, 'py-20 lg:py-28')}>
                 <div className="relative">
                     <div className="relative overflow-hidden rounded-2xl bg-zinc-900">
@@ -246,13 +242,13 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
     );
 }
 
-export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_PROGRAMME, fontClassName }: Props) {
+export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_PROGRAMME }: Props) {
     const copy = getLandingCopy(locale, stage);
     const ctas = getLandingCtas(locale, stage);
     const programmeLink = heroProgrammeLink(copy, openingProgrammeMode(programme));
 
     return (
-        <div lang={locale} dir="ltr" className={cn(fontClassName, 'bg-[#0b0b0c] font-landing text-white antialiased selection:bg-white selection:text-black')}>
+        <div lang={locale} dir="ltr" className="bg-background text-foreground">
             <Hero copy={copy} ctas={ctas} programmeLink={programmeLink} />
             <Works copy={copy.works} />
             <OpeningProgramme copy={copy.openingProgramme} entries={programme} locale={locale} />

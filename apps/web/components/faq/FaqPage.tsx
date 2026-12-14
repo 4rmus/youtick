@@ -34,10 +34,10 @@ function RevenueExample({ copy }: { copy: RevenueExampleCopy }) {
 }
 
 /** The bilingual FAQ: the detail the landing links to instead of carrying. Each question sits beside its answer on wide screens. */
-export function FaqPage({ locale, fontClassName }: { locale: FaqLocale; fontClassName?: string }) {
+export function FaqPage({ locale }: { locale: FaqLocale }) {
     const copy = faqCopy[locale];
     return (
-        <PublicPageShell locale={locale} fontClassName={fontClassName}>
+        <PublicPageShell locale={locale}>
             <header className="max-w-3xl">
                 <h1 className={cn(publicPage.display, 'text-[clamp(2.4rem,5vw,4.25rem)] leading-[1.02]')}>{copy.title}</h1>
                 <p className={cn(publicPage.lead, 'mt-6 max-w-[40em]')}>{copy.intro}</p>

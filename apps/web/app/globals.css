@@ -6,10 +6,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-instrument-sans, ui-sans-serif), system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-brand: var(--font-brand-inter);
-  /* Landing type; the variable is set by the two landing pages only (next/font). */
   --font-landing: var(--font-instrument-sans, ui-sans-serif), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -54,30 +53,32 @@
   --color-near-purple: #9797ff;
   --color-near-blue: #17d9d4;
 
-  /* Landing accent (the opening badge). */
-  --color-link: #2f45ff;
+  /* The public programme and ticket flows share one cool accent. */
+  --color-spotlight: #a8baff;
+  --color-link: #809dff;
 }
 
 @layer base {
   :root {
-    --background: oklch(0 0 0);
-    --foreground: oklch(1 0 0);
-    --card: oklch(0.1 0 0);
-    --card-foreground: oklch(1 0 0);
-    --popover: oklch(0.1 0 0);
-    --popover-foreground: oklch(1 0 0);
-    --primary: oklch(1 0 0);
-    --primary-foreground: oklch(0 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(1 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(1 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 20%);
-    --input: oklch(1 0 0 / 20%);
-    --ring: oklch(0.556 0 0);
+    color-scheme: dark;
+    --background: #0b0b0e;
+    --foreground: #fafafd;
+    --card: #16171d;
+    --card-foreground: var(--foreground);
+    --popover: #1e1f27;
+    --popover-foreground: var(--foreground);
+    --primary: #ffffff;
+    --primary-foreground: #0b0b0e;
+    --secondary: #262832;
+    --secondary-foreground: var(--foreground);
+    --muted: #202129;
+    --muted-foreground: #aaadba;
+    --accent: #2b2e3b;
+    --accent-foreground: var(--foreground);
+    --destructive: #ff9a9e;
+    --border: #33353f;
+    --input: #727582;
+    --ring: #b6c5ff;
     --chart-1: oklch(0.488 0.243 264.376);
     --chart-2: oklch(0.696 0.17 162.48);
     --chart-3: oklch(0.769 0.188 70.08);
@@ -116,6 +117,20 @@
 
   body {
     @apply bg-background text-foreground;
+  }
+
+  ::selection {
+    background: var(--color-spotlight);
+    color: var(--background);
+  }
+
+  :where(a, button, summary, input, textarea, select):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+  }
+
+  :where(button:not(:disabled), summary, select:not(:disabled)) {
+    cursor: pointer;
   }
 }
 
