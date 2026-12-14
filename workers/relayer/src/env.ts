@@ -44,6 +44,8 @@ export interface Env {
     /** Secret. Bearer token for `/internal/*` (invite creation, allowlist reads). */
     RELAYER_ADMIN_TOKEN?: string;
     RELAYER_CONTROL?: DurableObjectNamespace;
+    SCREENINGS?: DurableObjectNamespace;
+    SCREENING_READ_LIMITER?: RateLimit;
     /** Per-IP limiter for `/v1/*`; the daily caps alone could be drained by throwaway identities. */
     RELAYER_RATE_LIMITER?: RateLimit;
 }

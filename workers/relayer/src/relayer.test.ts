@@ -2,7 +2,8 @@ import { KeyPair, SignedTransaction, baseEncode, encodeDelegateAction } from 'ne
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelayerControl } from './control';
 import type { Env } from './env';
-import { handle } from './index';
+import { handle, ScreeningDetails } from './index';
+import { screeningNonce } from '../../../protocol/youtick-market-v2/screening';
 import { ckdGateNonce, identityHash, type VerifiedIdentity } from './jwt';
 import { createNearClient, type NearClient, type TxOutcome } from './near';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
@@ -243,7 +244,7 @@ function setup(overrides: Partial<Env> = {}) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }), env, { verify, near }).then(async (response) => ({ status: response.status, body: await response.json() as Record<string, unknown> }));
     const alarm = () => { fireAlarm(); return control.alarm(); };
-    return { env, chain, values, alarms, control, alarm, call, admin, verify };
+    return { env, chain, values, alarms, control, alarm, call, admin, verify, near };
 }
 
 async function accountOf(sub: string): Promise<string> {
@@ -1371,5 +1372,82 @@ describe('device links', () => {
         expect(await call('/v1/devices/status', { device_request_id: pending.body.deviceRequestId }))
             .toEqual({ status: 409, body: { error: 'signature_expired' } });
         expect(addDevices(chain)).toHaveLength(1);
+    });
+});
+
+describe('artist-published screening details', () => {
+    async function studio() {
+        const { env, chain, verify, near } = setup();
+        const creator = await accountOf('artist');
+        const item = { publication_id: 'job-001', creator_id: creator, generation: 2, availability: 'ACTIVE', price_usdc: '5000000' };
+        chain.publications.set(item.publication_id, item);
+        const { state, values } = createState();
+        const store = new ScreeningDetails(state);
+        env.SCREENINGS = { idFromName: () => 'id', get: () => ({ fetch: (req: Request) => store.fetch(req) }) } as unknown as DurableObjectNamespace;
+        const url = `https://relayer.test/v1/screening?market=${MARKET}&creator=${creator}&publication=job-001&generation=2`;
+        const request = async (body?: FormData, suffix = '', headers = {}) => {
+            const req = new Request(url + suffix, { method: body ? 'POST' : 'GET', headers: { Origin: ORIGIN, ...headers }, body });
+            if (body) req.headers.set('Content-Length', String((await req.clone().arrayBuffer()).byteLength));
+            return handle(req, env, { verify, near });
+        };
+        const copy = { name: 'Ada', bio: 'Director', synopsis: 'A film' };
+        async function publish(sub = 'artist', revision = 0, cover: File | string = 'keep', trailer: File | string = 'keep') {
+            const data = new FormData();
+            data.set('copy', JSON.stringify(copy));
+            data.set('revision', String(revision));
+            data.set('salt', 'a'.repeat(32));
+            data.set('cover', cover);
+            data.set('trailer', trailer);
+            data.set('id_token', sub + '|' + await screeningNonce(new URL(url), data));
+            return data;
+        }
+        return { env, chain, values, request, publish, copy, item };
+    }
+
+    it('publishes only the declared public fields, rejects replay, and hides removed works', async () => {
+        const { request, publish, item, copy, chain, values } = await studio();
+        const form = await publish();
+        expect(await (await request()).json()).toBeNull();
+        expect((await request(form)).status).toBe(200);
+        expect(await (await request()).json()).toEqual({ ...copy, revision: 1, cover: false, trailer: false });
+        expect((await request(form)).status).toBe(409);
+        expect(JSON.stringify([...values])).not.toContain('artist|');
+        expect(chain.sent).toHaveLength(0);
+        item.availability = 'TAKEDOWN';
+        expect((await request()).status).toBe(404);
+        expect((await request(await publish('artist', 1))).status).toBe(404);
+    });
+
+    it('rejects a different artist, a changed generation, modified copy, invalid media and disabled writes', async () => {
+        const { request, publish, item, env, values } = await studio();
+        expect((await request(await publish('other'))).status).toBe(403);
+        const edited = await publish();
+        edited.set('copy', JSON.stringify({ name: 'Other', bio: '', synopsis: '' }));
+        expect((await request(edited)).status).toBe(401);
+        expect((await request(await publish('artist', 0, new File(['bad'], 'a.jpg', { type: 'image/jpeg' })))).status).toBe(400);
+        item.generation++;
+        expect((await request(await publish())).status).toBe(404);
+        env.RELAYER_MUTATIONS_ENABLED = 'false';
+        expect((await request(await publish())).status).toBe(503);
+        expect(values.size).toBe(0);
+    });
+
+    it('serves only current media, supports seeking across chunks, and keeps or removes assets on edit', async () => {
+        const { request, publish, values } = await studio();
+        const jpg = new File([new Uint8Array([255, 216, 255, 217])], 'a.jpg', { type: 'image/jpeg' });
+        const mp4 = new File(['0000ftypisom', new Uint8Array(1024 ** 2)], 't.mp4', { type: 'video/mp4' });
+        const changed = await publish('artist', 0, jpg, mp4);
+        changed.set('cover', 'remove');
+        expect((await request(changed)).status).toBe(401);
+        expect((await request(await publish('artist', 0, jpg, mp4))).status).toBe(200);
+        const range = await request(undefined, '&asset=trailer&revision=1', { Range: 'bytes=1048574-1048577' });
+        expect(range.status).toBe(206);
+        expect(range.headers.get('content-type')).toBe('video/mp4');
+        expect((await range.arrayBuffer()).byteLength).toBe(4);
+        expect((await request(await publish('artist', 1, 'keep', 'remove'))).status).toBe(200);
+        expect((await request(undefined, '&asset=cover&revision=1')).status).toBe(404);
+        expect((await request(undefined, '&asset=cover&revision=2')).headers.get('content-type')).toBe('image/jpeg');
+        expect((await request(undefined, '&asset=trailer&revision=2')).status).toBe(404);
+        expect(values.has('trailer:0')).toBe(false);
     });
 });
