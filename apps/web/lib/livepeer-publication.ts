@@ -172,6 +172,9 @@ export async function readLivepeerPublicationsCount(): Promise<number> {
         'get_publications_count',
         {},
     );
+    if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) {
+        throw new Error('invalid_livepeer_publication_count');
+    }
     const count = Number(value);
     if (!Number.isSafeInteger(count) || count < 0) throw new Error('invalid_livepeer_publication_count');
     return count;
@@ -184,7 +187,7 @@ export async function readCreatorBalance(accountId: string): Promise<string> {
         'get_creator_balance',
         { creator_id: accountId },
     );
-    if (typeof value !== 'string' || !/^[0-9]{1,20}$/.test(value)) {
+    if (typeof value !== 'string' || !/^[0-9]{1,39}$/.test(value) || BigInt(value) >= (1n << 128n)) {
         throw new Error('invalid_creator_balance');
     }
     return value;
