@@ -68,7 +68,7 @@ export function DeviceLink(props: {
         </div>;
     }
 
-    return <div className="space-y-2">
+    return <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5 [&>p]:min-w-0 sm:[&>p]:flex-1 sm:[&>p]:basis-56 [&>[role=alert]]:basis-full">
         <Button className="min-h-11 gap-2" disabled={phase === 'linking'}
             onClick={() => (props.plan.evicts ? setPhase('confirm') : void link())}>
             {phase === 'linking'

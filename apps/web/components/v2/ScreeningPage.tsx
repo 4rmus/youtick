@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { frame } from '@/components/ui/styles';
 import { ChevronDown, Clock3, MonitorPlay, Repeat2, Ticket } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
@@ -12,7 +13,7 @@ import { ScreeningActions } from './ScreeningActions';
 import { MoreScreenings } from './MoreScreenings';
 
 function TicketTerms({ tr }: { tr: boolean }) {
-    return <details className="group mt-5 border-t border-white/15 pt-2 text-sm text-zinc-300">
+    return <details className="ticket-rule group mt-5 pt-2 text-sm text-zinc-300">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-medium text-white">
             {tr ? 'Bilet nasıl işler?' : 'How your ticket works'}
             <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
@@ -49,17 +50,17 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
         </div>;
     }
 
-    return <article lang={lang} className="bg-[#0b0b0c] text-white">
+    return <article lang={lang} className="bg-background text-white">
         <div className="relative isolate">
             <div className="absolute inset-x-0 top-0 -z-10 h-[clamp(21rem,75vw,32rem)] lg:h-full">
                 <ScreeningCover item={item} backdrop cover={details.cover} />
-                <div className="absolute inset-0 bg-[linear-gradient(0deg,#0b0b0c_0%,#0b0b0ce8_27%,#0b0b0c80_55%,transparent_85%)] lg:bg-[linear-gradient(0deg,#0b0b0c_0%,transparent_75%),linear-gradient(90deg,#060608c9_0%,#06060866_43%,transparent_80%)]" />
+                <div className="absolute inset-0 bg-[linear-gradient(0deg,var(--background)_0%,#0b0b0ee8_27%,#0b0b0e80_55%,transparent_85%)] lg:bg-[linear-gradient(0deg,var(--background)_0%,transparent_75%),linear-gradient(90deg,#060608c9_0%,#06060866_43%,transparent_80%)]" />
             </div>
-            <div className="container mx-auto grid items-end gap-6 px-4 pb-9 pt-[clamp(8rem,41vw,18rem)] sm:gap-8 sm:px-8 lg:min-h-[min(75svh,50rem)] lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-14 lg:px-12 lg:pb-16 lg:pt-10">
+            <div className={`${frame} grid items-end gap-6 pb-9 pt-[clamp(8rem,41vw,18rem)] sm:gap-8 lg:min-h-[min(75svh,50rem)] lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-14 lg:pb-16 lg:pt-10`}>
                 <header className="min-w-0">
                     <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium text-white">
-                        <span className="inline-flex min-w-0 items-center gap-2.5 [overflow-wrap:anywhere] font-mono text-xs uppercase tracking-[0.14em]">
-                            <span className="h-px w-7 bg-indigo-300" />{work?.genre?.[lang] ?? (tr ? 'Gösterim' : 'Screening')}
+                        <span className="inline-flex min-w-0 items-center gap-2.5 [overflow-wrap:anywhere] text-xs font-semibold uppercase tracking-[0.14em]">
+                            <span aria-hidden="true" className="size-2 rounded-full bg-link shadow-[0_0_12px_#809dff]" />{work?.genre?.[lang] ?? (tr ? 'Gösterim' : 'Screening')}
                         </span>
                         {work?.year && <span>{work.year}</span>}
                         {work?.durationMinutes && <span className="inline-flex items-center gap-1.5"><Clock3 className="size-4" aria-hidden="true" />{work.durationMinutes} {tr ? 'dk' : 'min'}</span>}
@@ -73,13 +74,13 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
                     {!work && published && <p className="mt-3 text-sm text-zinc-300">{tr ? 'Yayın tarihi' : 'Published'} · {published}</p>}
                     <div className="mt-5 sm:mt-6"><ScreeningActions key={trailer?.url ?? item.publication_id} publication={item.publication_id} title={title} trailer={trailer} tr={tr} /></div>
                 </header>
-                <aside className="min-w-0 rounded-2xl border border-white/20 bg-zinc-950/90 px-5 pb-3 pt-5 shadow-2xl backdrop-blur-xl sm:px-7 sm:pt-7">
+                <aside className="min-w-0 overflow-hidden rounded-2xl border border-white/15 bg-card/95 px-5 pb-3 pt-5 shadow-2xl backdrop-blur-xl [--ticket-inset:1.25rem] sm:px-7 sm:pt-7 sm:[--ticket-inset:1.75rem]">
                     <div className="space-y-3">{children}</div>
                     <TicketTerms tr={tr} />
                 </aside>
             </div>
         </div>
-        <div className="container mx-auto px-4 sm:px-8 lg:px-12">
+        <div className={frame}>
             {bio && <section id="artist" className="grid gap-4 border-t border-white/15 py-9 sm:grid-cols-[1fr_2fr] [overflow-wrap:anywhere]">
                 <h2 className="text-2xl font-semibold tracking-tight">{creator}</h2>
                 <p className="max-w-prose leading-relaxed text-zinc-300">{bio}</p>

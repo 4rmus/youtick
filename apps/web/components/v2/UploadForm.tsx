@@ -9,6 +9,7 @@ import artistPhoto from '@/components/landing/media/artist.jpg';
 import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { field } from '@/components/ui/styles';
 import { FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import {
@@ -452,7 +453,6 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
 
     const busy = step !== 'idle' && step !== 'error';
     const locked = busy || recovery !== 'new';
-    const field = 'min-h-12 w-full rounded-xl border border-white/40 bg-black/50 px-4 py-3 text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:text-zinc-400';
     const action = 'min-h-12 w-full gap-2 whitespace-normal rounded-full px-5 text-base font-semibold';
     return <div className="mx-auto max-w-5xl space-y-4 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
@@ -463,7 +463,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Upload a screening</h1>
             {!locked && edit}
         </div>
-        <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[1.4fr_1fr] lg:gap-10">
+        <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:gap-8">
             <div className="min-w-0 space-y-4 sm:space-y-5">
                 <div>
                     <label className="relative flex min-h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-indigo-300/60 bg-indigo-400/[0.06] p-4 text-center focus-within:ring-2 focus-within:ring-indigo-300 hover:border-indigo-200 sm:min-h-48 sm:gap-2 sm:p-5">

@@ -200,10 +200,10 @@ function Checkout({ publicationId, track }: {
         </ScreeningPage>;
     }
 
-    const price = <div className="space-y-2 border-y border-dashed border-white/25 py-3">
+    const price = <div className="space-y-2 border-y border-white/15 py-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex-1 basis-32">
-                <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-indigo-300" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
+                <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-spotlight" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
                 <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{item.title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
             </div>
             <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{byCard ? cardPrice : priceLabel}</strong>
@@ -295,7 +295,7 @@ function Checkout({ publicationId, track }: {
         {cryptoRail && cardPrice && <fieldset disabled={busy} className="min-w-0">
             <legend className="mb-2 text-sm font-medium">{turkish ? 'Ödeme yöntemi' : 'Payment method'}</legend>
             <div className="grid grid-cols-2 gap-2">
-                {[false, true].map(card => <label key={String(card)} className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2 text-sm has-focus-visible:ring-2 ${byCard === card ? 'border-indigo-300 bg-indigo-400/15' : 'border-white/30'}`}>
+                {[false, true].map(card => <label key={String(card)} className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2 text-sm has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2 has-focus-visible:ring-offset-card ${byCard === card ? 'border-spotlight bg-spotlight/10 text-spotlight' : 'border-input hover:bg-accent'}`}>
                     <input className="sr-only" type="radio" name="payment" checked={byCard === card} onChange={() => {
                         setPreferCard(card); setAccepted(null); setState('idle'); setError('');
                     }} />

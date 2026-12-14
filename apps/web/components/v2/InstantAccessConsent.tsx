@@ -7,7 +7,7 @@ import { INSTANT_ACCESS_CONSENT_TEXT, INSTANT_ACCESS_CONSENT_TEXT_TR } from './i
 export function InstantAccessConsent({ checked, onChange, disabled, tr = false }: { tr?: boolean; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
     return <div className="space-y-1">
         <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-zinc-200">
-            <input type="checkbox" name="instant-access-consent" className="mt-0.5 size-5 shrink-0 accent-indigo-400"
+            <input type="checkbox" name="instant-access-consent" className="mt-0.5 size-5 shrink-0 accent-spotlight"
                 checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
             <span>{tr ? INSTANT_ACCESS_CONSENT_TEXT_TR : INSTANT_ACCESS_CONSENT_TEXT}</span>
         </label>

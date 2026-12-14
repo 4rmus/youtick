@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ChevronDown, Loader2, RefreshCw } from 'lucide-react';
+import { field } from '@/components/ui/styles';
 import { Button } from '@/components/ui/button';
 import { buildRefundArgs, refundRequestExpiry, type MarketBinding } from '@/lib/ticket-keys/messages';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
@@ -113,7 +114,7 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
     const status = result?.status;
     const showForm = eligible && (!status || status === 'none' || status === 'declined');
     const canCancel = purchase.status === 'purchased' && now < Number(purchase.purchased_at_ms) + CANCELLATION_DAYS * 86400000;
-    return <div className="border-t border-white/10 pt-1 text-sm">
+    return <div className="ticket-rule pt-1 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
             <button className="flex min-h-11 items-center gap-2 font-medium" aria-expanded={open} onClick={() => {
                 if (!open) {
@@ -125,13 +126,13 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
                 {tr ? 'İade ve başvuru takibi' : 'Refunds and request status'}
                 <ChevronDown className={`size-4 ${open ? 'rotate-180' : ''}`} />
             </button>
-            {open && paymentServiceUrl && <button disabled={!!busy} className="flex min-h-11 items-center gap-2 text-indigo-200" onClick={() => void check()}>
+            {open && paymentServiceUrl && <button disabled={!!busy} className="flex min-h-11 items-center gap-2 text-spotlight" onClick={() => void check()}>
                 <RefreshCw className={`size-4 ${busy === 'checking' ? 'animate-spin' : ''}`} />{tr ? 'Durumu yenile' : 'Refresh status'}
             </button>}
         </div>
         {open && <div className="space-y-3 pb-1 leading-relaxed text-zinc-300">
             {busy === 'checking' && <p role="status">{tr ? 'Başvuru aranıyor…' : 'Checking your request…'}</p>}
-            {result && result.status !== 'none' && <div role="status" className="rounded-xl border border-indigo-300/25 bg-indigo-400/10 p-4">
+            {result && result.status !== 'none' && <div role="status" className="rounded-xl border border-spotlight/25 bg-spotlight/10 p-4">
                 <p className="font-semibold text-white">{result.status === 'declined' ? (tr ? 'Başvuru reddedildi' : 'Request declined')
                     : result.status === 'refunded' ? (tr ? 'İade tamamlandı' : 'Refund completed')
                     : result.status === 'processing' ? (tr ? 'İade işleniyor' : 'Refund processing')
@@ -157,7 +158,7 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
                     <span className="flex flex-wrap justify-between gap-1 font-medium text-white">{tr ? 'Başvuru nedeni' : 'Reason for request'}
                         <span className="text-xs text-zinc-300">{count} / {tr ? '1.000' : '1,000'}</span>
                     </span>
-                    <textarea disabled={!!busy} className="mt-2 min-h-24 w-full rounded-xl border border-white/40 bg-black/40 px-3 py-2 text-base text-white"
+                    <textarea disabled={!!busy} rows={3} className={`${field} mt-2`}
                         placeholder={tr ? 'En az 10 karakter yaz.' : 'Enter at least 10 characters.'} value={reason}
                         onChange={event => { setReason(event.target.value); setMailto(''); setError(''); }} />
                     {count > 0 && !validRefundReason(reason) && <span>{refundErrorMessage('invalid_reason', tr)}</span>}

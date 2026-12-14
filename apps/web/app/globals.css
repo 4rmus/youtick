@@ -177,3 +177,48 @@ input[type="range"].landing-range::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+@layer components {
+  .ticket-rule {
+    position: relative;
+    border-top: 1px dashed rgb(255 255 255 / 24%);
+  }
+
+  .ticket-rule::before,
+  .ticket-rule::after {
+    content: '';
+    position: absolute;
+    top: -0.5rem;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background: var(--background);
+    border: 1px solid var(--border);
+    pointer-events: none;
+  }
+
+  .ticket-rule::before { left: calc(-0.5rem - var(--ticket-inset)); }
+  .ticket-rule::after { right: calc(-0.5rem - var(--ticket-inset)); }
+}
+
+@layer utilities {
+  /* Header and footer share the page frame even on routes with narrower reading columns. */
+  :is(nav, footer) .container {
+    @apply max-w-[1280px] px-4 sm:px-8 lg:px-12;
+  }
+
+  .ticket-navigation > .container {
+    @apply gap-0.5 sm:gap-1.5 sm:py-2;
+  }
+
+  /* Keep long headings readable in cap-width panels, including sign-in and dialog states. */
+  .page-heading,
+  .page-shell h1 {
+    font-stretch: 92%;
+    text-wrap: balance;
+    font-size: clamp(2rem, 3.6vw, 3rem);
+    font-weight: 600;
+    line-height: 1.08;
+    letter-spacing: -0.035em;
+  }
+}
