@@ -1,0 +1,71 @@
+name: Retire two legacy Studio jobs
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type RETIRE_TWO_LEGACY_STUDIO_JOBS to erase only the two retired Studio objects
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: v2-testnet-bridge
+  cancel-in-progress: false
+
+jobs:
+  retire:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: v2-testnet
+      url: https://bridge-v2-testnet.youtick.net
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Verify protected environment and successful main CI for this exact revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/environments/v2-testnet" |
+            jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length) > 0)' > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs | any(.head_sha == $sha and .conclusion == "success")' > /dev/null
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: f0a73bf3de969e0524c1d98fb0c30c3312b6f4ce
+          path: legacy
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Build the pinned pre-Stream Bridge with the temporary alarm guard
+        working-directory: legacy
+        run: |
+          npm ci --prefix workers/livepeer-bridge --ignore-scripts --no-audit --no-fund
+          node ../scripts/legacy-studio/prepare.mjs
+          workers/livepeer-bridge/node_modules/.bin/wrangler deploy --dry-run --cwd workers/livepeer-bridge --outdir "$PWD/bundle"
+      - name: Run the two job alarms in the default account
+        working-directory: legacy
+        timeout-minutes: 27
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
+        run: node ../scripts/legacy-studio/maintenance.mjs clean
+      - name: Restore the original legacy version even if verification failed
+        if: always() && hashFiles('legacy/candidate-id') != ''
+        working-directory: legacy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
+        run: node ../scripts/legacy-studio/maintenance.mjs restore
