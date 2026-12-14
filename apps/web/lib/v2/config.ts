@@ -1,5 +1,5 @@
 // V2 ticket pages are available only when NEAR Auth is configured and every V2 endpoint is set.
-import { APP_CONFIG } from '../constants';
+import { APP_CONFIG, FEATURE_FLAGS, NEAR_CONFIG } from '../constants';
 import { nearAuthConfig, type NearAuthConfig } from '../near-auth/config';
 
 export interface V2Config {
@@ -10,6 +10,11 @@ export interface V2Config {
     bridgeUrl: string;
     /** VAT attestations; checkout is unavailable without it. */
     paymentServiceUrl: string | null;
+}
+
+// The upload client signs Bridge envelopes with NEAR_CONFIG.marketContractId, which must match V2.
+export function studioEnabled(marketContractId: string): boolean {
+    return FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === marketContractId;
 }
 
 const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;

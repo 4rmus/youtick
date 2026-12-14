@@ -13,8 +13,8 @@ import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
-import { v2Config } from '@/lib/v2/config';
-import { FEATURE_FLAGS, LAUNCH_STAGE, NEAR_CONFIG } from '@/lib/constants';
+import { studioEnabled, v2Config } from '@/lib/v2/config';
+import { FEATURE_FLAGS, LAUNCH_STAGE } from '@/lib/constants';
 
 const TURKISH_PATHS = ['/tr', '/tr/apply', '/tr/notify', '/tr/faq', '/tr/report'];
 /** Public pages that exist in both languages, mapped to their counterpart; the legal pages are English only. */
@@ -40,7 +40,7 @@ function TicketNavigation({ pathname, market }: { pathname: string; market: stri
         document.documentElement.lang = 'tr';
         return () => { document.documentElement.lang = language; };
     }, [turkish]);
-    const studio = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === market;
+    const studio = studioEnabled(market);
     const discover = FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel;
     const link = 'relative inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full px-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/5 hover:text-white aria-[current]:bg-spotlight/12 aria-[current]:text-spotlight sm:px-4 sm:text-[15px]';
     return <nav lang={turkish ? 'tr' : 'en'} className="ticket-navigation sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">

@@ -10,7 +10,7 @@ import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { field } from '@/components/ui/styles';
-import { FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
+import { NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import {
     LIVEPEER_SOURCE_ACCEPT,
@@ -33,6 +33,7 @@ import {
     type LivepeerAdmissionReason,
     type LivepeerUploadIntent,
 } from '@/lib/livepeer-upload';
+import { studioEnabled } from '@/lib/v2/config';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
@@ -191,11 +192,7 @@ export function uploadErrorMessage(error: unknown, feePaid = false, tr = false):
 export function UploadForm() {
     const { config, session } = useNearAuthV2();
     const { turkish: tr } = useBrowserLanguages();
-    // The V1 upload client signs its Bridge envelopes with NEAR_CONFIG.marketContractId; V2 uploads
-    // need that to be Market V2, which the V2 web environment sets.
-    const configured = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === config.marketContractId;
-
-    if (!configured) {
+    if (!studioEnabled(config.marketContractId)) {
         return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title={tr ? 'Yüklemeler kapalı' : 'Uploads are not open here'}
             description={tr ? 'Bu ortamda video yükleme özelliği kullanılamıyor.' : 'This environment is not configured for V2 uploads.'} />;
     }
