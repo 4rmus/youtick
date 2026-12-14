@@ -44,6 +44,7 @@ export default function PrivacyPage() {
 
             <Section id="visiting" title="2. Visiting the site">
                 <p>Cloudflare hosts youtick and our services. To deliver pages and protect the service, it receives your network (IP) address, browser details and the pages you request. Our pages set no cookies of their own and use no advertising trackers.</p>
+                <p>When you open a trailer, your browser connects to the host chosen by the artist (YouTube, Vimeo or a direct video host). The host receives your IP address and browser information. We load these players only when you choose to preview or watch a trailer.</p>
                 <p>Forms on the site are protected by Cloudflare Turnstile, which receives your network address and browser details to check that a person is sending the form.</p>
             </Section>
 
@@ -68,6 +69,7 @@ export default function PrivacyPage() {
 
             <Section id="creators" title="6. Releasing your work">
                 <p>When you upload, your browser keeps the upload details (file name, size, a fingerprint of the file, title and price) until the upload finishes or you close the tab. If an upload does not finish, your browser also keeps your NEAR account and the upload&apos;s identifier until you clear the site&apos;s data. Each upload approval records an approval token with the same sign-in identifier as in section 3 on the NEAR blockchain. The video goes directly from your browser to Livepeer for processing, storage and delivery; our services do not receive the video itself. Our upload service keeps a record of each upload job, and the publication (your NEAR account, the title, the price and the times) is recorded on the NEAR blockchain, where it is public. A first-frame cover image of a published video can be shown publicly. Keep the permissions needed to publish people&apos;s images, voices and other content.</p>
+                <p>If you publish screening details in Studio, we store and display your artist name, biography, synopsis, cover and trailer link. Anyone can see the link, including links to unlisted trailers. The video stays with the host you chose.</p>
                 <p>Payments to creators and the details they need are handled under our agreement with each creator.</p>
             </Section>
 

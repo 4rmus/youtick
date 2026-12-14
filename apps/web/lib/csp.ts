@@ -25,9 +25,12 @@ export function turnstileSources(
         : null;
 }
 
-export function contentSecurityPolicy(nonce: string, card = cardRailSources(), turnstile = turnstileSources()): string {
+export function contentSecurityPolicy(nonce: string, card = cardRailSources(), turnstile = turnstileSources(),
+    trailers = process.env.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2 === 'true'): string {
     const isDevelopment = process.env.NODE_ENV !== 'production';
     const frames = [card?.frame, turnstile?.frame].filter(Boolean);
+    // Client-side navigation to Studio or a ticket keeps the initial document's policy.
+    if (trailers) frames.push('https://www.youtube-nocookie.com', 'https://player.vimeo.com');
     return [
         "default-src 'self'",
         `script-src 'self' 'nonce-${nonce}' https://static.cloudflareinsights.com${card?.script ?? ''}${turnstile?.script ?? ''}${isDevelopment ? " 'unsafe-eval'" : ''}`,

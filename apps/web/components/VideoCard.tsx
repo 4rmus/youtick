@@ -19,8 +19,8 @@ export function publicationHref(publicationId: string): string | null {
     return FEATURE_FLAGS.enablePaidMediaLivepeerV1 ? `/watch?job=${encodeURIComponent(publicationId)}` : null;
 }
 
-export function VideoCard({ publication, languages = null, lead = false }: {
-    publication: LivepeerPublication; languages?: readonly string[] | null; lead?: boolean;
+export function VideoCard({ publication, languages = null, lead = false, artistName, cover }: {
+    publication: LivepeerPublication; languages?: readonly string[] | null; lead?: boolean; artistName?: string; cover?: string;
 }) {
     const config = v2Config();
     const href = publicationHref(publication.publication_id);
@@ -28,7 +28,7 @@ export function VideoCard({ publication, languages = null, lead = false }: {
         const { price } = ticketOffer(publication, languages, config.paymentServiceUrl);
         const tr = /^tr(?:-|$)/i.test(languages?.[0] ?? '');
         const info = screeningInfo(publication, NEAR_CONFIG.marketContractId);
-        const artist = info?.artist.name ?? (/^[a-f0-9]{64}$/.test(publication.creator_id) ? null : publication.creator_id);
+        const artist = artistName ?? info?.artist.name ?? (/^[a-f0-9]{64}$/.test(publication.creator_id) ? null : publication.creator_id);
         const work = info?.work;
         const details = [artist, work?.genre?.[tr ? 'tr' : 'en'], work?.durationMinutes && `${work.durationMinutes} ${tr ? 'dk' : 'min'}`].filter(Boolean).join(' · ');
         const availability = <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
@@ -37,7 +37,7 @@ export function VideoCard({ publication, languages = null, lead = false }: {
         </span>;
 
         if (lead) return <Link href={href} className="group relative isolate col-span-full flex min-h-80 items-end overflow-hidden rounded-2xl p-5 focus-visible:outline-2 focus-visible:outline-offset-4 sm:min-h-96 sm:p-10">
-            <ScreeningCover item={publication} backdrop />
+            <ScreeningCover item={publication} cover={cover} backdrop />
             <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent sm:bg-[linear-gradient(90deg,#060609e0,transparent_95%),linear-gradient(0deg,#06060980,transparent_85%)]" />
             <div className="relative min-w-0">
                 <h2 className="max-w-[22ch] text-[clamp(2rem,4.5vw,4rem)] font-semibold leading-tight tracking-[-0.04em] text-balance [overflow-wrap:anywhere]">{publication.title}</h2>
@@ -52,7 +52,7 @@ export function VideoCard({ publication, languages = null, lead = false }: {
         </Link>;
 
         return <Link href={href} className="group min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4">
-            <div className="relative aspect-video overflow-hidden rounded-xl"><ScreeningCover item={publication} /></div>
+            <div className="relative aspect-video overflow-hidden rounded-xl"><ScreeningCover item={publication} cover={cover} /></div>
             <div className="mt-3 flex items-start justify-between gap-2">
                 <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] group-hover:text-indigo-200">{publication.title}</h2>
                 <ArrowUpRight aria-hidden="true" className="mt-1 size-5 shrink-0 text-zinc-400" />

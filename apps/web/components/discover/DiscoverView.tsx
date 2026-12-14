@@ -6,8 +6,10 @@ import { VideoCard } from '@/components/VideoCard';
 import { useAllVideos } from '@/hooks/useAllVideos';
 import { useCurrentCatalog } from '@/hooks/useCurrentCatalog';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
+import type { ComponentProps } from 'react';
+import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { v2Config } from '@/lib/v2/config';
-import { FEATURE_FLAGS } from '@/lib/constants';
+import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
 
 export function DiscoverView() {
     return FEATURE_FLAGS.enableCurrentCatalog ? <CurrentDiscover /> : <LegacyDiscover />;
@@ -15,6 +17,12 @@ export function DiscoverView() {
 
 function LegacyDiscover() { return <DiscoverResults query={useAllVideos()} />; }
 function CurrentDiscover() { return <DiscoverResults query={useCurrentCatalog()} />; }
+
+function DiscoverCard(props: ComponentProps<typeof VideoCard>) {
+    const config = v2Config();
+    const details = useScreeningDetails(config?.marketContractId === NEAR_CONFIG.marketContractId ? config : null, props.publication);
+    return <VideoCard {...props} artistName={details.data?.name} cover={details.cover} />;
+}
 
 function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | ReturnType<typeof useCurrentCatalog>) & { warning?: string } }) {
     const { languages, turkish } = useBrowserLanguages();
@@ -47,7 +55,7 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
                 </p>
             ) : (
                 <div className={tickets ? 'grid gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4' : 'grid gap-6 md:grid-cols-2 lg:grid-cols-3'}>
-                    {query.publications.map((publication, index) => <VideoCard key={publication.publication_id} publication={publication} languages={languages} lead={index === 0} />)}
+                    {query.publications.map((publication, index) => <DiscoverCard key={publication.publication_id} publication={publication} languages={languages} lead={index === 0} />)}
                 </div>
             )}
             {!query.loading && query.hasNextPage && (

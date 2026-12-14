@@ -53,3 +53,17 @@ class_name = "RelayerControl"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RelayerControl"]
+
+# Public screening reads must not consume the sign-in or upload allowance.
+[[ratelimits]]
+name = "SCREENING_READ_LIMITER"
+namespace_id = "3102"
+simple = { limit = 180, period = 60 }
+
+[[durable_objects.bindings]]
+name = "SCREENINGS"
+class_name = "ScreeningDetails"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ScreeningDetails"]

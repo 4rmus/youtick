@@ -17,7 +17,7 @@ export type ArtistProgramme = {
         synopsis?: Translation;
         year?: number;
         durationMinutes?: number;
-        /** A separate public MP4 filename in public/trailers, never the ticketed source. */
+        /** A public YouTube, Vimeo or direct MP4 link, never the ticketed source. */
         trailer?: string;
     }[];
 };

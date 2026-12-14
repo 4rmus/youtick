@@ -14,6 +14,8 @@ import { checkAddDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUplo
 import { MAX_DELEGATE_TTL_BLOCKS, NONCE_RANGE_MULTIPLIER, parsePurchaseFields, purchaseDelegate, sameBytes } from './purchase';
 import { parseUploadFields, parseUploadKeyFields, uploadDelegate, uploadKeyDelegate } from './upload';
 
+import { handleScreening } from './screening';
+export { ScreeningDetails } from './screening';
 export { RelayerControl } from './control';
 export type { Env } from './env';
 
@@ -138,6 +140,23 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     const origin = request.headers.get('origin') ?? '';
     if (!config.allowedOrigins.includes(origin)) return json({ error: 'origin_denied' }, 403);
     const cors = corsHeaders(origin);
+    if (url.pathname === '/v1/screening') {
+        cors['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS';
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+        const limiter = request.method === 'GET' ? env.SCREENING_READ_LIMITER : env.RELAYER_RATE_LIMITER;
+        const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
+        if (limiter && !(await limiter.limit({ key: `screening:ip:${ip}` })).success) return json({ error: 'rate_limited' }, 429, cors);
+        try {
+            const response = await handleScreening(request, env, config, deps.near ?? createNearClient(env.NEAR_RPC_URL!), deps.verify ?? verifierFor(config));
+            const headers = new Headers(response.headers);
+            for (const [key, value] of Object.entries(cors)) headers.set(key, value);
+            headers.set('Cache-Control', 'no-store');
+            return new Response(response.body, { status: response.status, headers });
+        } catch (error) {
+            if (error instanceof Error && error.message === 'invalid_token') return json({ error: 'invalid_token' }, 401, cors);
+            return json({ error: 'screening_unavailable' }, 503, cors);
+        }
+    }
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, cors);
     if (env.RELAYER_RATE_LIMITER) {
