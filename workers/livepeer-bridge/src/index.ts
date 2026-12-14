@@ -53,6 +53,7 @@ import {
     forwardOperatorOutboxArchiveScan,
 } from './operator-routes';
 import { logStreamStorageHeadroom } from './upload-job-lifecycle';
+import { creatorReport } from './creator-report';
 import { CREATOR_PENDING_UPLOAD_ROUTE, forwardCreatorPendingUpload } from './creator-pending-upload';
 import { forwardUploadIntent, forwardUploadHeartbeat, forwardUploadPreflight } from './upload-routes';
 import {
@@ -108,6 +109,7 @@ let edgeColdStartPending = true;
 const bridgeWorker = {
     async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
         const url = new URL(request.url);
+        if (url.pathname === '/v2/creator-report') return creatorReport(request, env);
         // The V2 web reads `streamConfigured` here before it takes an upload fee, so the configured
         // web origins may read health cross-origin (GET only, no credentials).
         if (request.method === 'OPTIONS' && url.pathname === '/__health') {

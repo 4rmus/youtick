@@ -38,6 +38,7 @@ export interface Env {
     LIVEPEER_EVENTS?: Queue;
     ALLOWED_ORIGINS?: string;
     NEAR_NETWORK?: string;
+    NEAR_AUTH_CLIENT_ID?: string;
     NEAR_RPC_URL?: string;
     MARKET_CONTRACT_ID?: string;
     ACCESS_CONTRACT_ID?: string;

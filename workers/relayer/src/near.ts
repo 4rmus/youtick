@@ -1,5 +1,7 @@
 // Minimal NEAR JSON-RPC client for the relayer. Every read uses final state.
 import { baseDecode, baseEncode } from 'near-api-js';
+import { derivedFastAuthKey, type FastAuthProvider } from '../../../protocol/youtick-market-v2/fast-auth';
+export type { FastAuthProvider };
 
 /**
  * `failed` only ever means a final transaction status with `Failure`. `expired` and `invalid_nonce`
@@ -134,32 +136,13 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
     };
 }
 
-export interface FastAuthProvider {
-    issuer: string;
-    /** Audience of signing access tokens; it is also the fast-auth JWT guard account. */
-    signingAudience: string;
-    fastAuthContractId: string;
-    mpcContractId: string;
-    fastAuthDomainId: number;
-}
-
 /** The fast-auth implicit account for an identity (hex of the MPC key derived at `jwt#<iss>#<sub>`). */
 export async function fastAuthAccount(near: NearClient, provider: FastAuthProvider, sub: string): Promise<string> {
     return (await fastAuthKey(near, provider, sub)).accountId;
 }
 
 export async function fastAuthKey(near: NearClient, provider: FastAuthProvider, sub: string): Promise<{ accountId: string; publicKey: string }> {
-    const [paused, mpcAddress, mpcDomain] = await Promise.all([
-        near.view<unknown>(provider.fastAuthContractId, 'paused', {}),
-        near.view<unknown>(provider.fastAuthContractId, 'mpc_address', {}),
-        near.view<unknown>(provider.fastAuthContractId, 'mpc_domain_id', {}),
-    ]);
-    if (paused !== false || mpcAddress !== provider.mpcContractId || mpcDomain !== provider.fastAuthDomainId) {
-        throw new Error('provider_configuration_changed');
-    }
-    const derived = await near.view<unknown>(provider.mpcContractId, 'derived_public_key', {
-        path: `jwt#${provider.issuer}#${sub}`, predecessor: provider.fastAuthContractId, domain_id: provider.fastAuthDomainId,
-    });
+    const derived = await derivedFastAuthKey((id, method, args) => near.view(id, method, args), provider, sub);
     if (typeof derived !== 'string' || !derived.startsWith('ed25519:')) throw new Error('invalid_public_key');
     let raw: Uint8Array;
     try {
