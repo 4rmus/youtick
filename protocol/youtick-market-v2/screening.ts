@@ -1,8 +1,8 @@
 // Public, off-chain copy for one publication generation. Never include ticket or source media fields.
 export type ScreeningCopy = { name: string; bio: string; synopsis: string };
-export type PublishedScreening = ScreeningCopy & { revision: number; cover: boolean; trailer: boolean };
+export type PublishedScreening = ScreeningCopy & { revision: number; cover: boolean; trailer: string | null };
 export const copyLimits = { name: 80, bio: 600, synopsis: 900 };
-export const mediaLimits = { cover: 2 * 1024 ** 2, trailer: 12 * 1024 ** 2 };
+export const maxCoverBytes = 2 * 1024 ** 2;
 
 export function validCopy(value: unknown): value is ScreeningCopy {
     if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return false;
@@ -17,17 +17,15 @@ export function screeningScope(url: URL) {
     return ['market', 'creator', 'publication', 'generation'].map(key => url.searchParams.get(key));
 }
 
-// One fresh OIDC approval covers the exact edit, including unchanged/removed assets and prior revision.
+// One fresh OIDC approval covers the exact edit, including the trailer URL, cover and prior revision.
 export async function screeningNonce(url: URL, form: FormData) {
     async function digest(bytes: ArrayBuffer) {
         const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
         return btoa(String.fromCharCode(...hash)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
-    async function asset(key: string) {
-        const file = form.get(key);
-        return file instanceof Blob ? digest(await file.arrayBuffer()) : file;
-    }
-    const message = JSON.stringify(['youtick-screening-v1', url.origin, ...screeningScope(url),
-        form.get('revision'), form.get('salt'), form.get('copy'), await asset('cover'), await asset('trailer')]);
+    const cover = form.get('cover');
+    const message = JSON.stringify(['youtick-screening-v2', url.origin, ...screeningScope(url),
+        form.get('revision'), form.get('salt'), form.get('copy'),
+        cover instanceof Blob ? await digest(await cover.arrayBuffer()) : cover, form.get('trailer')]);
     return digest(new TextEncoder().encode(message).buffer as ArrayBuffer);
 }

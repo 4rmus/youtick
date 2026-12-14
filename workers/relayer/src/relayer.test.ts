@@ -1391,7 +1391,7 @@ describe('artist-published screening details', () => {
             return handle(req, env, { verify, near });
         };
         const copy = { name: 'Ada', bio: 'Director', synopsis: 'A film' };
-        async function publish(sub = 'artist', revision = 0, cover: File | string = 'keep', trailer: File | string = 'keep') {
+        async function publish(sub = 'artist', revision = 0, cover: File | string = 'keep', trailer = '') {
             const data = new FormData();
             data.set('copy', JSON.stringify(copy));
             data.set('revision', String(revision));
@@ -1409,7 +1409,7 @@ describe('artist-published screening details', () => {
         const form = await publish();
         expect(await (await request()).json()).toBeNull();
         expect((await request(form)).status).toBe(200);
-        expect(await (await request()).json()).toEqual({ ...copy, revision: 1, cover: false, trailer: false });
+        expect(await (await request()).json()).toEqual({ ...copy, revision: 1, cover: false, trailer: null });
         expect((await request(form)).status).toBe(409);
         expect(JSON.stringify([...values])).not.toContain('artist|');
         expect(chain.sent).toHaveLength(0);
@@ -1432,22 +1432,42 @@ describe('artist-published screening details', () => {
         expect(values.size).toBe(0);
     });
 
-    it('serves only current media, supports seeking across chunks, and keeps or removes assets on edit', async () => {
+    it('binds a link to the approved edit, canonicalizes it, and permits replacement and removal', async () => {
         const { request, publish, values } = await studio();
         const jpg = new File([new Uint8Array([255, 216, 255, 217])], 'a.jpg', { type: 'image/jpeg' });
-        const mp4 = new File(['0000ftypisom', new Uint8Array(1024 ** 2)], 't.mp4', { type: 'video/mp4' });
-        const changed = await publish('artist', 0, jpg, mp4);
+        const link = 'https://youtu.be/abcdeFGH_12?si=tracking';
+        const changed = await publish('artist', 0, jpg, link);
         changed.set('cover', 'remove');
         expect((await request(changed)).status).toBe(401);
-        expect((await request(await publish('artist', 0, jpg, mp4))).status).toBe(200);
-        const range = await request(undefined, '&asset=trailer&revision=1', { Range: 'bytes=1048574-1048577' });
-        expect(range.status).toBe(206);
-        expect(range.headers.get('content-type')).toBe('video/mp4');
-        expect((await range.arrayBuffer()).byteLength).toBe(4);
-        expect((await request(await publish('artist', 1, 'keep', 'remove'))).status).toBe(200);
+        const swapped = await publish('artist', 0, jpg, link);
+        swapped.set('trailer', 'https://vimeo.com/123456');
+        expect((await request(swapped)).status).toBe(401);
+        expect((await request(await publish('artist', 0, jpg, link))).status).toBe(200);
+        expect(await (await request()).json()).toMatchObject({ trailer: 'https://www.youtube.com/watch?v=abcdeFGH_12', cover: true });
+        expect((await request(undefined, '&asset=trailer&revision=1')).status).toBe(400);
+        for (const [i, url] of ['https://vimeo.com/123456', 'https://media.example/preview.mp4', ''].entries()) {
+            const result = await request(await publish('artist', i + 1, 'keep', url));
+            expect(await result.json()).toMatchObject({ trailer: url || null, cover: true, revision: i + 2 });
+        }
         expect((await request(undefined, '&asset=cover&revision=1')).status).toBe(404);
-        expect((await request(undefined, '&asset=cover&revision=2')).headers.get('content-type')).toBe('image/jpeg');
-        expect((await request(undefined, '&asset=trailer&revision=2')).status).toBe(404);
-        expect(values.has('trailer:0')).toBe(false);
+        expect((await request(undefined, '&asset=cover&revision=4')).headers.get('content-type')).toBe('image/jpeg');
+        expect((await request(await publish('artist', 4, 'remove'))).status).toBe(200);
+        expect((await request(undefined, '&asset=cover&revision=5')).status).toBe(404);
+        expect([...values.keys()].some(key => key.startsWith('trailer'))).toBe(false);
+    });
+
+    it('refuses trailer files, duplicated fields and unsupported URLs before identity verification', async () => {
+        const { request, publish, values } = await studio();
+        const file = new File(['0000ftypisom'], 'preview.mp4', { type: 'video/mp4' });
+        const form = await publish();
+        form.set('trailer', file);
+        expect((await request(form)).status).toBe(400);
+        const duplicate = await publish();
+        duplicate.append('trailer', file);
+        expect((await request(duplicate)).status).toBe(400);
+        for (const value of ['keep', 'remove', 'https://youtu.be/short', 'https://example.com/film', 'http://media.example/film.mp4']) {
+            expect((await request(await publish('artist', 0, 'keep', value))).status).toBe(400);
+        }
+        expect(values.size).toBe(0);
     });
 });
