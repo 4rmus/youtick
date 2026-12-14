@@ -40,8 +40,8 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
 
         if (lead) return <Link href={href} className={`group relative isolate col-span-full flex min-h-80 items-end overflow-hidden rounded-2xl bg-card p-5 sm:min-h-[25rem] sm:p-10 lg:p-12 ${focus}`}>
             <ScreeningCover item={publication} cover={cover} backdrop />
-            <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent sm:bg-[linear-gradient(90deg,#070914e8,transparent_80%),linear-gradient(0deg,#03040a80,transparent_75%)]" />
-            <div className="relative min-w-0">
+            <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/60 to-black/55 sm:bg-[linear-gradient(90deg,#070914e8,#05060ba6_55%,transparent_96%),linear-gradient(0deg,#03040a80,transparent_75%)]" />
+            <div className="relative min-w-0 sm:max-w-[60%]">
                 <div className="mb-4 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.14em] text-white">
                     <span aria-hidden="true" className="size-2 rounded-full bg-link shadow-[0_0_12px_#809dff]" />
                     {tr ? 'Öne çıkan gösterim' : 'Featured screening'}

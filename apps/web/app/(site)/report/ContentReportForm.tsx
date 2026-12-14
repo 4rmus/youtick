@@ -79,6 +79,7 @@ export function ContentReportForm({ siteKey }: { siteKey: string | null }) {
             if (cancelled || !widgetElement.current || widgetId.current) return;
             widgetId.current = turnstile.render(widgetElement.current, {
                 sitekey: siteKey,
+                size: widgetElement.current.clientWidth < 300 ? 'compact' : 'normal',
                 action: CONTENT_REPORT_TURNSTILE_ACTION,
                 language: 'en',
                 theme: 'dark',
