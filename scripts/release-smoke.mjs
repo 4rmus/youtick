@@ -32,7 +32,7 @@ const DISABLED_BRIDGE_MUTATIONS = [
 // ROOT_PUBLIC_PAGES mirrors PUBLIC_ROOT_SITEMAP_PATHS there; release-smoke.test.mjs keeps the two equal.
 export const ROOT_PUBLIC_PAGES = Object.freeze([
     '/', '/tr', '/apply', '/tr/apply', '/notify', '/tr/notify',
-    '/privacy', '/terms', '/refund-policy', '/report', '/faq', '/tr/faq',
+    '/privacy', '/terms', '/refund-policy', '/report', '/tr/report', '/faq', '/tr/faq',
 ]);
 export const ROOT_GATED_PATHS = Object.freeze([
     '/discover', '/watch', '/upload', '/profile', '/studio', '/tickets', '/invite',
