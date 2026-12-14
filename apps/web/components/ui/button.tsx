@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { focus } from "./styles"
 
 const buttonVariants = cva(
-  `inline-flex max-w-full items-center justify-center gap-2 rounded-full text-center text-sm font-semibold leading-tight text-balance transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 ${focus}`,
+  `inline-flex max-w-full items-center justify-center gap-2 rounded-full text-center font-semibold leading-tight text-balance transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 ${focus}`,
   {
     variants: {
       variant: {
@@ -23,10 +23,10 @@ const buttonVariants = cva(
         near: "bg-near-green text-near-black hover:bg-near-green/80 shadow-lg shadow-near-green/20 font-semibold",
       },
       size: {
-        default: "min-h-12 px-5 py-2.5",
+        default: "min-h-12 px-5 py-2.5 text-sm",
         sm: "min-h-11 px-4 py-2 text-sm",
         lg: "min-h-13 px-7 py-3 text-base",
-        icon: "size-11 shrink-0",
+        icon: "size-11 shrink-0 text-sm",
       },
     },
     defaultVariants: {

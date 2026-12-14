@@ -12,6 +12,8 @@ describe('shared interface styles', () => {
         expect(buttonVariants({ size: 'sm' })).toContain('min-h-11');
         expect(buttonVariants({ size: 'icon' })).toContain('size-11');
         expect(publicPage.primary).toContain('bg-primary');
+        expect(publicPage.primary).toContain('text-base');
+        expect(publicPage.primary).not.toContain('text-sm');
         const link = renderToStaticMarkup(createElement(Button, { asChild: true }, createElement('a', { href: '/tickets' }, 'My tickets')));
         expect(link).toContain('href="/tickets"');
         expect(link).toContain('rounded-full');

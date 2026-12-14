@@ -171,7 +171,7 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                     <p className="leading-relaxed text-zinc-300">{copy.bio}</p>
                 </div>}
             </section>
-            <fieldset disabled={busy} className="min-w-0 space-y-4">
+            <fieldset disabled={busy} className={`${publicPage.panel} min-w-0 space-y-5`}>
                 <div className="flex items-center gap-3">
                     <label className="relative flex min-h-16 grow items-center justify-center gap-3 rounded-xl border border-dashed border-spotlight/60 bg-spotlight/5 p-2 text-sm focus-within:ring-2 focus-within:ring-ring hover:bg-spotlight/10">
                         <ImagePlus className="size-5 text-spotlight" />
