@@ -2,6 +2,7 @@
 
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { frame, surface } from '@/components/ui/styles';
 import { VideoCard } from '@/components/VideoCard';
 import { useAllVideos } from '@/hooks/useAllVideos';
 import { useCurrentCatalog } from '@/hooks/useCurrentCatalog';
@@ -29,11 +30,11 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
     const tickets = v2Config();
     const tr = tickets && turkish;
     return (
-        <div lang={tr ? 'tr' : 'en'} className="container mx-auto min-h-[calc(100vh-4rem)] px-4 py-10">
-            <div className={tickets ? 'mb-6 flex flex-wrap items-baseline justify-between gap-2' : 'mb-8'}>
+        <div lang={tr ? 'tr' : 'en'} className={`${frame} min-h-[calc(100svh-4rem)] py-7 sm:py-10 lg:py-12`}>
+            <div className={tickets ? 'mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2 sm:mb-8' : 'mb-8'}>
                 {!tickets && <p className="text-sm uppercase tracking-[0.24em] text-emerald-300">Ticketed releases</p>}
-                <h1 className={tickets ? 'text-4xl font-semibold tracking-tight' : 'mt-3 text-3xl font-bold'}>{tr ? 'Keşfet' : 'Discover'}</h1>
-                <p className={tickets ? 'text-zinc-300' : 'mt-3 text-sm text-zinc-400'}>{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
+                <h1 className={tickets ? 'page-heading' : 'mt-3 text-3xl font-bold'}>{tr ? 'Keşfet' : 'Discover'}</h1>
+                <p className={tickets ? 'text-pretty text-muted-foreground sm:text-lg' : 'mt-3 text-sm text-zinc-400'}>{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
             </div>
 
             {query.warning && !query.error && <p role="status" className="mb-6 text-amber-300">{query.warning}</p>}
@@ -48,13 +49,13 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
             {query.loading ? (
                 <div role="status" className="flex items-center gap-3 text-zinc-300"><Loader2 className="h-5 w-5 animate-spin" /> {tr ? 'Gösterimler yükleniyor…' : 'Loading releases…'}</div>
             ) : query.publications.length === 0 ? (
-                !query.error && <p className="rounded-lg border border-zinc-800 p-10 text-center text-zinc-400">
+                !query.error && <p className={`${surface} p-10 text-center text-muted-foreground`}>
                     {query.hasNextPage
                         ? (tr ? 'Bu sayfada gösterim yok. Önceki gösterimlere göz at.' : 'No releases on this page. Check earlier releases below.')
                         : (tr ? 'Henüz gösterim yok.' : 'No releases are available yet.')}
                 </p>
             ) : (
-                <div className={tickets ? 'grid gap-x-5 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4' : 'grid gap-6 md:grid-cols-2 lg:grid-cols-3'}>
+                <div className={tickets ? 'grid gap-x-5 gap-y-7 sm:grid-cols-2 sm:gap-y-9 lg:grid-cols-3 lg:gap-x-6' : 'grid gap-6 md:grid-cols-2 lg:grid-cols-3'}>
                     {query.publications.map((publication, index) => <DiscoverCard key={publication.publication_id} publication={publication} languages={languages} lead={index === 0} />)}
                 </div>
             )}

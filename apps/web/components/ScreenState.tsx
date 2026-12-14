@@ -27,18 +27,18 @@ export function ScreenState({
             {icon && (
                 <div
                     className={cn(
-                        'mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-lg border bg-white/[0.04]',
-                        tone === 'danger' && 'border-near-red/30 bg-near-red/10 text-near-red',
-                        tone === 'success' && 'border-near-green/30 bg-near-green/10 text-near-green',
-                        tone === 'default' && 'border-white/10 text-zinc-500',
+                        'mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full border bg-spotlight/10',
+                        tone === 'danger' && 'border-destructive/30 bg-destructive/10 text-destructive',
+                        tone === 'success' && 'border-emerald-300/30 bg-emerald-300/10 text-emerald-300',
+                        tone === 'default' && 'border-spotlight/25 text-spotlight',
                     )}
                 >
                     {icon}
                 </div>
             )}
-            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{title}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{title}</h1>
             {description && (
-                <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-zinc-400">
+                <p className="mx-auto mt-3 max-w-md text-base leading-relaxed text-zinc-300">
                     {description}
                 </p>
             )}

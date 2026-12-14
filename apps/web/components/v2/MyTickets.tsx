@@ -149,8 +149,8 @@ export function MyTickets() {
         return <Card lang={turkish ? 'tr' : 'en'} className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
             <div aria-hidden="true" className="min-h-36 bg-[url('/hero-concert.webp')] bg-cover bg-center min-[360px]:min-h-52 md:min-h-96" />
             <div className="min-w-0 space-y-4 self-center p-4 sm:space-y-5 sm:p-9">
-                <Ticket className="size-7 text-indigo-300" aria-hidden="true" />
-                <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+                <Ticket className="size-7 text-spotlight" aria-hidden="true" />
+                <h1 className="page-heading">{title}</h1>
                 <p className="leading-relaxed text-zinc-300">{turkish
                     ? 'Gösterimlerini görmek için biletlerini aldığın hesapla giriş yap.'
                     : 'Sign in with the account you used to get your tickets. You’ll find your screenings here.'}</p>
@@ -159,9 +159,9 @@ export function MyTickets() {
         </Card>;
     }
 
-    return <div lang={turkish ? 'tr' : 'en'} className="mx-auto max-w-4xl space-y-5">
+    return <div lang={turkish ? 'tr' : 'en'} className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
-            <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+            <h1 className="page-heading">{title}</h1>
             <Button variant="ghost" className="min-h-11 gap-2 text-zinc-300" onClick={signOut}><LogOut className="size-4" aria-hidden="true" />{turkish ? 'Çıkış yap' : 'Sign out'}</Button>
         </div>
         {tickets.isLoading && <p className="flex items-center gap-2 text-white/70" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{turkish ? 'Biletlerin aranıyor…' : 'Looking for your tickets…'}</p>}
@@ -202,25 +202,25 @@ export function MyTickets() {
             const showingPlayer = playable && plan && plan.kind !== 'link' && open === ticket.ticket_id;
             const name = screeningTitle(item, ticket.publication_id);
             return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
-                <div className="flex flex-wrap items-center gap-4">
-                    {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-44"><ScreeningCover item={item} /></div>}
-                    <div className="min-w-0 flex-1 basis-40">
-                        <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{name}</h2>
-                        {!showingPlayer && <p className="mt-1 text-sm text-zinc-400">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                    {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-52"><ScreeningCover item={item} /></div>}
+                    <div className="min-w-0 flex-1 basis-36">
+                        <h2 className="text-2xl font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-[1.75rem]">{name}</h2>
+                        {!showingPlayer && <p className="mt-2 text-sm tabular-nums text-muted-foreground">
                             {ticketPrice(ticket, turkish)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString(turkish ? 'tr-TR' : 'en-GB')}
                         </p>}
                     </div>
                     {showingPlayer ? <Button variant="ghost" size="icon" className="size-11 rounded-full"
                         aria-label={turkish ? 'Oynatıcıyı kapat' : 'Close player'} onClick={() => setOpen(null)}>
                         <X aria-hidden="true" />
-                    </Button> : <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200">
+                    </Button> : <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold before:size-1.5 before:rounded-full before:bg-current ${playable ? 'bg-spotlight/10 text-spotlight' : 'bg-secondary text-zinc-300'}`}>
                         {ticket.status === 'refunded' && ticket.devices.length > 0 ? (turkish ? 'İade işleniyor' : 'Refund processing')
                             : takenDown && playableStatus(ticket.status)
                             ? (turkish ? 'Kaldırıldı' : 'Removed')
                             : (turkish ? STATUS_LABELS_TR : STATUS_LABELS)[ticket.status]}
                     </span>}
                 </div>
-                <div className="flex flex-wrap items-center gap-3 empty:hidden [&>div]:w-full">
+                <div className="flex flex-wrap items-center gap-3 [--ticket-inset:1rem] empty:hidden sm:[--ticket-inset:1.25rem] [&>div]:w-full">
                     {playable && plan && device && <TicketDeviceArea turkish={turkish} linkEnabled={DEVICE_LINK_ENABLED} plan={plan}
                         open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
                         onWatch={() => void watch(ticket.ticket_id, key, plan)}
@@ -231,7 +231,7 @@ export function MyTickets() {
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
-                    {!showingPlayer && (ticket.rail === 'card' ? <details className="group w-full border-t border-white/10 text-sm">
+                    {!showingPlayer && (ticket.rail === 'card' ? <details className="ticket-rule group w-full pt-1 text-sm">
                         <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
                         <p className="text-zinc-300">{turkish ? 'İade için bilet kodunla destek ekibine yaz. Onaylanan tutar ödeme yaptığın karta döner. Yanıtı e-postayla takip edebilirsin.'
                             : 'Email support with your ticket code. Approved refunds go to your original card. Follow the response by e-mail.'}</p>

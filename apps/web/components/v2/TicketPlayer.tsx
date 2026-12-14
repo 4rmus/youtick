@@ -216,7 +216,7 @@ export function TicketPlayer(props: {
     }
 
     return <div lang={language} className="w-full min-w-0 space-y-2">
-        <div ref={frameRef} className="group relative flex flex-col overflow-hidden rounded-xl border border-white/15 bg-black [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
+        <div ref={frameRef} className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-black [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
             <div className={`relative grid min-h-0 place-items-center ${active ? 'aspect-video flex-1' : 'grow'}`}>
                 <video ref={videoRef} aria-label={props.title} className="absolute inset-0 h-full w-full [&::-webkit-media-controls-fullscreen-button]:hidden" controls={active} playsInline
                     controlsList="nofullscreen noremoteplayback noplaybackrate" disablePictureInPicture disableRemotePlayback

@@ -7,6 +7,7 @@ import { ArrowRightLeft, Clapperboard, Globe, LogOut, Menu, Ticket, User, X } fr
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { useWallet } from '@/components/providers/WalletProvider';
 import { Button } from '@/components/ui/button';
+import { frame } from '@/components/ui/styles';
 import { faqHref, getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
 import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
@@ -33,15 +34,15 @@ function TicketNavigation({ pathname, market }: { pathname: string; market: stri
     const { turkish } = useBrowserLanguages();
     const studio = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === market;
     const discover = FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel;
-    const link = 'inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap text-sm font-medium text-zinc-300 hover:text-white aria-[current]:text-white aria-[current]:underline aria-[current]:decoration-indigo-400 aria-[current]:underline-offset-8';
-    return <nav lang={turkish ? 'tr' : 'en'} className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur">
+    const link = 'relative inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full px-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/5 hover:text-white aria-[current]:bg-spotlight/12 aria-[current]:text-spotlight sm:px-4 sm:text-[15px]';
+    return <nav lang={turkish ? 'tr' : 'en'} className="ticket-navigation sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
         <div className="container mx-auto flex min-h-16 items-center gap-2 px-4 min-[360px]:gap-4 sm:gap-7">
             <Link href="/" className="mr-auto inline-flex min-h-11 items-center text-lg sm:text-[22px]"><BrandWordmark /></Link>
             {discover && <Link href="/discover" aria-current={pathname === '/discover' ? 'page' : undefined} className={link}>
                 {turkish ? 'Keşfet' : 'Discover'}
             </Link>}
             <Link href="/tickets" aria-current={pathname === '/tickets' ? 'page' : undefined} className={link}>
-                <Ticket className="hidden size-4 text-indigo-300 min-[360px]:block" aria-hidden="true" />{turkish ? 'Biletlerim' : 'My tickets'}
+                <Ticket className="hidden size-4 min-[390px]:block" aria-hidden="true" />{turkish ? 'Biletlerim' : 'My tickets'}
             </Link>
             {studio && <Link href="/studio" aria-current={pathname === '/studio' ? 'page' : undefined} className={`${link} min-w-11`}>
                 <Clapperboard className="size-4" aria-hidden="true" /><span className="sr-only sm:not-sr-only">{turkish ? 'Stüdyo' : 'Studio'}</span>
@@ -85,9 +86,9 @@ export function Navbar() {
             </Link>
         ));
         return (
-            <nav className="sticky top-0 z-40 border-b border-white/10 bg-black/90 backdrop-blur">
+            <nav className="sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
                 {/* The same grid as the landing (components/landing/LandingPage.tsx), so the wordmark lines up with the page. */}
-                <div className="mx-auto flex min-h-16 w-full max-w-[1280px] items-center justify-between gap-2 px-4 py-2 sm:px-8 lg:px-12">
+                <div className={`${frame} flex min-h-16 items-center justify-between gap-2 py-2`}>
                     <Link href={landingHome} className="inline-flex min-h-11 items-center text-[22px]"><BrandWordmark /></Link>
                     <div className="hidden items-center lg:flex">{links}</div>
                     <div className="flex items-center gap-1 sm:gap-3">

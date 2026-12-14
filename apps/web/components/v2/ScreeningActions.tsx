@@ -2,6 +2,8 @@
 
 import { useId, useRef, useState } from 'react';
 import { Check, Play, Share2, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { field } from '@/components/ui/styles';
 import type { Trailer } from '@/lib/v2/screening-editor';
 import { screeningUrl } from '@/lib/v2/screening-guide';
 
@@ -34,16 +36,16 @@ export function ScreeningActions({ publication, title, trailer, tr }: {
     return <>
         <div className="flex flex-wrap items-center gap-3">
             {trailer && <TrailerPlayer title={title} trailer={trailer} tr={tr} />}
-            <button type="button" className="inline-flex min-h-12 items-center gap-2 rounded-full border border-white/40 bg-black/30 px-4 text-sm font-medium text-white hover:bg-white/15 sm:px-5 sm:text-base"
+            <Button type="button" variant="outline" className="border-white/45 bg-black/40 px-4 hover:bg-black/70 sm:px-5 sm:text-base"
                 onClick={() => void share()}>
                 {copied ? <Check aria-hidden="true" className="size-4" /> : <Share2 aria-hidden="true" className="size-4" />}
                 {tr ? 'Paylaş' : 'Share'}
-            </button>
+            </Button>
             <span role="status" className="text-sm text-zinc-200 empty:hidden">{copied && (tr ? 'Bağlantı kopyalandı' : 'Link copied')}</span>
         </div>
         {manual && <label className="mt-3 block max-w-lg text-sm text-white">
             {tr ? 'Bağlantıyı seçip kopyala' : 'Select and copy the link'}
-            <input readOnly autoFocus value={manual} onFocus={event => event.target.select()} className="mt-2 block min-h-11 w-full rounded-lg border border-white/30 bg-black/80 px-3" />
+            <input readOnly autoFocus value={manual} onFocus={event => event.target.select()} className={`${field} mt-2`} />
         </label>}
     </>;
 }
@@ -60,14 +62,14 @@ export function TrailerPlayer({ title, trailer, tr, onCheck }: {
     const label = onCheck ? (tr ? 'Önizle' : 'Preview') : (tr ? 'Fragmanı izle' : 'Watch trailer');
 
     return <>
-        <button type="button" title={source} className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-black hover:bg-zinc-200 sm:px-5 sm:text-base"
+        <Button type="button" title={source} className="px-4 sm:px-5 sm:text-base"
             onClick={() => {
                 dialog.current?.showModal();
                 setUnavailable(false);
                 setOpen(true);
             }}>
             <Play className="size-4 fill-current" aria-hidden="true" />{label}
-        </button>
+        </Button>
         <dialog ref={dialog} aria-labelledby={dialogTitle} onClose={() => setOpen(false)}
             className="fixed m-auto max-h-[95dvh] w-[min(95vw,64rem)] overflow-auto rounded-xl border border-white/20 bg-black text-white backdrop:bg-black/90">
             <div className="flex items-center justify-between gap-3 py-1 pl-4 pr-1">
@@ -89,10 +91,10 @@ export function TrailerPlayer({ title, trailer, tr, onCheck }: {
             {unavailable && <p role="alert" className="p-8 text-center">{tr ? 'Fragman şu anda oynatılamıyor.' : 'The trailer is unavailable right now.'}</p>}
             {onCheck && !direct && <div className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <p className="max-w-lg text-sm text-zinc-300">{tr ? 'Fragmanı başlat. Açılmıyorsa bağlantıyı ve yerleştirme izinlerini kontrol et.' : 'Start the trailer. If it won’t play, check the link and embedding permissions.'}</p>
-                <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold text-black"
+                <Button type="button" size="sm"
                     onClick={() => { onCheck(true); dialog.current?.close(); }}>
                     <Check className="size-4" />{tr ? 'Fragman oynuyor' : 'Trailer plays correctly'}
-                </button>
+                </Button>
             </div>}
         </dialog>
     </>;

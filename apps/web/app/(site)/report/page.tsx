@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { PageShell } from '@/components/PageShell';
+import { PageShell, publicPage } from '@/components/PageShell';
 import { COMPANY } from '@/components/legal/legal-facts';
 import { ContentReportForm } from './ContentReportForm';
 import { contentReportSiteKey } from './site-key';
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
     alternates: { canonical: '/report' },
 };
 
-const link = 'text-emerald-300 underline-offset-2 hover:underline';
+const link = publicPage.inlineLink;
 
 export default function ReportPage() {
     return (
@@ -53,7 +53,7 @@ export default function ReportPage() {
             <section className="space-y-4">
                 <h2 className="text-xl font-semibold text-white">Send a report</h2>
                 <ContentReportForm siteKey={contentReportSiteKey()} />
-                <p className="text-xs leading-relaxed text-zinc-500">The report is sent as an email to the youtick inbox; the web service does not keep a copy. Cloudflare delivers the email and runs the security check that protects this form, and receives your network address for that check and for rate limiting. We use your details only to handle the report. {COMPANY.name} is the controller; see the <Link className={link} href="/privacy">privacy notice</Link> for your rights. You can also email <a className={link} href={`mailto:${COMPANY.reportsEmail}`}>{COMPANY.reportsEmail}</a>.</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">The report is sent as an email to the youtick inbox; the web service does not keep a copy. Cloudflare delivers the email and runs the security check that protects this form, and receives your network address for that check and for rate limiting. We use your details only to handle the report. {COMPANY.name} is the controller; see the <Link className={link} href="/privacy">privacy notice</Link> for your rights. You can also email <a className={link} href={`mailto:${COMPANY.reportsEmail}`}>{COMPANY.reportsEmail}</a>.</p>
             </section>
         </PageShell>
     );

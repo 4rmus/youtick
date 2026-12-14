@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { publicPage } from '@/components/PageShell';
 import { COMPANY } from '@/components/legal/legal-facts';
 import {
     CONTENT_REPORT_LIMITS,
@@ -58,10 +59,8 @@ const ERRORS: Record<ContentReportError | 'verification_pending', string> = {
 };
 const ERROR_CODES = Object.keys(ERRORS) as (ContentReportError | 'verification_pending')[];
 
-const fieldClass = 'border-white/15 bg-black text-white';
-const labelClass = 'mb-2 block text-sm font-semibold text-zinc-200';
-const hintClass = 'mt-1 text-xs text-zinc-500';
-const selectClass = 'flex min-h-10 w-full rounded-md border border-white/15 bg-black px-3 py-2 text-base text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green md:text-sm';
+const { field: fieldClass, label: labelClass, hint: hintClass } = publicPage;
+const selectClass = `${fieldClass} min-w-0`;
 
 /** Without the build-time site key the page shows the e-mail address instead of the form. */
 export function ContentReportForm({ siteKey }: { siteKey: string | null }) {
@@ -80,6 +79,7 @@ export function ContentReportForm({ siteKey }: { siteKey: string | null }) {
             if (cancelled || !widgetElement.current || widgetId.current) return;
             widgetId.current = turnstile.render(widgetElement.current, {
                 sitekey: siteKey,
+                size: widgetElement.current.clientWidth < 300 ? 'compact' : 'normal',
                 action: CONTENT_REPORT_TURNSTILE_ACTION,
                 language: 'en',
                 theme: 'dark',
@@ -143,8 +143,8 @@ export function ContentReportForm({ siteKey }: { siteKey: string | null }) {
     }
 
     const rightsClaim = role === 'rights_holder' && (reason === 'copyright' || reason === 'other_rights');
-    return <form onSubmit={onSubmit} className="space-y-6">
-        <div className="grid gap-6 sm:grid-cols-2">
+    return <form onSubmit={onSubmit} className={`${publicPage.panel} space-y-5`}>
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2 [&>div]:min-w-0">
             <div>
                 <label htmlFor="report-role" className={labelClass}>Who are you?</label>
                 <select id="report-role" value={role} onChange={(event) => setRole(event.target.value as ContentReporterRole)} className={selectClass}>
@@ -180,7 +180,7 @@ export function ContentReportForm({ siteKey }: { siteKey: string | null }) {
             <textarea id="report-details" name="details" rows={6} required minLength={CONTENT_REPORT_LIMITS.detailsMin} maxLength={CONTENT_REPORT_LIMITS.details} aria-describedby="report-details-hint" className={selectClass} />
             <p id="report-details-hint" className={hintClass}>Explain why the content is not allowed and, for a video, the time in the video. Up to 4,000 characters.</p>
         </div>
-        <label className="flex gap-3 text-sm leading-relaxed text-zinc-300">
+        <label className={publicPage.consent}>
             <input type="checkbox" name="declaration" required className="mt-1 h-4 w-4 shrink-0 accent-emerald-400" />
             <span>The information in this report is accurate, and I believe in good faith that the content is not allowed. youtick may email me about this report.</span>
         </label>

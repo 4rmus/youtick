@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { PageShell } from '@/components/PageShell';
+import { PageShell, publicPage } from '@/components/PageShell';
 import { LegalDraftNotice } from '@/components/legal/LegalDraftNotice';
 import { CANCELLATION_DAYS, COMPANY } from '@/components/legal/legal-facts';
 
@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     alternates: { canonical: '/refund-policy' },
 };
 
-const link = 'text-emerald-300 underline-offset-2 hover:underline';
+const link = publicPage.inlineLink;
 
 export default function RefundPolicyPage() {
     return (
@@ -43,7 +43,7 @@ export default function RefundPolicyPage() {
                 <p>Write to <a className={link} href={`mailto:${COMPANY.contactEmail}`}>{COMPANY.contactEmail}</a>. youtick is operated by {COMPANY.name}, registered in {COMPANY.jurisdiction} under company number {COMPANY.companyNumber}.</p>
             </section>
 
-            <Link href="/" className="inline-block text-emerald-300">Back home</Link>
+            <Link href="/" className={publicPage.link}>Back home</Link>
         </PageShell>
     );
 }

@@ -7,10 +7,10 @@ import { OpeningNoticeForm } from './OpeningNoticeForm';
 import { openingNoticeSiteKey } from './site-key';
 
 /** The opening notice: the heading beside the form on wide screens, in the landing's dark page and type. */
-export function NotifyPage({ locale, fontClassName }: { locale: NotifyLocale; fontClassName?: string }) {
+export function NotifyPage({ locale }: { locale: NotifyLocale }) {
     const copy = notifyCopy[locale];
     return (
-        <PublicPageShell locale={locale} fontClassName={fontClassName}>
+        <PublicPageShell locale={locale}>
             <div className="grid gap-6 lg:grid-cols-12 lg:gap-16">
                 <header className="lg:col-span-6">
                     <p className={publicPage.eyebrow}>{copy.eyebrow}</p>
