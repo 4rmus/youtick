@@ -96,6 +96,20 @@ function transientAssetMimeRefusalError() {
     ].join('\n'));
 }
 
+// Deploy Preview 49386282792: the missing chunk returned an HTML error page on /tr.
+function htmlChunk404Error() {
+    const url = 'https://preview.youtick.net/_next/static/chunks/6512-1b90e2ab3db803ae.js';
+    return new Error([
+        'release_smoke_browser_errors',
+        '/tr:console:Failed to load resource: the server responded with a status of 404 ()',
+        `/tr:console:Refused to execute script from '${url}' because its MIME type ('text/html') is not executable, and strict MIME type checking is enabled.`,
+        '/tr:console:ChunkLoadError: Loading chunk 6512 failed.',
+        `(error: ${url})`,
+        '/tr:console:Global error (root layout): ChunkLoadError: Loading chunk 6512 failed.',
+        `(error: ${url})`,
+    ].join('\n'));
+}
+
 function canonicalJson(value) {
     return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -2014,6 +2028,37 @@ test('post-promotion smoke retries asset 404s that Chrome reports as MIME refusa
     assert.equal(foreignCalls, 3);
 });
 
+test('post-promotion smoke retries an HTML chunk refusal only with a matching local /tr failure', async (t) => {
+    for (const [scenario, transform, retry] of [
+        ['Preview run 49386282792', (message) => message, true],
+        ['foreign host', (message) => message.replaceAll('preview.youtick.net', 'example.org'), false],
+        ['other route', (message) => message.replace('/tr:console:Failed', '/:console:Failed'), false],
+        ['different chunk', (message) => message.replace('6512-1b90e2ab3db803ae.js', 'other.js'), false],
+        ['other error', (message) => message + '\n/tr:pageerror:ReferenceError: fixture', false],
+    ]) {
+        await t.test(scenario, async (t) => {
+            const release = makeRelease(t);
+            const fake = makeFakeWrangler(release, {
+                workers: {
+                    [TARGETS.preview.web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
+                    [TARGETS.preview.bridge.worker]: { traffic: [{ version_id: 'bridge-old', percentage: 100 }] },
+                },
+                uploadFailures: {},
+            });
+            const delays = [];
+            let calls = 0;
+            const result = deployFixture(release, fake, async () => {
+                if (++calls === 3) throw new Error(transform(htmlChunk404Error().message));
+                return { ok: true };
+            }, { sleepFn: async (delay) => delays.push(delay) });
+            if (retry) assert.equal((await result).web.versionId, 'web-new');
+            else await assert.rejects(result, /release_smoke_browser_errors/);
+            assert.deepEqual(delays, retry ? [1_000] : []);
+            assert.equal(calls, retry ? 4 : 3);
+        });
+    }
+});
+
 test('post-promotion smoke retries a standalone transient asset 404', async (t) => {
     const release = makeRelease(t);
     const fake = makeFakeWrangler(release, {
@@ -2086,7 +2131,7 @@ test('post-promotion smoke exhaustion still restores every previous version', as
     let smokeCalls = 0;
     await assert.rejects(deployFixture(release, fake, async () => {
         smokeCalls += 1;
-        if (smokeCalls >= 3) throw transientWebPropagationError();
+        if (smokeCalls >= 3) throw htmlChunk404Error();
         return { ok: true };
     }, { sleepFn: async (delay) => delays.push(delay) }), /ChunkLoadError/);
 
