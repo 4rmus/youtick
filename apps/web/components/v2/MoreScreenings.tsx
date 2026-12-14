@@ -8,7 +8,7 @@ import { useCurrentCatalog } from '@/hooks/useCurrentCatalog';
 import { FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 import { readMarketCreatorPublicationPage } from '@/lib/market-read-model';
 import { otherScreenings, type Screening } from '@/lib/v2/screening-guide';
-import { ScreeningCover, screeningTitle } from './ScreeningCover';
+import { PublishedCover, screeningTitle } from './ScreeningCover';
 
 type Props = { item: Screening; tr: boolean };
 
@@ -44,7 +44,7 @@ function Works({ item, entries, tr }: Props & { entries: readonly Screening[] })
         <div className="grid gap-6 sm:grid-cols-3">
             {works.map(work => <Link key={work.publication_id} href={`/tickets/buy?publication=${encodeURIComponent(work.publication_id)}`}
                 className="group min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4">
-                <div className="relative aspect-video overflow-hidden rounded-xl"><ScreeningCover item={work} /></div>
+                <div className="relative aspect-video overflow-hidden rounded-xl"><PublishedCover item={work} /></div>
                 <div className="mt-3 flex items-start justify-between gap-2 text-lg font-semibold tracking-tight group-hover:text-indigo-200">
                     <span className="[overflow-wrap:anywhere]">{screeningTitle(work, work.publication_id)}</span>
                     <ArrowUpRight className="mt-1 size-5 shrink-0" aria-hidden="true" />

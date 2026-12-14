@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { ChevronDown, Clock3, MonitorPlay, Repeat2, Ticket } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
+import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo, type Screening } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { ScreeningCover, screeningTitle } from './ScreeningCover';
@@ -30,8 +31,12 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
     const lang = tr ? 'tr' : 'en';
     const info = screeningInfo(item, config.marketContractId);
     const work = info?.work;
+    const details = useScreeningDetails(config, item);
+    const bio = details.data ? details.data.bio : info?.artist.bio?.[lang];
+    const synopsis = details.data ? details.data.synopsis : work?.synopsis?.[lang];
+    const trailer = details.data ? details.trailer : work?.trailer ? `/trailers/${encodeURIComponent(work.trailer)}` : undefined;
     const title = screeningTitle(item, item.publication_id);
-    const creator = info?.artist.name ?? (item.creator_id && !/^[0-9a-f]{64}$/.test(item.creator_id) ? item.creator_id : null);
+    const creator = details.data?.name ?? info?.artist.name ?? (item.creator_id && !/^[0-9a-f]{64}$/.test(item.creator_id) ? item.creator_id : null);
     const published = item.published_at_ms && Number.isSafeInteger(item.published_at_ms) && item.published_at_ms > 0 && item.published_at_ms < 8.64e15
         ? new Date(item.published_at_ms).toLocaleDateString(lang === 'tr' ? 'tr-TR' : 'en-GB', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
         : null;
@@ -47,7 +52,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
     return <article lang={lang} className="bg-[#0b0b0c] text-white">
         <div className="relative isolate">
             <div className="absolute inset-x-0 top-0 -z-10 h-[clamp(21rem,75vw,32rem)] lg:h-full">
-                <ScreeningCover item={item} backdrop />
+                <ScreeningCover item={item} backdrop cover={details.cover} />
                 <div className="absolute inset-0 bg-[linear-gradient(0deg,#0b0b0c_0%,#0b0b0ce8_27%,#0b0b0c80_55%,transparent_85%)] lg:bg-[linear-gradient(0deg,#0b0b0c_0%,transparent_75%),linear-gradient(90deg,#060608c9_0%,#06060866_43%,transparent_80%)]" />
             </div>
             <div className="container mx-auto grid items-end gap-6 px-4 pb-9 pt-[clamp(8rem,41vw,18rem)] sm:gap-8 sm:px-8 lg:min-h-[min(75svh,50rem)] lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-14 lg:px-12 lg:pb-16 lg:pt-28">
@@ -62,11 +67,11 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
                     <h1 className="text-[clamp(2.1rem,10.7vw,3.6rem)] font-semibold leading-[0.99] tracking-[-0.045em] text-balance [overflow-wrap:anywhere] sm:text-[clamp(3.6rem,6.4vw,6.5rem)]">{title}</h1>
                     {creator && <p className="mt-4 text-base font-medium [overflow-wrap:anywhere] sm:text-lg">
                         <span className="text-zinc-300">{work?.role?.[lang] ?? (tr ? 'Yayıncı' : 'Presented by')}</span>{' '}
-                        {info?.artist.bio ? <a className="underline decoration-white/40 underline-offset-4" href="#artist">{creator}</a> : creator}
+                        {bio ? <a className="underline decoration-white/40 underline-offset-4" href="#artist">{creator}</a> : creator}
                     </p>}
-                    {work?.synopsis && <p className="mt-3 max-w-[53ch] text-base leading-normal text-pretty text-zinc-200 [overflow-wrap:anywhere] sm:mt-4 sm:text-lg sm:leading-relaxed">{work.synopsis[lang]}</p>}
+                    {synopsis && <p className="mt-3 max-w-[53ch] text-base leading-normal text-pretty text-zinc-200 [overflow-wrap:anywhere] sm:mt-4 sm:text-lg sm:leading-relaxed">{synopsis}</p>}
                     {!work && published && <p className="mt-3 text-sm text-zinc-300">{tr ? 'Yayın tarihi' : 'Published'} · {published}</p>}
-                    <div className="mt-5 sm:mt-6"><ScreeningActions key={item.publication_id} publication={item.publication_id} title={title} trailer={work?.trailer} tr={tr} /></div>
+                    <div className="mt-5 sm:mt-6"><ScreeningActions key={trailer ?? item.publication_id} publication={item.publication_id} title={title} trailer={trailer} tr={tr} /></div>
                 </header>
                 <aside className="min-w-0 rounded-2xl border border-white/20 bg-zinc-950/90 px-5 pb-3 pt-5 shadow-2xl backdrop-blur-xl sm:px-7 sm:pt-7">
                     <div className="space-y-4">{children}</div>
@@ -75,9 +80,9 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
             </div>
         </div>
         <div className="container mx-auto px-4 sm:px-8 lg:px-12">
-            {info?.artist.bio && <section id="artist" className="grid gap-4 border-t border-white/15 py-9 sm:grid-cols-[1fr_2fr] [overflow-wrap:anywhere]">
+            {bio && <section id="artist" className="grid gap-4 border-t border-white/15 py-9 sm:grid-cols-[1fr_2fr] [overflow-wrap:anywhere]">
                 <h2 className="text-2xl font-semibold tracking-tight">{creator}</h2>
-                <p className="max-w-prose leading-relaxed text-zinc-300">{info.artist.bio[lang]}</p>
+                <p className="max-w-prose leading-relaxed text-zinc-300">{bio}</p>
             </section>}
             {!busy && discover && config.marketContractId === NEAR_CONFIG.marketContractId && item.creator_id && <MoreScreenings item={item} tr={tr} />}
         </div>

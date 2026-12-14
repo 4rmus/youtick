@@ -37,6 +37,8 @@ import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
     MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, v2ProfileOf, v2UploadProfileHash, type ProcessingProbe,
 } from '@/lib/v2/upload';
+import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
+import { ScreeningEditor } from './ScreeningEditor';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
@@ -157,6 +159,8 @@ export function UploadForm() {
 
 function ScreeningUpload({ session }: { session: { accountId: string; publicKey: string } }) {
     const { config, view } = useNearAuthV2();
+    const { turkish: tr } = useBrowserLanguages();
+    const [editing, setEditing] = useState(false);
     const [file, setFile] = useState<File | null>(null);
     const [title, setTitle] = useState('');
     const [price, setPrice] = useState(MIN_PRICE);
@@ -433,11 +437,16 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         }
     }
 
+    if (editing) return <ScreeningEditor creator={session.accountId} tr={tr} initialId={step === 'published' ? jobId : null} back={() => setEditing(false)} />;
+    const edit = <Button variant="outline" className="min-h-12 rounded-full px-5" onClick={() => setEditing(true)}>
+        <Clapperboard aria-hidden="true" />{tr ? 'Eser tanıtımını düzenle' : 'Edit screening details'}
+    </Button>;
     if (step === 'published') {
         return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title="Your screening is published"
             description="Open the ticket page to check how your screening appears.">
             <p className="text-xl font-semibold [overflow-wrap:anywhere]">{title.trim()}</p>
-            <Button asChild className="mt-6 min-h-12 rounded-full"><Link href={`/tickets/buy?publication=${encodeURIComponent(jobId ?? '')}`}>Open the ticket page <ArrowUpRight /></Link></Button>
+            <div className="mt-5">{edit}</div>
+            <Button asChild className="mt-3 min-h-12 rounded-full"><Link href={`/tickets/buy?publication=${encodeURIComponent(jobId ?? '')}`}>Open the ticket page <ArrowUpRight /></Link></Button>
         </ScreenState>;
     }
 
@@ -450,7 +459,10 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             <p className="hidden items-center gap-2 text-sm font-medium text-indigo-200 sm:inline-flex"><Clapperboard aria-hidden="true" className="size-5" />Creator studio</p>
             <div className="min-w-0 max-sm:w-full max-sm:[&_span]:text-xs [&_button]:min-h-11 [&_code]:break-all"><SignedInBar busy={busy} /></div>
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Upload a screening</h1>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Upload a screening</h1>
+            {!locked && edit}
+        </div>
         <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[1.4fr_1fr] lg:gap-10">
             <div className="min-w-0 space-y-4 sm:space-y-5">
                 <div>
