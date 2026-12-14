@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
+import { ChevronDown, Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
@@ -25,7 +25,7 @@ const STATUS_LABELS: Record<TicketStatus, string> = {
     purchased: 'Not watched yet',
     watched: 'Watched',
     watched_in_escrow: 'Watched',
-    refunded: 'Refunded',
+    refunded: 'Ticket inactive',
     released: 'Available to watch',
     voided: 'Cancelled',
 };
@@ -34,7 +34,7 @@ const STATUS_LABELS_TR: Record<TicketStatus, string> = {
     purchased: 'Henüz izlenmedi',
     watched: 'İzlendi',
     watched_in_escrow: 'İzlendi',
-    refunded: 'İade edildi',
+    refunded: 'Bilet kullanıma kapalı',
     released: 'İzlenebilir',
     voided: 'İptal edildi',
 };
@@ -231,8 +231,8 @@ export function MyTickets() {
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
-                    {!showingPlayer && (ticket.rail === 'card' ? <details className="w-full border-t border-white/10 text-sm">
-                        <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}</summary>
+                    {!showingPlayer && (ticket.rail === 'card' ? <details className="group w-full border-t border-white/10 text-sm">
+                        <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
                         <p className="text-zinc-300">{turkish ? 'İade için bilet kodunla destek ekibine yaz. Onaylanan tutar ödeme yaptığın karta döner. Yanıtı e-postayla takip edebilirsin.'
                             : 'Email support with your ticket code. Approved refunds go to your original card. Follow the response by e-mail.'}</p>
                         <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {watermarkCode(ticket.ticket_id)}</p>

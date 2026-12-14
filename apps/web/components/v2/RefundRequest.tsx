@@ -34,6 +34,7 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState<'sending' | 'checking' | null>(null);
     const [result, setResult] = useState<RefundStatus | null>(null);
+    const [pendingKnown, setPendingKnown] = useState(false);
     const [error, setError] = useState('');
     const [mailto, setMailto] = useState('');
     const [now, setNow] = useState(Date.now);
@@ -55,7 +56,8 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
         try {
             const latest = await readRefundStatus(paymentServiceUrl, binding, ticket);
             setResult(latest);
-            if (latest.status !== 'none') setMailto('');
+            setPendingKnown(false);
+            setMailto('');
             if (latest.status === 'processing' || latest.status === 'refunded' || purchase.status === 'refunded') onChange();
         } catch {
             setError(tr ? 'Başvuru durumu alınamadı. Daha önce başvurduysan tekrar göndermeden önce durumu yenile.'
@@ -84,14 +86,22 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
             } catch (cause) {
                 const code = cause instanceof Error ? cause.message : '';
                 if (code === 'refund_request_pending') {
+                    setPendingKnown(true);
                     setResult(null);
                     await check();
                     return;
                 }
-                setError(refundErrorMessage(code, tr));
                 if (['refund_request_failed', 'refund_service_unreachable', 'internal_error', 'refund_inbox_unavailable'].includes(code)) {
+                    // A timeout may follow a successful insert. Look for the receipt before offering e-mail.
+                    const latest = await readRefundStatus(paymentServiceUrl, binding, ticket).catch(() => null);
+                    if (latest && latest.status !== 'none' && latest.status !== 'declined') {
+                        setResult(latest);
+                        if (latest.status !== 'pending') onChange();
+                        return;
+                    }
                     setMailto(fallback);
                 }
+                setError(refundErrorMessage(code, tr));
             }
         } catch {
             setError(tr ? 'Başvuru hazırlanamadı. Biletlerini yenile.' : 'Could not prepare the request. Refresh your tickets.');
@@ -126,14 +136,15 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
                     : result.status === 'refunded' ? (tr ? 'İade tamamlandı' : 'Refund completed')
                     : result.status === 'processing' ? (tr ? 'İade işleniyor' : 'Refund processing')
                     : (tr ? 'Başvuru alındı' : 'Request received')}</p>
-                <p>{tr ? 'Başvuru' : 'Request'} · {result.requestId.slice(0, 8).toUpperCase()}</p>
+                <p>{tr ? 'Başvuru kodu' : 'Request code'} · {result.requestId.slice(0, 8).toUpperCase()}</p>
                 {result.status === 'pending' && <p>{now > result.answerByMs
                     ? (tr ? 'Yanıt süresi geçti. Başvuru kodunla destek alabilirsin.' : 'The response is overdue. Contact support with your request code.')
-                    : (tr ? 'En geç ' + date(result.answerByMs) + ' tarihinde yanıt bekleniyor.' : 'Response due by ' + date(result.answerByMs) + '.')}</p>}
+                    : (tr ? 'Son yanıt tarihi · ' + date(result.answerByMs) : 'Response due by ' + date(result.answerByMs) + '.')}</p>}
                 <a href={`mailto:${REFUND_REQUEST_ADDRESS}?subject=Refund%20${result.requestId}`} className="mt-2 inline-block underline underline-offset-4">{tr ? 'Destek al' : 'Contact support'}</a>
             </div>}
+            {pendingKnown && <p role="status">{refundErrorMessage('refund_request_pending', tr)}</p>}
             {error && <p role="alert" className="text-amber-200">{error}</p>}
-            {busy !== 'checking' && (!status || status === 'none' || status === 'declined') && (showForm ? <>
+            {!pendingKnown && busy !== 'checking' && (!status || status === 'none' || status === 'declined') && (showForm ? <>
                 <p>{takenDown ? (tr ? 'Eser kaldırıldı. Bu bilet için süre sınırı olmadan iade isteyebilirsin.' : 'This work was removed. You can request a refund without a deadline.')
                     : <>
                         {canCancel && (tr ? 'İzlemeye başlamadıysan ilk 14 gün içinde cayabilirsin. ' : 'Before playback, you may cancel within 14 days. ')}
@@ -144,7 +155,7 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
                     : 'We reply within 72 hours. If approved, the full amount returns to your youtick balance.'}</p>
                 {!takenDown && <label className="block">
                     <span className="flex flex-wrap justify-between gap-1 font-medium text-white">{tr ? 'Başvuru nedeni' : 'Reason for request'}
-                        <span className="text-xs text-zinc-300">{count} / 1.000</span>
+                        <span className="text-xs text-zinc-300">{count} / {tr ? '1.000' : '1,000'}</span>
                     </span>
                     <textarea disabled={!!busy} className="mt-2 min-h-24 w-full rounded-xl border border-white/40 bg-black/40 px-3 py-2 text-base text-white"
                         placeholder={tr ? 'En az 10 karakter yaz.' : 'Enter at least 10 characters.'} value={reason}
