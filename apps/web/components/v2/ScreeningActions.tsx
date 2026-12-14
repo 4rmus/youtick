@@ -1,17 +1,23 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Play, Share2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { field } from '@/components/ui/styles';
 import type { Trailer } from '@/lib/v2/screening-editor';
 import { screeningUrl } from '@/lib/v2/screening-guide';
 
-export function ScreeningActions({ publication, title, trailer, tr }: {
-    publication: string; title: string; trailer: Trailer | null; tr: boolean;
+export function ScreeningActions({ publication, title, trailer, tr, compact = false }: {
+    publication: string; title: string; trailer: Trailer | null; tr: boolean; compact?: boolean;
 }) {
     const [copied, setCopied] = useState(false);
     const [manual, setManual] = useState('');
+
+    useEffect(() => {
+        if (!compact || !copied) return;
+        const timer = window.setTimeout(() => setCopied(false), 2500);
+        return () => window.clearTimeout(timer);
+    }, [compact, copied]);
 
     async function share() {
         const url = screeningUrl(window.location.origin, publication);
@@ -36,12 +42,12 @@ export function ScreeningActions({ publication, title, trailer, tr }: {
     return <>
         <div className="flex flex-wrap items-center gap-3">
             {trailer && <TrailerPlayer title={title} trailer={trailer} tr={tr} />}
-            <Button type="button" variant="outline" className="border-white/45 bg-black/40 px-4 hover:bg-black/70 sm:px-5 sm:text-base"
+            <Button type="button" variant="outline" className={compact ? 'w-32 px-3' : 'border-white/45 bg-black/40 px-4 hover:bg-black/70 sm:px-5 sm:text-base'}
                 onClick={() => void share()}>
                 {copied ? <Check aria-hidden="true" className="size-4" /> : <Share2 aria-hidden="true" className="size-4" />}
-                {tr ? 'Paylaş' : 'Share'}
+                {compact && copied ? (tr ? 'Kopyalandı' : 'Copied') : (tr ? 'Paylaş' : 'Share')}
             </Button>
-            <span role="status" className="text-sm text-zinc-200 empty:hidden">{copied && (tr ? 'Bağlantı kopyalandı' : 'Link copied')}</span>
+            <span role="status" className={compact ? 'sr-only' : 'text-sm text-zinc-200 empty:hidden'}>{copied && (tr ? 'Bağlantı kopyalandı' : 'Link copied')}</span>
         </div>
         {manual && <label className="mt-3 block max-w-lg text-sm text-white">
             {tr ? 'Bağlantıyı seçip kopyala' : 'Select and copy the link'}

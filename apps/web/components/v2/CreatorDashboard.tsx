@@ -6,10 +6,13 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight, ChevronDown, LockKeyhole, Pencil, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NEAR_NETWORK } from '@/lib/constants';
-import { formatUsdc, readCreatorBalance } from '@/lib/livepeer-publication';
+import { formatUsdc, readCreatorBalance, type LivepeerPublication } from '@/lib/livepeer-publication';
 import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport } from '@/lib/v2/creator-dashboard';
+import { useScreeningDetails } from '@/lib/v2/screening-editor';
+import { screeningInfo } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
-import { PublishedCover } from './ScreeningCover';
+import { ScreeningActions } from './ScreeningActions';
+import { ScreeningCover } from './ScreeningCover';
 import { shortAccountId } from './SignInPanel';
 
 type Props = {
@@ -131,29 +134,9 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                 ? (tr ? 'Son gösterimlerde sana ait bir eser bulunamadı.' : 'No works of yours among the latest screenings.')
                 : (tr ? 'Henüz yayımlanmış bir eserin yok.' : 'You haven’t published a screening yet.')}</p>}
             {works.map(work => {
-                const removed = work.availability === 'TAKEDOWN';
-                const active = work.availability === 'ACTIVE';
                 const stats = report && statsFor(report, work);
-                return <article key={work.publication_id} className="rounded-2xl border border-white/15 bg-zinc-950 p-4 sm:p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="flex min-w-0 flex-1 basis-72 items-center gap-4">
-                            <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg sm:w-36"><PublishedCover item={work} /></div>
-                            <div className="min-w-0 space-y-1">
-                                <p className={`text-xs font-medium ${active ? 'text-emerald-300' : 'text-zinc-400'}`}>{active ? (tr ? 'Yayında' : 'Published')
-                                    : removed ? (tr ? 'Kaldırıldı' : 'Removed') : (tr ? 'Satış duraklatıldı' : 'Sales paused')}</p>
-                                <h3 className="text-lg font-semibold leading-tight [overflow-wrap:anywhere]">{work.title}</h3>
-                                {!removed && <p className="text-sm text-zinc-300">{tr ? 'Bilet fiyatı' : 'Ticket price'} · {usdc(work.price_usdc)}</p>}
-                            </div>
-                        </div>
-                        {!removed && <div className="flex flex-wrap items-center gap-4">
-                            <Link className="inline-flex min-h-11 items-center gap-1 text-sm" href={`/tickets/buy?publication=${encodeURIComponent(work.publication_id)}`}>
-                                {tr ? 'Gösterimi aç' : 'View screening'}<ArrowUpRight className="size-4" />
-                            </Link>
-                            <Button variant="outline" className="min-h-11 rounded-full" disabled={busy} onClick={() => select(work.publication_id)}>
-                                <Pencil />{tr ? 'Düzenle' : 'Edit'}
-                            </Button>
-                        </div>}
-                    </div>
+                return <article key={work.publication_id} aria-label={work.title} className="rounded-2xl border border-white/15 bg-zinc-950 p-4 sm:p-5">
+                    <WorkSummary work={work} tr={tr} select={select} busy={busy} price={usdc(work.price_usdc)} />
                     {report && <div className="mt-4 border-t border-white/10 pt-4 text-sm [overflow-wrap:anywhere]">
                         {stats ? <dl className="grid grid-cols-6 gap-x-2 gap-y-3 sm:grid-cols-5">
                             {[
@@ -175,5 +158,41 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                     {tr ? 'Daha eski gösterimlere bak' : 'Check older screenings'}
                 </Button>}
         </section>
+    </div>;
+}
+
+function WorkSummary({ work, tr, select, busy, price }: Pick<Props, 'tr' | 'select'> & {
+    work: LivepeerPublication; busy: boolean; price: string;
+}) {
+    const { config } = useNearAuthV2();
+    const details = useScreeningDetails(config, work);
+    const removed = work.availability === 'TAKEDOWN';
+    const active = work.availability === 'ACTIVE';
+    const missing = !details.loading && details.data === null && !screeningInfo(work, config.marketContractId)?.artist.name;
+    return <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-1 basis-72 items-center gap-4">
+            <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg sm:w-36"><ScreeningCover item={work} cover={details.cover} /></div>
+            <div className="min-w-0 space-y-1">
+                <p className={`text-xs font-medium ${active ? 'text-emerald-300' : 'text-zinc-400'}`}>{active ? (tr ? 'Yayında' : 'Published')
+                    : removed ? (tr ? 'Kaldırıldı' : 'Removed') : (tr ? 'Satış duraklatıldı' : 'Sales paused')}</p>
+                <h3 className="text-lg font-semibold leading-tight [overflow-wrap:anywhere]">{work.title}</h3>
+                {!removed && <p className="text-sm text-zinc-300">{tr ? 'Bilet fiyatı' : 'Ticket price'} · {price}</p>}
+                {missing && <p className="text-sm text-amber-200">{tr ? 'Sanatçı adı eksik' : 'Artist name missing'}</p>}
+                {!removed && details.error && <button className="min-h-11 text-left text-sm text-zinc-300 underline" onClick={() => void details.retry()}>
+                    {tr ? 'Tanıtım alınamadı · Tekrar dene' : 'Details unavailable · Retry'}
+                </button>}
+            </div>
+        </div>
+        {!removed && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 max-sm:w-full sm:gap-4">
+            <Link className="inline-flex min-h-11 items-center gap-1 text-sm" href={`/tickets/buy?publication=${encodeURIComponent(work.publication_id)}`}>
+                {tr ? 'Gösterimi aç' : 'View screening'}<ArrowUpRight className="size-4" />
+            </Link>
+            <div className="min-w-0 max-w-full">
+                <ScreeningActions compact publication={work.publication_id} title={work.title} trailer={null} tr={tr} />
+            </div>
+            <Button variant={missing ? 'default' : 'outline'} className="max-sm:w-full" disabled={busy} onClick={() => select(work.publication_id)}>
+                <Pencil />{missing ? (tr ? 'Tanıtımı tamamla' : 'Complete screening details') : (tr ? 'Düzenle' : 'Edit')}
+            </Button>
+        </div>}
     </div>;
 }
