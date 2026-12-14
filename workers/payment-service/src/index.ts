@@ -12,7 +12,7 @@ import { parseFunnelEvent, recordFunnelEvent } from './funnel';
 import { readPurchasablePublication, rpcView, type View } from './market';
 import {
     adminAuthorized, ANSWER_WITHIN_MS, decideRefundRequest, listRefundRequests, parseDecision, parseRefundRequest,
-    storeRefundRequest, verifyRefundRequest,
+    refundStatus, storeRefundRequest, verifyRefundRequest,
 } from './refunds';
 import { attestVat } from './vat';
 
@@ -60,11 +60,11 @@ async function assertKeyRegistered(view: View, config: PaymentConfig, nowMs: num
     keyCheck = { key: cacheKey, checkedAt: nowMs };
 }
 
-const PUBLIC_PATHS = ['/v1/vat-attestations', '/v1/funnel', '/v1/refund-requests'];
+const PUBLIC_PATHS = ['/v1/vat-attestations', '/v1/funnel', '/v1/refund-requests', '/v1/refund-requests/status'];
 const REFUND_ERRORS: Record<string, number> = {
     invalid_request: 400, invalid_reason: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400,
     ticket_not_found: 404, ticket_not_refundable: 409, refund_window_closed: 409, refund_request_pending: 409,
-    refund_request_not_found: 404, refund_request_decided: 409, ticket_not_refunded: 409, rpc_unavailable: 503,
+    refund_status_unavailable: 503, refund_request_not_found: 404, refund_request_decided: 409, ticket_not_refunded: 409, rpc_unavailable: 503,
 };
 
 function refundError(error: unknown, headers: Record<string, string> = {}): Response {
@@ -134,7 +134,7 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
     if (env.PAYMENT_RATE_LIMITER) {
         const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
         // The IP is only a limiter key here; it is never written anywhere.
-        const scope = isCard ? 'card' : url.pathname === '/v1/funnel' ? 'funnel' : url.pathname === '/v1/refund-requests' ? 'refund' : 'vat';
+        const scope = isCard ? 'card' : url.pathname === '/v1/funnel' ? 'funnel' : url.pathname === '/v1/refund-requests' ? 'refund' : url.pathname === '/v1/refund-requests/status' ? 'refund-status' : 'vat';
         if (!(await env.PAYMENT_RATE_LIMITER.limit({ key: `${scope}:ip:${ip}` })).success) return json({ error: 'rate_limited' }, 429, cors);
     }
 
@@ -159,10 +159,15 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
     } catch {
         return json({ error: 'invalid_request' }, 400, cors);
     }
-    if (url.pathname === '/v1/refund-requests') {
+    if (url.pathname === '/v1/refund-requests' || url.pathname === '/v1/refund-requests/status') {
         if (!env.REFUNDS) return json({ error: 'refund_inbox_unavailable' }, 503, cors);
         const nowMs = (deps.now ?? Date.now)();
         try {
+            if (url.pathname === '/v1/refund-requests/status') {
+                return json(await refundStatus(env.REFUNDS, deps.view ?? rpcView(config.rpcUrl), body, {
+                    network: config.network, contractId: config.marketContractId, nowMs,
+                }), 200, cors);
+            }
             const input = parseRefundRequest(body);
             const { ticket, windowClosesAtMs } = await verifyRefundRequest(deps.view ?? rpcView(config.rpcUrl), input, {
                 network: config.network, contractId: config.marketContractId, nowMs,
