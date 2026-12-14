@@ -11,6 +11,7 @@ import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorRep
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
+import { ScreeningActions } from './ScreeningActions';
 import { ScreeningCover } from './ScreeningCover';
 import { shortAccountId } from './SignInPanel';
 
@@ -134,7 +135,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                 : (tr ? 'Henüz yayımlanmış bir eserin yok.' : 'You haven’t published a screening yet.')}</p>}
             {works.map(work => {
                 const stats = report && statsFor(report, work);
-                return <article key={work.publication_id} className="rounded-2xl border border-white/15 bg-zinc-950 p-4 sm:p-5">
+                return <article key={work.publication_id} aria-label={work.title} className="rounded-2xl border border-white/15 bg-zinc-950 p-4 sm:p-5">
                     <WorkSummary work={work} tr={tr} select={select} busy={busy} price={usdc(work.price_usdc)} />
                     {report && <div className="mt-4 border-t border-white/10 pt-4 text-sm [overflow-wrap:anywhere]">
                         {stats ? <dl className="grid grid-cols-6 gap-x-2 gap-y-3 sm:grid-cols-5">
@@ -182,11 +183,14 @@ function WorkSummary({ work, tr, select, busy, price }: Pick<Props, 'tr' | 'sele
                 </button>}
             </div>
         </div>
-        {!removed && <div className="flex flex-wrap items-center gap-4">
+        {!removed && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 max-sm:w-full sm:gap-4">
             <Link className="inline-flex min-h-11 items-center gap-1 text-sm" href={`/tickets/buy?publication=${encodeURIComponent(work.publication_id)}`}>
                 {tr ? 'Gösterimi aç' : 'View screening'}<ArrowUpRight className="size-4" />
             </Link>
-            <Button variant={missing ? 'default' : 'outline'} className="min-h-11 rounded-full" disabled={busy} onClick={() => select(work.publication_id)}>
+            <div className="min-w-0 max-w-full">
+                <ScreeningActions compact publication={work.publication_id} title={work.title} trailer={null} tr={tr} />
+            </div>
+            <Button variant={missing ? 'default' : 'outline'} className="max-sm:w-full" disabled={busy} onClick={() => select(work.publication_id)}>
                 <Pencil />{missing ? (tr ? 'Tanıtımı tamamla' : 'Complete screening details') : (tr ? 'Düzenle' : 'Edit')}
             </Button>
         </div>}

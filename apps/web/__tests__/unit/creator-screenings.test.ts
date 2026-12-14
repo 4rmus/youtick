@@ -63,3 +63,12 @@ it('keeps removed screenings read-only', () => {
     expect(html).toContain('Kaldırıldı');
     expect(html).not.toMatch(/Tanıtımı tamamla|Düzenle|Gösterimi aç|Paylaş/);
 });
+
+it('offers the public link and share action without an artist name, including when sales are paused', () => {
+    details.mockReturnValue({ data: null });
+    const html = render();
+    expect(html).toContain('href="/tickets/buy?publication=film%3A1"');
+    expect(html).toContain('Paylaş');
+    work.availability = 'SALES_SUSPENDED';
+    expect(render(false)).toContain('Share');
+});
