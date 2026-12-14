@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { ChevronDown, Clock3, MonitorPlay, Repeat2, Ticket } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
-import { useScreeningDetails } from '@/lib/v2/screening-editor';
+import { parseTrailer, useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo, type Screening } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { ScreeningCover, screeningTitle } from './ScreeningCover';
@@ -34,7 +34,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
     const details = useScreeningDetails(config, item);
     const bio = details.data ? details.data.bio : info?.artist.bio?.[lang];
     const synopsis = details.data ? details.data.synopsis : work?.synopsis?.[lang];
-    const trailer = details.data ? details.trailer : work?.trailer ? `/trailers/${encodeURIComponent(work.trailer)}` : undefined;
+    const trailer = parseTrailer(details.data ? details.data.trailer : work?.trailer);
     const title = screeningTitle(item, item.publication_id);
     const creator = details.data?.name ?? info?.artist.name ?? (item.creator_id && !/^[0-9a-f]{64}$/.test(item.creator_id) ? item.creator_id : null);
     const published = item.published_at_ms && Number.isSafeInteger(item.published_at_ms) && item.published_at_ms > 0 && item.published_at_ms < 8.64e15
@@ -71,7 +71,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
                     </p>}
                     {synopsis && <p className="mt-3 max-w-[53ch] text-base leading-normal text-pretty text-zinc-200 [overflow-wrap:anywhere] sm:mt-4 sm:text-lg sm:leading-relaxed">{synopsis}</p>}
                     {!work && published && <p className="mt-3 text-sm text-zinc-300">{tr ? 'Yayın tarihi' : 'Published'} · {published}</p>}
-                    <div className="mt-5 sm:mt-6"><ScreeningActions key={trailer ?? item.publication_id} publication={item.publication_id} title={title} trailer={trailer} tr={tr} /></div>
+                    <div className="mt-5 sm:mt-6"><ScreeningActions key={trailer?.url ?? item.publication_id} publication={item.publication_id} title={title} trailer={trailer} tr={tr} /></div>
                 </header>
                 <aside className="min-w-0 rounded-2xl border border-white/20 bg-zinc-950/90 px-5 pb-3 pt-5 shadow-2xl backdrop-blur-xl sm:px-7 sm:pt-7">
                     <div className="space-y-4">{children}</div>

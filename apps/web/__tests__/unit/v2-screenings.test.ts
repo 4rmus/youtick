@@ -134,7 +134,7 @@ it('shows Turkish viewing terms without an unavailable price or checkout button'
 it('shows approved credits and a trailer control without fetching any video on page load', () => {
     vi.stubGlobal('navigator', { languages: ['tr-TR'] });
     const work = {
-        publication: 'job-abc', generation: 3, trailer: 'example.mp4', year: 2025, durationMinutes: 54,
+        publication: 'job-abc', generation: 3, trailer: 'https://youtu.be/abcdeFGH_12', year: 2025, durationMinutes: 54,
         synopsis: { en: 'An evening in the mountains.', tr: 'Dağlarda bir akşam.' },
         genre: { en: 'Documentary', tr: 'Belgesel' },
     };
@@ -143,6 +143,6 @@ it('shows approved credits and a trailer control without fetching any video on p
     });
     const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
     for (const value of ['Belgesel', '54 dk', 'Example Artist', 'Dağlarda bir akşam.', 'Fragmanı izle']) expect(html).toContain(value);
-    expect(html).not.toContain('example.mp4');
+    expect(html).not.toMatch(/<iframe|<video|abcdeFGH_12/);
     expect(html).not.toContain('playback-tokens');
 });

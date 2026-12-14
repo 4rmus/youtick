@@ -17,10 +17,12 @@ describe('screening editor', () => {
         expect(screeningEndpoint(config, { ...item, creator_id: undefined })).toBeNull();
         expect(screeningEndpoint(config, { ...item, generation: 0 })).toBeNull();
     });
-    it('rejects malformed public responses and never takes asset URLs from a response', () => {
-        const data = { ...copy, revision: 1, cover: true, trailer: false };
+    it('accepts only validated trailer links and never takes a cover URL from a response', () => {
+        const data = { ...copy, revision: 1, cover: true, trailer: null };
         expect(parseDetails(data)).toEqual(data);
-        for (const invalid of [{ name: ' ' }, { synopsis: 'a'.repeat(901) }, { bio: 4 }, { cover: 'https://untrusted.test' }, { revision: 0 }]) {
+        const withLink = { ...data, trailer: 'https://vimeo.com/123456' };
+        expect(parseDetails(withLink)).toEqual(withLink);
+        for (const invalid of [{ trailer: true }, { trailer: 'https://example.com/not-a-video' }, { name: ' ' }, { synopsis: 'a'.repeat(901) }, { bio: 4 }, { cover: 'https://untrusted.test' }, { revision: 0 }]) {
             expect(() => parseDetails({ ...data, ...invalid })).toThrow();
         }
     });
@@ -31,7 +33,7 @@ describe('screening editor', () => {
         try {
             vi.mocked(loginWithNonce).mockRejectedValueOnce(new Error('near_auth_login_cancelled'));
             await expect(publishDetails(config, screeningEndpoint(config, item)!, { closed: false, close: vi.fn(), location: { href: '' } },
-                copy, 0, 'keep', 'keep')).rejects.toThrow('near_auth_login_cancelled');
+                copy, 0, 'keep', 'https://vimeo.com/123456')).rejects.toThrow('near_auth_login_cancelled');
             expect(send).not.toHaveBeenCalled();
         } finally { vi.unstubAllGlobals(); }
     });

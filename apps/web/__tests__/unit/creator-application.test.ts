@@ -208,7 +208,7 @@ describe('creator application pages', () => {
     });
 
     it('allows Turnstile in the CSP only when the form is configured', () => {
-        const off = contentSecurityPolicy('n', null, null);
+        const off = contentSecurityPolicy('n', null, null, false);
         expect(off).not.toContain('challenges.cloudflare.com');
         expect(off).not.toContain('frame-src');
         const on = contentSecurityPolicy('n', null, { script: ' https://challenges.cloudflare.com', frame: 'https://challenges.cloudflare.com' });

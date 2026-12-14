@@ -9,7 +9,7 @@ const guide: ArtistProgramme = {
         publication: item.publication_id, generation: 2,
         genre: { en: 'Documentary', tr: 'Belgesel' },
         synopsis: { en: 'A journey.', tr: 'Bir yolculuk.' },
-        durationMinutes: 91, year: 2026, trailer: 'film-001.mp4',
+        durationMinutes: 91, year: 2026, trailer: 'https://media.example.org/film-001.mp4',
     }],
 };
 

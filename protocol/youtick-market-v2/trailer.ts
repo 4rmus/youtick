@@ -26,8 +26,8 @@ export function parseTrailer(value: unknown): Trailer | null {
     }
 
     // Direct files play in the browser only. Do not publish credentials or temporary playback links.
-    if (!/\/[^/]+\.mp4$/i.test(path) || !host.includes('.') || /(?:^|\.)(?:localhost|local|internal|\d+)$/.test(host)
-        || [...params.keys()].some(key => /token|signature|^sig$|credential|expires|^key$|^x-amz-|^x-goog-/i.test(key))) return null;
+    if (!/\/[^/]+\.mp4$/i.test(path) || !host.includes('.') || host.endsWith('.') || /(?:^|\.)(?:localhost|local|internal|\d+)$/.test(host)
+        || [...params].some(([key, part]) => !/^(v|version|dl|download|raw)$/i.test(key) || !/^[\w.-]{1,40}$/.test(part))) return null;
     url.hash = '';
     return { provider: 'MP4', url: url.href, src: url.href };
 }

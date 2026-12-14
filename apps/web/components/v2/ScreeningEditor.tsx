@@ -3,17 +3,17 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, Check, Clapperboard, ImagePlus, Play, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, Clapperboard, ImagePlus, Link2, X } from 'lucide-react';
 import { publicPage } from '@/components/PageShell';
 import { Button } from '@/components/ui/button';
 import { useAllVideos } from '@/hooks/useAllVideos';
 import { readLivepeerPublication, type LivepeerPublication } from '@/lib/livepeer-publication';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import {
-    copyLimits, mediaLimits, publishDetails, useScreeningDetails, validCopy, type AssetEdit, type PublishedScreening,
+    copyLimits, maxCoverBytes, parseTrailer, publishDetails, useScreeningDetails, validCopy, type CoverEdit, type PublishedScreening,
 } from '@/lib/v2/screening-editor';
 import { useNearAuthV2 } from './NearAuthV2Provider';
-import { ScreeningActions } from './ScreeningActions';
+import { TrailerPlayer } from './ScreeningActions';
 import { PublishedCover, ScreeningCover } from './ScreeningCover';
 
 type Props = { creator: string; tr: boolean; initialId: string | null; back: () => void };
@@ -100,8 +100,12 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
         bio: initial?.bio ?? approved?.artist.bio?.[lang] ?? '',
         synopsis: initial?.synopsis ?? approved?.work.synopsis?.[lang] ?? '',
     });
-    const cover = useAsset(current?.cover ? `${endpoint}&asset=cover&revision=${current.revision}` : undefined);
-    const trailer = useAsset(current?.trailer ? `${endpoint}&asset=trailer&revision=${current.revision}` : undefined);
+    const cover = useCover(current?.cover ? `${endpoint}&asset=cover&revision=${current.revision}` : undefined);
+    const [link, setLink] = useState(initial ? initial.trailer ?? '' : approved?.work.trailer ?? '');
+    const [checked, setChecked] = useState(initial?.trailer ?? '');
+    const trailer = parseTrailer(link.trim());
+    const invalidLink = Boolean(link.trim() && !trailer);
+    const needsPreview = trailer !== null && checked !== trailer.url;
     const [error, setError] = useState('');
     const [fileError, setFileError] = useState('');
     const [checking, setChecking] = useState(false);
@@ -115,6 +119,12 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
         setFileError('');
     }
 
+    function editLink(value: string) {
+        changed();
+        setLink(value);
+        setChecked('');
+    }
+
     async function publish() {
         const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
         if (!popup) return setError(tr ? 'Açılır pencereye izin verip tekrar dene.' : 'Allow popups and try again.');
@@ -122,11 +132,11 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
         setError('');
         setFileError('');
         try {
-            const result = await publishDetails(config, endpoint, popup, copy, current?.revision ?? 0, cover.value, trailer.value);
+            const result = await publishDetails(config, endpoint, popup, copy, current?.revision ?? 0, cover.value, trailer?.url ?? '');
             setCurrent(result);
             client.setQueryData(['screeningDetails', endpoint], result);
             cover.set('keep');
-            trailer.set('keep');
+            setLink(result.trailer ?? '');
             setDirty(false);
             setSaved(true);
         } catch (reason) {
@@ -154,7 +164,6 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                         <h2 className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{item.title}</h2>
                         <p className="font-medium">{copy.name}</p>
                         <p className="line-clamp-4 text-sm leading-relaxed text-zinc-200">{copy.synopsis}</p>
-                        {trailer.url && <div className="pt-3"><ScreeningActions key={trailer.url} title={item.title} trailer={trailer.url} tr={tr} /></div>}
                     </div>
                 </div>
                 {copy.bio && <div className="border-t border-white/15 pt-4 [overflow-wrap:anywhere]">
@@ -163,46 +172,64 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                 </div>}
             </section>
             <fieldset disabled={busy} className="min-w-0 space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                    {(['cover', 'trailer'] as const).map(key => {
-                        const image = key === 'cover';
-                        const label = image ? (tr ? 'Kapak' : 'Cover') : (tr ? 'Fragman' : 'Trailer');
-                        const asset = image ? cover : trailer;
-                        return <div key={key} className="min-w-0">
-                            <label className="relative flex min-h-24 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-indigo-300/60 bg-indigo-400/5 p-2 text-center text-sm focus-within:ring-2 hover:bg-indigo-400/10">
-                                {image ? <ImagePlus className="size-5 text-indigo-200" /> : <Play className="size-5 text-indigo-200" />}
-                                {label}
-                                <span className="text-xs text-zinc-300">{image ? 'JPG · 2 MB' : 'MP4 · 12 MB'}</span>
-                                <input type="file" aria-label={label} accept={image ? 'image/jpeg' : 'video/mp4'}
-                                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={async event => {
-                                        const file = event.target.files?.[0];
-                                        event.target.value = '';
-                                        if (!file) return;
-                                        if (!file.size || file.size > mediaLimits[key] || file.type !== (image ? 'image/jpeg' : 'video/mp4')) {
-                                            setFileError(tr ? 'Dosya biçimini ve boyutunu kontrol et.' : 'Check the file type and size.');
-                                            return;
-                                        }
-                                        setChecking(true);
-                                        setBusy(true);
-                                        try {
-                                            await checkPreview(file, image);
-                                            changed();
-                                            asset.set(file);
-                                        } catch {
-                                            setFileError(tr ? 'Dosya açılamadı. Başka bir dosya seç.' : 'Unable to preview this file. Choose another one.');
-                                        } finally {
-                                            setChecking(false);
-                                            setBusy(false);
-                                        }
-                                    }} />
-                            </label>
-                            {asset.url && <button aria-label={tr ? `${label} kaldır` : `Remove ${label}`} className="flex min-h-11 items-center gap-1 text-sm text-zinc-300"
-                                onClick={() => { changed(); asset.set('remove'); }}><X className="size-4" />{tr ? 'Kaldır' : 'Remove'}</button>}
-                        </div>;
-                    })}
+                <div className="flex items-center gap-3">
+                    <label className="relative flex min-h-16 grow items-center justify-center gap-3 rounded-xl border border-dashed border-indigo-300/60 bg-indigo-400/5 p-2 text-sm focus-within:ring-2 hover:bg-indigo-400/10">
+                        <ImagePlus className="size-5 text-indigo-200" />
+                        {cover.url ? (tr ? 'Kapağı değiştir' : 'Change cover') : (tr ? 'Kapak ekle' : 'Add cover')}
+                        <span className="text-xs text-zinc-300">JPG · 2 MB</span>
+                        <input type="file" aria-label={tr ? 'Kapak' : 'Cover'} accept="image/jpeg"
+                            className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={async event => {
+                                const file = event.target.files?.[0];
+                                event.target.value = '';
+                                if (!file) return;
+                                if (!file.size || file.size > maxCoverBytes || file.type !== 'image/jpeg') {
+                                    setFileError(tr ? 'En fazla 2 MB boyutunda bir JPG seç.' : 'Choose a JPG up to 2 MB.');
+                                    return;
+                                }
+                                setChecking(true);
+                                setBusy(true);
+                                try {
+                                    (await createImageBitmap(file)).close();
+                                    changed();
+                                    cover.set(file);
+                                } catch {
+                                    setFileError(tr ? 'Dosya açılamadı. Başka bir dosya seç.' : 'Unable to preview this file. Choose another one.');
+                                } finally {
+                                    setChecking(false);
+                                    setBusy(false);
+                                }
+                            }} />
+                    </label>
+                    {cover.url && <button aria-label={tr ? 'Kapağı kaldır' : 'Remove cover'} className="grid size-11 shrink-0 place-items-center rounded-full border border-white/30"
+                        onClick={() => { changed(); cover.set('remove'); }}><X className="size-4" /></button>}
                 </div>
                 {checking && <p role="status">{tr ? 'Dosya kontrol ediliyor…' : 'Checking file…'}</p>}
                 {fileError && <p role="alert" className={publicPage.alert}>{fileError}</p>}
+                <div>
+                    <label htmlFor="trailer-link" className="mb-2 flex items-center justify-between text-sm font-medium">
+                        {tr ? 'Fragman bağlantısı' : 'Trailer link'}
+                        <span className="font-normal text-zinc-400">{trailer?.provider ?? (tr ? 'İsteğe bağlı' : 'Optional')}</span>
+                    </label>
+                    <div className="relative">
+                        <Link2 aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-zinc-400" />
+                        <input id="trailer-link" type="url" inputMode="url" autoComplete="off" spellCheck={false} value={link}
+                            placeholder="https://…" aria-invalid={invalidLink} aria-describedby="trailer-hint"
+                            className={`${publicPage.field} pl-11 pr-12 aria-invalid:border-red-400`} onChange={event => editLink(event.target.value)} />
+                        {link && <button type="button" aria-label={tr ? 'Fragmanı kaldır' : 'Remove trailer'} onClick={() => editLink('')}
+                            className="absolute right-1 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full hover:bg-white/10"><X className="size-4" /></button>}
+                    </div>
+                    {trailer ? <div className="mt-2 flex items-center gap-3">
+                        <TrailerPlayer key={trailer.url} trailer={trailer} title={item.title} tr={tr}
+                            onCheck={played => setChecked(played ? trailer.url : '')} />
+                        <p id="trailer-hint" role="status" className="flex items-center gap-2 text-sm text-zinc-300">
+                            {needsPreview ? (tr ? 'Yayımlamadan önce fragmanı oynat.' : 'Play the trailer before publishing.')
+                                : <><Check className="size-4 shrink-0 text-emerald-300" />{tr ? 'Fragman hazır' : 'Trailer ready'}</>}
+                        </p>
+                    </div> : <p id="trailer-hint" className={invalidLink ? 'mt-2 text-sm text-red-300' : publicPage.hint}>
+                        {invalidLink ? (tr ? 'YouTube, Vimeo veya doğrudan .mp4 bağlantısı gir. Adres https:// ile başlamalı. Geçici veya özel bağlantılar kullanma.' : 'Use an HTTPS YouTube, Vimeo or direct .mp4 link. Avoid temporary or private links.')
+                            : (tr ? 'YouTube, Vimeo veya doğrudan MP4 bağlantısı yapıştır.' : 'Paste a YouTube, Vimeo or direct MP4 link.')}
+                    </p>}
+                </div>
                 {(['name', 'synopsis', 'bio'] as const).map(key => {
                     const label = key === 'name' ? (tr ? 'Sanatçı adı' : 'Artist name') : key === 'synopsis' ? (tr ? 'Eser açıklaması' : 'Synopsis') : (tr ? 'Kısa biyografi' : 'Short biography');
                     const Field = key === 'name' ? 'input' : 'textarea';
@@ -212,12 +239,12 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                             onChange={event => { changed(); setCopy({ ...copy, [key]: event.target.value }); }} />
                     </label>;
                 })}
-                <p className="text-sm leading-relaxed text-zinc-300">{tr ? 'Hesabını doğruladığında tanıtım hemen herkese açılır. Fragman için yalnızca ücretsiz izlenebilecek bir video seç.' : 'Once you confirm your account, these details go public immediately. Choose only a free preview for your trailer.'}</p>
+                <p className="text-sm leading-relaxed text-zinc-300">{tr ? 'Hesabını doğruladığında tanıtım ve fragman bağlantısı herkese açılır. Yalnızca ücretsiz izlenebilecek bir fragman paylaş.' : 'Your details and trailer link go public as soon as you confirm your account. Only share a free preview.'}</p>
                 {error && <p role="alert" className={publicPage.alert}>{error}</p>}
                 {saved ? <div role="status" className="flex flex-wrap items-center gap-3">
                     <Check className="size-5 text-emerald-300" />{tr ? 'Tanıtım yayımlandı' : 'Details published'}
                     <Link href={href} className={publicPage.link}>{tr ? 'Gösterimi aç' : 'View screening'}<ArrowUpRight className="size-4" /></Link>
-                </div> : <Button className="min-h-12 w-full rounded-full text-base" disabled={!dirty || !validCopy(copy)} onClick={() => void publish()}>
+                </div> : <Button className="min-h-12 w-full rounded-full text-base" disabled={!dirty || !validCopy(copy) || invalidLink || needsPreview} onClick={() => void publish()}>
                     {busy && !checking ? (tr ? 'Yayımlanıyor…' : 'Publishing…') : (tr ? 'Tanıtımı yayımla' : 'Publish details')}<ArrowUpRight />
                 </Button>}
             </fieldset>
@@ -225,38 +252,14 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
     </>;
 }
 
-function useAsset(existing?: string) {
-    const [edit, setEdit] = useState<{ value: AssetEdit; preview?: string }>({ value: 'keep' });
+function useCover(existing?: string) {
+    const [edit, setEdit] = useState<{ value: CoverEdit; preview?: string }>({ value: 'keep' });
     useEffect(() => () => {
         if (edit.preview) URL.revokeObjectURL(edit.preview);
     }, [edit]);
     return {
         value: edit.value,
         url: edit.value === 'keep' ? existing : edit.preview,
-        set: (value: AssetEdit) => setEdit({ value, preview: typeof value === 'string' ? undefined : URL.createObjectURL(value) }),
+        set: (value: CoverEdit) => setEdit({ value, preview: typeof value === 'string' ? undefined : URL.createObjectURL(value) }),
     };
-}
-
-async function checkPreview(file: File, image: boolean) {
-    if (image) {
-        (await createImageBitmap(file)).close();
-        return;
-    }
-    const url = URL.createObjectURL(file);
-    try {
-        await new Promise<void>((resolve, reject) => {
-            const video = document.createElement('video');
-            video.preload = 'metadata';
-            const timeout = setTimeout(reject, 10_000);
-            video.onloadedmetadata = () => {
-                clearTimeout(timeout);
-                if (video.videoWidth) resolve();
-                else reject();
-            };
-            video.onerror = () => { clearTimeout(timeout); reject(); };
-            video.src = url;
-        });
-    } finally {
-        URL.revokeObjectURL(url);
-    }
 }

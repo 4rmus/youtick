@@ -34,6 +34,8 @@ describe('public trailer links', () => {
             'https://vimeo.com/1234/abc', 'https://player.vimeo.com/video/123?h=bad',
             'https://example.org/watch?file=movie.mp4', 'https://example.org/preview.mp4?token=private',
             'https://127.0.0.1/preview.mp4', 'https://[::1]/preview.mp4', 'https://localhost/preview.mp4',
+            'https://localhost./trailer.mp4', 'https://files.local./trailer.mp4', 'https://host.example/t.mp4?api_key=private',
+            'https://host.example/t.mp4?auth=private', 'https://host.example/t.mp4?X-Amz-Signature=private',
             'https://artist@example.org/clip.mp4', 'https://example.org:8080/a.mp4', 'https://example.org/' + 'a'.repeat(2048) + '.mp4',
         ]) expect(parseTrailer(url)).toBeNull();
     });
