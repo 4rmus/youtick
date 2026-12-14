@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UploadForm, uploadErrorMessage } from '@/components/v2/UploadForm';
+import { MyTickets } from '@/components/v2/MyTickets';
 import { InviteAccept } from '@/components/v2/InviteAccept';
 import { LivepeerAdmissionDeniedError } from '@/lib/livepeer-upload';
 
@@ -17,10 +18,11 @@ vi.mock('@/lib/constants', async original => {
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
     useNearAuthV2: () => ({
         config: { marketContractId: 'market.testnet' }, invite: ui.invite,
-        session: { status: ui.status, accountId: 'artist.testnet', error: 'popup_blocked' },
+        pendingGates: [{ gateAccountId: 'old.testnet', state: 'error', error: 'ckd_account_changed' }],
+        session: { status: ui.status, accountId: 'artist.testnet', gateKeys: [], error: 'popup_blocked' },
     }),
 }));
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: '7500000' }) }));
+vi.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === 'v2Tickets' ? { tickets: [] } : '7500000' }) }));
 
 beforeEach(() => { ui.tr = true; ui.status = 'signed_out'; ui.invite = null; });
 
@@ -48,6 +50,14 @@ describe('Turkish creator screens', () => {
         expect(uploadErrorMessage(new Error('provider_admission_closed'), true, true)).toContain('Ücret ödendi');
         expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('daily_limit', null), false, true)).toContain('UTC');
         expect(uploadErrorMessage(new Error('internal-marker'), true, true)).not.toMatch(/internal-marker|Resume/);
+    });
+
+    it('explains how to recover earlier tickets with the same account', () => {
+        ui.status = 'signed_in';
+        const html = renderToStaticMarkup(createElement(MyTickets));
+        expect(html).toContain('Eski biletleri bul');
+        expect(html).toContain('farklı bir hesap');
+        expect(html).not.toMatch(/Find earlier tickets|security update|That sign-in/);
     });
 
     it('covers invalid, valid, successful and already used invitations in both languages', () => {
