@@ -17,7 +17,7 @@ const control = 'inline-flex size-11 shrink-0 items-center justify-center rounde
 
 const ticketCopy = {
     en: {
-        first: 'Starting playback uses your ticket. After that, refunds are only for technical problems.',
+        first: 'Starting playback uses your ticket. You can still report technical problems or content that differs from the description.',
         code: (value: string) => `Your ticket code ${value} is shown over the video while it plays.`,
         pending: 'Your ticket is still being confirmed. Please try again in a moment.',
         denied: DEVICE_LINK_ENABLED
@@ -26,11 +26,11 @@ const ticketCopy = {
         expired: 'Your viewing session ended. Try again to continue.',
     },
     tr: {
-        first: 'Oynatınca biletin kullanılmış sayılır. Sonrasında yalnızca teknik sorunlar için iade isteyebilirsin.',
+        first: 'Oynatınca biletin kullanılmış sayılır. Teknik sorunları veya tanıtımdan farklı bir içeriği yine de bildirebilirsin.',
         code: (value: string) => `Bilet kodun (${value}) video oynarken ekranda görünür.`,
         pending: 'Biletin doğrulanıyor. Biraz sonra tekrar dene.',
         denied: DEVICE_LINK_ENABLED
-            ? 'Bu cihazın bağlantısı sona ermiş olabilir. Sayfayı yenileyip “Watch on this device” seçeneğini kullan.'
+            ? 'Bu cihazın bağlantısı sona ermiş olabilir. Sayfayı yenileyip “Bu cihazda izle” seçeneğini kullan.'
             : 'Bu biletle bu cihazda izleyemiyorsun.',
         expired: 'İzleme oturumun sona erdi. Devam etmek için tekrar dene.',
     },
@@ -216,7 +216,7 @@ export function TicketPlayer(props: {
     }
 
     return <div lang={language} className="w-full min-w-0 space-y-2">
-        <div ref={frameRef} className="group relative flex flex-col overflow-hidden rounded-xl border border-white/15 bg-black [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
+        <div ref={frameRef} className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-black [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
             <div className={`relative grid min-h-0 place-items-center ${active ? 'aspect-video flex-1' : 'grow'}`}>
                 <video ref={videoRef} aria-label={props.title} className="absolute inset-0 h-full w-full [&::-webkit-media-controls-fullscreen-button]:hidden" controls={active} playsInline
                     controlsList="nofullscreen noremoteplayback noplaybackrate" disablePictureInPicture disableRemotePlayback

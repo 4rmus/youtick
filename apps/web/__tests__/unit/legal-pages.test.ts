@@ -9,7 +9,7 @@ import sitemap from '@/app/sitemap';
 import { LEGAL_DRAFT_NOTICE } from '@/components/legal/legal-facts';
 import { CardCheckout } from '@/components/v2/CardCheckout';
 import { InstantAccessConsent } from '@/components/v2/InstantAccessConsent';
-import { INSTANT_ACCESS_CONSENT_TEXT, INSTANT_ACCESS_CONSENT_VERSION } from '@/components/v2/instant-access-consent';
+import { INSTANT_ACCESS_CONSENT_TEXT, INSTANT_ACCESS_CONSENT_VERSION, INSTANT_ACCESS_CONSENT_TEXT_TR, INSTANT_ACCESS_CONSENT_VERSION_TR } from '@/components/v2/instant-access-consent';
 
 // sitemap() reads the request host (root-host gate, L3); a non-root host gets the full list.
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ host: 'app.youtick.net' }) }));
@@ -157,6 +157,15 @@ describe('instant-access consent at checkout', () => {
         expect(INSTANT_ACCESS_CONSENT_VERSION).toMatch(/^[a-z0-9][a-z0-9.-]{0,63}$/);
     });
 
+    it('uses a separate version for the Turkish text and keeps consent opt-in', () => {
+        const html = renderToStaticMarkup(React.createElement(InstantAccessConsent, { checked: false, tr: true, onChange: () => undefined }));
+        expect(html).toContain(INSTANT_ACCESS_CONSENT_TEXT_TR);
+        expect(html).toContain('14 günlük cayma hakkımın');
+        expect(html).not.toMatch(/checked=""/);
+        expect(INSTANT_ACCESS_CONSENT_VERSION_TR).toMatch(/^instant-access-tr-/);
+        expect(INSTANT_ACCESS_CONSENT_VERSION_TR).not.toBe(INSTANT_ACCESS_CONSENT_VERSION);
+    });
+
     it('renders unticked by default', () => {
         const html = renderToStaticMarkup(React.createElement(InstantAccessConsent, { checked: false, onChange: () => undefined }));
         expect(html).toContain('type="checkbox"');
@@ -180,9 +189,12 @@ describe('instant-access consent at checkout', () => {
 
     it('gates the USDC purchase button on the consent, unticked at first', async () => {
         const source = await readFile('components/v2/BuyTicket.tsx', 'utf8');
-        expect(source).toContain('const [consented, setConsented] = useState(false);');
+        expect(source).toContain('const [accepted, setAccepted] = useState<string | null>(null);');
+        expect(source).toContain('const consented = accepted === scope;');
+        expect(source).toContain('publication.data?.price_usdc, byCard, consentVersion');
+        expect(source).toContain('turkish ? INSTANT_ACCESS_CONSENT_VERSION_TR : INSTANT_ACCESS_CONSENT_VERSION');
         expect(source).toContain("disabled={state === 'buying' || !enough || !device || !consented}");
-        expect(source).toContain('if (!signedIn || !device || !item || !consented) return;');
-        expect(source).toContain('consentVersion={consented ? INSTANT_ACCESS_CONSENT_VERSION : null}');
+        expect(source).toContain('if (!signedIn || !device || !item || !consented || byCard || busy || !enough) return;');
+        expect(source).toContain('consentVersion={consented ? consentVersion : null}');
     });
 });

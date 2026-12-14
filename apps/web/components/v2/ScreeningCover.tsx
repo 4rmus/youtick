@@ -6,8 +6,8 @@ import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import type { Screening } from '@/lib/v2/screening-guide';
 import type { TicketPublication } from '@/lib/v2/tickets';
 
-export function screeningTitle(item: TicketPublication | undefined, id: string): string {
-    return (typeof item?.title === 'string' && item.title.trim()) || `Screening · ${id}`;
+export function screeningTitle(item: TicketPublication | undefined, id: string, tr = false): string {
+    return (typeof item?.title === 'string' && item.title.trim()) || `${tr ? 'Gösterim' : 'Screening'} · ${id}`;
 }
 
 export function PublishedCover({ item }: { item: Screening }) {

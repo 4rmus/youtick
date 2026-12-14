@@ -66,7 +66,7 @@ class FakePopup implements PopupLike {
 
 const PURCHASE_ID = 'ab'.repeat(32);
 
-function harness(options: { vatStatus?: number; relayer?: Array<[number, unknown]>; ticketAfter?: number; accessToken?: string } = {}) {
+function harness(options: { shownPrice?: string; loseResponse?: boolean; vatStatus?: number; relayer?: Array<[number, unknown]>; ticketAfter?: number; accessToken?: string } = {}) {
     const popup = new FakePopup();
     let listener: ((event: { origin: string; data: unknown; source?: unknown }) => void) | null = null;
     const requests: { url: string; body: Record<string, unknown> }[] = [];
@@ -82,6 +82,7 @@ function harness(options: { vatStatus?: number; relayer?: Array<[number, unknown
             return Response.json(options.vatStatus ? { error: 'publication_not_available' } : vat, { status: options.vatStatus ?? 200 });
         }
         if (String(url).endsWith('/oauth/token')) return Response.json({ access_token: options.accessToken ?? 'signing-token', id_token: 'id' });
+        if (options.loseResponse) throw new Error('offline');
         const [status, value] = relayer.shift() ?? [500, {}];
         return Response.json(value, { status });
     }) as unknown as typeof fetch;
@@ -103,7 +104,7 @@ function harness(options: { vatStatus?: number; relayer?: Array<[number, unknown
     });
     const run = () => {
         const pending = buyTicket({
-            config, paymentServiceUrl: 'https://payments.test', usdcContractId: USDC,
+            config, paymentServiceUrl: 'https://payments.test', usdcContractId: USDC, expectedPriceUsdc: options.shownPrice ?? '5000000',
             session: { accountId: ACCOUNT, publicKey: USER_KEY, ckdKey }, publicationId: 'job-001', ticketIndex: 0, device, popup,
             redirectUri: 'https://youtick.test',
             deps: {
@@ -149,6 +150,19 @@ describe('NEAR Auth checkout', () => {
         expect(authorize.searchParams.get('delegateAction')).toBe(Array.from(expected).join(','));
     });
 
+    it('stops before approval when the amount differs from the displayed price', async () => {
+        const h = harness({ shownPrice: '4000000' });
+        await expect(h.run()).rejects.toThrow('price_mismatch');
+        expect(h.popup.closed).toBe(true);
+        expect(h.requests).toHaveLength(1);
+    });
+
+    it('treats a lost submission response as unconfirmed without resending', async () => {
+        const h = harness({ loseResponse: true });
+        await expect(h.run()).rejects.toThrow('purchase_pending');
+        expect(h.requests.filter(r => r.url.endsWith('/v1/purchases'))).toHaveLength(1);
+    });
+
     it('closes the approval window when VAT cannot be attested and reports relayer and chain outcomes', async () => {
         const noVat = harness({ vatStatus: 409 });
         await expect(noVat.run()).rejects.toThrow('publication_not_available');
@@ -159,6 +173,10 @@ describe('NEAR Auth checkout', () => {
         await expect(harness({ relayer: [[202, { purchaseId: PURCHASE_ID, state: 'signing' }], [409, { error: 'approval_rejected' }]] }).run())
             .rejects.toThrow('approval_rejected');
         // Without a usable id there is nothing to follow; the client never resends the token.
+        for (const [status, error] of [[429, 'rate_limited'], [404, 'purchase_not_found']] as const) {
+            const prior = harness({ relayer: [[202, { purchaseId: PURCHASE_ID, state: 'signing' }], [status, { error }]] });
+            await expect(prior.run()).rejects.toThrow('purchase_pending');
+        }
         const noId = harness({ relayer: [[202, { state: 'signing' }]] });
         await expect(noId.run()).rejects.toThrow('purchase_pending');
         expect(noId.requests.filter((r) => r.url.startsWith('https://relayer.test/'))).toHaveLength(1);

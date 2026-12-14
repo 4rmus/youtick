@@ -2,6 +2,8 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowRight, ArrowUpRight, Play, Ticket } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { buttonVariants } from '@/components/ui/button';
+import { display, focus } from '@/components/ui/styles';
 import {
     formatUsdc,
     livepeerPublicationCoverUrl,
@@ -10,7 +12,7 @@ import {
 import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
 import { ScreeningCover } from '@/components/v2/ScreeningCover';
 import { screeningInfo } from '@/lib/v2/screening-guide';
-import { ticketOffer } from '@/lib/v2/ticket-offer';
+import { displayPrice, ticketOffer } from '@/lib/v2/ticket-offer';
 import { v2Config } from '@/lib/v2/config';
 
 /** V2 buyers sign in with NEAR Auth on the ticket page; the V1 watch page is wallet-only. */
@@ -33,17 +35,21 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
         const details = [artist, work?.genre?.[tr ? 'tr' : 'en'], work?.durationMinutes && `${work.durationMinutes} ${tr ? 'dk' : 'min'}`].filter(Boolean).join(' · ');
         const availability = <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
             <Ticket aria-hidden="true" className="size-4 shrink-0 text-indigo-300" />
-            {languages === null ? '…' : price ?? (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
+            {languages === null ? '…' : price ? displayPrice(price, tr) : (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
         </span>;
 
-        if (lead) return <Link href={href} className="group relative isolate col-span-full flex min-h-80 items-end overflow-hidden rounded-2xl p-5 focus-visible:outline-2 focus-visible:outline-offset-4 sm:min-h-96 sm:p-10">
+        if (lead) return <Link href={href} className={`group relative isolate col-span-full flex min-h-80 items-end overflow-hidden rounded-2xl bg-card p-5 sm:min-h-[25rem] sm:p-10 lg:p-12 ${focus}`}>
             <ScreeningCover item={publication} cover={cover} backdrop />
-            <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent sm:bg-[linear-gradient(90deg,#060609e0,transparent_95%),linear-gradient(0deg,#06060980,transparent_85%)]" />
-            <div className="relative min-w-0">
-                <h2 className="max-w-[22ch] text-[clamp(2rem,4.5vw,4rem)] font-semibold leading-tight tracking-[-0.04em] text-balance [overflow-wrap:anywhere]">{publication.title}</h2>
-                {details && <p className="mt-2 text-zinc-200 [overflow-wrap:anywhere]">{details}</p>}
+            <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/60 to-black/55 sm:bg-[linear-gradient(90deg,#070914e8,#05060ba6_55%,transparent_96%),linear-gradient(0deg,#03040a80,transparent_75%)]" />
+            <div className="relative min-w-0 sm:max-w-[60%]">
+                <div className="mb-4 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.14em] text-white">
+                    <span aria-hidden="true" className="size-2 rounded-full bg-link shadow-[0_0_12px_#809dff]" />
+                    {tr ? 'Öne çıkan gösterim' : 'Featured screening'}
+                </div>
+                <h2 className={`${display} max-w-[22ch] text-[clamp(2.4rem,5.4vw,4.75rem)] leading-[1.02] [overflow-wrap:anywhere]`}>{publication.title}</h2>
+                {details && <p className="mt-3 text-zinc-200 [overflow-wrap:anywhere] sm:text-lg">{details}</p>}
                 <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
-                    <span className="inline-flex min-h-11 items-center gap-3 rounded-full bg-white px-5 text-sm font-semibold text-black group-hover:bg-zinc-200">
+                    <span className={buttonVariants({ className: 'group-hover:bg-zinc-200' })}>
                         {tr ? 'Gösterimi incele' : 'View screening'}<ArrowRight className="size-4" aria-hidden="true" />
                     </span>
                     {availability}
@@ -51,14 +57,18 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
             </div>
         </Link>;
 
-        return <Link href={href} className="group min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4">
-            <div className="relative aspect-video overflow-hidden rounded-xl"><ScreeningCover item={publication} cover={cover} /></div>
-            <div className="mt-3 flex items-start justify-between gap-2">
-                <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] group-hover:text-indigo-200">{publication.title}</h2>
-                <ArrowUpRight aria-hidden="true" className="mt-1 size-5 shrink-0 text-zinc-400" />
+        return <Link href={href} className={`group min-w-0 rounded-2xl ${focus}`}>
+            <div className="relative aspect-video overflow-hidden rounded-2xl bg-card">
+                <ScreeningCover item={publication} cover={cover} />
+                <span aria-hidden="true" className="absolute right-3 top-3 grid size-9 place-items-center rounded-full border border-white/25 bg-black/55 text-white backdrop-blur transition-colors group-hover:bg-white group-hover:text-black">
+                    <ArrowUpRight className="size-[18px]" />
+                </span>
             </div>
-            {details && <p className="mt-1 text-sm text-zinc-400 [overflow-wrap:anywhere]">{details}</p>}
-            <div className="mt-3">{availability}</div>
+            <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2">
+                <h2 className="min-w-0 text-[1.375rem] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] group-hover:text-spotlight">{publication.title}</h2>
+                {availability}
+            </div>
+            {details && <p className="mt-1 text-[15px] text-muted-foreground [overflow-wrap:anywhere]">{details}</p>}
         </Link>;
     }
 

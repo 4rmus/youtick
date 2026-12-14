@@ -1,11 +1,14 @@
 'use client';
 
-import { useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, Loader2, RefreshCw } from 'lucide-react';
+import { field } from '@/components/ui/styles';
 import { Button } from '@/components/ui/button';
 import { buildRefundArgs, refundRequestExpiry, type MarketBinding } from '@/lib/ticket-keys/messages';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
-import { refundErrorMessage, submitRefundRequest, type RefundReceipt } from '@/lib/v2/refunds';
+import { CANCELLATION_DAYS } from '@/components/legal/legal-facts';
+import { refundDeadline, refundRequestable, type MarketTicket } from '@/lib/v2/tickets';
+import { readRefundStatus, refundErrorMessage, submitRefundRequest, validRefundReason, type RefundStatus } from '@/lib/v2/refunds';
 
 export const REFUND_REQUEST_ADDRESS = 'contact@youtick.net';
 
@@ -22,90 +25,153 @@ export function refundRequestMailto(input: { ticketId: string; reason: string; a
     return `mailto:${REFUND_REQUEST_ADDRESS}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
-/**
- * Refunds follow the card provider's rule: technical problems, content not as described or a
- * takedown, not a change of mind. The ticket key signs `refund_ticket` to the buyer's own account,
- * so youtick cannot redirect the money; the request goes to the payment service inbox and youtick
- * answers within 72 hours. Without the inbox, the signed request is sent by e-mail.
- */
-/** Prefilled for a taken-down video: the reason is the takedown itself, so no description is needed. */
 export const TAKEDOWN_REASON = 'The video was removed (takedown).';
 
-export function RefundRequest(props: {
-    binding: MarketBinding; ticket: TicketKey; accountId: string; paymentServiceUrl: string | null; takenDown?: boolean; turkish?: boolean;
+export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, takenDown, turkish: tr, purchase, onChange }: {
+    binding: MarketBinding; ticket: TicketKey; accountId: string; paymentServiceUrl: string | null;
+    takenDown: boolean; turkish: boolean; purchase: MarketTicket; onChange: () => void;
 }) {
     const [open, setOpen] = useState(false);
-    const [reason, setReason] = useState(props.takenDown ? TAKEDOWN_REASON : '');
-    const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
-    const [receipt, setReceipt] = useState<RefundReceipt | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [mailto, setMailto] = useState<string | null>(null);
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState<'sending' | 'checking' | null>(null);
+    const [result, setResult] = useState<RefundStatus | null>(null);
+    const [pendingKnown, setPendingKnown] = useState(false);
+    const [error, setError] = useState('');
+    const [mailto, setMailto] = useState('');
+    const [now, setNow] = useState(Date.now);
+    const date = (ms: number) => new Date(ms).toLocaleString(tr ? 'tr-TR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+    const eligible = refundRequestable(purchase, now, takenDown);
+    const text = takenDown ? TAKEDOWN_REASON : reason;
+    const count = [...reason.trim()].length;
 
-    if (!open) {
-        return <Button variant="outline" className="min-h-11" onClick={() => setOpen(true)}>
-            {props.turkish ? 'İade iste' : (props.takenDown ? 'Get your money back' : 'Request a refund')}
-        </Button>;
-    }
+    useEffect(() => {
+        if (!open) return;
+        const timer = setInterval(() => setNow(Date.now()), 30_000);
+        return () => clearInterval(timer);
+    }, [open]);
 
-    if (state === 'sent' && receipt) {
-        return <p className="rounded border border-white/15 p-4 text-sm text-white/80" role="status">
-            Your refund request was received. We will answer by {new Date(receipt.answerByMs).toLocaleString()}. An approved refund
-            returns the full price to your youtick balance.
-        </p>;
+    async function check() {
+        if (!paymentServiceUrl) return;
+        setBusy('checking');
+        setError('');
+        try {
+            const latest = await readRefundStatus(paymentServiceUrl, binding, ticket);
+            setResult(latest);
+            setPendingKnown(false);
+            setMailto('');
+            if (latest.status === 'processing' || latest.status === 'refunded' || purchase.status === 'refunded') onChange();
+        } catch {
+            setError(tr ? 'Başvuru durumu alınamadı. Daha önce başvurduysan tekrar göndermeden önce durumu yenile.'
+                : 'Status unavailable. If you already applied, check again before resubmitting.');
+        } finally {
+            setBusy(null);
+        }
     }
 
     async function send() {
-        const args = buildRefundArgs({
-            binding: props.binding,
-            ticket: props.ticket,
-            refundTo: props.accountId,
-            expiresAtMs: refundRequestExpiry(Date.now()),
-        });
-        const fallback = refundRequestMailto({ ticketId: props.ticket.ticketId, reason, args });
-        if (!props.paymentServiceUrl) {
-            setMailto(fallback);
-            return;
-        }
-        setState('sending');
-        setError(null);
+        const time = Date.now();
+        setNow(time);
+        if (busy || !validRefundReason(text) || !refundRequestable(purchase, time, takenDown)) return;
+        setBusy('sending');
+        setError('');
         try {
-            setReceipt(await submitRefundRequest(props.paymentServiceUrl, args, reason));
-            setState('sent');
-        } catch (cause) {
-            const code = cause instanceof Error ? cause.message : '';
-            setError(refundErrorMessage(code));
-            setMailto(['refund_request_failed', 'refund_service_unreachable', 'internal_error', 'refund_inbox_unavailable'].includes(code) ? fallback : null);
-            setState('error');
+            const args = buildRefundArgs({ binding, ticket, refundTo: accountId, expiresAtMs: refundRequestExpiry(time) });
+            const fallback = refundRequestMailto({ ticketId: ticket.ticketId, reason: text, args });
+            if (!paymentServiceUrl) {
+                setMailto(fallback);
+                return;
+            }
+            try {
+                const receipt = await submitRefundRequest(paymentServiceUrl, args, text);
+                setResult({ status: 'pending', ...receipt });
+            } catch (cause) {
+                const code = cause instanceof Error ? cause.message : '';
+                if (code === 'refund_request_pending') {
+                    setPendingKnown(true);
+                    setResult(null);
+                    await check();
+                    return;
+                }
+                if (['refund_request_failed', 'refund_service_unreachable', 'internal_error', 'refund_inbox_unavailable'].includes(code)) {
+                    // A timeout may follow a successful insert. Look for the receipt before offering e-mail.
+                    const latest = await readRefundStatus(paymentServiceUrl, binding, ticket).catch(() => null);
+                    if (latest && latest.status !== 'none' && latest.status !== 'declined') {
+                        setResult(latest);
+                        if (latest.status !== 'pending') onChange();
+                        return;
+                    }
+                    setMailto(fallback);
+                }
+                setError(refundErrorMessage(code, tr));
+            }
+        } catch {
+            setError(tr ? 'Başvuru hazırlanamadı. Biletlerini yenile.' : 'Could not prepare the request. Refresh your tickets.');
+        } finally {
+            setBusy(null);
         }
     }
 
-    return <div lang="en" className="space-y-3 rounded border border-white/15 p-4">
-        {props.takenDown
-            ? <p className="text-sm text-white/80">
-                This video was removed, so the full price is refunded without review. There is no deadline. The refund goes
-                to your youtick balance, usually within 72 hours.
-            </p>
-            : <p className="text-sm text-white/80">
-                Refunds are for technical problems: the video does not play, keeps failing, or is not as described.
-                A change of mind is not refunded. We reply within 72 hours, and an approved refund returns the full
-                price to your youtick balance.
-            </p>}
-        <label className={props.takenDown ? 'hidden' : 'block space-y-1 text-sm'}>
-            <span>What went wrong?</span>
-            <textarea className="min-h-24 w-full rounded border border-white/20 bg-transparent p-2" value={reason}
-                maxLength={1000} onChange={(event) => { setReason(event.target.value); setMailto(null); setError(null); }} />
-        </label>
-        {!mailto && <Button className="min-h-11 gap-2" disabled={reason.trim().length < 10 || state === 'sending'} onClick={() => void send()}>
-            {state === 'sending' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            Send the request
-        </Button>}
-        {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
-        {mailto && <>
-            <Button asChild className="min-h-11"><a href={mailto}>Send the request by e-mail</a></Button>
-            <p className="text-xs text-white/60">
-                Your e-mail app opens with the request to {REFUND_REQUEST_ADDRESS}. The signed part only allows a refund to
-                your own account and expires in 7 days.
-            </p>
-        </>}
+    const status = result?.status;
+    const showForm = eligible && (!status || status === 'none' || status === 'declined');
+    const canCancel = purchase.status === 'purchased' && now < Number(purchase.purchased_at_ms) + CANCELLATION_DAYS * 86400000;
+    return <div className="ticket-rule pt-1 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <button className="flex min-h-11 items-center gap-2 font-medium" aria-expanded={open} onClick={() => {
+                if (!open) {
+                    setNow(Date.now());
+                    if (!busy) void check();
+                }
+                setOpen(!open);
+            }}>
+                {tr ? 'İade ve başvuru takibi' : 'Refunds and request status'}
+                <ChevronDown className={`size-4 ${open ? 'rotate-180' : ''}`} />
+            </button>
+            {open && paymentServiceUrl && <button disabled={!!busy} className="flex min-h-11 items-center gap-2 text-spotlight" onClick={() => void check()}>
+                <RefreshCw className={`size-4 ${busy === 'checking' ? 'animate-spin' : ''}`} />{tr ? 'Durumu yenile' : 'Refresh status'}
+            </button>}
+        </div>
+        {open && <div className="space-y-3 pb-1 leading-relaxed text-zinc-300">
+            {busy === 'checking' && <p role="status">{tr ? 'Başvuru aranıyor…' : 'Checking your request…'}</p>}
+            {result && result.status !== 'none' && <div role="status" className="rounded-xl border border-spotlight/25 bg-spotlight/10 p-4">
+                <p className="font-semibold text-white">{result.status === 'declined' ? (tr ? 'Başvuru reddedildi' : 'Request declined')
+                    : result.status === 'refunded' ? (tr ? 'İade tamamlandı' : 'Refund completed')
+                    : result.status === 'processing' ? (tr ? 'İade işleniyor' : 'Refund processing')
+                    : (tr ? 'Başvuru alındı' : 'Request received')}</p>
+                <p>{tr ? 'Başvuru kodu' : 'Request code'} · {result.requestId.slice(0, 8).toUpperCase()}</p>
+                {result.status === 'pending' && <p>{now > result.answerByMs
+                    ? (tr ? 'Yanıt süresi geçti. Başvuru kodunla destek alabilirsin.' : 'The response is overdue. Contact support with your request code.')
+                    : (tr ? 'Son yanıt tarihi · ' + date(result.answerByMs) : 'Response due by ' + date(result.answerByMs) + '.')}</p>}
+                <a href={`mailto:${REFUND_REQUEST_ADDRESS}?subject=Refund%20${result.requestId}`} className="mt-2 inline-block underline underline-offset-4">{tr ? 'Destek al' : 'Contact support'}</a>
+            </div>}
+            {pendingKnown && <p role="status">{refundErrorMessage('refund_request_pending', tr)}</p>}
+            {error && <p role="alert" className="text-amber-200">{error}</p>}
+            {!pendingKnown && busy !== 'checking' && (!status || status === 'none' || status === 'declined') && (showForm ? <>
+                <p>{takenDown ? (tr ? 'Eser kaldırıldı. Bu bilet için süre sınırı olmadan iade isteyebilirsin.' : 'This work was removed. You can request a refund without a deadline.')
+                    : <>
+                        {canCancel && (tr ? 'İzlemeye başlamadıysan ilk 14 gün içinde cayabilirsin. ' : 'Before playback, you may cancel within 14 days. ')}
+                        {tr ? 'Teknik sorunları veya tanıtımdan farklı bir içeriği buradan bildir.' : 'Report technical issues or content that differs from its description.'}
+                        <strong className="mt-1 block text-white">{tr ? 'Son başvuru' : 'Apply by'} · {date(refundDeadline(purchase))}</strong>
+                    </>}</p>
+                <p>{tr ? '72 saat içinde yanıt verilir. Onaylanırsa tam tutar youtick bakiyene döner.'
+                    : 'We reply within 72 hours. If approved, the full amount returns to your youtick balance.'}</p>
+                {!takenDown && <label className="block">
+                    <span className="flex flex-wrap justify-between gap-1 font-medium text-white">{tr ? 'Başvuru nedeni' : 'Reason for request'}
+                        <span className="text-xs text-zinc-300">{count} / {tr ? '1.000' : '1,000'}</span>
+                    </span>
+                    <textarea disabled={!!busy} rows={3} className={`${field} mt-2`}
+                        placeholder={tr ? 'En az 10 karakter yaz.' : 'Enter at least 10 characters.'} value={reason}
+                        onChange={event => { setReason(event.target.value); setMailto(''); setError(''); }} />
+                    {count > 0 && !validRefundReason(reason) && <span>{refundErrorMessage('invalid_reason', tr)}</span>}
+                </label>}
+                {!mailto ? <Button className="min-h-11 rounded-full px-5" disabled={!validRefundReason(text) || !!busy} onClick={() => void send()}>
+                    {busy && <Loader2 className="size-4 animate-spin" />}
+                    {paymentServiceUrl ? (tr ? 'İade talebini gönder' : 'Send refund request') : (tr ? 'E-posta hazırla' : 'Prepare e-mail')}
+                </Button> : <>
+                    <a className="inline-flex min-h-11 items-center underline" href={mailto}>{tr ? 'E-posta uygulamasında aç' : 'Open in your e-mail app'}</a>
+                    <p>{tr ? 'E-postayı kendin göndermelisin. Bu ekran e-postayla yapılan başvuruları izleyemez.' : 'Send the prepared e-mail yourself. E-mail requests cannot be tracked here.'}</p>
+                </>}
+            </> : <p>{tr ? 'Bu bilet için yeni başvuru açılamıyor. ' : 'New requests are unavailable for this ticket. '}
+                <a className="underline" href={`mailto:${REFUND_REQUEST_ADDRESS}`}>{tr ? 'Destek al' : 'Contact support'}</a></p>)}
+        </div>}
     </div>;
 }

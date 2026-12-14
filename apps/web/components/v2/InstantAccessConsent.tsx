@@ -1,18 +1,21 @@
 'use client';
 
 import Link from 'next/link';
-import { INSTANT_ACCESS_CONSENT_TEXT } from './instant-access-consent';
+import { INSTANT_ACCESS_CONSENT_TEXT, INSTANT_ACCESS_CONSENT_TEXT_TR } from './instant-access-consent';
 
 /** The instant-access consent checkbox; the caller keeps it unticked until the buyer ticks it. */
-export function InstantAccessConsent({ checked, onChange, disabled }: { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
+export function InstantAccessConsent({ checked, onChange, disabled, tr = false }: { tr?: boolean; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
     return <div className="space-y-1">
-        <label className="flex items-start gap-3 text-sm text-white/80">
-            <input type="checkbox" name="instant-access-consent" className="mt-1 h-4 w-4 shrink-0 accent-emerald-400"
+        <label className="flex cursor-pointer items-start gap-3 text-sm leading-relaxed text-zinc-200">
+            <input type="checkbox" name="instant-access-consent" className="mt-0.5 size-5 shrink-0 accent-spotlight"
                 checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-            <span>{INSTANT_ACCESS_CONSENT_TEXT}</span>
+            <span>{tr ? INSTANT_ACCESS_CONSENT_TEXT_TR : INSTANT_ACCESS_CONSENT_TEXT}</span>
         </label>
-        <p className="pl-7 text-sm text-zinc-400">
-            See the <Link className="text-zinc-200 underline underline-offset-2" target="_blank" rel="noopener noreferrer" href="/terms">terms</Link> and the <Link className="text-zinc-200 underline underline-offset-2" target="_blank" rel="noopener noreferrer" href="/refund-policy">refund policy</Link> (opens in a new tab).
+        <p className="pl-8 text-sm text-zinc-400">
+            <Link className="text-zinc-200 underline underline-offset-2" target="_blank" rel="noopener noreferrer" href="/terms">{tr ? 'Koşullar' : 'Terms'}</Link>
+            {' · '}
+            <Link className="text-zinc-200 underline underline-offset-2" target="_blank" rel="noopener noreferrer" href="/refund-policy">{tr ? 'İade politikası' : 'Refund policy'}</Link>
+            <span className="block text-xs">{tr ? 'İngilizce, yeni sekmede açılır.' : 'Opens in a new tab.'}</span>
         </p>
     </div>;
 }

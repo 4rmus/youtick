@@ -22,6 +22,7 @@ export interface MarketTicket {
     rail: 'crypto' | 'card';
     status: TicketStatus;
     gross_usdc_micro: string;
+    card?: { gross_minor: string; currency: string; payment_reference_hmac?: string } | null;
     purchased_at_ms: string;
     device_epoch: number;
     devices: TicketDevice[];
@@ -47,6 +48,15 @@ export function parseTicket(value: unknown, ticketId: string): MarketTicket | nu
             && typeof device.expires_at_ms === 'string' && DECIMAL.test(device.expires_at_ms)
             && typeof device.authorized_at_ms === 'string' && DECIMAL.test(device.authorized_at_ms))) {
         throw new Error('invalid_ticket');
+    }
+    if (ticket.rail === 'card' && ticket.card != null) {
+        const { gross_minor, currency, payment_reference_hmac } = ticket.card;
+        if (typeof gross_minor !== 'string' || !/^[1-9]\d{0,19}$/.test(gross_minor)
+            || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) throw new Error('invalid_ticket');
+        if (payment_reference_hmac !== undefined && (typeof payment_reference_hmac !== 'string' || !/^[a-f0-9]{64}$/.test(payment_reference_hmac))) {
+            throw new Error('invalid_ticket');
+        }
+        return { ...ticket, card: { gross_minor, currency, payment_reference_hmac } } as MarketTicket;
     }
     return ticket as MarketTicket;
 }
@@ -106,7 +116,11 @@ export const REFUND_DECISION_MS = 72 * 60 * 60 * 1000;
  */
 export function refundRequestable(ticket: MarketTicket, nowMs: number, takenDown = false): boolean {
     if (ticket.rail !== 'crypto' || (ticket.status !== 'purchased' && ticket.status !== 'watched_in_escrow')) return false;
-    return takenDown || Number(ticket.purchased_at_ms) + REFUND_WINDOW_MS - REFUND_DECISION_MS > nowMs;
+    return takenDown || refundDeadline(ticket) > nowMs;
+}
+
+export function refundDeadline(ticket: MarketTicket) {
+    return Number(ticket.purchased_at_ms) + REFUND_WINDOW_MS - REFUND_DECISION_MS;
 }
 
 export interface TicketPublication {

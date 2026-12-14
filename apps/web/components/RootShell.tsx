@@ -19,7 +19,7 @@ export async function RootShell({ lang, fontClassName, children }: {
     const cspNonce = (await headers()).get('x-nonce') ?? undefined;
     return (
         <html lang={lang} data-scroll-behavior="smooth">
-            <body className={`${fontClassName} min-h-screen bg-black text-white antialiased`}>
+            <body className={`${fontClassName} min-h-screen bg-background font-sans text-foreground antialiased`}>
                 <QueryProvider>
                     {(FEATURE_FLAGS.publicTestnetBeta || FEATURE_FLAGS.publicTestnetVideoV1) && <PublicTestnetBetaBanner />}
                     <WalletProvider cspNonce={cspNonce}>

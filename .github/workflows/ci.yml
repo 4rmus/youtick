@@ -367,7 +367,7 @@ jobs:
   contracts:
     name: Contracts (${{ matrix.task }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.task == 'tests' && 60 || 25 }}
     needs: detect-changes
     if: needs.detect-changes.outputs.contracts == 'true'
     strategy:

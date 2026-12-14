@@ -1,7 +1,10 @@
+import { appTitle } from '@/app/(site)/app-title';
 import { PageShell } from '@/components/PageShell';
 import { InviteAccept } from '@/components/v2/InviteAccept';
 
-export const metadata = { title: 'Invite', robots: { index: false, follow: false }, referrer: 'no-referrer' as const };
+export async function generateMetadata() {
+    return { title: await appTitle('/invite', 'Invite'), robots: { index: false, follow: false }, referrer: 'no-referrer' as const };
+}
 
 export default async function InvitePage({ searchParams }: { searchParams: Promise<{ code?: string | string[] }> }) {
     const { code } = await searchParams;

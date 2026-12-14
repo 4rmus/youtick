@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CopyField, paymentErrorMessage, QuoteDetails } from '@/components/MultiAssetPaymentPanel';
 import { describe, expect, it, vi } from 'vitest';
 import type { PaymentQuoteResponse, requestPaymentQuote } from '@/lib/multi-asset-payments';
 import { cryptoRailConfigured, cryptoRailDisabledLanguages, cryptoRailEnabled, fundingAvailable, fundingStep, quoteTicketFunding } from '@/lib/v2/funding';
@@ -16,6 +19,14 @@ function fakeQuote(recipient: string): PaymentQuoteResponse {
 }
 
 describe('V2 balance funding', () => {
+    it('localizes the quote, copy action and failure while keeping asset identifiers intact', () => {
+        const html = renderToStaticMarkup(createElement(QuoteDetails, { quote: fakeQuote(ACCOUNT), tr: true }));
+        for (const label of ['Gönderilecek', '5,05 USDC', 'İade adresi', '0x1', 'base']) expect(html).toContain(label);
+        expect(html).not.toMatch(/Token contract|Deadline|base units|Unavailable/);
+        expect(renderToStaticMarkup(createElement(CopyField, { label: 'İade adresi', value: '0x1', tr: true }))).toContain('Kopyala · İade adresi');
+        expect(paymentErrorMessage('payment_amount_changed', true)).toContain('Tutar değişti');
+    });
+
     it('quotes the ticket price into USDC delivered to the user’s own account', async () => {
         const request = vi.fn(async () => fakeQuote(ACCOUNT)) as unknown as typeof requestPaymentQuote;
         const quote = await quoteTicketFunding({

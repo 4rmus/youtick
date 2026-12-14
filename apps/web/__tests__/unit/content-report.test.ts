@@ -129,6 +129,17 @@ describe('report page and navigation', () => {
         expect(renderToStaticMarkup(React.createElement(ContentReportForm, { siteKey: 'key' }))).toContain('<form');
     });
 
+    it('renders the Turkish report form without changing the submitted reason codes', () => {
+        const form = renderToStaticMarkup(React.createElement(ContentReportForm, { siteKey: 'key', tr: true }));
+        expect(form).toContain('Sorun nedir?');
+        expect(form).toContain('value="copyright">Telif hakkı ihlali');
+        expect(form).toContain('Bildirimi gönder');
+        expect(form).not.toMatch(/Who are you|Your email|Send report/);
+        const fallback = renderToStaticMarkup(React.createElement(ContentReportForm, { siteKey: null, tr: true }));
+        expect(fallback).toContain('Bildirim formu');
+        expect(fallback).toContain('abuse@youtick.net');
+    });
+
     it('allows Turnstile in the CSP when either form is configured', () => {
         expect(turnstileSources(undefined, undefined)).toBeNull();
         expect(turnstileSources(undefined, 'report-key')).not.toBeNull();
@@ -137,7 +148,7 @@ describe('report page and navigation', () => {
 
     it('links the report page from the legal footer, with only a neutral label in Turkish', () => {
         expect(LEGAL_LINKS.en.map((item) => item.href)).toEqual(['/terms', '/refund-policy', '/privacy', '/report']);
-        expect(LEGAL_LINKS.tr).toEqual([{ href: '/report', label: 'İçerik bildir' }]);
+        expect(LEGAL_LINKS.tr).toEqual([{ href: '/tr/report', label: 'İçerik bildir' }]);
         expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'tr' }))).not.toMatch(/Terms|Refund|iade|Şartlar/);
         expect(renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }))).toContain('Report content');
     });

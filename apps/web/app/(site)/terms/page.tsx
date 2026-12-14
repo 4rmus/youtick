@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { PageShell } from '@/components/PageShell';
+import { PageShell, publicPage } from '@/components/PageShell';
 import { LegalDraftNotice } from '@/components/legal/LegalDraftNotice';
 import { CANCELLATION_DAYS, COMPANY, TICKET_DEVICE_LIMIT } from '@/components/legal/legal-facts';
 import { FEATURE_FLAGS } from '@/lib/constants';
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
     alternates: { canonical: '/terms' },
 };
 
-const link = 'text-emerald-300 underline-offset-2 hover:underline';
+const link = publicPage.inlineLink;
 
 /** The V1 wallet pilot terms render only in the testnet builds that still run that pilot, never in the public launch build. */
 const showV1Pilot = FEATURE_FLAGS.publicTestnetVideoV1 || FEATURE_FLAGS.publicTestnetBeta;
@@ -101,7 +101,7 @@ export default function TermsPage() {
                 <p id="test-tokens">Use only test tokens on NEAR testnet. Free <a className="underline" href="https://docs.near.org/getting-started/faucet" target="_blank" rel="noreferrer">test NEAR</a> and <a className="underline" href="https://faucet.circle.com/" target="_blank" rel="noreferrer">test USDC</a> may be available from their respective faucets. If Near Testnet is offered by the Circle faucet, select USDC and that network for your connected testnet account. Availability and request limits are controlled by the providers. Do not send real-money assets for this pilot.</p>
             </Section>}
 
-            <Link href="/" className="inline-block text-emerald-300">Back home</Link>
+            <Link href="/" className={publicPage.link}>Back home</Link>
         </PageShell>
     );
 }

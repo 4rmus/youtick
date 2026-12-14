@@ -46,7 +46,7 @@ function Works({ item, entries, tr }: Props & { entries: readonly Screening[] })
                 className="group min-w-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4">
                 <div className="relative aspect-video overflow-hidden rounded-xl"><PublishedCover item={work} /></div>
                 <div className="mt-3 flex items-start justify-between gap-2 text-lg font-semibold tracking-tight group-hover:text-indigo-200">
-                    <span className="[overflow-wrap:anywhere]">{screeningTitle(work, work.publication_id)}</span>
+                    <span className="[overflow-wrap:anywhere]">{screeningTitle(work, work.publication_id, tr)}</span>
                     <ArrowUpRight className="mt-1 size-5 shrink-0" aria-hidden="true" />
                 </div>
             </Link>)}

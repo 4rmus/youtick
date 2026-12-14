@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { PageShell } from '@/components/PageShell';
+import { PageShell, publicPage } from '@/components/PageShell';
 import { LegalDraftNotice } from '@/components/legal/LegalDraftNotice';
 import { COMPANY } from '@/components/legal/legal-facts';
 import { FEATURE_FLAGS } from '@/lib/constants';
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     alternates: { canonical: '/privacy' },
 };
 
-const link = 'text-emerald-300 underline-offset-2 hover:underline';
+const link = publicPage.inlineLink;
 
 /** The V1 wallet pilot notice renders only in the testnet builds that still run that pilot, never in the public launch build. */
 const showV1Pilot = FEATURE_FLAGS.publicTestnetVideoV1 || FEATURE_FLAGS.publicTestnetBeta;
@@ -147,7 +147,7 @@ export default function PrivacyPage() {
                 <p>Your selected wallet and NEAR RPC services handle wallet and chain requests. The video player may send playback/session identifiers and playback/device diagnostics to Livepeer. If the derived catalogue is enabled, it stores publication and activity data read from NEAR.</p>
             </Section>}
 
-            <Link href="/" className="inline-block text-emerald-300">Back home</Link>
+            <Link href="/" className={publicPage.link}>Back home</Link>
         </PageShell>
     );
 }

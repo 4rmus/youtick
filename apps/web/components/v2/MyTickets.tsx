@@ -3,17 +3,18 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
+import { ChevronDown, Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
-import { cardPriceLabel } from '@/lib/v2/card-checkout';
+import { displayPrice } from '@/lib/v2/ticket-offer';
+import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
-import { findOwnedTickets, playableStatus, refundRequestable, ticketPublications, type TicketStatus } from '@/lib/v2/tickets';
+import { findOwnedTickets, playableStatus, ticketPublications, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
 import { DeviceLink } from './DeviceLink';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
@@ -25,8 +26,8 @@ const STATUS_LABELS: Record<TicketStatus, string> = {
     purchased: 'Not watched yet',
     watched: 'Watched',
     watched_in_escrow: 'Watched',
-    refunded: 'Refunded',
-    released: 'Watch window closed, still playable',
+    refunded: 'Ticket inactive',
+    released: 'Available to watch',
     voided: 'Cancelled',
 };
 
@@ -34,14 +35,16 @@ const STATUS_LABELS_TR: Record<TicketStatus, string> = {
     purchased: 'Henüz izlenmedi',
     watched: 'İzlendi',
     watched_in_escrow: 'İzlendi',
-    refunded: 'İade edildi',
+    refunded: 'Bilet kullanıma kapalı',
     released: 'İzlenebilir',
     voided: 'İptal edildi',
 };
 
-/** A card ticket shows the dollar price the buyer paid; a crypto ticket keeps its USDC amount. */
-function ticketPrice(rail: 'crypto' | 'card', grossUsdcMicro: string): string {
-    return (rail === 'card' ? cardPriceLabel(grossUsdcMicro) : null) ?? `${formatUsdc(grossUsdcMicro)} USDC`;
+function ticketPrice(ticket: MarketTicket, tr: boolean) {
+    if (ticket.rail === 'crypto') return displayPrice(`${formatUsdc(ticket.gross_usdc_micro)} USDC`, tr);
+    if (ticket.card?.currency !== 'USD') return tr ? 'Kartla ödendi' : 'Paid by card';
+    const cents = BigInt(ticket.card.gross_minor);
+    return displayPrice(`$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`, tr);
 }
 
 /** Shown instead of "Watch on this device" while device links are off (NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED). */
@@ -49,7 +52,8 @@ export const UNLINKED_DEVICE_NOTICE = 'This device is not linked to this ticket.
     + 'or write to contact@youtick.net.';
 
 /** How long a linked device stays linked, and how watching renews it. */
-export function linkedUntilNotice(expiresAtMs: number): string {
+export function linkedUntilNotice(expiresAtMs: number, tr = false): string {
+    if (tr) return `Bu cihaz ${new Date(expiresAtMs).toLocaleDateString('tr-TR')} tarihine kadar bağlı. Son hafta bu cihazda izlersen bağlantı 30 gün yenilenir.`;
     return `This device is linked until ${new Date(expiresAtMs).toLocaleDateString()}. Watching here in its last week renews it for 30 days.`;
 }
 
@@ -80,9 +84,10 @@ export function TicketDeviceArea(props: {
             {props.renewing ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4 fill-current" aria-hidden="true" />}
             {props.turkish ? 'İzle' : 'Watch'}
         </Button>}
-        {props.linkEnabled && <p className="text-xs text-white/50">{linkedUntilNotice(plan.expiresAtMs)}</p>}
+        {props.linkEnabled && <p className="text-xs text-white/50">{linkedUntilNotice(plan.expiresAtMs, props.turkish)}</p>}
         {props.renewFailed && <p className="text-sm text-amber-200" role="status">
-            This device&apos;s link could not be renewed just now. It still plays until the date above; watching again later retries.
+            {props.turkish ? 'Cihaz bağlantısı yenilenemedi. Yukarıdaki tarihe kadar izleyebilirsin. Bir sonraki izlemende tekrar denenecek.'
+                : "This device's link could not be renewed just now. It still plays until the date above; watching again later retries."}
         </p>}
     </>;
 }
@@ -147,8 +152,8 @@ export function MyTickets() {
         return <Card lang={turkish ? 'tr' : 'en'} className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
             <div aria-hidden="true" className="min-h-36 bg-[url('/hero-concert.webp')] bg-cover bg-center min-[360px]:min-h-52 md:min-h-96" />
             <div className="min-w-0 space-y-4 self-center p-4 sm:space-y-5 sm:p-9">
-                <Ticket className="size-7 text-indigo-300" aria-hidden="true" />
-                <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+                <Ticket className="size-7 text-spotlight" aria-hidden="true" />
+                <h1 className="page-heading">{title}</h1>
                 <p className="leading-relaxed text-zinc-300">{turkish
                     ? 'Gösterimlerini görmek için biletlerini aldığın hesapla giriş yap.'
                     : 'Sign in with the account you used to get your tickets. You’ll find your screenings here.'}</p>
@@ -157,9 +162,9 @@ export function MyTickets() {
         </Card>;
     }
 
-    return <div lang={turkish ? 'tr' : 'en'} className="mx-auto max-w-4xl space-y-5">
+    return <div lang={turkish ? 'tr' : 'en'} className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
-            <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+            <h1 className="page-heading">{title}</h1>
             <Button variant="ghost" className="min-h-11 gap-2 text-zinc-300" onClick={signOut}><LogOut className="size-4" aria-hidden="true" />{turkish ? 'Çıkış yap' : 'Sign out'}</Button>
         </div>
         {tickets.isLoading && <p className="flex items-center gap-2 text-white/70" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{turkish ? 'Biletlerin aranıyor…' : 'Looking for your tickets…'}</p>}
@@ -175,19 +180,19 @@ export function MyTickets() {
         </Card>}
         {pendingGates.length > 0 && <Card className="space-y-3 p-5">
             <p className="text-sm text-white/80">
-                Tickets bought before a security update of our sign-in may need one more sign-in to show up here. It opens the same
-                sign-in window and uses the same account.
+                {turkish ? 'Güvenlik güncellemesinden önce aldığın biletleri görmek için aynı hesapla bir kez daha giriş yapman gerekebilir.'
+                    : 'Tickets bought before a security update of our sign-in may need one more sign-in to show up here. It opens the same sign-in window and uses the same account.'}
             </p>
             {pendingGates.map((gate) => <div key={gate.gateAccountId} className="space-y-1">
-                <Button variant="outline" className="min-h-11 gap-2" disabled={gate.state === 'signing_in'} onClick={() => unlockGate(gate.gateAccountId)}>
+                <Button variant="outline" className="min-h-11 max-w-full gap-2 whitespace-normal [overflow-wrap:anywhere]" disabled={gate.state === 'signing_in'} onClick={() => unlockGate(gate.gateAccountId)}>
                     {gate.state === 'signing_in' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    Find earlier tickets{pendingGates.length > 1 ? ` (${gate.gateAccountId})` : ''}
+                    {turkish ? 'Eski biletleri bul' : 'Find earlier tickets'}{pendingGates.length > 1 ? ` (${gate.gateAccountId})` : ''}
                 </Button>
                 {gate.state === 'error' && <p className="text-sm text-red-300" role="alert">
                     {gate.error === 'ckd_account_changed'
-                        ? 'That sign-in belongs to a different account. Sign in with the account you used here.'
-                        : gate.error === 'popup_blocked' ? 'Your browser blocked the sign-in window. Allow pop-ups and try again.'
-                            : 'The sign-in did not complete. Please try again.'}
+                        ? (turkish ? 'Bu kez farklı bir hesap seçtin. Burada kullandığın hesapla giriş yap.' : 'That sign-in belongs to a different account. Sign in with the account you used here.')
+                        : gate.error === 'popup_blocked' ? (turkish ? 'Giriş penceresi engellendi. Açılır pencerelere izin verip tekrar dene.' : 'Your browser blocked the sign-in window. Allow pop-ups and try again.')
+                            : (turkish ? 'Giriş tamamlanamadı. Tekrar dene.' : 'The sign-in did not complete. Please try again.')}
                 </p>}
             </div>)}
         </Card>}
@@ -198,39 +203,46 @@ export function MyTickets() {
             // A taken-down video cannot be played; the Bridge refuses it too.
             const playable = playableStatus(ticket.status) && !takenDown;
             const showingPlayer = playable && plan && plan.kind !== 'link' && open === ticket.ticket_id;
-            const name = screeningTitle(item, ticket.publication_id);
+            const name = screeningTitle(item, ticket.publication_id, turkish);
             return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
-                <div className="flex flex-wrap items-center gap-4">
-                    {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-44"><ScreeningCover item={item} /></div>}
-                    <div className="min-w-0 flex-1 basis-40">
-                        <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{name}</h2>
-                        {!showingPlayer && <p className="mt-1 text-sm text-zinc-400">
-                            {ticketPrice(ticket.rail, ticket.gross_usdc_micro)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString()}
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                    {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-52"><ScreeningCover item={item} /></div>}
+                    <div className="min-w-0 flex-1 basis-36">
+                        <h2 className="text-2xl font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-[1.75rem]">{name}</h2>
+                        {!showingPlayer && <p className="mt-2 text-sm tabular-nums text-muted-foreground">
+                            {ticketPrice(ticket, turkish)} · {new Date(Number(ticket.purchased_at_ms)).toLocaleDateString(turkish ? 'tr-TR' : 'en-GB')}
                         </p>}
                     </div>
                     {showingPlayer ? <Button variant="ghost" size="icon" className="size-11 rounded-full"
                         aria-label={turkish ? 'Oynatıcıyı kapat' : 'Close player'} onClick={() => setOpen(null)}>
                         <X aria-hidden="true" />
-                    </Button> : <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-zinc-200">
-                        {takenDown && playableStatus(ticket.status)
+                    </Button> : <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold before:size-1.5 before:rounded-full before:bg-current ${playable ? 'bg-spotlight/10 text-spotlight' : 'bg-secondary text-zinc-300'}`}>
+                        {ticket.status === 'refunded' && ticket.devices.length > 0 ? (turkish ? 'İade işleniyor' : 'Refund processing')
+                            : takenDown && playableStatus(ticket.status)
                             ? (turkish ? 'Kaldırıldı' : 'Removed')
                             : (turkish ? STATUS_LABELS_TR : STATUS_LABELS)[ticket.status]}
                     </span>}
                 </div>
-                <div className="flex flex-wrap items-center gap-3 empty:hidden [&>div]:w-full">
+                <div className="flex flex-wrap items-center gap-3 [--ticket-inset:1rem] empty:hidden sm:[--ticket-inset:1.25rem] [&>div]:w-full">
                     {playable && plan && device && <TicketDeviceArea turkish={turkish} linkEnabled={DEVICE_LINK_ENABLED} plan={plan}
                         open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
                         onWatch={() => void watch(ticket.ticket_id, key, plan)}
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
                             ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
                             title={name} cover={<ScreeningCover item={item} />} onFirstPlay={() => void tickets.refetch()} />}
-                        link={(linkPlan) => <DeviceLink config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
+                        link={(linkPlan) => <DeviceLink tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
-                    {session.status === 'signed_in' && refundRequestable(ticket, tickets.dataUpdatedAt, takenDown) && <RefundRequest
-                        binding={{ network: config.auth.network, contractId: config.marketContractId }}
-                        ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl} takenDown={takenDown} turkish={turkish} />}
+                    {!showingPlayer && (ticket.rail === 'card' ? <details className="ticket-rule group w-full pt-1 text-sm">
+                        <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
+                        <p className="text-zinc-300">{turkish ? 'İade için bilet kodunla destek ekibine yaz. Onaylanan tutar ödeme yaptığın karta döner. Yanıtı e-postayla takip edebilirsin.'
+                            : 'Email support with your ticket code. Approved refunds go to your original card. Follow the response by e-mail.'}</p>
+                        <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {watermarkCode(ticket.ticket_id)}</p>
+                        <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:contact@youtick.net?subject=Ticket%20${watermarkCode(ticket.ticket_id)}`}>contact@youtick.net</a>
+                    </details> : <RefundRequest binding={{ network: config.auth.network, contractId: config.marketContractId }}
+                        purchase={ticket} ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl}
+                        takenDown={takenDown} turkish={turkish} onChange={() => void tickets.refetch()} />)}
                 </div>
             </Card>;
         })}

@@ -8,3 +8,7 @@ export const INSTANT_ACCESS_CONSENT_VERSION = 'instant-access-en-2026-10-18';
 
 export const INSTANT_ACCESS_CONSENT_TEXT =
     'I ask for this video to be made available to me immediately as digital content. I understand that my 14-day right to cancel ends once I start playback.';
+
+export const INSTANT_ACCESS_CONSENT_VERSION_TR = 'instant-access-tr-2026-12-14';
+export const INSTANT_ACCESS_CONSENT_TEXT_TR =
+    'Bu videoya dijital içerik olarak hemen erişmek istiyorum. Oynatmayı başlattığımda 14 günlük cayma hakkımın sona ereceğini anlıyorum.';

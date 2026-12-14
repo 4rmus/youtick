@@ -159,6 +159,27 @@ const DEVICE_LINK_ERRORS: Record<string, string> = {
     device_link_not_confirmed: 'The link is still being confirmed. Please check again in a minute.',
 };
 
-export function deviceLinkErrorMessage(code: string): string {
-    return DEVICE_LINK_ERRORS[code] ?? 'This device could not be linked. Please try again.';
+const DEVICE_LINK_ERRORS_TR: Record<string, string> = {
+    ticket_not_found: 'Bilet bulunamadı. Sayfayı yenile.',
+    ticket_not_playable: 'Bu biletle artık izleyemezsin.',
+    publication_unavailable: 'Bu eser kaldırıldığı için artık izlenemiyor.',
+    storage_unavailable: 'Şu anda cihaz bağlanamıyor. Daha sonra tekrar dene.',
+    devices_disabled: 'Şu anda cihaz bağlanamıyor. Daha sonra tekrar dene.',
+    mutations_disabled: 'Şu anda cihaz bağlanamıyor. Daha sonra tekrar dene.',
+    dependency_unavailable: 'Şu anda cihaz bağlanamıyor. Daha sonra tekrar dene.',
+    relayer_unavailable: 'youtick’e ulaşılamadı. Bağlantını kontrol edip tekrar dene.',
+    ticket_limit_reached: 'Bu biletin günlük cihaz bağlama sınırına ulaştın. Yarın tekrar dene.',
+    daily_limit_reached: 'Şu anda çok fazla cihaz bağlanıyor. Daha sonra tekrar dene.',
+    rate_limited: 'Çok fazla deneme yapıldı. Bir dakika sonra tekrar dene.',
+    signature_expired: 'İstek zaman aşımına uğradı. Tekrar dene.',
+    device_epoch_stale: 'Bu sırada başka bir cihaz bağlandı veya kaldırıldı. Tekrar dene.',
+    eviction_not_confirmed: 'Bilete bağlı cihazlar değişti. Listeyi kontrol edip tekrar dene.',
+    device_link_pending: 'Cihaz bağlantısı doğrulanıyor. Bir dakika sonra tekrar kontrol et.',
+    device_link_not_confirmed: 'Cihaz bağlantısı doğrulanıyor. Bir dakika sonra tekrar kontrol et.',
+};
+
+export function deviceLinkErrorMessage(code: string, tr = false): string {
+    const messages = tr ? DEVICE_LINK_ERRORS_TR : DEVICE_LINK_ERRORS;
+    if (Object.hasOwn(messages, code)) return messages[code];
+    return tr ? 'Cihaz bağlanamadı. Tekrar dene.' : 'This device could not be linked. Please try again.';
 }
