@@ -42,11 +42,15 @@ type Selection = Pick<Props, 'creator' | 'tr'> & {
     id: string; busy: boolean; dirty: boolean; setBusy: (busy: boolean) => void; setDirty: (dirty: boolean) => void;
 };
 
+export function useStudioWork(id: string) {
+    const { config } = useNearAuthV2();
+    return useQuery({ queryKey: ['studioWork', config.marketContractId, id], queryFn: () => readLivepeerPublication(id),
+        retry: false, refetchOnWindowFocus: false });
+}
+
 function SelectedScreening(props: Selection) {
     const { id, creator, tr } = props;
-    const { config } = useNearAuthV2();
-    const work = useQuery({ queryKey: ['studioWork', config.marketContractId, id], queryFn: () => readLivepeerPublication(id),
-        retry: false, refetchOnWindowFocus: false });
+    const work = useStudioWork(id);
     if (work.isLoading) return <p role="status">{tr ? 'Eser yükleniyor…' : 'Loading screening…'}</p>;
     if (work.isError) return <Button onClick={() => void work.refetch()}>{tr ? 'Tekrar dene' : 'Retry'}</Button>;
     if (!work.data || work.data.creator_id !== creator || work.data.availability === 'TAKEDOWN') {
@@ -152,6 +156,15 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                 </div>}
             </section>
             <fieldset disabled={busy} className={`${publicPage.panel} min-w-0 space-y-5`}>
+                {(['name', 'synopsis', 'bio'] as const).map(key => {
+                    const label = key === 'name' ? (tr ? 'Sanatçı adı' : 'Artist name') : key === 'synopsis' ? (tr ? 'Eser açıklaması' : 'Synopsis') : (tr ? 'Kısa biyografi' : 'Short biography');
+                    const Field = key === 'name' ? 'input' : 'textarea';
+                    return <label key={key} className="block">
+                        <span className="mb-2 flex justify-between gap-3 text-sm font-medium">{label}{key === 'name' && ' *'}<span className="font-normal tabular-nums text-zinc-400">{copy[key].length} / {copyLimits[key]}</span></span>
+                        <Field aria-label={label} required={key === 'name'} className={publicPage.field} rows={key === 'synopsis' ? 4 : 3} maxLength={copyLimits[key]} value={copy[key]}
+                            onChange={event => { changed(); setCopy({ ...copy, [key]: event.target.value }); }} />
+                    </label>;
+                })}
                 <div className="flex items-center gap-3">
                     <label className="relative flex min-h-16 grow items-center justify-center gap-3 rounded-xl border border-dashed border-spotlight/60 bg-spotlight/5 p-2 text-sm focus-within:ring-2 focus-within:ring-ring hover:bg-spotlight/10">
                         <ImagePlus className="size-5 text-spotlight" />
@@ -210,15 +223,6 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                             : (tr ? 'YouTube, Vimeo veya doğrudan MP4 bağlantısı yapıştır.' : 'Paste a YouTube, Vimeo or direct MP4 link.')}
                     </p>}
                 </div>
-                {(['name', 'synopsis', 'bio'] as const).map(key => {
-                    const label = key === 'name' ? (tr ? 'Sanatçı adı' : 'Artist name') : key === 'synopsis' ? (tr ? 'Eser açıklaması' : 'Synopsis') : (tr ? 'Kısa biyografi' : 'Short biography');
-                    const Field = key === 'name' ? 'input' : 'textarea';
-                    return <label key={key} className="block">
-                        <span className="mb-2 flex justify-between gap-3 text-sm font-medium">{label}{key === 'name' && ' *'}<span className="font-normal tabular-nums text-zinc-400">{copy[key].length} / {copyLimits[key]}</span></span>
-                        <Field aria-label={label} required={key === 'name'} className={publicPage.field} rows={key === 'synopsis' ? 4 : 3} maxLength={copyLimits[key]} value={copy[key]}
-                            onChange={event => { changed(); setCopy({ ...copy, [key]: event.target.value }); }} />
-                    </label>;
-                })}
                 <p className="text-sm leading-relaxed text-zinc-300">{tr ? 'Hesabını doğruladığında tanıtım ve fragman bağlantısı herkese açılır. Yalnızca ücretsiz izlenebilecek bir fragman paylaş.' : 'Your details and trailer link go public as soon as you confirm your account. Only share a free preview.'}</p>
                 {error && <p role="alert" className={publicPage.alert}>{error}</p>}
                 {saved ? <div role="status" className="flex flex-wrap items-center gap-3">

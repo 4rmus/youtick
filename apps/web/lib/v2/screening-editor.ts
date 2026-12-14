@@ -27,8 +27,8 @@ export function parseDetails(value: unknown): PublishedScreening {
     return { name, bio, synopsis, cover, trailer, revision };
 }
 
-export function useScreeningDetails(config: V2Config | null, item: Screening) {
-    const endpoint = screeningEndpoint(config, item);
+export function useScreeningDetails(config: V2Config | null, item: Screening | null | undefined) {
+    const endpoint = item ? screeningEndpoint(config, item) : null;
     const queryKey = ['screeningDetails', endpoint];
     const query = useQuery({
         queryKey, enabled: !!endpoint, retry: false, staleTime: 15_000, refetchOnWindowFocus: false,
