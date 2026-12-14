@@ -10,7 +10,7 @@ import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { field } from '@/components/ui/styles';
-import { FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
+import { NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import {
     LIVEPEER_SOURCE_ACCEPT,
@@ -33,13 +33,16 @@ import {
     type LivepeerAdmissionReason,
     type LivepeerUploadIntent,
 } from '@/lib/livepeer-upload';
+import { studioEnabled } from '@/lib/v2/config';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
     MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, v2ProfileOf, v2UploadProfileHash, type ProcessingProbe,
 } from '@/lib/v2/upload';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
-import { ScreeningEditor } from './ScreeningEditor';
+import { useScreeningDetails } from '@/lib/v2/screening-editor';
+import { screeningInfo } from '@/lib/v2/screening-guide';
+import { ScreeningEditor, useStudioWork } from './ScreeningEditor';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
@@ -191,11 +194,7 @@ export function uploadErrorMessage(error: unknown, feePaid = false, tr = false):
 export function UploadForm() {
     const { config, session } = useNearAuthV2();
     const { turkish: tr } = useBrowserLanguages();
-    // The V1 upload client signs its Bridge envelopes with NEAR_CONFIG.marketContractId; V2 uploads
-    // need that to be Market V2, which the V2 web environment sets.
-    const configured = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === config.marketContractId;
-
-    if (!configured) {
+    if (!studioEnabled(config.marketContractId)) {
         return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title={tr ? 'Yüklemeler kapalı' : 'Uploads are not open here'}
             description={tr ? 'Bu ortamda video yükleme özelliği kullanılamıyor.' : 'This environment is not configured for V2 uploads.'} />;
     }
@@ -215,6 +214,29 @@ export function UploadForm() {
         </Card>;
     }
     return <ScreeningUpload key={session.accountId} session={session} />;
+}
+
+export function PublishedUpload({ id, title, tr, edit }: { id: string; title: string; tr: boolean; edit: () => void }) {
+    const { config } = useNearAuthV2();
+    useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, []);
+    const { data: item } = useStudioWork(id);
+    const details = useScreeningDetails(config, item);
+    const artist = details.data?.name || (item && screeningInfo(item, config.marketContractId)?.artist.name);
+    const missing = details.data === null && !artist;
+    const editor = <Button variant={artist ? 'outline' : 'default'} onClick={edit}>
+        <Clapperboard aria-hidden="true" />{missing ? (tr ? 'Tanıtımı tamamla' : 'Complete screening details')
+            : (tr ? 'Eser tanıtımını düzenle' : 'Edit screening details')}
+    </Button>;
+    const page = <Button asChild variant={artist ? 'default' : 'outline'}>
+        <Link href={`/tickets/buy?publication=${encodeURIComponent(id)}`}>{tr ? 'Gösterim sayfasını aç' : 'Open the ticket page'} <ArrowUpRight /></Link>
+    </Button>;
+    return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title={tr ? 'Eserin yayımlandı' : 'Your screening is published'}>
+        <p className="text-xl font-semibold [overflow-wrap:anywhere]">{title}</p>
+        {missing && <p className="mt-3 leading-relaxed text-zinc-300">{tr
+            ? 'Gösterim sayfanda henüz sanatçı adı yok. Tanıtım için adını eklemen yeterli.'
+            : 'Your screening is live without an artist name. Add yours so viewers know who made it.'}</p>}
+        <div className="mx-auto mt-6 grid max-w-xs gap-3">{artist ? <>{page}{editor}</> : <>{editor}{page}</>}</div>
+    </ScreenState>;
 }
 
 function ScreeningUpload({ session }: { session: { accountId: string; publicKey: string } }) {
@@ -499,17 +521,8 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     }
 
     if (editing) return <ScreeningEditor creator={session.accountId} tr={tr} initialId={step === 'published' ? jobId : null} back={() => setEditing(false)} />;
-    const edit = <Button variant="outline" className="min-h-12 rounded-full px-5" onClick={() => setEditing(true)}>
-        <Clapperboard aria-hidden="true" />{step === 'published' ? (tr ? 'Eser tanıtımını düzenle' : 'Edit screening details')
-            : (tr ? 'Sanatçı paneli' : 'Artist dashboard')}
-    </Button>;
-    if (step === 'published') {
-        return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title={tr ? 'Eserin yayımlandı' : 'Your screening is published'}
-            description={tr ? 'Eserinin nasıl göründüğünü gösterim sayfasında kontrol edebilirsin.' : 'Open the ticket page to check how your screening appears.'}>
-            <p className="text-xl font-semibold [overflow-wrap:anywhere]">{title.trim()}</p>
-            <div className="mt-5">{edit}</div>
-            <Button asChild className="mt-3 min-h-12 rounded-full"><Link href={`/tickets/buy?publication=${encodeURIComponent(jobId ?? '')}`}>{tr ? 'Gösterim sayfasını aç' : 'Open the ticket page'} <ArrowUpRight /></Link></Button>
-        </ScreenState>;
+    if (step === 'published' && jobId) {
+        return <PublishedUpload id={jobId} title={title.trim()} tr={tr} edit={() => setEditing(true)} />;
     }
 
     const busy = step !== 'idle' && step !== 'error';
@@ -522,7 +535,9 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{tr ? 'Eser yükle' : 'Upload a screening'}</h1>
-            {!locked && edit}
+            {!locked && <Button variant="outline" onClick={() => setEditing(true)}>
+                <Clapperboard aria-hidden="true" />{tr ? 'Sanatçı paneli' : 'Artist dashboard'}
+            </Button>}
         </div>
         <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:gap-8">
             <div className="min-w-0 space-y-4 sm:space-y-5">

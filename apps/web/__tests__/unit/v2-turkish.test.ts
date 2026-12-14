@@ -7,24 +7,24 @@ import { InviteAccept } from '@/components/v2/InviteAccept';
 import { LivepeerAdmissionDeniedError } from '@/lib/livepeer-upload';
 
 const ui = vi.hoisted(() => ({
-    tr: true, status: 'signed_out', invite: null as null | { error: string } | { amountMicro: string },
+    tr: true, market: 'market.testnet', uploads: true, status: 'signed_out', invite: null as null | { error: string } | { amountMicro: string },
 }));
 vi.mock('next/image', () => ({ default: () => null }));
 vi.mock('@/hooks/useBrowserLanguages', () => ({ useBrowserLanguages: () => ({ turkish: ui.tr, languages: [ui.tr ? 'tr-TR' : 'en-GB'] }) }));
 vi.mock('@/lib/constants', async original => {
     const constants = await original<typeof import('@/lib/constants')>();
-    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, enablePaidMediaLivepeerV1: true } };
+    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, get enablePaidMediaLivepeerV1() { return ui.uploads; } } };
 });
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
     useNearAuthV2: () => ({
-        config: { marketContractId: 'market.testnet' }, invite: ui.invite,
+        config: { marketContractId: ui.market }, invite: ui.invite,
         pendingGates: [{ gateAccountId: 'old.testnet', state: 'error', error: 'ckd_account_changed' }],
         session: { status: ui.status, accountId: 'artist.testnet', gateKeys: [], error: 'popup_blocked' },
     }),
 }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === 'v2Tickets' ? { tickets: [] } : '7500000' }) }));
 
-beforeEach(() => { ui.tr = true; ui.status = 'signed_out'; ui.invite = null; });
+beforeEach(() => { ui.tr = true; ui.market = 'market.testnet'; ui.uploads = true; ui.status = 'signed_out'; ui.invite = null; });
 
 describe('Turkish creator screens', () => {
     it('keeps Studio sign-in, errors and the application link in Turkish', () => {
@@ -63,16 +63,38 @@ describe('Turkish creator screens', () => {
         expect(html).not.toMatch(/Find earlier tickets|security update|That sign-in/);
     });
 
+    it('only offers a Studio shortcut where uploads are available', () => {
+        ui.status = 'signed_in';
+        ui.invite = { amountMicro: '5500000' };
+        const invite = () => renderToStaticMarkup(createElement(InviteAccept, { code: 'yt_' + 'x'.repeat(24) }));
+        ui.market = 'other.testnet';
+        expect(invite()).not.toContain('/studio');
+        ui.market = 'market.testnet';
+        ui.uploads = false;
+        expect(invite()).not.toContain('/studio');
+    });
+
     it('covers invalid, valid, successful and already used invitations in both languages', () => {
         const invite = (code: string | null) => renderToStaticMarkup(createElement(InviteAccept, { code }));
         const code = 'yt_' + 'x'.repeat(24);
         expect(invite(null)).toContain('Davet bağlantısı geçersiz');
         expect(invite(code)).toContain('Daveti kabul et');
+        expect(invite(code)).not.toContain('/studio');
         ui.status = 'signed_in';
         ui.invite = { amountMicro: '5500000' };
         expect(invite(code)).toContain('5,5 USDC');
+        expect(invite(code)).toContain('href="/studio"');
+        expect(invite(code)).toContain('Stüdyo’ya git');
+        expect(invite(code)).not.toContain(code);
+        expect(invite(null)).not.toContain('/studio');
+        ui.tr = false;
+        expect(invite(code)).toContain('Go to Studio');
+        ui.tr = true;
+        ui.invite = { error: 'relayer_pending' };
+        expect(invite(code)).not.toContain('/studio');
         ui.invite = { error: 'invite_already_used' };
         expect(invite(code)).toContain('daha önce');
+        expect(invite(code)).toContain('href="/studio"');
         ui.tr = false;
         expect(invite(code)).toContain('This account has already used an invite.');
     });

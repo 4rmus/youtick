@@ -7,7 +7,7 @@ vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof impor
 
 vi.mock('@/hooks/useBrowserLanguages', () => ({ useBrowserLanguages: () => ({ turkish: navState.turkish }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => navState.pathname }));
-vi.mock('@/lib/v2/config', () => ({ v2Config: () => navState.v2 ? { marketContractId: 'market.testnet' } : null }));
+vi.mock('@/lib/v2/config', async original => ({ ...await original<typeof import('@/lib/v2/config')>(), v2Config: () => navState.v2 ? { marketContractId: 'market.testnet' } : null }));
 vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { enablePaidMediaLivepeerV1: true, get publicTestnetVideoV1() { return navState.publicTestnetVideoV1; } } }));
 vi.mock('@/components/providers/WalletProvider', () => ({
     useWallet: () => ({

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { UploadForm, studioPrice, uploadErrorMessage } from '@/components/v2/UploadForm';
+import { PublishedUpload, UploadForm, studioPrice, uploadErrorMessage } from '@/components/v2/UploadForm';
 import { fingerprintLivepeerSource, readStoredUploadDraft, writeLivepeerUploadDraft } from '@/lib/livepeer-upload';
 import { checkStudioUpload, validUploadTitle } from '@/lib/v2/upload';
 
@@ -12,11 +12,43 @@ vi.mock('@/lib/constants', async (original) => {
 });
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
     useNearAuthV2: () => ({
-        config: { marketContractId: 'market.testnet' },
+        config: { marketContractId: 'market.testnet', relayerUrl: 'https://relay.example' },
         session: { status: 'signed_in', accountId: 'artist.testnet' },
     }),
 }));
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: '5000000' }) }));
+const screening = vi.hoisted(() => ({ details: null as { name: string } | null | undefined }));
+vi.mock('@tanstack/react-query', () => ({
+    useQuery: ({ queryKey }: { queryKey: string[] }) => {
+        if (queryKey[0] === 'studioWork') return { data: {
+            publication_id: queryKey[2], creator_id: '1'.repeat(64), generation: 1, availability: 'ACTIVE',
+        } };
+        if (queryKey[0] === 'screeningDetails') return { data: screening.details };
+        return { data: '5000000' };
+    },
+}));
+
+describe('Published screening', () => {
+    it.each([
+        [true, 'Tanıtımı tamamla', 'Gösterim sayfasını aç', 'Eser tanıtımını düzenle'],
+        [false, 'Complete screening details', 'Open the ticket page', 'Edit screening details'],
+    ] as const)('prioritizes the missing artist name and keeps the ticket page available (tr=%s)', (tr, complete, open, edit) => {
+        const render = () => renderToStaticMarkup(createElement(PublishedUpload, { id: 'lp-show', title: 'Encore', tr, edit: vi.fn() }));
+        screening.details = null;
+        const fresh = render();
+        expect(fresh).toContain('Encore');
+        expect(fresh).toContain('href="/tickets/buy?publication=lp-show"');
+        expect(fresh).toContain(complete);
+        expect(fresh.indexOf(complete)).toBeLessThan(fresh.indexOf(open));
+        screening.details = { name: 'Deniz' };
+        const ready = render();
+        expect(ready).not.toContain(complete);
+        expect(ready).toContain(open);
+        expect(ready).toContain(edit);
+        expect(ready.indexOf(open)).toBeLessThan(ready.indexOf(edit));
+        screening.details = undefined;
+        expect(render()).not.toContain(complete);
+    });
+});
 
 describe('Studio upload details', () => {
     it('checks the trimmed UTF-8 title before requesting approval', () => {

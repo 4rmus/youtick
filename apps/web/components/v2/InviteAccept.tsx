@@ -1,6 +1,9 @@
 'use client';
 
-import { CheckCircle2, Gift } from 'lucide-react';
+import Link from 'next/link';
+import { CheckCircle2, Clapperboard, Gift } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { studioEnabled } from '@/lib/v2/config';
 import { ScreenState } from '@/components/ScreenState';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { formatUsdc } from '@/lib/livepeer-publication';
@@ -23,19 +26,23 @@ const INVITE_ERRORS_TR: Record<string, string> = {
 
 export function InviteAccept({ code }: { code: string | null }) {
     const { turkish: tr } = useBrowserLanguages();
-    const { session, invite } = useNearAuthV2();
+    const { config, session, invite } = useNearAuthV2();
     const valid = Boolean(code && /^yt_[A-Za-z0-9_-]{24}$/.test(code));
     if (!valid) {
         return <ScreenState icon={<Gift className="h-7 w-7" />} title={tr ? 'Davet bağlantısı geçersiz' : 'Invite link not recognised'}
             description={tr ? 'Bağlantıyı sana gönderildiği gibi aç veya youtick’ten yeni bir bağlantı iste.' : 'Open the link exactly as you received it, or ask youtick for a new one.'} />;
     }
     if (session.status === 'signed_in' && invite) {
+        const studio = studioEnabled(config.marketContractId) && <Button asChild>
+            <Link href="/studio"><Clapperboard aria-hidden="true" />{tr ? 'Stüdyo’ya git' : 'Go to Studio'}</Link>
+        </Button>;
         if ('error' in invite) {
             return <ScreenState icon={<Gift className="h-7 w-7" />} title={tr ? 'Hesabın hazır' : 'Your account is ready'}
+                actions={invite.error === 'invite_already_used' && studio}
                 description={tr ? INVITE_ERRORS_TR[invite.error] ?? 'Davet kredisi eklenemedi. youtick ile iletişime geç.'
                     : INVITE_ERRORS[invite.error] ?? 'The invite credit could not be added. Please contact youtick.'} />;
         }
-        return <ScreenState tone="success" icon={<CheckCircle2 className="h-7 w-7" />} title={tr ? 'youtick’e hoş geldin' : 'Welcome to youtick'}
+        return <ScreenState tone="success" actions={studio} icon={<CheckCircle2 className="h-7 w-7" />} title={tr ? 'youtick’e hoş geldin' : 'Welcome to youtick'}
             description={tr ? `Hesabın hazır. Hesabına ${formatUsdc(invite.amountMicro).replace('.', ',')} USDC yükleme kredisi eklendi.`
                 : `Your account is ready and ${formatUsdc(invite.amountMicro)} USDC of upload credit has been added.`} />;
     }
