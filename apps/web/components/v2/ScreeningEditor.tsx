@@ -6,7 +6,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight, Check, Clapperboard, ImagePlus, Link2, X } from 'lucide-react';
 import { publicPage } from '@/components/PageShell';
 import { Button } from '@/components/ui/button';
-import { useAllVideos } from '@/hooks/useAllVideos';
+import type { CreatorReport } from '@/lib/v2/creator-dashboard';
+import { CreatorDashboard } from './CreatorDashboard';
 import { readLivepeerPublication, type LivepeerPublication } from '@/lib/livepeer-publication';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import {
@@ -14,48 +15,27 @@ import {
 } from '@/lib/v2/screening-editor';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { TrailerPlayer } from './ScreeningActions';
-import { PublishedCover, ScreeningCover } from './ScreeningCover';
+import { ScreeningCover } from './ScreeningCover';
 
 type Props = { creator: string; tr: boolean; initialId: string | null; back: () => void };
 
 export function ScreeningEditor({ creator, tr, initialId, back }: Props) {
     const [id, setId] = useState(initialId);
+    const [report, setReport] = useState<CreatorReport | null>(null);
     const [busy, setBusy] = useState(false);
     const [dirty, setDirty] = useState(false);
     function leave() {
         if (dirty && !confirm(tr ? 'Yayımlanmamış değişikliklerden vazgeçilsin mi?' : 'Discard unpublished changes?')) return;
         setDirty(false);
-        if (id && !initialId) setId(null);
-        else back();
+        setId(null);
     }
+    if (!id) return <CreatorDashboard {...{ creator, tr, back, report, setReport }} select={setId} />;
     return <div lang={tr ? 'tr' : 'en'} className="mx-auto max-w-5xl space-y-4">
         <button disabled={busy} className="inline-flex min-h-11 items-center gap-2 text-sm text-zinc-300 hover:text-white" onClick={leave}>
-            <ArrowLeft className="size-4" />{id && !initialId ? (tr ? 'Eserlerim' : 'My screenings') : (tr ? 'Stüdyo' : 'Studio')}
+            <ArrowLeft className="size-4" />{tr ? 'Sanatçı paneli' : 'Artist dashboard'}
         </button>
-        {id ? <SelectedScreening {...{ id, creator, tr, setBusy, setDirty, busy, dirty }} />
-            : <MyScreenings creator={creator} tr={tr} select={setId} />}
+        <SelectedScreening {...{ id, creator, tr, setBusy, setDirty, busy, dirty }} />
     </div>;
-}
-
-function MyScreenings({ creator, tr, select }: { creator: string; tr: boolean; select: (id: string) => void }) {
-    const list = useAllVideos();
-    const own = list.publications.filter(work => work.creator_id === creator && work.availability === 'ACTIVE');
-    return <>
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{tr ? 'Eserlerim' : 'My screenings'}</h1>
-        <p className="text-zinc-300">{tr ? 'Tanıtımını düzenlemek istediğin eseri seç.' : 'Choose a screening to edit its public page.'}</p>
-        {list.loading && <p role="status">{tr ? 'Yükleniyor…' : 'Loading…'}</p>}
-        {!list.loading && !list.error && !own.length && <p>{tr ? 'Bu sayfada sana ait gösterim yok.' : 'No screenings of yours on this page.'}</p>}
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {own.map(work => <button key={work.publication_id} className="group min-w-0 text-left" onClick={() => select(work.publication_id)}>
-                <div className="relative aspect-video overflow-hidden rounded-xl"><PublishedCover item={work} /></div>
-                <span className="mt-3 flex items-center justify-between gap-2 text-lg font-medium group-hover:text-indigo-200 [overflow-wrap:anywhere]">
-                    {work.title}<ArrowUpRight className="size-5 shrink-0" />
-                </span>
-            </button>)}
-        </div>
-        {list.error ? <Button onClick={() => void list.refetch()}>{tr ? 'Tekrar dene' : 'Retry'}</Button>
-            : list.hasNextPage && <Button disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{tr ? 'Önceki gösterimleri tara' : 'Check older screenings'}</Button>}
-    </>;
 }
 
 type Selection = Pick<Props, 'creator' | 'tr'> & {

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import {
-    ACCEPTANCE_ORIGIN, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, SMOKE_DELAYS_MS,
+    ACCEPTANCE_ORIGIN, COMPONENTS, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, SMOKE_DELAYS_MS,
     MEDIA_ACCOUNT, mediaAccount, mediaAccountId, nearPublicKey, request, retry, runProcess, validateRpcUrl, workersDevHost, wranglerRunner,
 } from './v2-testnet-release.mjs';
 
@@ -145,6 +145,7 @@ export const FIXED_VARS = Object.freeze({
     // Only the V1 /v1/playback-tokens path reads it; Market V2 has no session grants, so that path fails closed.
     ACCESS_CONTRACT_ID: MARKET_V2,
     ALLOWED_ORIGINS: ACCEPTANCE_ORIGIN,
+    NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID,
     // Studio-only values (OD19): empty, so the V2 Bridge sees no Studio adapter configuration.
     LIVEPEER_PROJECT_ID: '',
     LIVEPEER_API_TOKEN_NAME: '',

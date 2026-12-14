@@ -500,7 +500,8 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
 
     if (editing) return <ScreeningEditor creator={session.accountId} tr={tr} initialId={step === 'published' ? jobId : null} back={() => setEditing(false)} />;
     const edit = <Button variant="outline" className="min-h-12 rounded-full px-5" onClick={() => setEditing(true)}>
-        <Clapperboard aria-hidden="true" />{tr ? 'Eser tanıtımını düzenle' : 'Edit screening details'}
+        <Clapperboard aria-hidden="true" />{step === 'published' ? (tr ? 'Eser tanıtımını düzenle' : 'Edit screening details')
+            : (tr ? 'Sanatçı paneli' : 'Artist dashboard')}
     </Button>;
     if (step === 'published') {
         return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title={tr ? 'Eserin yayımlandı' : 'Your screening is published'}

@@ -1,5 +1,6 @@
 import { KeyPair } from 'near-api-js';
-import type { FastAuthProvider } from './near';
+import { FAST_AUTH_PROVIDERS, type FastAuthProvider } from '../../../protocol/youtick-market-v2/fast-auth';
+export { FAST_AUTH_PROVIDERS };
 
 export interface Env {
     RELAYER_ENABLED?: string;
@@ -49,18 +50,6 @@ export interface Env {
     /** Per-IP limiter for `/v1/*`; the daily caps alone could be drained by throwaway identities. */
     RELAYER_RATE_LIMITER?: RateLimit;
 }
-
-// Pinned like the web client's NEAR_AUTH_PROVIDERS; mainnet waits for the NEAR Auth approval (X2).
-export const FAST_AUTH_PROVIDERS: Readonly<Record<'testnet' | 'mainnet', FastAuthProvider | null>> = Object.freeze({
-    testnet: Object.freeze({
-        issuer: 'https://login.testnet.fast-auth.com/',
-        signingAudience: 'auth0.jwt.fast-auth.testnet',
-        fastAuthContractId: 'fast-auth.testnet',
-        mpcContractId: 'v1.signer-prod.testnet',
-        fastAuthDomainId: 1,
-    }),
-    mainnet: null,
-});
 
 export interface RelayerConfig {
     network: 'testnet' | 'mainnet';

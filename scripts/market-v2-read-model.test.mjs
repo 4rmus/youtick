@@ -232,3 +232,37 @@ test('market-v2 producer and the indexer share the V2 catalog', async () => {
     assert.deepEqual(emittedV1.filter((name) => !acceptedV1.includes(name)), []);
     assert.deepEqual(setValues(rebuild, 'MARKET_V2_V1_ENVELOPE_EVENTS'), setValues(neardata, 'MARKET_V2_V1_ENVELOPE_EVENTS'));
 });
+
+test('creator report separates pending, settled and reversed sales without exposing individual tickets', async () => {
+    const { readCreatorReport } = await import('../read-model/creator-report.ts');
+    const db = await database();
+    const report = () => readCreatorReport({ ...db, batch: async statements => statements.map(({ sql, values }) => ({
+        success: true, results: db.sqlite.prepare(sql).all(...values),
+    })) }, 'testnet', CONTRACT_ID, vectors.fixture.creator_id);
+    await assert.rejects(report(), /report_unavailable/);
+    const insert = db.sqlite.prepare("INSERT INTO publications VALUES ('testnet', ?, ?, ?, 'Film', 1, '5000000', 'playback', 'ACTIVE', 123, 799)");
+    insert.run(CONTRACT_ID, 'job-001', vectors.fixture.creator_id);
+    insert.run(CONTRACT_ID, 'other', 'someone.testnet');
+    insert.run(CONTRACT_ID, 'empty', vectors.fixture.creator_id);
+    const first = parsed(800, [vectors.events.ticket_purchased, vectors.events.card_ticket_issued]);
+    await applyFinalMarketBlock(db, first);
+    await applyFinalMarketBlock(db, parsed(801, [vectors.events.ticket_watched]));
+    const initial = await report();
+    assert.equal(initial.items.length, 2);
+    const work = initial.items.find(row => row.publication === 'job-001');
+    assert.deepEqual(work, { publication: 'job-001', generation: 1, tickets: 2, cards: 1, starts: 1, reversed: 0,
+        pending: vectors.events.ticket_purchased.data[0].creator_usdc_micro, settled: '0' });
+    assert.equal(initial.items.find(row => row.publication === 'empty').tickets, 0);
+    assert.ok(!JSON.stringify(initial).includes(CRYPTO_TICKET));
+    db.sqlite.exec("UPDATE publications SET availability='TAKEDOWN' WHERE publication_id='job-001'");
+    const removed = (await report()).items.find(row => row.publication === 'job-001');
+    assert.deepEqual(removed, { ...work, pending: '0' });
+    db.sqlite.exec("UPDATE publications SET availability='ACTIVE' WHERE publication_id='job-001'");
+    await applyFinalMarketBlock(db, parsed(802, [vectors.events.ticket_released, vectors.events.card_ticket_voided]));
+    db.sqlite.exec("UPDATE publications SET availability='TAKEDOWN' WHERE publication_id='job-001'");
+    const huge = '99999999999999999999';
+    db.sqlite.prepare("UPDATE market_v2_tickets SET creator_usdc_micro = ? WHERE rail = 'crypto'").run(huge);
+    const after = (await report()).items.find(row => row.publication === 'job-001');
+    assert.deepEqual(after, { ...work, reversed: 1, pending: '0', settled: huge });
+    db.sqlite.close();
+});

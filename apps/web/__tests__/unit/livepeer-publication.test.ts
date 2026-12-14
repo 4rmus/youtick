@@ -34,6 +34,7 @@ import {
     livepeerPublicationCoverUrl,
     parseLivepeerPublication,
     readCreatorBalance,
+    readLivepeerPublicationsCount,
     readLivepeerMediaJob,
     readLivepeerUploadProgress,
     readLivepeerPublications,
@@ -400,6 +401,18 @@ describe('Livepeer publication UI boundary', () => {
         await expect(readLivepeerUploadProgress('job-001')).resolves.toMatchObject({
             publication: PUBLICATION, expired: false,
         });
+    });
+
+    it('does not mistake an unavailable publication count for an empty studio', async () => {
+        state.viewContract.mockResolvedValueOnce(null);
+        await expect(readLivepeerPublicationsCount()).rejects.toThrow('invalid_livepeer_publication_count');
+    });
+
+    it('preserves the full unsigned 128-bit creator balance and rejects overflow', async () => {
+        const max = (1n << 128n) - 1n;
+        state.viewContract.mockResolvedValueOnce(String(max)).mockResolvedValueOnce(String(max + 1n));
+        await expect(readCreatorBalance('creator.testnet')).resolves.toBe(String(max));
+        await expect(readCreatorBalance('creator.testnet')).rejects.toThrow('invalid_creator_balance');
     });
 
     it('reads and withdraws the creator USDC balance', async () => {
