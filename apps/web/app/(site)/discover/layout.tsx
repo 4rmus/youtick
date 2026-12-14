@@ -1,7 +1,8 @@
-import { Metadata } from 'next';
+import type { Metadata } from 'next';
+import { appTitle } from '@/app/(site)/app-title';
+import { v2Config } from '@/lib/v2/config';
 
-export const metadata: Metadata = {
-    title: 'Discover Works',
+const metadata: Metadata = {
     description: 'Explore films, concert recordings and special screenings from independent creators. Get access with a digital ticket.',
     openGraph: {
         title: 'Discover Works | youtick',
@@ -12,6 +13,11 @@ export const metadata: Metadata = {
         description: 'Explore digital-ticketed works from independent creators.',
     },
 };
+
+export async function generateMetadata(): Promise<Metadata> {
+    const title = v2Config() ? await appTitle('/discover', 'Discover Works') : 'Discover Works';
+    return { ...metadata, title };
+}
 
 export default function DiscoverLayout({
     children,

@@ -12,7 +12,7 @@ import {
 import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
 import { ScreeningCover } from '@/components/v2/ScreeningCover';
 import { screeningInfo } from '@/lib/v2/screening-guide';
-import { ticketOffer } from '@/lib/v2/ticket-offer';
+import { displayPrice, ticketOffer } from '@/lib/v2/ticket-offer';
 import { v2Config } from '@/lib/v2/config';
 
 /** V2 buyers sign in with NEAR Auth on the ticket page; the V1 watch page is wallet-only. */
@@ -35,7 +35,7 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
         const details = [artist, work?.genre?.[tr ? 'tr' : 'en'], work?.durationMinutes && `${work.durationMinutes} ${tr ? 'dk' : 'min'}`].filter(Boolean).join(' · ');
         const availability = <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
             <Ticket aria-hidden="true" className="size-4 shrink-0 text-indigo-300" />
-            {languages === null ? '…' : price ?? (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
+            {languages === null ? '…' : price ? displayPrice(price, tr) : (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
         </span>;
 
         if (lead) return <Link href={href} className={`group relative isolate col-span-full flex min-h-80 items-end overflow-hidden rounded-2xl bg-card p-5 sm:min-h-[25rem] sm:p-10 lg:p-12 ${focus}`}>

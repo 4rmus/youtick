@@ -2,9 +2,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const navState = vi.hoisted(() => ({ v2: false, publicTestnetVideoV1: false, menuOpen: false, pathname: '/', accountId: 'creator.testnet' as string | null, connect: vi.fn(), signOut: vi.fn() }));
+const navState = vi.hoisted(() => ({ turkish: false, v2: false, publicTestnetVideoV1: false, menuOpen: false, pathname: '/', accountId: 'creator.testnet' as string | null, connect: vi.fn(), signOut: vi.fn() }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), useState: () => [navState.menuOpen, vi.fn()] }));
 
+vi.mock('@/hooks/useBrowserLanguages', () => ({ useBrowserLanguages: () => ({ turkish: navState.turkish }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => navState.pathname }));
 vi.mock('@/lib/v2/config', () => ({ v2Config: () => navState.v2 ? { marketContractId: 'market.testnet' } : null }));
 vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { enablePaidMediaLivepeerV1: true, get publicTestnetVideoV1() { return navState.publicTestnetVideoV1; } } }));
@@ -22,7 +23,7 @@ import { LegalFooter } from '@/components/legal/LegalFooter';
 
 describe('Navbar', () => {
     afterEach(() => {
-        navState.v2 = false; navState.publicTestnetVideoV1 = false; navState.menuOpen = false; navState.pathname = '/'; navState.accountId = 'creator.testnet';
+        navState.turkish = false; navState.v2 = false; navState.publicTestnetVideoV1 = false; navState.menuOpen = false; navState.pathname = '/'; navState.accountId = 'creator.testnet';
         vi.clearAllMocks();
     });
 
@@ -37,6 +38,26 @@ describe('Navbar', () => {
             expect(html).toContain('href="/studio"');
             expect(html).not.toMatch(/Connect|Disconnect|creator.testnet|href="\/upload"/);
         }
+    });
+
+    it('returns Turkish V2 visitors to the Turkish home and labels English legal destinations', () => {
+        navState.pathname = '/studio';
+        navState.turkish = navState.v2 = true;
+        expect(renderToStaticMarkup(React.createElement(Navbar))).toContain('href="/tr"');
+        const footer = renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }));
+        expect(footer).toContain('href="/tr/report"');
+        expect(footer).toContain('Gizlilik (EN)');
+        expect(footer).not.toContain('Report content');
+    });
+
+    it('keeps the Turkish public menu localized with a connected wallet', () => {
+        navState.pathname = '/tr/report';
+        navState.menuOpen = navState.publicTestnetVideoV1 = true;
+        const menu = renderToStaticMarkup(React.createElement(Navbar));
+        for (const text of ['Hesap değiştir', 'Bağlantıyı kes', 'Menüyü kapat', 'href="/tr"', 'href="/report"', 'English']) {
+            expect(menu).toContain(text);
+        }
+        expect(menu).not.toMatch(/Disconnect|Switch account|Close menu/);
     });
 
     it('keeps V2 navigation off the public site and out of the wallet flow', () => {
@@ -103,6 +124,8 @@ describe('Navbar', () => {
         ['/apply', '/tr/apply', 'tr', 'Türkçe'],
         ['/tr/notify', '/notify', 'en', 'English'],
         ['/faq', '/tr/faq', 'tr', 'Türkçe'],
+        ['/report', '/tr/report', 'tr', 'Türkçe'],
+        ['/tr/report', '/report', 'en', 'English'],
     ])('links %s to the same page in the other language', (pathname, target, lang, label) => {
         navState.pathname = pathname;
         navState.accountId = null;
@@ -116,7 +139,7 @@ describe('Navbar', () => {
 
     it('offers no language link on the English-only legal pages', () => {
         navState.accountId = null;
-        for (const pathname of ['/privacy', '/terms', '/refund-policy', '/report']) {
+        for (const pathname of ['/privacy', '/terms', '/refund-policy']) {
             navState.pathname = pathname;
             expect(renderToStaticMarkup(React.createElement(Navbar))).not.toContain('hrefLang=');
         }

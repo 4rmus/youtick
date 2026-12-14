@@ -216,7 +216,7 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
         { href: '/terms', label: copy.footer.terms },
         ...(copy.footer.refund ? [{ href: '/refund-policy', label: copy.footer.refund }] : []),
         { href: '/privacy', label: copy.footer.privacy },
-        { href: '/report', label: copy.footer.report },
+        { href: locale === 'tr' ? '/tr/report' : '/report', label: copy.footer.report },
     ];
     return (
         <footer className="border-t border-white/10 bg-black text-zinc-300">

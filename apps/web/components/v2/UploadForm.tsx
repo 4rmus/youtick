@@ -55,13 +55,13 @@ export function studioPrice(price: string): string | null {
     }
 }
 
-function fileSize(bytes: number): string {
+function fileSize(bytes: number, tr: boolean): string {
     if (bytes < 1000) return `${bytes} B`;
     const scale = bytes >= 1e9 ? 1e9 : bytes >= 1e6 ? 1e6 : 1e3;
-    return `${Number((bytes / scale).toFixed(2))} ${scale === 1e9 ? 'GB' : scale === 1e6 ? 'MB' : 'KB'}`;
+    return `${Number((bytes / scale).toFixed(2)).toLocaleString(tr ? 'tr-TR' : 'en-GB', { useGrouping: false })} ${scale === 1e9 ? 'GB' : scale === 1e6 ? 'MB' : 'KB'}`;
 }
 
-const ERRORS: Record<string, string> = {
+const ERRORS = {
     empty_file: 'This file is empty. Choose a video with content.',
     unsupported_video_type: 'This video format is not supported. Check the file type and extension.',
     source_limit_exceeded: 'This file is larger than the upload limit.',
@@ -101,18 +101,65 @@ const ERRORS: Record<string, string> = {
     popup_blocked: 'Your browser blocked the approval window. Allow pop-ups for this site and try again.',
 };
 
+const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
+    empty_file: 'Bu dosya boş. Başka bir video seç.',
+    unsupported_video_type: 'Bu video biçimi desteklenmiyor. Dosya türünü ve uzantısını kontrol et.',
+    source_limit_exceeded: 'Dosya boyutu yükleme sınırını aşıyor.',
+    invalid_title: `En fazla ${MAX_TITLE_BYTES} bayt uzunluğunda, kontrol karakteri içermeyen bir başlık gir.`,
+    invalid_ticket_price: `En az ${MIN_PRICE} USDC gir. Virgülden sonra en fazla altı basamak kullanabilirsin. Örneğin 7,50.`,
+    insufficient_balance: 'Bakiyen yükleme ücretini karşılamıyor.',
+    near_auth_login_cancelled: 'Ödeme iptal edildi.',
+    near_auth_access_denied: 'Ödeme onaylanmadı.',
+    approval_rejected: 'Ödeme onaylanmadı. Tekrar dene.',
+    approval_expired: 'Onay süresi doldu. Tekrar dene.',
+    delegate_stale: 'Onay süresi doldu. Tekrar dene.',
+    identity_limit_reached: 'Günlük yükleme sınırına ulaştın.',
+    daily_limit_reached: 'Bugün için yüklemeler durduruldu. Yarın tekrar dene.',
+    rate_limited: 'Çok fazla deneme yapıldı. Bir dakika sonra tekrar dene.',
+    uploads_paused: 'Yüklemeler duraklatıldı. Daha sonra tekrar dene.',
+    admission_closed: 'Hesabın henüz yüklemeye açık değil. youtick.net/tr/apply üzerinden başvurabilir veya contact@youtick.net adresine yazabilirsin.',
+    admission_denied: 'Şu anda yoğunluk var. Birkaç dakika sonra tekrar dene.',
+    provider_admission_closed: 'Yükleme kapasitesi dolu. Daha sonra tekrar dene. Ücret alınmadı.',
+    media_provider_not_ready: 'Şu anda video yüklenemiyor. Ücret alınmadı. Daha sonra tekrar dene.',
+    profile_not_allowed: 'Bu sürümle yükleme başlatılamıyor. Sayfayı yenile veya uygulamayı güncelle. Ücret alınmadı.',
+    job_conflict: 'Bu yükleme zaten kayıtlı. Sayfayı yenileyip baştan başla.',
+    draft_check_failed: 'Önceki yüklemen kontrol edilemedi. Videoyu tekrar seç.',
+    upload_not_confirmed: 'Yükleme henüz doğrulanamadı. Tekrar denemeden önce durumunu kontrol et.',
+    livepeer_draft_write_failed: 'Tarayıcın yükleme bilgilerini kaydedemedi. Site verilerinin kaydedilmesine izin verildiğini kontrol et.',
+    livepeer_pending_upload_exists: 'Bekleyen bir yüklemen var. Durumunu kontrol etmek için ilk seçtiğin dosyayı seç.',
+    livepeer_paid_job_conflict: 'Kayıtlı yükleme, hesapla veya eserle eşleşmiyor. Devam etmeden önce destek al.',
+    livepeer_job_missing: 'Yükleme henüz görünmüyor. Bir dakika sonra tekrar kontrol et.',
+    livepeer_processing_timeout: 'Ücret ödendi. Video hâlâ işleniyor. Bu sekmeyi açık tut ve daha sonra tekrar kontrol et.',
+    livepeer_upload_expired: 'Video işlenmeden yükleme süresi doldu. Ücret iade edilmez. Yeni bir yükleme başlat.',
+    livepeer_provider_failed: 'Video işlenemedi. Ücret iade edilmez. Başka bir dosyayla yeni bir yükleme başlat.',
+    provider_recovery_not_ready: 'Yüklemeye henüz devam edilemiyor. Daha sonra tekrar kontrol et.',
+    livepeer_resume_required: 'Devam etmeden önce ilk yüklemeyi kontrol et.',
+    upload_cancel_denied: 'Video alındığı veya işlem sona erdiği için yükleme silinemiyor. Durumu görmek için yüklemeye devam et.',
+    livepeer_already_published: 'Bu eser zaten yayımlandı.',
+    livepeer_resume_file_mismatch: 'Yüklemeyi başlatırken kullandığın dosyayı seç.',
+    account_not_ready: 'Hesabın hazırlanıyor. Bir dakika sonra tekrar dene.',
+    popup_blocked: 'Tarayıcın onay penceresini engelledi. Açılır pencerelere izin verip tekrar dene.',
+};
+
 /** Preflight refusals with a Bridge reason; any other reason keeps the `admission_denied` copy. */
 const ADMISSION_ERRORS: Partial<Record<LivepeerAdmissionReason, string>> = {
+    source_too_large: ERRORS.source_limit_exceeded,
     reservation_budget: 'Another upload is in progress on the platform. Please try again in a few minutes. No fee was taken.',
     active_upload: 'You already have an upload in progress. Finish it, or wait about 30 minutes after leaving it, before starting another. No fee was taken.',
     daily_limit: 'You have used today\'s upload attempts. Please try again after midnight UTC. No fee was taken.',
     capacity: 'Uploads are at capacity right now. Please try again in a few minutes. No fee was taken.',
 };
 
-/** Codes whose copy differs once the fee is paid (the upload intent and later). */
-const PAID_ERRORS: Record<string, string> = {
-    provider_admission_closed: 'Uploads are at capacity right now. Your fee is paid and this upload stays here; use Resume later.',
+const ADMISSION_ERRORS_TR: Partial<Record<LivepeerAdmissionReason, string>> = {
+    source_too_large: ERRORS_TR.source_limit_exceeded,
+    reservation_budget: 'Platformda başka bir yükleme devam ediyor. Birkaç dakika sonra tekrar dene. Ücret alınmadı.',
+    active_upload: 'Devam eden bir yüklemen var. Önce onu tamamla veya kapattıktan sonra yaklaşık 30 dakika bekle. Ücret alınmadı.',
+    daily_limit: 'Günlük yükleme hakkını kullandın. UTC ile gece yarısından sonra tekrar dene. Ücret alınmadı.',
+    capacity: 'Yükleme kapasitesi dolu. Birkaç dakika sonra tekrar dene. Ücret alınmadı.',
 };
+
+/** Codes whose copy differs once the fee is paid (the upload intent and later). */
+const PAID_CAPACITY = 'Uploads are at capacity right now. Your fee is paid and this upload stays here; use Resume later.';
 
 // Only definite refusals let the creator retry after a fee request left the browser.
 const FEE_REFUSALS = new Set([
@@ -123,35 +170,47 @@ const FEE_REFUSALS = new Set([
 
 type Step = 'idle' | 'checking' | 'paying' | 'confirming' | 'resuming' | 'uploading' | 'processing' | 'discarding' | 'published' | 'error';
 
-export function uploadErrorMessage(error: unknown, feePaid = false): string {
-    if (error instanceof LivepeerAdmissionDeniedError && error.reason && ADMISSION_ERRORS[error.reason]) {
-        return ADMISSION_ERRORS[error.reason]!;
+export function uploadErrorMessage(error: unknown, feePaid = false, tr = false): string {
+    const refusals = tr ? ADMISSION_ERRORS_TR : ADMISSION_ERRORS;
+    if (error instanceof LivepeerAdmissionDeniedError && error.reason && refusals[error.reason]) {
+        return refusals[error.reason]!;
     }
-    const code = error instanceof UploadError || error instanceof Error ? error.message : '';
-    return (feePaid ? PAID_ERRORS[code] : undefined) ?? ERRORS[code]
-        ?? (feePaid ? 'The upload was interrupted. Use Resume to check the same upload.'
-            : 'We couldn’t complete the upload. Check your connection and try again.');
+    const code = error instanceof Error ? error.message : '';
+    if (feePaid && ['near_auth_login_cancelled', 'near_auth_access_denied', 'approval_rejected'].includes(code)) {
+        return tr ? 'Yüklemeye devam etme onayı alınamadı. Önceki ödemen geçerli.'
+            : 'Resuming the upload was not approved. Your earlier payment still applies.';
+    }
+    if (feePaid && code === 'provider_admission_closed') {
+        return tr ? 'Ücret ödendi. Şu anda kapasite dolu. Daha sonra aynı yüklemeye devam edebilirsin.' : PAID_CAPACITY;
+    }
+    if (Object.hasOwn(ERRORS, code)) return (tr ? ERRORS_TR : ERRORS)[code as keyof typeof ERRORS];
+    if (feePaid) return tr ? 'Yükleme kesildi. Tekrar ödeme yapmadan aynı yüklemeye devam et.' : 'The upload was interrupted. Use Resume to check the same upload.';
+    return tr ? 'Yükleme tamamlanamadı. Bağlantını kontrol edip tekrar dene.' : 'We couldn’t complete the upload. Check your connection and try again.';
 }
 
 export function UploadForm() {
     const { config, session } = useNearAuthV2();
+    const { turkish: tr } = useBrowserLanguages();
     // The V1 upload client signs its Bridge envelopes with NEAR_CONFIG.marketContractId; V2 uploads
     // need that to be Market V2, which the V2 web environment sets.
     const configured = FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === config.marketContractId;
 
     if (!configured) {
-        return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title="Uploads are not open here"
-            description="This environment is not configured for V2 uploads." />;
+        return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title={tr ? 'Yüklemeler kapalı' : 'Uploads are not open here'}
+            description={tr ? 'Bu ortamda video yükleme özelliği kullanılamıyor.' : 'This environment is not configured for V2 uploads.'} />;
     }
     if (session.status !== 'signed_in') {
-        return <Card className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
+        return <Card lang={tr ? 'tr' : 'en'} className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
             <Image src={artistPhoto} alt="" className="aspect-video w-full object-cover object-left md:h-full" />
             <div className="min-w-0 space-y-5 self-center p-5 sm:p-9 md:py-14">
-                <p className="flex items-center gap-2 text-sm font-medium text-indigo-200"><Clapperboard aria-hidden="true" className="size-5" />Creator studio</p>
-                <h1 className="text-3xl font-semibold tracking-tight">Upload a screening</h1>
-                <p className="leading-relaxed text-zinc-300">Choose a video and set your ticket price. You’ll see the upload fee before you approve it.</p>
-                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel /></div>
-                <p className="text-sm text-zinc-400">Need creator access? <Link href="/apply" className="text-white underline underline-offset-4">Apply as an artist</Link></p>
+                <p className="flex items-center gap-2 text-sm font-medium text-indigo-200"><Clapperboard aria-hidden="true" className="size-5" />{tr ? 'Sanatçı stüdyosu' : 'Creator studio'}</p>
+                <h1 className="text-3xl font-semibold tracking-tight">{tr ? 'Eser yükle' : 'Upload a screening'}</h1>
+                <p className="leading-relaxed text-zinc-300">{tr
+                    ? 'Videonu seç ve bilet fiyatını belirle. Yükleme ücretini onaylamadan önce göreceksin.'
+                    : 'Choose a video and set your ticket price. You’ll see the upload fee before you approve it.'}</p>
+                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel turkish={tr} /></div>
+                <p className="text-sm text-zinc-400">{tr ? 'Yükleme iznin yok mu?' : 'Need creator access?'}{' '}
+                    <Link href={tr ? '/tr/apply' : '/apply'} className="text-white underline underline-offset-4">{tr ? 'Sanatçı olarak başvur' : 'Apply as an artist'}</Link></p>
             </div>
         </Card>;
     }
@@ -185,6 +244,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const fee = file && source?.ok ? livepeerUploadFeeUsdc(file.size) : null;
     const availableBalance = balance.isError ? undefined : balance.data;
     const enough = fee !== null && availableBalance !== undefined && BigInt(availableBalance) >= BigInt(fee);
+    const usdc = (micro: string) => tr ? formatUsdc(micro).replace('.', ',') : formatUsdc(micro);
     const priceUsdc = studioPrice(price);
     const titleBytes = new TextEncoder().encode(title.trim()).length;
     const titleValid = validUploadTitle(title);
@@ -192,7 +252,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
 
     function fail(reason: unknown, feePaid = false) {
         setStep('error');
-        setError(uploadErrorMessage(reason, feePaid));
+        setError(uploadErrorMessage(reason, feePaid, tr));
     }
 
     async function selectFile(selected: File | null) {
@@ -443,121 +503,123 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         <Clapperboard aria-hidden="true" />{tr ? 'Eser tanıtımını düzenle' : 'Edit screening details'}
     </Button>;
     if (step === 'published') {
-        return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title="Your screening is published"
-            description="Open the ticket page to check how your screening appears.">
+        return <ScreenState tone="success" icon={<CheckCircle2 className="size-7" />} title={tr ? 'Eserin yayımlandı' : 'Your screening is published'}
+            description={tr ? 'Eserinin nasıl göründüğünü gösterim sayfasında kontrol edebilirsin.' : 'Open the ticket page to check how your screening appears.'}>
             <p className="text-xl font-semibold [overflow-wrap:anywhere]">{title.trim()}</p>
             <div className="mt-5">{edit}</div>
-            <Button asChild className="mt-3 min-h-12 rounded-full"><Link href={`/tickets/buy?publication=${encodeURIComponent(jobId ?? '')}`}>Open the ticket page <ArrowUpRight /></Link></Button>
+            <Button asChild className="mt-3 min-h-12 rounded-full"><Link href={`/tickets/buy?publication=${encodeURIComponent(jobId ?? '')}`}>{tr ? 'Gösterim sayfasını aç' : 'Open the ticket page'} <ArrowUpRight /></Link></Button>
         </ScreenState>;
     }
 
     const busy = step !== 'idle' && step !== 'error';
     const locked = busy || recovery !== 'new';
     const action = 'min-h-12 w-full gap-2 whitespace-normal rounded-full px-5 text-base font-semibold';
-    return <div className="mx-auto max-w-5xl space-y-4 sm:space-y-6">
+    return <div lang={tr ? 'tr' : 'en'} className="mx-auto max-w-5xl space-y-4 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <p className="hidden items-center gap-2 text-sm font-medium text-indigo-200 sm:inline-flex"><Clapperboard aria-hidden="true" className="size-5" />Creator studio</p>
-            <div className="min-w-0 max-sm:w-full max-sm:[&_span]:text-xs [&_button]:min-h-11 [&_code]:break-all"><SignedInBar busy={busy} /></div>
+            <p className="hidden items-center gap-2 text-sm font-medium text-indigo-200 sm:inline-flex"><Clapperboard aria-hidden="true" className="size-5" />{tr ? 'Sanatçı stüdyosu' : 'Creator studio'}</p>
+            <div className="min-w-0 max-sm:w-full max-sm:[&_span]:text-xs [&_button]:min-h-11 [&_code]:break-all"><SignedInBar busy={busy} tr={tr} /></div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Upload a screening</h1>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{tr ? 'Eser yükle' : 'Upload a screening'}</h1>
             {!locked && edit}
         </div>
         <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:gap-8">
             <div className="min-w-0 space-y-4 sm:space-y-5">
                 <div>
                     <label className="relative flex min-h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-indigo-300/60 bg-indigo-400/[0.06] p-4 text-center focus-within:ring-2 focus-within:ring-indigo-300 hover:border-indigo-200 sm:min-h-48 sm:gap-2 sm:p-5">
-                        <input type="file" aria-label="Video file" aria-describedby="studio-formats" accept={LIVEPEER_SOURCE_ACCEPT} disabled={locked}
+                        <input type="file" aria-label={tr ? 'Video dosyası' : 'Video file'} aria-describedby="studio-formats" accept={LIVEPEER_SOURCE_ACCEPT} disabled={locked}
                             className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
                             onChange={(event) => {
                                 void selectFile(event.target.files?.[0] ?? null);
                                 event.target.value = '';
                             }} />
                         {file ? <FileVideo className="size-7 text-indigo-300" aria-hidden="true" /> : <CloudUpload className="size-8 text-indigo-300" aria-hidden="true" />}
-                        <span className="max-w-full text-lg font-semibold [overflow-wrap:anywhere]">{file ? file.name : 'Choose a video'}</span>
-                        {file && <span className="text-sm text-zinc-300">{fileSize(file.size)}{!locked && <span className="ml-3 underline underline-offset-4">Change file</span>}</span>}
-                        <span id="studio-formats" className={source?.ok ? 'sr-only sm:not-sr-only sm:text-sm sm:text-zinc-400' : 'text-sm text-zinc-400'}>{FORMATS} · Up to {fileSize(livepeerSourceMaxBytes())}</span>
+                        <span className="max-w-full text-lg font-semibold [overflow-wrap:anywhere]">{file ? file.name : tr ? 'Video seç' : 'Choose a video'}</span>
+                        {file && <span className="text-sm text-zinc-300">{fileSize(file.size, tr)}{!locked && <span className="ml-3 underline underline-offset-4">{tr ? 'Dosyayı değiştir' : 'Change file'}</span>}</span>}
+                        <span id="studio-formats" className={source?.ok ? 'sr-only sm:not-sr-only sm:text-sm sm:text-zinc-400' : 'text-sm text-zinc-400'}>{FORMATS} · {tr ? 'En fazla' : 'Up to'} {fileSize(livepeerSourceMaxBytes(), tr)}</span>
                     </label>
-                    {savedName && !file && <p className="mt-2 text-sm text-indigo-200 [overflow-wrap:anywhere]">To check your previous upload, choose {savedName}.</p>}
-                    {source && !source.ok && <p role="alert" className="mt-2 text-sm text-red-300">{ERRORS[source.error]}</p>}
+                    {savedName && !file && <p className="mt-2 text-sm text-indigo-200 [overflow-wrap:anywhere]">{tr ? `Önceki yüklemeyi kontrol etmek için ${savedName} dosyasını seç.` : `To check your previous upload, choose ${savedName}.`}</p>}
+                    {source && !source.ok && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS)[source.error]}</p>}
                 </div>
                 <div>
                     <div className="mb-2 flex items-baseline justify-between gap-3">
-                        <label htmlFor="studio-title" className="font-medium">Screening title</label>
-                        <span className="text-sm tabular-nums text-zinc-400">{titleBytes} / {MAX_TITLE_BYTES} bytes</span>
+                        <label htmlFor="studio-title" className="font-medium">{tr ? 'Eser adı' : 'Screening title'}</label>
+                        <span className="text-sm tabular-nums text-zinc-400">{titleBytes} / {MAX_TITLE_BYTES} {tr ? 'bayt' : 'bytes'}</span>
                     </div>
-                    <input id="studio-title" className={field} value={title} disabled={locked} required placeholder="As it will appear on the ticket"
+                    <input id="studio-title" className={field} value={title} disabled={locked} required placeholder={tr ? 'Bilette görünecek ad' : 'As it will appear on the ticket'}
                         aria-invalid={!!title && !titleValid} onChange={(event) => { setTitle(event.target.value); setError(''); }} />
                     {title && !titleValid && <p role="alert" className="mt-2 text-sm text-red-300">
-                        {titleBytes > MAX_TITLE_BYTES ? 'Shorten the title. Some characters use more than one byte.' : 'Enter a visible title without control characters.'}
+                        {titleBytes > MAX_TITLE_BYTES
+                            ? (tr ? 'Eser adını kısalt. Bazı harfler birden fazla bayt kullanır.' : 'Shorten the title. Some characters use more than one byte.')
+                            : (tr ? 'Görünür karakterlerden oluşan bir eser adı gir.' : 'Enter a visible title without control characters.')}
                     </p>}
                 </div>
                 <div>
-                    <label htmlFor="studio-price" className="mb-2 block font-medium">Ticket price</label>
+                    <label htmlFor="studio-price" className="mb-2 block font-medium">{tr ? 'Bilet fiyatı' : 'Ticket price'}</label>
                     <div className="relative">
-                        <input id="studio-price" className={`${field} pr-20`} disabled={locked} required inputMode="decimal" value={price}
-                            aria-invalid={!priceUsdc} aria-describedby="studio-price-hint" onChange={(event) => { setPrice(event.target.value); setError(''); }} />
+                        <input id="studio-price" className={`${field} pr-20`} disabled={locked} required inputMode="decimal" value={tr ? price.replace('.', ',') : price}
+                            aria-invalid={!priceUsdc} aria-describedby="studio-price-hint" onChange={(event) => { setPrice(tr ? event.target.value.replace(',', '.') : event.target.value); setError(''); }} />
                         <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-zinc-300">USDC</span>
                     </div>
-                    <p id="studio-price-hint" className="mt-2 text-sm text-zinc-400">Minimum {MIN_PRICE} USDC per ticket, VAT included.</p>
-                    {!priceUsdc && <p role="alert" className="mt-2 text-sm text-red-300">{ERRORS.invalid_ticket_price}</p>}
+                    <p id="studio-price-hint" className="mt-2 text-sm text-zinc-400">{tr ? `Bilet başına KDV dahil en az ${MIN_PRICE} USDC.` : `Minimum ${MIN_PRICE} USDC per ticket, VAT included.`}</p>
+                    {!priceUsdc && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS).invalid_ticket_price}</p>}
                 </div>
             </div>
             <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:space-y-5 sm:p-7">
-                <h2 className="hidden text-xl font-semibold tracking-tight sm:block">Upload summary</h2>
+                <h2 className="hidden text-xl font-semibold tracking-tight sm:block">{tr ? 'Yükleme özeti' : 'Upload summary'}</h2>
                 <dl className="space-y-2 text-sm text-zinc-300 sm:space-y-4">
                     <div className="flex flex-wrap justify-between gap-2">
-                        <dt>Ticket price</dt><dd className="font-medium text-white">{priceUsdc ? `${formatUsdc(priceUsdc)} USDC` : '—'}</dd>
+                        <dt>{tr ? 'Bilet fiyatı' : 'Ticket price'}</dt><dd className="font-medium text-white">{priceUsdc ? `${usdc(priceUsdc)} USDC` : '—'}</dd>
                     </div>
                     <div className="flex flex-wrap justify-between gap-2">
-                        <dt>Your balance</dt><dd className="font-medium text-white">{availableBalance !== undefined ? `${formatUsdc(availableBalance)} USDC` : balance.isError ? 'Unavailable' : 'Checking…'}</dd>
+                        <dt>{tr ? 'Bakiyen' : 'Your balance'}</dt><dd className="font-medium text-white">{availableBalance !== undefined ? `${usdc(availableBalance)} USDC` : balance.isError ? (tr ? 'Alınamadı' : 'Unavailable') : (tr ? 'Kontrol ediliyor…' : 'Checking…')}</dd>
                     </div>
                     <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-white/15 pt-3 text-base font-medium text-white sm:pt-5">
-                        <dt>Upload fee</dt><dd className="text-xl font-semibold">{fee ? `${formatUsdc(fee)} USDC` : '—'}</dd>
+                        <dt>{tr ? 'Yükleme ücreti' : 'Upload fee'}</dt><dd className="text-xl font-semibold">{fee ? `${usdc(fee)} USDC` : '—'}</dd>
                     </div>
                 </dl>
                 {!locked && balance.isError && <p role="alert" className="text-sm text-amber-200">
-                    We couldn’t check your balance. <button className="min-h-11 underline" onClick={() => void balance.refetch()} disabled={balance.isFetching}>Try again</button>
+                    {tr ? 'Bakiye kontrol edilemedi.' : 'We couldn’t check your balance.'}{' '}<button className="min-h-11 underline" onClick={() => void balance.refetch()} disabled={balance.isFetching}>{tr ? 'Tekrar dene' : 'Try again'}</button>
                 </p>}
                 {!locked && fee && availableBalance !== undefined && !enough && <p role="alert" className="text-sm text-amber-200">
-                    Your balance is short by {formatUsdc(String(BigInt(fee) - BigInt(availableBalance)))} USDC.{' '}
+                    {tr ? 'Eksik bakiye' : 'Your balance is short by'} {usdc(String(BigInt(fee) - BigInt(availableBalance)))} USDC.{' '}
                     {NEAR_NETWORK === 'testnet'
-                        ? <>Send test USDC to your account <code className="break-all">{session.accountId}</code>.</>
-                        : 'Please write to contact@youtick.net.'}
-                    <button className="block min-h-11 underline" disabled={balance.isFetching} onClick={() => void balance.refetch()}>Refresh balance</button>
+                        ? <>{tr ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.</>
+                        : tr ? 'contact@youtick.net adresine yazabilirsin.' : 'Please write to contact@youtick.net.'}
+                    <button className="block min-h-11 underline" disabled={balance.isFetching} onClick={() => void balance.refetch()}>{tr ? 'Bakiyeyi yenile' : 'Refresh balance'}</button>
                 </p>}
-                {!locked && source?.ok && !title && <p className="text-sm text-zinc-300">Enter a screening title to continue.</p>}
+                {!locked && source?.ok && !title && <p className="text-sm text-zinc-300">{tr ? 'Devam etmek için eser adını gir.' : 'Enter a screening title to continue.'}</p>}
                 {step === 'error' && error && <p className="text-sm text-red-300" role="alert">{error}</p>}
                 {!pending && <p className="text-sm leading-relaxed text-zinc-400">{resumable
-                    ? 'Fee paid. Keep this tab open. You can resume without paying again.'
-                    : 'The processing fee is non-refundable. Keep this tab open until the upload finishes.'}</p>}
+                    ? (tr ? 'Ücret ödendi. Bu sekmeyi açık tut. Tekrar ödemeden devam edebilirsin.' : 'Fee paid. Keep this tab open. You can resume without paying again.')
+                    : (tr ? 'Yükleme ücreti iade edilmez. Yükleme bitene kadar bu sekmeyi açık tut.' : 'The processing fee is non-refundable. Keep this tab open until the upload finishes.')}</p>}
                 {busy ? <div role="status" className="space-y-3">
                     <p className="flex items-center gap-2 font-medium"><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-                        {step === 'checking' && 'Checking your video…'}
-                        {step === 'paying' && 'Waiting for your approval…'}
-                        {step === 'confirming' && 'Confirming the upload fee…'}
-                        {step === 'resuming' && 'Checking your upload…'}
-                        {step === 'uploading' && `Uploading video · ${progress}%`}
-                        {step === 'processing' && 'Upload complete. Processing your video…'}
-                        {step === 'discarding' && 'Discarding upload…'}
+                        {step === 'checking' && (tr ? 'Video kontrol ediliyor…' : 'Checking your video…')}
+                        {step === 'paying' && (tr ? 'Onayın bekleniyor…' : 'Waiting for your approval…')}
+                        {step === 'confirming' && (tr ? 'Yükleme ücreti doğrulanıyor…' : 'Confirming the upload fee…')}
+                        {step === 'resuming' && (tr ? 'Yükleme kontrol ediliyor…' : 'Checking your upload…')}
+                        {step === 'uploading' && (tr ? `Video yükleniyor · %${progress}` : `Uploading video · ${progress}%`)}
+                        {step === 'processing' && (tr ? 'Yükleme tamamlandı. Video işleniyor…' : 'Upload complete. Processing your video…')}
+                        {step === 'discarding' && (tr ? 'Yükleme siliniyor…' : 'Discarding upload…')}
                     </p>
-                    {step === 'uploading' && <progress className="block h-2 w-full appearance-none overflow-hidden rounded-full bg-zinc-700 [&::-moz-progress-bar]:bg-indigo-300 [&::-webkit-progress-bar]:bg-zinc-700 [&::-webkit-progress-value]:bg-indigo-300" value={progress} max={100} aria-label="Upload progress" />}
+                    {step === 'uploading' && <progress className="block h-2 w-full appearance-none overflow-hidden rounded-full bg-zinc-700 [&::-moz-progress-bar]:bg-indigo-300 [&::-webkit-progress-bar]:bg-zinc-700 [&::-webkit-progress-value]:bg-indigo-300" value={progress} max={100} aria-label={tr ? 'Yükleme ilerlemesi' : 'Upload progress'} />}
                 </div> : pending ? <>
-                    {!error && <p role="status" className="text-sm text-amber-200">The upload is still unconfirmed. Check again in a minute.</p>}
-                    <Button className={action} onClick={() => void selectFile(file)}>Check upload status</Button>
-                    <p className="text-sm text-zinc-300">Don’t pay again. If the status doesn’t change, <a href="mailto:contact@youtick.net" className="underline">contact support</a>.</p>
+                    {!error && <p role="status" className="text-sm text-amber-200">{tr ? 'Yükleme henüz doğrulanamadı. Bir dakika sonra tekrar kontrol et.' : 'The upload is still unconfirmed. Check again in a minute.'}</p>}
+                    <Button className={action} onClick={() => void selectFile(file)}>{tr ? 'Yükleme durumunu kontrol et' : 'Check upload status'}</Button>
+                    <p className="text-sm text-zinc-300">{tr ? 'Tekrar ödeme yapma. Durum değişmezse' : 'Don’t pay again. If the status doesn’t change,'}{' '}<a href="mailto:contact@youtick.net" className="underline">{tr ? 'destek al' : 'contact support'}</a>.</p>
                 </> : resumable ? <>
-                    <Button className={action} onClick={() => void resume()}>{recovery === 'processing' ? 'Check processing status' : 'Resume this upload'}</Button>
-                    {recovery === 'paid' && <Button variant="ghost" className="min-h-11 w-full text-zinc-300" onClick={() => discardDialog.current?.showModal()}>Discard this upload</Button>}
+                    <Button className={action} onClick={() => void resume()}>{recovery === 'processing' ? (tr ? 'İşlem durumunu kontrol et' : 'Check processing status') : (tr ? 'Yüklemeye devam et' : 'Resume this upload')}</Button>
+                    {recovery === 'paid' && <Button variant="ghost" className="min-h-11 w-full text-zinc-300" onClick={() => discardDialog.current?.showModal()}>{tr ? 'Yüklemeyi sil' : 'Discard this upload'}</Button>}
                 </> : <Button className={action} disabled={!ready} onClick={() => void start()}>
-                    {fee ? `Pay ${formatUsdc(fee)} USDC and upload` : 'Pay and upload'}
+                    {fee ? (tr ? `${usdc(fee)} USDC öde ve yükle` : `Pay ${usdc(fee)} USDC and upload`) : (tr ? 'Öde ve yükle' : 'Pay and upload')}
                 </Button>}
                 <dialog ref={discardDialog} aria-labelledby="discard-title" className="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-2xl border border-white/15 bg-zinc-950 p-6 text-white backdrop:bg-black/75">
-                    <h2 id="discard-title" className="text-xl font-semibold">Discard this upload?</h2>
-                    <p className="text-zinc-300">You won’t be able to resume this upload. The fee will not be refunded.</p>
+                    <h2 id="discard-title" className="text-xl font-semibold">{tr ? 'Yükleme silinsin mi?' : 'Discard this upload?'}</h2>
+                    <p className="text-zinc-300">{tr ? 'Bu yüklemeye daha sonra devam edemezsin. Ücret iade edilmez.' : 'You won’t be able to resume this upload. The fee will not be refunded.'}</p>
                     <div className="flex flex-wrap justify-end gap-3">
-                        <Button variant="outline" className="min-h-11" onClick={() => discardDialog.current?.close()}>Keep upload</Button>
-                        <Button className="min-h-11 bg-red-300 text-black hover:bg-red-200" onClick={() => { discardDialog.current?.close(); void discard(); }}>Discard permanently</Button>
+                        <Button variant="outline" className="min-h-11" onClick={() => discardDialog.current?.close()}>{tr ? 'Yüklemeyi koru' : 'Keep upload'}</Button>
+                        <Button className="min-h-11 bg-red-300 text-black hover:bg-red-200" onClick={() => { discardDialog.current?.close(); void discard(); }}>{tr ? 'Kalıcı olarak sil' : 'Discard permanently'}</Button>
                     </div>
                 </dialog>
             </Card>

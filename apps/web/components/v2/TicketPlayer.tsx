@@ -30,7 +30,7 @@ const ticketCopy = {
         code: (value: string) => `Bilet kodun (${value}) video oynarken ekranda görünür.`,
         pending: 'Biletin doğrulanıyor. Biraz sonra tekrar dene.',
         denied: DEVICE_LINK_ENABLED
-            ? 'Bu cihazın bağlantısı sona ermiş olabilir. Sayfayı yenileyip “Watch on this device” seçeneğini kullan.'
+            ? 'Bu cihazın bağlantısı sona ermiş olabilir. Sayfayı yenileyip “Bu cihazda izle” seçeneğini kullan.'
             : 'Bu biletle bu cihazda izleyemiyorsun.',
         expired: 'İzleme oturumun sona erdi. Devam etmek için tekrar dene.',
     },

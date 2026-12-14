@@ -4,6 +4,13 @@ import { cryptoRailEnabled } from './funding';
 
 export const CARD_RAIL = cardRailFromEnv();
 
+// Formatting is display-only. Card checkout verifies the original dollar label against the order.
+export function displayPrice(label: string, tr: boolean): string {
+    if (!tr) return label;
+    const localized = label.replace('.', ',');
+    return localized.startsWith('$') ? `${localized.slice(1)} USD` : localized;
+}
+
 /** Discover and checkout must agree before showing a price or asking for sign-in. */
 export function ticketOffer(
     item: { price_usdc: string; availability: string } | null | undefined,

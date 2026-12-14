@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
+import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
+import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
 
 interface GlobalErrorProps {
   error: Error & { digest?: string };
@@ -10,13 +12,16 @@ interface GlobalErrorProps {
 // This error boundary catches errors in the root layout
 // It must render its own <html> and <body> tags
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
+  const { languages, turkish } = useBrowserLanguages();
+  const pathname = languages ? window.location.pathname : '';
+  const tr = pathname === '/tr' || pathname.startsWith('/tr/') || (turkish && Object.hasOwn(TURKISH_APP_TITLES, pathname));
   useEffect(() => {
     // Log critical errors - this is a root-level failure
     console.error('Global error (root layout):', error);
   }, [error]);
 
   return (
-    <html lang="en">
+    <html lang={tr ? 'tr' : 'en'}>
       <body className="bg-black">
         <div className="min-h-screen flex items-center justify-center px-4">
           <div className="max-w-md w-full text-center">
@@ -39,17 +44,17 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
             </div>
 
             <h1 className="text-3xl font-bold text-white mb-4">
-              Application Error
+              {tr ? 'Uygulama hatası' : 'Application Error'}
             </h1>
 
             <p className="text-zinc-400 mb-6">
-              A critical error occurred. We apologize for the inconvenience.
-              Please refresh the page or try again later.
+              {tr ? 'Uygulama yüklenemedi. Sayfayı yenile veya daha sonra tekrar dene.'
+                : 'A critical error occurred. We apologize for the inconvenience. Please refresh the page or try again later.'}
             </p>
 
             {error.digest && (
               <p className="text-xs text-zinc-500 mb-6">
-                Error ID: {error.digest}
+                {tr ? 'Hata kodu' : 'Error ID'} · {error.digest}
               </p>
             )}
 
@@ -59,14 +64,14 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
                 onClick={reset}
                 className="px-6 py-3 bg-near-green hover:bg-near-green/80 text-near-black font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green"
               >
-                Try again
+                {tr ? 'Tekrar dene' : 'Try again'}
               </button>
               <button
                 type="button"
                 onClick={() => window.location.reload()}
                 className="px-6 py-3 bg-zinc-800 hover:bg-zinc-700 text-white font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green"
               >
-                Refresh page
+                {tr ? 'Sayfayı yenile' : 'Refresh page'}
               </button>
             </div>
           </div>

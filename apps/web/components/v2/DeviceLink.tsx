@@ -15,7 +15,9 @@ export const DEVICE_LINK_HINT = `No payment and nothing to approve. A ticket pla
     + 'each stays linked for 30 days and is renewed when you watch on it.';
 
 /** The confirmation shown before a link that replaces the device linked or renewed longest ago. */
-export function evictionNotice(authorizedAtMs: string): string {
+export function evictionNotice(authorizedAtMs: string, tr = false): string {
+    if (tr) return `Bu bilete zaten ${MAX_TICKET_DEVICES} cihaz bağlı. Bu cihazı bağlarsan en eski bağlantı kaldırılacak. `
+        + `O cihazın son bağlantı veya yenileme tarihi ${new Date(Number(authorizedAtMs)).toLocaleDateString('tr-TR')}.`;
     return `This ticket already plays on ${MAX_TICKET_DEVICES} devices. Linking this device unlinks the one linked or renewed `
         + `longest ago (on ${new Date(Number(authorizedAtMs)).toLocaleDateString()}).`;
 }
@@ -26,6 +28,7 @@ export function evictionNotice(authorizedAtMs: string): string {
  * contract then unlinks the oldest one.
  */
 export function DeviceLink(props: {
+    tr?: boolean;
     config: V2Config;
     view: ViewContract;
     ticketKey: TicketKey;
@@ -37,12 +40,13 @@ export function DeviceLink(props: {
     /** Only for rendering a later step in tests. */
     initialPhase?: DeviceLinkPhase;
 }) {
+    const { tr = false } = props;
     const [phase, setPhase] = useState<DeviceLinkPhase>(props.initialPhase ?? 'idle');
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | null>(null);
 
     async function link() {
         setPhase('linking');
-        setError('');
+        setError(null);
         try {
             // Only the device shown in the confirmation may be replaced.
             const ticket = await linkDevice({
@@ -53,17 +57,17 @@ export function DeviceLink(props: {
         } catch (failure) {
             const code = failure instanceof DeviceLinkError ? failure.message : '';
             setPhase('error');
-            setError(deviceLinkErrorMessage(code));
+            setError(code);
             if (code === 'eviction_not_confirmed' || code === 'device_epoch_stale') await props.onStale?.();
         }
     }
 
     if (phase === 'confirm' && props.plan.evicts) {
-        return <div className="space-y-3 rounded-lg border border-amber-200/30 p-4" role="alertdialog" aria-label="Link this device">
-            <p className="text-sm text-amber-100">{evictionNotice(props.plan.evicts.authorized_at_ms)}</p>
+        return <div className="space-y-3 rounded-lg border border-amber-200/30 p-4" role="alertdialog" aria-label={tr ? 'Bu cihazı bağla' : 'Link this device'}>
+            <p className="text-sm text-amber-100">{evictionNotice(props.plan.evicts.authorized_at_ms, tr)}</p>
             <div className="flex flex-wrap gap-2">
-                <Button className="min-h-11" onClick={() => void link()}>Link this device</Button>
-                <Button className="min-h-11" variant="outline" onClick={() => setPhase('idle')}>Cancel</Button>
+                <Button className="min-h-11" onClick={() => void link()}>{tr ? 'Bu cihazı bağla' : 'Link this device'}</Button>
+                <Button className="min-h-11" variant="outline" onClick={() => setPhase('idle')}>{tr ? 'Vazgeç' : 'Cancel'}</Button>
             </div>
         </div>;
     }
@@ -74,9 +78,11 @@ export function DeviceLink(props: {
             {phase === 'linking'
                 ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 : <MonitorSmartphone className="h-4 w-4" aria-hidden="true" />}
-            {phase === 'linking' ? 'Linking this device…' : 'Watch on this device'}
+            {phase === 'linking' ? (tr ? 'Cihaz bağlanıyor…' : 'Linking this device…') : (tr ? 'Bu cihazda izle' : 'Watch on this device')}
         </Button>
-        <p className="text-sm text-white/60">{DEVICE_LINK_HINT}</p>
-        {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
+        <p className="text-sm text-white/60">{tr
+            ? `Ek ücret veya ödeme onayı gerekmez. Biletine en fazla ${MAX_TICKET_DEVICES} cihaz bağlayabilirsin. Bağlantı 30 gün geçerlidir ve son hafta izlediğinde yenilenir.`
+            : DEVICE_LINK_HINT}</p>
+        {error !== null && <p className="text-sm text-red-300" role="alert">{deviceLinkErrorMessage(error, tr)}</p>}
     </div>;
 }

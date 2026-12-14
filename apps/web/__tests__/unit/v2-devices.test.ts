@@ -219,6 +219,23 @@ describe('device link UI', () => {
         expect(html).not.toContain('>Watch<');
     });
 
+    it('keeps device actions, confirmation, dates and renewal guidance in Turkish', () => {
+        const oldest = device('ed25519:A', NOW - 3 * DAY);
+        const idle = renderToStaticMarkup(React.cloneElement(link(), { tr: true }));
+        expect(idle).toContain('Bu cihazda izle');
+        expect(idle).toContain('30 gün');
+        const confirmation = renderToStaticMarkup(React.cloneElement(link('confirm', oldest), { tr: true }));
+        expect(confirmation).toContain('Bu cihazı bağla');
+        expect(confirmation).toContain('Vazgeç');
+        expect(confirmation).toContain(new Date(Number(oldest.authorized_at_ms)).toLocaleDateString('tr-TR'));
+        expect(confirmation).not.toMatch(/Link this device|Cancel/);
+        const linked = area({ turkish: true, plan: { kind: 'renew', expiresAtMs: NOW + 3 * DAY }, renewFailed: true });
+        expect(linked).toContain('yenilenemedi');
+        expect(linked).not.toMatch(/linked until|could not be renewed/);
+        expect(deviceLinkErrorMessage('eviction_not_confirmed', true)).toContain('değişti');
+        expect(deviceLinkErrorMessage('private-marker', true)).toBe('Cihaz bağlanamadı. Tekrar dene.');
+    });
+
     it('asks before a fourth device replaces the oldest one', () => {
         const oldest = device('ed25519:A', NOW - 3 * DAY);
         const html = renderToStaticMarkup(link('confirm', oldest));

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatUsdc } from '@/lib/livepeer-publication';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
+import { displayPrice } from '@/lib/v2/ticket-offer';
 import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
@@ -40,10 +41,10 @@ const STATUS_LABELS_TR: Record<TicketStatus, string> = {
 };
 
 function ticketPrice(ticket: MarketTicket, tr: boolean) {
-    if (ticket.rail === 'crypto') return `${formatUsdc(ticket.gross_usdc_micro)} USDC`;
+    if (ticket.rail === 'crypto') return displayPrice(`${formatUsdc(ticket.gross_usdc_micro)} USDC`, tr);
     if (ticket.card?.currency !== 'USD') return tr ? 'Kartla ödendi' : 'Paid by card';
     const cents = BigInt(ticket.card.gross_minor);
-    return `$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`;
+    return displayPrice(`$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`, tr);
 }
 
 /** Shown instead of "Watch on this device" while device links are off (NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED). */
@@ -51,7 +52,8 @@ export const UNLINKED_DEVICE_NOTICE = 'This device is not linked to this ticket.
     + 'or write to contact@youtick.net.';
 
 /** How long a linked device stays linked, and how watching renews it. */
-export function linkedUntilNotice(expiresAtMs: number): string {
+export function linkedUntilNotice(expiresAtMs: number, tr = false): string {
+    if (tr) return `Bu cihaz ${new Date(expiresAtMs).toLocaleDateString('tr-TR')} tarihine kadar bağlı. Son hafta bu cihazda izlersen bağlantı 30 gün yenilenir.`;
     return `This device is linked until ${new Date(expiresAtMs).toLocaleDateString()}. Watching here in its last week renews it for 30 days.`;
 }
 
@@ -82,9 +84,10 @@ export function TicketDeviceArea(props: {
             {props.renewing ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Play className="size-4 fill-current" aria-hidden="true" />}
             {props.turkish ? 'İzle' : 'Watch'}
         </Button>}
-        {props.linkEnabled && <p className="text-xs text-white/50">{linkedUntilNotice(plan.expiresAtMs)}</p>}
+        {props.linkEnabled && <p className="text-xs text-white/50">{linkedUntilNotice(plan.expiresAtMs, props.turkish)}</p>}
         {props.renewFailed && <p className="text-sm text-amber-200" role="status">
-            This device&apos;s link could not be renewed just now. It still plays until the date above; watching again later retries.
+            {props.turkish ? 'Cihaz bağlantısı yenilenemedi. Yukarıdaki tarihe kadar izleyebilirsin. Bir sonraki izlemende tekrar denenecek.'
+                : "This device's link could not be renewed just now. It still plays until the date above; watching again later retries."}
         </p>}
     </>;
 }
@@ -177,19 +180,19 @@ export function MyTickets() {
         </Card>}
         {pendingGates.length > 0 && <Card className="space-y-3 p-5">
             <p className="text-sm text-white/80">
-                Tickets bought before a security update of our sign-in may need one more sign-in to show up here. It opens the same
-                sign-in window and uses the same account.
+                {turkish ? 'Güvenlik güncellemesinden önce aldığın biletleri görmek için aynı hesapla bir kez daha giriş yapman gerekebilir.'
+                    : 'Tickets bought before a security update of our sign-in may need one more sign-in to show up here. It opens the same sign-in window and uses the same account.'}
             </p>
             {pendingGates.map((gate) => <div key={gate.gateAccountId} className="space-y-1">
-                <Button variant="outline" className="min-h-11 gap-2" disabled={gate.state === 'signing_in'} onClick={() => unlockGate(gate.gateAccountId)}>
+                <Button variant="outline" className="min-h-11 max-w-full gap-2 whitespace-normal [overflow-wrap:anywhere]" disabled={gate.state === 'signing_in'} onClick={() => unlockGate(gate.gateAccountId)}>
                     {gate.state === 'signing_in' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    Find earlier tickets{pendingGates.length > 1 ? ` (${gate.gateAccountId})` : ''}
+                    {turkish ? 'Eski biletleri bul' : 'Find earlier tickets'}{pendingGates.length > 1 ? ` (${gate.gateAccountId})` : ''}
                 </Button>
                 {gate.state === 'error' && <p className="text-sm text-red-300" role="alert">
                     {gate.error === 'ckd_account_changed'
-                        ? 'That sign-in belongs to a different account. Sign in with the account you used here.'
-                        : gate.error === 'popup_blocked' ? 'Your browser blocked the sign-in window. Allow pop-ups and try again.'
-                            : 'The sign-in did not complete. Please try again.'}
+                        ? (turkish ? 'Bu kez farklı bir hesap seçtin. Burada kullandığın hesapla giriş yap.' : 'That sign-in belongs to a different account. Sign in with the account you used here.')
+                        : gate.error === 'popup_blocked' ? (turkish ? 'Giriş penceresi engellendi. Açılır pencerelere izin verip tekrar dene.' : 'Your browser blocked the sign-in window. Allow pop-ups and try again.')
+                            : (turkish ? 'Giriş tamamlanamadı. Tekrar dene.' : 'The sign-in did not complete. Please try again.')}
                 </p>}
             </div>)}
         </Card>}
@@ -200,7 +203,7 @@ export function MyTickets() {
             // A taken-down video cannot be played; the Bridge refuses it too.
             const playable = playableStatus(ticket.status) && !takenDown;
             const showingPlayer = playable && plan && plan.kind !== 'link' && open === ticket.ticket_id;
-            const name = screeningTitle(item, ticket.publication_id);
+            const name = screeningTitle(item, ticket.publication_id, turkish);
             return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-52"><ScreeningCover item={item} /></div>}
@@ -227,7 +230,7 @@ export function MyTickets() {
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
                             ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
                             title={name} cover={<ScreeningCover item={item} />} onFirstPlay={() => void tickets.refetch()} />}
-                        link={(linkPlan) => <DeviceLink config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
+                        link={(linkPlan) => <DeviceLink tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
