@@ -91,5 +91,9 @@ it('sends a V2 Discover card to the NEAR Auth ticket page, not the wallet watch 
     expect(card(['en'])).toContain('2 USDC');
     expect(card(['tr-TR'])).toContain('Yeni bilet alınamıyor');
     expect(card(['en', 'tr'])).not.toContain('USDC');
+    const lead = renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as LivepeerPublication, languages: ['tr-TR'], lead: true }));
+    expect(lead).toContain('Gösterimi incele');
+    expect(lead).toContain('href="/tickets/buy?publication=new-video"');
+    expect(lead).not.toMatch(/<video|USDC/);
     vi.doUnmock('@/lib/v2/config');
 });
