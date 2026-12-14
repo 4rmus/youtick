@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BuyTicket } from '@/components/v2/BuyTicket';
 import { signInErrorMessage } from '@/components/v2/SignInPanel';
+import * as guide from '@/lib/v2/screening-guide';
 import { MyTickets } from '@/components/v2/MyTickets';
 
 vi.mock('next/image', () => ({ default: ({ src }: { src: string }) => createElement('img', { src, alt: '' }) }));
@@ -38,6 +39,7 @@ afterEach(() => {
     state.balanceError = false;
     state.publication.availability = 'ACTIVE';
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
 });
 
 it.each([false, true])('identifies the selected work before and after sign-in (%s)', (signedIn) => {
@@ -103,4 +105,44 @@ it('keeps retry guidance in Turkish when sign-in is limited', () => {
     expect(signInErrorMessage('rate_limited', true)).toContain('bir dakika');
     expect(signInErrorMessage('identity_limit_reached', true)).toContain('yarın');
     expect(signInErrorMessage('daily_limit_reached', true)).toContain('yarın');
+});
+
+it('offers sharing and viewing terms even before editorial details are supplied', () => {
+    vi.stubGlobal('navigator', { languages: ['en'] });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    expect(html).toContain('Share');
+    expect(html).toContain('How your ticket works');
+    expect(html).not.toMatch(/<video|Watch trailer|<dialog/);
+});
+
+it('does not promote a taken-down work or let visitors share it', () => {
+    state.publication.availability = 'TAKEDOWN';
+    vi.stubGlobal('navigator', { languages: ['tr-TR'] });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    expect(html).toContain('Gösterim kaldırıldı');
+    expect(html).not.toMatch(/Paylaş|Fragman|publication-covers|Google|USDC/);
+});
+
+it('shows Turkish viewing terms without an unavailable price or checkout button', () => {
+    vi.stubGlobal('navigator', { languages: ['tr-TR'] });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    expect(html).toContain('Bilet nasıl işler?');
+    expect(html).toContain('Paylaş');
+    expect(html).not.toMatch(/USDC|Google|instant-access-consent/);
+});
+
+it('shows approved credits and a trailer control without fetching any video on page load', () => {
+    vi.stubGlobal('navigator', { languages: ['tr-TR'] });
+    const work = {
+        publication: 'job-abc', generation: 3, trailer: 'example.mp4', year: 2025, durationMinutes: 54,
+        synopsis: { en: 'An evening in the mountains.', tr: 'Dağlarda bir akşam.' },
+        genre: { en: 'Documentary', tr: 'Belgesel' },
+    };
+    vi.spyOn(guide, 'screeningInfo').mockReturnValue({
+        artist: { name: 'Example Artist', market: 'market.testnet', creator: 'artist.testnet', works: [work] }, work,
+    });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    for (const value of ['Belgesel', '54 dk', 'Example Artist', 'Dağlarda bir akşam.', 'Fragmanı izle']) expect(html).toContain(value);
+    expect(html).not.toContain('example.mp4');
+    expect(html).not.toContain('playback-tokens');
 });
