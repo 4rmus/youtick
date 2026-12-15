@@ -36,7 +36,6 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
         retry: false, staleTime: 0, refetchOnWindowFocus: false, gcTime: 0,
     });
     const works = list.data?.pages.flatMap(page => page.items) ?? [];
-    const total = report && reportTotals(report.items);
     const amount = (value: string) => tr ? formatUsdc(value).replace('.', ',') : formatUsdc(value);
     const usdc = (value: string) => amount(value) + ' USDC';
     const date = (ms: number) => new Date(ms).toLocaleString(tr ? 'tr-TR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
@@ -88,37 +87,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                 </Button>
             </div>
             {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
-            {total && <div role="status">
-                {report.items.length ? <dl className="mb-3 grid grid-cols-2 gap-4 border-y border-white/15 py-4 lg:grid-cols-4">
-                    {[
-                        [tr ? 'Toplam bilet satışı' : 'Total tickets sold', total.tickets],
-                        [tr ? 'İlk oynatma izni verilen biletler' : 'Tickets approved for first playback', total.starts],
-                        [tr ? 'Kesinleşen · USDC' : 'Settled · USDC', amount(total.settled)],
-                        [tr ? 'Bekleyen · USDC' : 'Pending · USDC', amount(total.pending)],
-                    ].map(([label, value]) => <div key={label} className="flex min-w-0 flex-col justify-between">
-                        <dt className="text-sm text-zinc-300">{label}</dt>
-                        <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-2xl">{value}</dd>
-                    </div>)}
-                </dl> : <p>{tr ? 'Raporda henüz eser kaydı yok.' : 'No screenings in the report yet.'}</p>}
-                <p className="text-sm text-zinc-300">{tr
-                    ? `Toplam satışa ${total.reversed} iade veya iptal dahil. Kart gelirleri hariç.`
-                    : `Sales include ${total.reversed} refunds or cancellations. Card revenue is excluded.`}</p>
-                <p className="mt-1 text-sm text-zinc-300">{tr
-                    ? 'Video açılmasa da ilk oynatma izni verilen biletlerin sayısı artabilir.'
-                    : 'A ticket can count towards first playback approvals even if the video never starts.'}</p>
-                <details className="group text-sm text-zinc-300">
-                    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-white">
-                        {tr ? 'Rakamlar ne anlama geliyor?' : 'What do the numbers mean?'}<ChevronDown className="size-4 group-open:rotate-180" />
-                    </summary>
-                    <p className="max-w-prose leading-relaxed">{tr
-                        ? 'Her bilet için yalnızca ilk oynatma izni sayılır. Bu sayı videonun izlendiğini veya tamamlandığını göstermez. Bekleyen pay iadelerle değişebilir ve kaldırılan eserleri kapsamaz. Kesinleşen pay daha önce çekilen tutarları da içerir.'
-                        : 'Each ticket counts once when first approved for playback. This does not measure views or completed screenings. Pending shares exclude removed works and may change after refunds. Settled shares include prior withdrawals.'}</p>
-                    <p className="mt-2 max-w-prose leading-relaxed">{tr
-                        ? `Kartla alınan ${total.cards} bilet satış sayısına dahil. Burada yalnızca USDC ile alınan biletlerdeki payını görürsün.`
-                        : `Sales include ${total.cards} card tickets. Shares cover only tickets paid in USDC.`}</p>
-                </details>
-                <p className="text-xs leading-relaxed text-zinc-400">{tr ? 'Tüm eserlerin için kayda geçen işlemler. Gecikme veya eksik kayıt olabilir.' : 'Recorded activity across all your works. Records may be delayed or incomplete.'}</p>
-            </div>}
+            {report && <ReportSummary items={report.items} tr={tr} />}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4 text-sm">
                 <span className="text-zinc-300">{tr ? 'Sözleşme bakiyesi' : 'Contract balance'}</span>
                 {balance.isError ? <button className="min-h-11 underline" onClick={() => void balance.refetch()}>{tr ? 'Bakiye alınamadı · Tekrar dene' : 'Balance unavailable · Retry'}</button>
@@ -197,5 +166,41 @@ function WorkSummary({ work, tr, select, busy, price }: Pick<Props, 'tr' | 'sele
                 <Pencil />{missing ? (tr ? 'Tanıtımı tamamla' : 'Complete screening details') : (tr ? 'Düzenle' : 'Edit')}
             </Button>
         </div>}
+    </div>;
+}
+
+export function ReportSummary({ items, tr }: { items: CreatorReport['items']; tr: boolean }) {
+    const total = reportTotals(items);
+    const amount = (value: string) => tr ? formatUsdc(value).replace('.', ',') : formatUsdc(value);
+    return <div role="status">
+        {items.length ? <dl className="mb-3 grid grid-cols-2 gap-4 border-y border-white/15 py-4 lg:grid-cols-4">
+            {[
+                [tr ? 'Toplam bilet satışı' : 'Total tickets sold', total.tickets],
+                [tr ? 'İlk oynatma izni verilen biletler' : 'Tickets approved for first playback', total.starts],
+                [tr ? 'Kesinleşen · USDC' : 'Settled · USDC', amount(total.settled)],
+                [tr ? 'Bekleyen · USDC' : 'Pending · USDC', amount(total.pending)],
+            ].map(([label, value]) => <div key={label} className="flex min-w-0 flex-col justify-between">
+                <dt className="text-sm text-zinc-300">{label}</dt>
+                <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-2xl">{value}</dd>
+            </div>)}
+        </dl> : <p>{tr ? 'Raporda henüz eser kaydı yok.' : 'No screenings in the report yet.'}</p>}
+        <p className="text-sm text-zinc-300">{tr
+            ? `Toplam satışa ${total.reversed} iade veya iptal dahil. Kart gelirleri hariç.`
+            : `Sales include ${total.reversed} refunds or cancellations. Card revenue is excluded.`}</p>
+        <p className="mt-1 text-sm text-zinc-300">{tr
+            ? 'Video açılmasa da ilk oynatma izni verilen biletlerin sayısı artabilir.'
+            : 'A ticket can count towards first playback approvals even if the video never starts.'}</p>
+        <details className="group text-sm text-zinc-300">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-white">
+                {tr ? 'Rakamlar ne anlama geliyor?' : 'What do the numbers mean?'}<ChevronDown className="size-4 group-open:rotate-180" />
+            </summary>
+            <p className="max-w-prose leading-relaxed">{tr
+                ? 'Her bilet için yalnızca ilk oynatma izni sayılır. Bu sayı videonun izlendiğini veya tamamlandığını göstermez. Bekleyen pay iadelerle değişebilir ve kaldırılan eserleri kapsamaz. Kesinleşen pay daha önce çekilen tutarları da içerir.'
+                : 'Each ticket counts once when first approved for playback. This does not measure views or completed screenings. Pending shares exclude removed works and may change after refunds. Settled shares include prior withdrawals.'}</p>
+            <p className="mt-2 max-w-prose leading-relaxed">{tr
+                ? `Kartla alınan ${total.cards} bilet satış sayısına dahil. Burada yalnızca USDC ile alınan biletlerdeki payını görürsün.`
+                : `Sales include ${total.cards} card tickets. Shares cover only tickets paid in USDC.`}</p>
+        </details>
+        <p className="text-xs leading-relaxed text-zinc-400">{tr ? 'Tüm eserlerin için kayda geçen işlemler. Gecikme veya eksik kayıt olabilir.' : 'Recorded activity across all your works. Records may be delayed or incomplete.'}</p>
     </div>;
 }

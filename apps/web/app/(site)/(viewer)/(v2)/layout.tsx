@@ -1,8 +1,9 @@
+import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
-import { v2Config } from '@/lib/v2/config';
+import { previewScreensEnabled, v2Config } from '@/lib/v2/config';
 
-// V2 pages exist only when NEAR Auth and every V2 endpoint are configured.
-export default function V2Layout({ children }: { children: React.ReactNode }) {
+export default async function V2Layout({ children }: { children: React.ReactNode }) {
+    if (previewScreensEnabled() && (await headers()).get('host') === 'preview.youtick.net') return children;
     if (!v2Config()) notFound();
     return children;
 }
