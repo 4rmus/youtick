@@ -10,7 +10,7 @@ only.
 
 This crate is the V2 Market. It is forked from `contracts/nft-ticket` at the merged self-upgrade
 gate (#257) and goes to mainnet under a new contract ID with empty state. Nothing is migrated
-from V1. The V1 crate stays frozen for the current testnet pilot.
+from V1. The V1 pilot is retired.
 
 The byte formats it accepts are defined in `protocol/youtick-market-v2`.
 
@@ -46,35 +46,20 @@ The byte formats it accepts are defined in `protocol/youtick-market-v2`.
 - **Events.** `ticket_purchased` uses the protocol envelope `youtick_market` / `2.0.0` with no
   buyer account. Upload, publication and governance events are unchanged from V1.
 
-Upload, publication, takedown, roles, timelocks, guardian controls, withdrawals and the hash-first
-self-upgrade path are unchanged from V1, apart from the provider-neutral names below.
+Roles, timelocks, guardian controls, withdrawals and the hash-first self-upgrade path are unchanged.
 
-## Provider-neutral names (gate MC, owner decision 2026-10-22)
+## Stream media
 
-The V2 ABI names no media provider. V1 (`contracts/nft-ticket`, `protocol/paid-media-livepeer-v1`)
-keeps its names.
+Market V2 accepts `paid-media-v1` with the exact SHA-256 from the
+[Stream descriptor](../../protocol/paid-media-v1/stream-profile.json).
+The upload client, relayer, Market and Bridge must agree before a new upload can be funded.
+Only Stream publications can be sold or marked watched. The retired public upload initializer,
+profile switch and compact wallet message format are unavailable.
 
-| V1 name | V2 name |
-|---|---|
-| profile id `paid-media-livepeer-v1` | `paid-media-v1` |
-| `finalize_livepeer_publication(submission)` | `finalize_publication(submission)` |
-| `suspend_livepeer_sales(publication_id)` | `suspend_sales(publication_id)` |
-| `takedown_livepeer_publication(...)` | `takedown_publication(...)` |
-| `LivepeerPublicationSubmission` | `PublicationSubmission` |
-| "Livepeer bridge is (not) frozen" | "Bridge is (not) frozen" |
-
-- Arguments, return values, events and checks are unchanged. `create_paid_job`, `restart_paid_job`
-  and `finalize_publication` accept only `paid-media-v1`. An unpublished job stored under the V1
-  id cannot be finalized as it is. The contract lets its creator `restart_paid_job` it under
-  `paid-media-v1` (new generation), but the web and relayer do not implement that call and a NEAR
-  Auth creator has no wallet to sign it, so on testnet such jobs are effectively abandoned.
-  Published records keep their stored V1 id; the contract never re-checks it.
-- The `livepeer-v1:*` storage prefixes, the Borsh layout and `MARKET_STATE_VERSION` (3) are
-  unchanged, so a same-layout code upgrade (`migrate`) keeps the existing testnet state.
-- The compact `yt:u1:` wire keeps its three profile hash IDs; it now binds `paid-media-v1` into
-  the sponsored quote's `request_sha256`, so V1-signed compact messages are not accepted.
-- On V2 testnet the Bridge function-call key must list the new method names. The cutover order
-  is in `docs/v2-testnet-runbook.md` ("MC cutover").
+A new deployment initializes collections using `market-v2:` prefixes.
+Existing serialized collections retain their stored prefixes on upgrade.
+This code neither migrates nor deletes existing records. Use a fresh test market
+when an empty catalog is required.
 
 ## Settlement (gate E3b, refund rule 2026-10-14)
 

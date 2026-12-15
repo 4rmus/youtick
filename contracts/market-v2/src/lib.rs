@@ -1,4 +1,3 @@
-mod compact_upload;
 use near_sdk::borsh::{BorshDeserialize, BorshSerialize};
 use near_sdk::collections::{LookupMap, LookupSet};
 use near_sdk::json_types::{Base64VecU8, U128, U64};
@@ -56,9 +55,6 @@ const PUBLIC_TESTNET_BETA_TOTAL_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
 const PUBLIC_TESTNET_BETA_JOB_TTL_MS: u64 = 24 * 60 * 60 * 1_000;
 const PUBLIC_TESTNET_BETA_START_RUNWAY_BYTES: u128 = 100_000;
 const PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES: u128 = 25_000;
-const PUBLIC_UPLOAD_POLICY_KEY: &[u8] = b"youtick:market:public-upload-policy:v1";
-const PUBLIC_UPLOAD_CREATOR_PREFIX: &[u8] = b"youtick:market:public-upload-creator:v1:";
-const PUBLIC_UPLOAD_MAX_SOURCE_BYTES: u128 = 5_000_000_000;
 // Pending role rotations live outside Contract for the same Borsh-layout reason.
 const ROLE_ROTATION_PREFIX: &[u8] = b"youtick:market:role-rotation:v1:";
 const BRIDGE_UNFREEZE_REQUEST_KEY: &[u8] = b"youtick:market:control:bridge-unfreeze-request:v1";
@@ -71,14 +67,8 @@ const MAINNET_REOPEN_DELAY_MS: u64 = 24 * 60 * 60 * 1_000;
 const MAINNET_CODE_UPGRADE_DELAY_MS: u64 = 48 * 60 * 60 * 1_000;
 const CODE_UPGRADE_KEY: &[u8] = b"youtick:market:control:code-upgrade:v1";
 const CODE_UPGRADE_MIGRATE_GAS: Gas = Gas::from_tgas(50);
-const LEGACY_UPLOAD_PROFILE_HASH: &str =
-    "96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77";
-
-const FULL_HD_UPLOAD_PROFILE_HASH: &str =
-    "a6751ecd819f080430d3bea4cab0d7b906cd729993c925ae16c676433fe65752";
-
-const PUBLIC_UPLOAD_PROFILE_HASH: &str =
-    "28ba12452dd2cc55e64baf73a3dbf665784eeb8fd87892163818513165bbd3b2";
+const STREAM_PROFILE_HASH: &str =
+    "1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64";
 
 #[near(serializers = [borsh, json])]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,19 +87,17 @@ impl near_sdk::IntoStorageKey for StorageKey {
     }
 }
 
-// The `livepeer-v1:` prefixes are frozen storage keys inherited from V1, not
-// a provider binding; renaming them would orphan live testnet state.
 impl StorageKey {
-    const MEDIA_JOBS: Self = Self(b"livepeer-v1:jobs");
-    const PUBLICATIONS: Self = Self(b"livepeer-v1:publications");
-    const ASSET_BINDINGS: Self = Self(b"livepeer-v1:asset-bindings");
-    const PLAYBACK_BINDINGS: Self = Self(b"livepeer-v1:playback-bindings");
+    const MEDIA_JOBS: Self = Self(b"market-v2:jobs");
+    const PUBLICATIONS: Self = Self(b"market-v2:publications");
+    const ASSET_BINDINGS: Self = Self(b"market-v2:asset-bindings");
+    const PLAYBACK_BINDINGS: Self = Self(b"market-v2:playback-bindings");
     const TICKETS: Self = Self(b"market-v2:tickets");
     const VAT_KEYS: Self = Self(b"market-v2:vat-keys");
     const CARD_REFERENCES: Self = Self(b"market-v2:card-references");
-    const CREATOR_BALANCES: Self = Self(b"livepeer-v1:creator-balances");
-    const TAKEDOWNS: Self = Self(b"livepeer-v1:takedowns");
-    const PUBLICATION_IDS: Self = Self(b"livepeer-v1:publication-ids");
+    const CREATOR_BALANCES: Self = Self(b"market-v2:creator-balances");
+    const TAKEDOWNS: Self = Self(b"market-v2:takedowns");
+    const PUBLICATION_IDS: Self = Self(b"market-v2:publication-ids");
 }
 
 #[near(serializers = [borsh, json])]
@@ -290,33 +278,6 @@ pub struct PublicTestnetBetaJob {
     pub sponsor_quote_id: String,
     pub admitted_at_ms: U64,
     pub deadline_at_ms: U64,
-}
-
-#[near(serializers = [borsh, json])]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PublicUploadProfile {
-    pub profile_id: String,
-    pub profile_config_sha256: String,
-}
-
-#[near(serializers = [borsh, json])]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PublicUploadPolicy {
-    pub version: u32,
-    pub environment: String,
-    pub network: String,
-    pub market_contract_id: AccountId,
-    pub max_source_bytes: U128,
-    pub job_ttl_ms: U64,
-    pub signed_quote_required: bool,
-    pub profiles: Vec<PublicUploadProfile>,
-}
-
-#[near(serializers = [borsh])]
-struct PublicUploadCreator {
-    day: u64,
-    count: u32,
-    latest_job_id: String,
 }
 
 #[near(serializers = [json])]
@@ -616,41 +577,6 @@ pub struct Contract {
 #[near]
 impl Contract {
     #[init]
-    pub fn new_public_testnet(config: MarketInitConfig) -> Self {
-        let mut contract = Self::new(config);
-        require!(
-            contract.network_id() == "testnet",
-            "Public upload is testnet only"
-        );
-        require!(
-            contract.public_testnet_beta_state().is_none(),
-            "Public beta state exists"
-        );
-        write_raw(
-            PUBLIC_UPLOAD_POLICY_KEY,
-            &PublicUploadPolicy {
-                version: 1,
-                environment: "public-testnet".to_string(),
-                network: "testnet".to_string(),
-                market_contract_id: env::current_account_id(),
-                max_source_bytes: U128(PUBLIC_UPLOAD_MAX_SOURCE_BYTES),
-                job_ttl_ms: U64(PUBLIC_TESTNET_BETA_JOB_TTL_MS),
-                signed_quote_required: true,
-                profiles: [PUBLIC_UPLOAD_PROFILE_HASH, LEGACY_UPLOAD_PROFILE_HASH]
-                    .iter()
-                    .map(|hash| PublicUploadProfile {
-                        profile_id: PROFILE.to_string(),
-                        profile_config_sha256: hash.to_string(),
-                    })
-                    .collect(),
-            },
-        );
-        env::storage_write(NEW_PURCHASES_PAUSED_KEY, &[1]);
-        contract.bridge_frozen = true;
-        contract
-    }
-
-    #[init]
     pub fn new(config: MarketInitConfig) -> Self {
         let MarketInitConfig {
             platform_account_id,
@@ -872,10 +798,6 @@ impl Contract {
 
     pub fn start_public_testnet_beta(&mut self) -> PublicTestnetBetaState {
         self.assert_admin();
-        require!(
-            self.get_public_upload_policy().is_none(),
-            "Public upload cannot start a legacy beta"
-        );
         require!(
             self.network_id() == "testnet",
             "Public beta is testnet only"
@@ -1226,10 +1148,6 @@ impl Contract {
 
     pub fn create_paid_job(&mut self, request: PaidJobRequest) -> MediaJob {
         require!(
-            self.get_public_upload_policy().is_none(),
-            "Public upload requires a sponsored quote"
-        );
-        require!(
             self.public_testnet_beta_state().is_none(),
             "Public beta requires a sponsored upload quote"
         );
@@ -1285,10 +1203,6 @@ impl Contract {
         quote: CreatorFeeQuote,
         quote_signature: Base64VecU8,
     ) -> PromiseOrValue<MediaJob> {
-        require!(
-            self.get_public_upload_policy().is_none(),
-            "Public upload requires sponsored USDC"
-        );
         require!(
             self.public_testnet_beta_state().is_none(),
             "Native NEAR upload is disabled for public beta"
@@ -1360,17 +1274,6 @@ impl Contract {
             "Published media jobs cannot replace upload keys"
         );
         assert_upload_key(&new_public_key, expires_at_ms.0);
-        if self.get_public_upload_policy().is_some() {
-            let deadline = self.require_public_upload_job(&job);
-            require!(
-                env::block_timestamp_ms() < deadline,
-                "Public upload deadline expired"
-            );
-            require!(
-                expires_at_ms.0 <= deadline,
-                "Upload key exceeds public upload deadline"
-            );
-        }
         if let Some(marker) = self.public_testnet_beta_job(&job_id) {
             require!(
                 expires_at_ms.0 <= marker.deadline_at_ms.0,
@@ -1432,10 +1335,6 @@ impl Contract {
         profile_id: String,
         profile_config_sha256: String,
     ) -> MediaJob {
-        require!(
-            self.get_public_upload_policy().is_none(),
-            "Public upload jobs cannot restart"
-        );
         let mut job = self.media_jobs.get(&job_id).expect("Media job not found");
         require!(
             self.public_testnet_beta_job(&job_id).is_none(),
@@ -1508,13 +1407,6 @@ impl Contract {
             return existing;
         }
 
-        if self.get_public_upload_policy().is_some() {
-            let deadline = self.require_public_upload_job(&job);
-            require!(
-                env::block_timestamp_ms() < deadline,
-                "Public upload deadline expired"
-            );
-        }
         if self.public_testnet_beta_state().is_some() {
             require!(
                 self.active_public_testnet_beta().is_some(),
@@ -1716,10 +1608,6 @@ impl Contract {
         publication
     }
 
-    pub fn get_compact_upload_version(&self) -> u8 {
-        1
-    }
-
     pub fn ft_on_transfer(
         &mut self,
         sender_id: AccountId,
@@ -1730,18 +1618,13 @@ impl Contract {
             env::predecessor_account_id() == self.usdc_contract_id(),
             "Only Circle USDC is accepted"
         );
-        if !msg.starts_with("yt:u1:")
-            && transfer_action(&msg).as_deref() == Some(BUY_TICKET_V2_ACTION)
-        {
+        if transfer_action(&msg).as_deref() == Some(BUY_TICKET_V2_ACTION) {
             let purchase: PurchaseMessageV2 =
                 near_sdk::serde_json::from_str(&msg).expect("Invalid ticket purchase message");
             return self.buy_ticket_v2(amount, purchase);
         }
-        let message: TransferMessage = if msg.starts_with("yt:u1:") {
-            compact_upload::decode(&msg, self, &sender_id)
-        } else {
-            near_sdk::serde_json::from_str(&msg).expect("Invalid purchase message")
-        };
+        let message: TransferMessage =
+            near_sdk::serde_json::from_str(&msg).expect("Invalid purchase message");
         if let Some(session) = &message.playback_session {
             assert_playback_session(session);
         }
@@ -1788,8 +1671,7 @@ impl Contract {
             if public_beta.is_some() && self.active_public_testnet_beta().is_none() {
                 return PromiseOrValue::Value(amount);
             }
-            let public_upload = self.get_public_upload_policy().is_some();
-            if (public_beta.is_some() || public_upload) && quote.is_none() {
+            if public_beta.is_some() && quote.is_none() {
                 return PromiseOrValue::Value(amount);
             }
             let (expected_fee, quote_hash) = quote.as_ref().map_or((expected_fee, None), |quote| {
@@ -1816,9 +1698,6 @@ impl Contract {
             if self.new_purchases_paused() {
                 return PromiseOrValue::Value(amount);
             }
-            if public_upload {
-                self.admit_public_upload(&request);
-            }
             if public_beta.is_some() {
                 self.admit_public_testnet_beta_job(
                     &request,
@@ -1833,7 +1712,7 @@ impl Contract {
                 .checked_add(amount.0)
                 .expect("Platform balance overflow");
             self.authorize_playback_device(&sender_id, message.playback_session);
-            if public_beta.is_some() || public_upload {
+            if public_beta.is_some() {
                 self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
             }
             return PromiseOrValue::Value(U128(0));
@@ -2233,6 +2112,7 @@ impl Contract {
             .publications
             .get(&ticket.publication_id)
             .expect("Publication not found");
+        assert_profile(&publication.profile_id, &publication.profile_config_sha256);
         require!(
             publication.availability != PublicationAvailability::Takedown,
             "Publication is taken down"
@@ -2561,6 +2441,7 @@ impl Contract {
             .publications
             .get(&publication_id)
             .expect("Publication not found");
+        assert_profile(&publication.profile_id, &publication.profile_config_sha256);
         require!(
             publication.availability == PublicationAvailability::Active,
             "Publication is not on sale"
@@ -2804,59 +2685,6 @@ impl Contract {
         self.public_testnet_beta_state()
     }
 
-    pub fn get_public_upload_policy(&self) -> Option<PublicUploadPolicy> {
-        read_raw(PUBLIC_UPLOAD_POLICY_KEY)
-    }
-
-    pub fn set_public_upload_full_hd(&mut self, enabled: bool) -> PublicUploadPolicy {
-        self.assert_admin();
-        require!(
-            self.network_id() == "testnet",
-            "Public upload is testnet only"
-        );
-        require!(
-            self.bridge_frozen && self.new_purchases_paused(),
-            "Profile changes require paused purchases and a frozen bridge"
-        );
-        let mut policy = self
-            .get_public_upload_policy()
-            .expect("Public upload policy required");
-        require!(
-            policy.version == 1
-                && policy.environment == "public-testnet"
-                && policy.network == "testnet"
-                && policy.market_contract_id == env::current_account_id()
-                && policy.max_source_bytes.0 == PUBLIC_UPLOAD_MAX_SOURCE_BYTES
-                && policy.job_ttl_ms.0 == PUBLIC_TESTNET_BETA_JOB_TTL_MS
-                && policy.signed_quote_required,
-            "Public upload policy mismatch"
-        );
-        let standard: Vec<PublicUploadProfile> =
-            [PUBLIC_UPLOAD_PROFILE_HASH, LEGACY_UPLOAD_PROFILE_HASH]
-                .iter()
-                .map(|hash| PublicUploadProfile {
-                    profile_id: PROFILE.to_string(),
-                    profile_config_sha256: hash.to_string(),
-                })
-                .collect();
-        let mut full_hd = vec![PublicUploadProfile {
-            profile_id: PROFILE.to_string(),
-            profile_config_sha256: FULL_HD_UPLOAD_PROFILE_HASH.to_string(),
-        }];
-        full_hd.extend(standard.clone());
-        require!(
-            policy.profiles == standard || policy.profiles == full_hd,
-            "Unsupported public upload profiles"
-        );
-        let selected = if enabled { full_hd } else { standard };
-        if policy.profiles != selected {
-            policy.profiles = selected;
-            write_raw(PUBLIC_UPLOAD_POLICY_KEY, &policy);
-            self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
-        }
-        policy
-    }
-
     pub fn get_public_testnet_beta_job(&self, job_id: String) -> Option<PublicTestnetBetaJob> {
         read_raw(&public_testnet_beta_job_key(&job_id))
     }
@@ -2887,74 +2715,6 @@ impl Contract {
 impl Contract {
     fn public_testnet_beta_state(&self) -> Option<PublicTestnetBetaState> {
         read_raw(PUBLIC_TESTNET_BETA_STATE_KEY)
-    }
-
-    fn require_public_upload_job(&self, job: &MediaJob) -> u64 {
-        require!(
-            job.generation == 1 && job.fee_asset == FeeAsset::Usdc && job.fee_quote_hash.is_some(),
-            "Invalid public upload job"
-        );
-        require!(
-            job.expected_source_bytes.0 <= PUBLIC_UPLOAD_MAX_SOURCE_BYTES
-                && job.profile_id == PROFILE
-                && [
-                    FULL_HD_UPLOAD_PROFILE_HASH,
-                    PUBLIC_UPLOAD_PROFILE_HASH,
-                    LEGACY_UPLOAD_PROFILE_HASH
-                ]
-                .contains(&job.profile_config_sha256.as_str()),
-            "Public upload policy mismatch"
-        );
-        job.created_at_ms
-            .checked_add(PUBLIC_TESTNET_BETA_JOB_TTL_MS)
-            .expect("Public upload deadline overflow")
-    }
-
-    fn admit_public_upload(&self, request: &PaidJobRequest) {
-        require!(
-            request.expected_source_bytes.0 <= PUBLIC_UPLOAD_MAX_SOURCE_BYTES
-                && request.profile_id == PROFILE
-                && self.get_public_upload_policy().is_some_and(|policy| policy
-                    .profiles
-                    .first()
-                    .is_some_and(
-                        |profile| profile.profile_config_sha256 == request.profile_config_sha256
-                    )),
-            "Public upload policy mismatch"
-        );
-        let now = env::block_timestamp_ms();
-        let deadline = now
-            .checked_add(PUBLIC_TESTNET_BETA_JOB_TTL_MS)
-            .expect("Public upload deadline overflow");
-        require!(
-            request.upload_key_expires_at_ms.0 <= deadline,
-            "Upload key exceeds public upload deadline"
-        );
-        let day = now / (24 * 60 * 60 * 1_000);
-        let key = [PUBLIC_UPLOAD_CREATOR_PREFIX, request.creator_id.as_bytes()].concat();
-        let previous: Option<PublicUploadCreator> = read_raw(&key);
-        let mut count = 0;
-        if let Some(previous) = previous {
-            if let Some(job) = self.media_jobs.get(&previous.latest_job_id) {
-                require!(
-                    job.status == MediaJobStatus::Published
-                        || now >= self.require_public_upload_job(&job),
-                    "Creator already has an active public upload"
-                );
-            }
-            if previous.day == day {
-                count = previous.count;
-            }
-        }
-        require!(count < 2, "Public upload daily limit reached");
-        write_raw(
-            &key,
-            &PublicUploadCreator {
-                day,
-                count: count + 1,
-                latest_job_id: request.job_id.clone(),
-            },
-        );
     }
 
     fn active_public_testnet_beta(&self) -> Option<PublicTestnetBetaState> {
@@ -3731,7 +3491,9 @@ impl Contract {
             .get(&purchase.publication_id)
             .expect("Publication not found");
         // An existing ticket_id (a reused key) returns the full amount and changes nothing.
-        if publication.availability != PublicationAvailability::Active
+        if publication.profile_id != PROFILE
+            || publication.profile_config_sha256 != STREAM_PROFILE_HASH
+            || publication.availability != PublicationAvailability::Active
             || amount != publication.price_usdc
             || self.tickets.get(&ticket_id).is_some()
         {
@@ -4138,7 +3900,10 @@ fn emit_governance_event(event: &str, data: near_sdk::serde_json::Value) {
 
 fn assert_profile(profile_id: &str, profile_config_sha256: &str) {
     require!(profile_id == PROFILE, "Unsupported paid-media profile");
-    assert_sha256("profile_config_sha256", profile_config_sha256);
+    require!(
+        profile_config_sha256 == STREAM_PROFILE_HASH,
+        "Unsupported Stream profile"
+    );
 }
 
 fn assert_sha256(label: &str, value: &str) {
@@ -4188,25 +3953,27 @@ mod tests {
     }
 
     #[test]
-    fn upload_title_vectors_match_readable_and_compact_validation() {
-        let contract = contract();
+    fn only_stream_media_is_admitted() {
+        assert_profile(
+            PROFILE,
+            "1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64",
+        );
+        for hash in [
+            "96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77",
+            "a6751ecd819f080430d3bea4cab0d7b906cd729993c925ae16c676433fe65752",
+            "28ba12452dd2cc55e64baf73a3dbf665784eeb8fd87892163818513165bbd3b2",
+            &"a".repeat(64),
+        ] {
+            assert!(std::panic::catch_unwind(|| assert_profile(PROFILE, hash)).is_err());
+        }
+    }
+
+    #[test]
+    fn upload_title_vectors_match_stream_validation() {
         let titles: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../protocol/paid-media-livepeer-v1/upload-title-vectors.json"
+            "../../../protocol/paid-media-v1/upload-title-vectors.json"
         ))
         .unwrap();
-        let vectors: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../protocol/paid-media-livepeer-v1/compact-upload-vectors.json"
-        ))
-        .unwrap();
-        let fixture = &vectors[0];
-        let sender: AccountId =
-            serde_json::from_value(fixture["request"]["creator_id"].clone()).unwrap();
-        let encoded = fixture["compact_message"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("yt:u1:")
-            .unwrap();
-        let original: Base64VecU8 = serde_json::from_value(encoded.into()).unwrap();
         for vector in titles.as_array().unwrap() {
             let title = vector["title"].as_str().unwrap();
             let accepted = vector["accepted"].as_bool().unwrap();
@@ -4214,23 +3981,6 @@ mod tests {
                 std::panic::catch_unwind(|| assert_title(title)).is_ok(),
                 accepted
             );
-            let mut bytes = original.0.clone();
-            let offset = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-            let end = offset
-                + 4
-                + u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
-            let mut replacement = (title.len() as u32).to_le_bytes().to_vec();
-            replacement.extend_from_slice(title.as_bytes());
-            bytes.splice(offset..end, replacement);
-            let encoded = serde_json::to_value(Base64VecU8(bytes)).unwrap();
-            let message = format!("yt:u1:{}", encoded.as_str().unwrap());
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                compact_upload::decode(&message, &contract, &sender)
-            }));
-            assert_eq!(result.is_ok(), accepted, "{}", vector["name"]);
-            if let Ok(decoded) = result {
-                assert_eq!(decoded.title.as_deref(), Some(title));
-            }
         }
     }
 
@@ -4242,7 +3992,7 @@ mod tests {
             price_usdc: U128(MIN_TICKET_PRICE_USDC),
             expected_source_bytes: U128(source_bytes),
             profile_id: PROFILE.to_string(),
-            profile_config_sha256: "a".repeat(64),
+            profile_config_sha256: STREAM_PROFILE_HASH.to_string(),
             upload_public_key: "ed25519:4nSjNY5gSbA4AExMyWg2ErPAwn2X4Vdo4nBNmxyZ9kzF".to_string(),
             upload_key_expires_at_ms: U64(1_785_675_700_000),
         }
@@ -4374,131 +4124,6 @@ mod tests {
         ));
         testing_env!(exact.build());
         assert_eq!(contract.start_public_testnet_beta().total_job_count, 0);
-    }
-
-    #[test]
-    fn public_upload_keeps_creator_limits_without_the_beta_campaign_limit() {
-        let mut contract = contract();
-        assert!(contract.get_public_upload_policy().is_none());
-        write_raw(
-            PUBLIC_UPLOAD_POLICY_KEY,
-            &PublicUploadPolicy {
-                version: 1,
-                environment: "public-testnet".to_string(),
-                network: "testnet".to_string(),
-                market_contract_id: account("market.testnet"),
-                max_source_bytes: U128(PUBLIC_UPLOAD_MAX_SOURCE_BYTES),
-                job_ttl_ms: U64(PUBLIC_TESTNET_BETA_JOB_TTL_MS),
-                signed_quote_required: true,
-                profiles: [PUBLIC_UPLOAD_PROFILE_HASH, LEGACY_UPLOAD_PROFILE_HASH]
-                    .iter()
-                    .map(|hash| PublicUploadProfile {
-                        profile_id: PROFILE.to_string(),
-                        profile_config_sha256: hash.to_string(),
-                    })
-                    .collect(),
-            },
-        );
-        testing_env!(context(TESTNET_USDC).build());
-        let mut first = public_beta_request(0, "creator.testnet", PUBLIC_UPLOAD_MAX_SOURCE_BYTES);
-        first.profile_config_sha256 = PUBLIC_UPLOAD_PROFILE_HASH.to_string();
-        let mut oversized = first.clone();
-        oversized.expected_source_bytes = U128(PUBLIC_UPLOAD_MAX_SOURCE_BYTES + 1);
-        assert!(std::panic::catch_unwind(|| contract.admit_public_upload(&oversized)).is_err());
-        let mut wrong_profile = first.clone();
-        wrong_profile.profile_config_sha256 = "a".repeat(64);
-        assert!(std::panic::catch_unwind(|| contract.admit_public_upload(&wrong_profile)).is_err());
-        contract.admit_public_upload(&first);
-        let mut job = contract.create_usdc_paid_job(first.clone(), 1_600_000, Some("a".repeat(64)));
-        let mut legacy_job = job.clone();
-        legacy_job.profile_config_sha256 = LEGACY_UPLOAD_PROFILE_HASH.to_string();
-        assert_eq!(
-            contract.require_public_upload_job(&legacy_job),
-            contract.require_public_upload_job(&job)
-        );
-        let mut full_hd_job = job.clone();
-        full_hd_job.profile_config_sha256 = FULL_HD_UPLOAD_PROFILE_HASH.to_string();
-        let deadline = contract.require_public_upload_job(&full_hd_job);
-        let mut full_hd_request = first.clone();
-        full_hd_request.creator_id = account("fullhd.testnet");
-        full_hd_request.job_id = "public-job-fullhd".to_string();
-        full_hd_request.profile_config_sha256 = FULL_HD_UPLOAD_PROFILE_HASH.to_string();
-        assert!(
-            std::panic::catch_unwind(|| contract.admit_public_upload(&full_hd_request)).is_err()
-        );
-        testing_env!(context("admin.testnet").build());
-        contract.bridge_frozen = true;
-        env::storage_write(NEW_PURCHASES_PAUSED_KEY, &[1]);
-        contract.set_public_upload_full_hd(true);
-        contract.admit_public_upload(&full_hd_request);
-        contract.set_public_upload_full_hd(false);
-        assert_eq!(contract.require_public_upload_job(&full_hd_job), deadline);
-        assert!(
-            std::panic::catch_unwind(|| contract.admit_public_upload(&full_hd_request)).is_err()
-        );
-        contract.bridge_frozen = false;
-        env::storage_remove(NEW_PURCHASES_PAUSED_KEY);
-        testing_env!(context(TESTNET_USDC).build());
-        let mut legacy_request = first.clone();
-        legacy_request.profile_config_sha256 = LEGACY_UPLOAD_PROFILE_HASH.to_string();
-        assert!(
-            std::panic::catch_unwind(|| contract.admit_public_upload(&legacy_request)).is_err()
-        );
-        let mut second = first.clone();
-        second.job_id = "public-second".to_string();
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || contract.admit_public_upload(&second)
-        ))
-        .is_err());
-        job.status = MediaJobStatus::Published;
-        contract.media_jobs.insert(&job.job_id, &job);
-        contract.admit_public_upload(&second);
-        let mut job =
-            contract.create_usdc_paid_job(second.clone(), 1_600_000, Some("b".repeat(64)));
-        job.status = MediaJobStatus::Published;
-        contract.media_jobs.insert(&job.job_id, &job);
-        second.job_id = "public-third".to_string();
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || contract.admit_public_upload(&second)
-        ))
-        .is_err());
-        for index in 1..12 {
-            let mut request = public_beta_request(index, &format!("creator-{index}.testnet"), 1);
-            request.profile_config_sha256 = PUBLIC_UPLOAD_PROFILE_HASH.to_string();
-            contract.admit_public_upload(&request);
-            contract.create_usdc_paid_job(request, 600_000, Some("a".repeat(64)));
-        }
-        let now = 1_785_589_300_000 + 15 * 86_400_000;
-        let mut later = context(TESTNET_USDC);
-        later.block_timestamp(now * 1_000_000);
-        testing_env!(later.build());
-        second.upload_key_expires_at_ms = U64(now + 86_400_000);
-        contract.admit_public_upload(&second);
-        assert!(contract.public_testnet_beta_state().is_none());
-    }
-
-    #[test]
-    fn public_upload_initializer_rejects_mainnet() {
-        let legacy = contract();
-        let config = MarketInitConfig {
-            platform_account_id: legacy.platform_account_id,
-            bridge_account_id: legacy.active_bridge_account_id,
-            takedown_authority_id: legacy.takedown_authority_id,
-            admin_account_id: legacy.admin_account_id,
-            guardian_account_id: legacy.guardian_account_id,
-            quote_public_key: Base64VecU8(legacy.quote_public_key),
-            quote_key_version: legacy.quote_key_version,
-            near_operational_reserve: U128(legacy.near_operational_reserve),
-            tax_account_id: "tax.testnet".parse().unwrap(),
-            vat_public_key: "ed25519:4nSjNY5gSbA4AExMyWg2ErPAwn2X4Vdo4nBNmxyZ9kzF".to_string(),
-            vat_key_version: 1,
-            payment_operator_id: "payments.testnet".parse().unwrap(),
-        };
-        let mut mainnet = context("market.near");
-        mainnet.current_account_id(account("market.near"));
-        testing_env!(mainnet.build());
-        assert!(std::panic::catch_unwind(|| Contract::new_public_testnet(config)).is_err());
-        assert!(!env::storage_has_key(PUBLIC_UPLOAD_POLICY_KEY));
     }
 
     #[test]

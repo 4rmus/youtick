@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ vi.mock('next/image', () => ({ default: () => null }));
 
 const near = vi.hoisted(() => ({ view: vi.fn() }));
 vi.mock('@/lib/near', () => ({ getProvider: () => ({}), viewContract: near.view }));
-const publication = { publication_id: 'new-video', creator_id: 'creator.testnet', title: 'My video',
+const publication = { ...STREAM_PROFILE, publication_id: 'new-video', creator_id: 'creator.testnet', title: 'My video',
     generation: 1, price_usdc: '2000000', playback_id: 'playback_new', availability: 'ACTIVE',
     published_at_ms: 1_785_600_000_103, source_block_height: 103 };
 const page = { schema: 'youtick.publications.v1', network: 'testnet', contract_id: 'public-video.testnet',

@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ import {
     type MediaPublication,
 } from '@/lib/media-publication';
 
-const PUBLICATION = {
+const PUBLICATION = { ...STREAM_PROFILE,
     publication_id: 'job-001',
     creator_id: 'creator.testnet',
     title: 'Paid video',
@@ -46,6 +47,13 @@ describe('Media publication UI boundary', () => {
     });
 
     afterEach(() => vi.useRealTimers());
+
+    it('excludes retired publications from individual and catalog reads', async () => {
+        const retired = { ...PUBLICATION, profile_config_sha256: '0'.repeat(64) };
+        state.viewContract.mockResolvedValueOnce(retired).mockResolvedValueOnce([retired, PUBLICATION]);
+        await expect(readMediaPublication('job-001')).resolves.toBeNull();
+        await expect(readMediaPublications(0, 24)).resolves.toEqual([PUBLICATION]);
+    });
 
     it('reads only a publication bound to the requested job', async () => {
         state.viewContract.mockResolvedValueOnce(PUBLICATION);

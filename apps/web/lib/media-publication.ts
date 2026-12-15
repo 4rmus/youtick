@@ -1,3 +1,4 @@
+import { isStreamPublication } from '../../../protocol/paid-media-v1/stream';
 import { APP_CONFIG, NEAR_CONFIG } from '@/lib/constants';
 import { getProvider, viewContract } from '@/lib/near';
 import { observeVideoState } from '@/lib/video-measurements';
@@ -90,7 +91,7 @@ export async function readMediaPublications(
         { from_index: String(fromIndex), limit },
     );
     if (!Array.isArray(values)) throw new Error('invalid_livepeer_publication_page');
-    return values.map((value) => {
+    return values.filter(isStreamPublication).map((value) => {
         const id = value && typeof value === 'object'
             ? (value as Record<string, unknown>).publication_id
             : null;
@@ -136,6 +137,7 @@ export async function readMediaPublication(jobId: string): Promise<MediaPublicat
         { publication_id: jobId },
     );
     if (value === null) return null;
+    if (!isStreamPublication(value)) return null;
     const publication = parseMediaPublication(value, jobId);
     observeVideoState('PUBLICATION_OBSERVED', publication.published_at_ms);
     return publication;

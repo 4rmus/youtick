@@ -1,3 +1,4 @@
+import { isStreamPublication } from '../../../protocol/paid-media-v1/stream';
 // Final-state reads from Market V2.
 export type View = <T>(contractId: string, method: string, args: Record<string, unknown>) => Promise<T>;
 
@@ -25,13 +26,15 @@ export function rpcView(rpcUrl: string, fetcher: typeof fetch = (...args) => fet
 export interface PublicationView {
     publication_id: string;
     price_usdc: string;
+    profile_id: string;
+    profile_config_sha256: string;
     availability: string;
 }
 
 export async function readPurchasablePublication(view: View, contractId: string, publicationId: string): Promise<bigint> {
     const publication = await view<PublicationView | null>(contractId, 'get_publication', { publication_id: publicationId });
     if (!publication || publication.publication_id !== publicationId) throw new Error('publication_not_found');
-    if (publication.availability !== 'ACTIVE') throw new Error('publication_not_available');
+    if (!isStreamPublication(publication) || publication.availability !== 'ACTIVE') throw new Error('publication_not_available');
     if (typeof publication.price_usdc !== 'string' || !/^[1-9][0-9]{0,30}$/.test(publication.price_usdc)) throw new Error('rpc_unavailable');
     return BigInt(publication.price_usdc);
 }

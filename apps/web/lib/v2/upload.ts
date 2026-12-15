@@ -7,7 +7,7 @@
 // Every other step (preflight, intent, tus upload, heartbeat) is signed by the per-job upload key
 // and uses the Stream upload client. The job is confirmed only by `get_media_job` on chain.
 import { KeyPair, PublicKey, actions, buildDelegateAction, encodeDelegateAction } from 'near-api-js';
-import { hasTitleContent } from '../../../../protocol/paid-media-livepeer-v1/title';
+import { hasTitleContent } from '../../../../protocol/paid-media-v1/title';
 import { requestDelegateApproval, type OidcEnvironment, type PopupLike } from '../near-auth/oidc';
 import { V2_MEDIA_CONFIG } from '../constants';
 import { readMediaUploadProgress, type MediaJob } from '../media-publication';
@@ -135,7 +135,7 @@ export function buildUploadMessage(input: {
     if (!/^[1-9][0-9]{0,19}$/.test(input.expectedSourceBytes) || BigInt(input.expectedSourceBytes) > MAX_SOURCE_BYTES) {
         throw new UploadError('source_limit_exceeded');
     }
-    if (!/^[0-9a-f]{64}$/.test(input.profileConfigSha256) || !/^[1-9][0-9]{0,19}$/.test(input.uploadKeyExpiresAtMs)) throw new UploadError('upload_invalid');
+    if (input.profileConfigSha256 !== STREAM_PROFILE_HASH || !/^[1-9][0-9]{0,19}$/.test(input.uploadKeyExpiresAtMs)) throw new UploadError('upload_invalid');
     return JSON.stringify({
         action: 'create_paid_job',
         job_id: input.jobId,

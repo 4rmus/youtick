@@ -1,3 +1,4 @@
+import { isStreamPublication } from '../../../protocol/paid-media-v1/stream';
 import {
     QuoteRequest,
     verifyQuoteSignature,
@@ -369,6 +370,7 @@ async function derivePaymentAmount(env: PaymentEnv, purpose: PaymentPurpose): Pr
     }
     const publication = requireObject(publicationValue, 'payment_publication_unavailable');
     if (publication.publication_id !== purpose.publication_id
+        || !isStreamPublication(publication)
         || publication.availability !== 'ACTIVE'
         || typeof publication.price_usdc !== 'string'
         || !INTEGER_PATTERN.test(publication.price_usdc)

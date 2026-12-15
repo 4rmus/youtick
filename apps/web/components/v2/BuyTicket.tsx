@@ -1,5 +1,7 @@
 'use client';
 
+import { isStreamPublication } from '../../../../protocol/paid-media-v1/stream';
+
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -177,7 +179,7 @@ function Checkout({ publicationId, track }: {
         } />;
     }
     const item = publication.data;
-    if (!item || item.publication_id !== publicationId) return <ScreenState icon={<Ticket className="size-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
+    if (!item || item.publication_id !== publicationId || !isStreamPublication(item)) return <ScreenState icon={<Ticket className="size-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
     if (state === 'pending' || state === 'done') {
         const done = state === 'done';
         const reversing = error === 'card_void_pending';

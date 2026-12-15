@@ -1,8 +1,8 @@
 # paid-media-v1: Cloudflare Stream profile descriptor
 
 Market V2 publications carry the provider-neutral profile id `paid-media-v1` and a
-`profile_config_sha256`. The contract pins the id and accepts any 64-hex hash; the hash tells the
-Bridge which media adapter and which verification rules apply to the job.
+`profile_config_sha256`. Market V2, the web client, the relayer and the Bridge require the same Stream hash.
+A different descriptor must go through all four checks before release.
 
 `stream-profile.json` holds one entry, `stream`, for Cloudflare Stream. Its hash does not describe
 anything Stream consumes: Stream encodes a fixed ladder chosen by Cloudflare and takes no profile
@@ -30,10 +30,3 @@ const sortedJson = (value) => JSON.stringify(value, (_key, entry) =>
 const { hash, ...entry } = descriptor.stream;
 createHash("sha256").update(sortedJson(entry)).digest("hex") === hash;
 ```
-
-## Relation to `protocol/paid-media-livepeer-v1`
-
-The V1 catalog `protocol/paid-media-livepeer-v1/profiles.json` stays frozen: its checker asserts
-every entry against `contracts/nft-ticket`. The Bridge reads both files: Studio hashes select the
-Studio adapter, the hash above selects the Stream adapter, and each adapter refuses the other's
-hashes.

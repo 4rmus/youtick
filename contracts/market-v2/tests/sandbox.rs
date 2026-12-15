@@ -10,7 +10,7 @@ use near_workspaces::{AccessKey, Account, AccountDetailsPatch, Contract, CryptoH
 use serde_json::json;
 use tokio::sync::OnceCell;
 
-const PROFILE_HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PROFILE_HASH: &str = "1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64";
 const ASSET_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const PROJECT_HASH: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 const TESTNET_USDC: &str = "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af";

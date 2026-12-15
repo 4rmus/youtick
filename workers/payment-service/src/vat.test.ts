@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 import { KeyPair, baseEncode } from 'near-api-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
@@ -62,7 +63,7 @@ describe('VAT attestation', () => {
     });
 });
 
-async function setup(overrides: Partial<Env> = {}, chain: { price?: string; availability?: string; ticket?: unknown; vatKey?: string | null } = {}) {
+async function setup(overrides: Partial<Env> = {}, chain: { profileHash?: string; price?: string; availability?: string; ticket?: unknown; vatKey?: string | null } = {}) {
     const signer = await referenceVatKey();
     const env: Env = {
         PAYMENT_SERVICE_ENABLED: 'true', NEAR_NETWORK: 'testnet', NEAR_RPC_URL: 'https://rpc.test', MARKET_V2_CONTRACT_ID: fixture.contract_id,
@@ -72,7 +73,7 @@ async function setup(overrides: Partial<Env> = {}, chain: { price?: string; avai
     const view = vi.fn(async (contractId: string, method: string, args: Record<string, unknown>) => {
         expect(contractId).toBe(fixture.contract_id);
         if (method === 'get_vat_public_key') return (chain.vatKey === undefined ? signer.getPublicKey().toString() : chain.vatKey) as never;
-        if (method === 'get_publication') return { publication_id: args.publication_id, price_usdc: chain.price ?? fixture.gross_usdc_micro, availability: chain.availability ?? 'ACTIVE' } as never;
+        if (method === 'get_publication') return { ...STREAM_PROFILE, profile_config_sha256: chain.profileHash ?? STREAM_PROFILE.profile_config_sha256, publication_id: args.publication_id, price_usdc: chain.price ?? fixture.gross_usdc_micro, availability: chain.availability ?? 'ACTIVE' } as never;
         if (method === 'get_ticket') return (chain.ticket ?? null) as never;
         throw new Error(`unexpected ${method}`);
     });
@@ -105,6 +106,7 @@ describe('POST /v1/vat-attestations', () => {
     });
 
     it('refuses unavailable publications, existing tickets, low prices and an unregistered key', async () => {
+        expect((await (await setup({}, { profileHash: '0'.repeat(64) })).call(body)).body).toEqual({ error: 'publication_not_available' });
         expect((await (await setup({}, { availability: 'TAKEDOWN' })).call(body)).body).toEqual({ error: 'publication_not_available' });
         expect((await (await setup({}, { ticket: { ticket_id: body.ticket_id } })).call(body)).body).toEqual({ error: 'ticket_exists' });
         expect((await (await setup({}, { price: '4000000' })).call(body)).body).toEqual({ error: 'price_below_minimum' });

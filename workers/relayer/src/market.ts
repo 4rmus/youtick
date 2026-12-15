@@ -1,3 +1,4 @@
+import { isStreamPublication, STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 // Checks a `buy_ticket_v2` message the way Market V2 does (contracts/market-v2 `buy_ticket_v2`),
 // before the relayer pays for a fast-auth signature and a relay. The Market refunds a message it
 // refuses, so without these checks anyone could spend the relayer's gas and the shared daily
@@ -132,7 +133,7 @@ export async function checkPurchaseMessage(near: NearClient, input: {
     const ticketId = await sha256Hex(ticketKey);
 
     const [publication, ticket, vatKey, governance, beta] = await Promise.all([
-        near.view<{ publication_id?: unknown; price_usdc?: unknown; availability?: unknown } | null>(
+        near.view<{ publication_id?: unknown; price_usdc?: unknown; availability?: unknown; profile_id?: unknown; profile_config_sha256?: unknown } | null>(
             input.marketContractId, 'get_publication', { publication_id: purchase.publication_id }),
         near.view<unknown>(input.marketContractId, 'get_ticket', { ticket_id: ticketId }),
         near.view<unknown>(input.marketContractId, 'get_vat_public_key', { key_version: Number(purchase.vat.key_version) }),
@@ -143,7 +144,8 @@ export async function checkPurchaseMessage(near: NearClient, input: {
     const betaOpen = beta === null || (beta.closed_at_ms === null && typeof beta.ends_at_ms === 'string'
         && /^[0-9]{1,20}$/.test(beta.ends_at_ms) && input.nowMs < Number(beta.ends_at_ms));
     if (governance?.new_purchases_paused !== false || !betaOpen) throw new Error('purchases_paused');
-    if (!publication || publication.publication_id !== purchase.publication_id || publication.availability !== 'ACTIVE') {
+    if (!publication || publication.publication_id !== purchase.publication_id
+        || !isStreamPublication(publication) || publication.availability !== 'ACTIVE') {
         throw new Error('publication_unavailable');
     }
     if (publication.price_usdc !== input.amount) throw new Error('price_mismatch');
@@ -251,8 +253,7 @@ export function uploadExpiresAtMs(msg: string): number {
  * Throws a client error code unless Market V2 would create this paid job now: well-formed fields,
  * the exact fee, purchases not paused, no public beta or public upload policy (those need the
  * quoted V1 path), and no existing job under this id other than this creator's identical one.
- * With `profileHashAllowlist` (gate M2-G7) the profile hash must also be listed: the contract
- * accepts any 64-hex hash, so without it a fee could be paid for a profile no Bridge serves.
+ * Only Stream may be funded. A configured allowlist can further restrict uploads.
  */
 export async function checkUploadMessage(near: NearClient, input: {
     marketContractId: string; accountId: string; amount: string; msg: string; nowMs: number;
@@ -268,7 +269,8 @@ export async function checkUploadMessage(near: NearClient, input: {
         || !HEX64.test(upload.profile_config_sha256)) {
         throw new Error('upload_invalid');
     }
-    if (Array.isArray(input.profileHashAllowlist) && !input.profileHashAllowlist.includes(upload.profile_config_sha256)) {
+    if (upload.profile_config_sha256 !== STREAM_PROFILE.profile_config_sha256
+        || (Array.isArray(input.profileHashAllowlist) && !input.profileHashAllowlist.includes(upload.profile_config_sha256))) {
         throw new Error('profile_not_allowed');
     }
     ed25519Key(upload.upload_public_key, 'upload_invalid');

@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 import { KeyPair } from 'near-api-js';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
 import { describe, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ function harness(options: { price?: string; cardEnabled?: boolean; provider?: bo
     let orderCount = 0;
     const view: View = async <T,>(_contract: string, method: string, args: Record<string, unknown>) => {
         if (method === 'get_publication') {
-            return { publication_id: 'lp-job', price_usdc: options.price ?? '5000000', availability: 'ACTIVE', creator_id: 'creator.testnet' } as T;
+            return { ...STREAM_PROFILE, publication_id: 'lp-job', price_usdc: options.price ?? '5000000', availability: 'ACTIVE', creator_id: 'creator.testnet' } as T;
         }
         if (method === 'get_ticket') return (tickets.get(String(args.ticket_id)) ?? null) as T;
         throw new Error(`unexpected ${method}`);

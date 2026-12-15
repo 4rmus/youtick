@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 import { KeyPair, SignedTransaction, baseEncode, encodeDelegateAction } from 'near-api-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelayerControl } from './control';
@@ -83,8 +84,8 @@ function createChain() {
         /** fast-auth replies with a signature from the wrong key. */
         forgeMpc: false,
         relayed: [] as Record<string, unknown>[],
-        publications: new Map<string, { publication_id: string; price_usdc: string; availability: string }>([
-            ['job-001', { publication_id: 'job-001', price_usdc: '5000000', availability: 'ACTIVE' }],
+        publications: new Map<string, { publication_id: string; price_usdc: string; availability: string; profile_id?: string; profile_config_sha256?: string }>([
+            ['job-001', { ...STREAM_PROFILE, publication_id: 'job-001', price_usdc: '5000000', availability: 'ACTIVE' }],
         ]),
         tickets: new Set<string>(),
         purchasesPaused: false,
@@ -506,8 +507,9 @@ describe('NEAR Auth purchases', () => {
         const { call, chain } = setup();
         const used = KeyPair.fromRandom('ed25519');
         chain.tickets.add((await purchaseMessage({ ticket: used })).ticketId);
-        chain.publications.set('job-paused', { publication_id: 'job-paused', price_usdc: '5000000', availability: 'SALES_SUSPENDED' });
-        chain.publications.set('job-cheap', { publication_id: 'job-cheap', price_usdc: '4000000', availability: 'ACTIVE' });
+        chain.publications.set('job-retired', { publication_id: 'job-retired', price_usdc: '5000000', availability: 'ACTIVE' });
+        chain.publications.set('job-paused', { ...STREAM_PROFILE, publication_id: 'job-paused', price_usdc: '5000000', availability: 'SALES_SUSPENDED' });
+        chain.publications.set('job-cheap', { ...STREAM_PROFILE, publication_id: 'job-cheap', price_usdc: '4000000', availability: 'ACTIVE' });
         // The Market's base64 decoder rejects non-zero trailing bits that `atob` ignores.
         const valid = JSON.parse((await purchaseMessage()).msg) as { device: { signature: string }; vat: { signature: string } };
         const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -515,6 +517,7 @@ describe('NEAR Auth purchases', () => {
         valid.vat.signature = `${valid.vat.signature.slice(0, 85)}${alphabet[position ^ 1]}==`;
         const duplicate = (await purchaseMessage()).msg;
         const cases: [string, number, string][] = [
+            [(await purchaseMessage({ publication: 'job-retired' })).msg, 409, 'publication_unavailable'],
             [(await purchaseMessage({ publication: 'job-paused' })).msg, 409, 'publication_unavailable'],
             [(await purchaseMessage({ publication: 'job-missing' })).msg, 409, 'publication_unavailable'],
             [(await purchaseMessage({ ticket: used })).msg, 409, 'ticket_exists'],
@@ -545,7 +548,7 @@ describe('NEAR Auth purchases', () => {
         expect(await call('/v1/purchases', (await purchase('buyer-6', { nonce: '9' })).body)).toMatchObject({ status: 200 });
         chain.sent.length = 0;
         // The amount must be the publication price, signed into the VAT attestation.
-        chain.publications.set('job-001', { publication_id: 'job-001', price_usdc: '6000000', availability: 'ACTIVE' });
+        chain.publications.set('job-001', { ...STREAM_PROFILE, publication_id: 'job-001', price_usdc: '6000000', availability: 'ACTIVE' });
         expect(await call('/v1/purchases', (await purchase('buyer-6')).body)).toEqual({ status: 409, body: { error: 'price_mismatch' } });
         expect(chain.sent).toEqual([]);
     });
@@ -679,7 +682,7 @@ describe('NEAR Auth purchases', () => {
 describe('NEAR Auth uploads', () => {
     const hex = async (bytes: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
     const accountOfBuyer = (sub: string) => Array.from(buyer(sub).getPublicKey().data, (b) => b.toString(16).padStart(2, '0')).join('');
-    const PROFILE_HASH = '96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77';
+    const PROFILE_HASH = STREAM_PROFILE.profile_config_sha256;
 
     /** A `create_paid_job` message Market V2 would accept, in protocol key order; 2 GB costs 0.6 USDC. */
     function uploadMessage(overrides: Partial<Record<string, string>> = {}) {
@@ -793,10 +796,10 @@ describe('NEAR Auth uploads', () => {
     });
 
     it('refuses a profile hash outside UPLOAD_PROFILE_HASH_ALLOWLIST before signing, and allows a listed one (M2-G7)', async () => {
-        const STREAM_HASH = 'a'.repeat(64);
+        const STREAM_HASH = PROFILE_HASH;
         const { call, chain } = setup({ UPLOAD_PROFILE_HASH_ALLOWLIST: ` ${STREAM_HASH} , ${'b'.repeat(64)}` });
-        // The pinned profile id with an unlisted (legacy) hash: the contract would accept it, the Bridge would not.
-        expect(await call('/v1/uploads', (await upload('buyer-p1')).body)).toEqual({ status: 400, body: { error: 'profile_not_allowed' } });
+        // A retired descriptor cannot be funded.
+        expect(await call('/v1/uploads', (await upload('buyer-p1', { msg: uploadMessage({ profile_config_sha256: '96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77' }) })).body)).toEqual({ status: 400, body: { error: 'profile_not_allowed' } });
         expect(chain.sent).toEqual([]);
         const listed = await upload('buyer-p1', { msg: uploadMessage({ profile_config_sha256: STREAM_HASH }) });
         expect(await call('/v1/uploads', listed.body)).toMatchObject({ status: 200, body: { state: 'submitted' } });
@@ -805,11 +808,12 @@ describe('NEAR Auth uploads', () => {
             .toEqual({ status: 400, body: { error: 'upload_invalid' } });
     });
 
-    it('keeps today\'s profile hash rule when UPLOAD_PROFILE_HASH_ALLOWLIST is unset or empty (M2-G7)', async () => {
-        for (const value of [undefined, '', ' , ']) {
-            const { call } = setup({ UPLOAD_PROFILE_HASH_ALLOWLIST: value });
+    it('refuses every non-Stream profile before signing even without a restrictive allowlist', async () => {
+        for (const value of [undefined, '', ' , ', 'c'.repeat(64)]) {
+            const { call, chain } = setup({ UPLOAD_PROFILE_HASH_ALLOWLIST: value });
             const any = await upload('buyer-p3', { msg: uploadMessage({ profile_config_sha256: 'c'.repeat(64) }) });
-            expect((await call('/v1/uploads', any.body)).status).toBe(200);
+            expect(await call('/v1/uploads', any.body)).toEqual({ status: 400, body: { error: 'profile_not_allowed' } });
+            expect(chain.sent).toEqual([]);
         }
     });
 
@@ -1111,7 +1115,7 @@ describe('device links', () => {
         const { ticket, ticketId } = await ticketOnChain(chain);
         const refunded = await ticketOnChain(chain, { status: 'refunded' });
         const voided = await ticketOnChain(chain, { status: 'voided' });
-        chain.publications.set('job-removed', { publication_id: 'job-removed', price_usdc: '5000000', availability: 'TAKEDOWN' });
+        chain.publications.set('job-removed', { ...STREAM_PROFILE, publication_id: 'job-removed', price_usdc: '5000000', availability: 'TAKEDOWN' });
         const removed = await ticketOnChain(chain, { publication_id: 'job-removed' });
         const unknown = KeyPair.fromRandom('ed25519');
         const valid = linkArgs(ticket, ticketId);

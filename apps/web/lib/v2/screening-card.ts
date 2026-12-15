@@ -1,3 +1,4 @@
+import { isStreamPublication } from '../../../../protocol/paid-media-v1/stream';
 import type { Metadata } from 'next';
 import { handleNearRpcRequest } from '@/app/api/near-rpc/proxy';
 import { APP_CONFIG } from '../constants';
@@ -17,7 +18,9 @@ export async function readPublicScreening(config: V2Config | null, id: string | 
             signal: AbortSignal.timeout(3000),
         });
         const response = await handleNearRpcRequest(request, 'read');
-        const item = parseMediaPublication(await parseViewResponse(response), id);
+        const value = await parseViewResponse(response);
+        if (!isStreamPublication(value)) return null;
+        const item = parseMediaPublication(value, id);
         return item.availability === 'TAKEDOWN' ? null : item;
     } catch {
         return null;
