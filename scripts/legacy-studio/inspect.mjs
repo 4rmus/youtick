@@ -42,7 +42,9 @@ export function verifyRetirement(report, admission) {
     }
 }
 
-// The edge health response can change before the existing operator object does.
+// The preflight wakes the operator object. Let it idle between reads and allow
+// for Cloudflare's default five-minute code deferral after the edge is ready.
+// https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/
 export async function matchingInspection(candidate, read, pause) {
     for (let attempt = 0; ; attempt++) {
         const status = await read();
@@ -50,9 +52,9 @@ export async function matchingInspection(candidate, read, pause) {
             || status.totalRecords !== 5 || status.confirmedRecords !== 4
             || status.invalidRecords !== 1 || status.scanActive !== false) throw Error('inspection_snapshot_changed');
         if (status.inspection?.version === candidate) return status;
-        if (attempt === 24) {
+        if (attempt === 7) {
             throw Error(status.inspection?.version ? 'inspection_version_mismatch' : 'inspection_version_missing');
         }
-        await pause(5000);
+        await pause(60_000);
     }
 }

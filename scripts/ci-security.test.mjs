@@ -913,5 +913,9 @@ test('retirement waits for the operator object version only while the original c
     assert.equal(waits, 2);
     await assert.rejects(matchingInspection('target', () => status, pause), /inspection_version_missing/);
     await assert.rejects(matchingInspection('target', () => ({ ...status, inspection: { version: 'old' } }), pause), /inspection_version_mismatch/);
-    assert.equal(waits, 2 + 2 * 24);
+    assert.equal(waits, 2 + 2 * 7);
+    let elapsed = 0;
+    const afterDeferral = () => elapsed > 300_000 ? target : status;
+    assert.equal(await matchingInspection('target', afterDeferral, async ms => { elapsed += ms; }), target);
+    assert.equal(elapsed, 360_000);
 });
