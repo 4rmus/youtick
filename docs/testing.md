@@ -119,7 +119,9 @@ export NEXT_PUBLIC_NEAR_NETWORK=testnet \
   NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID=np8paqIpMWmNbzT4xAvOOapZBjsOpptl \
   NEXT_PUBLIC_RELAYER_URL=https://relayer-v2-testnet.youtick.net \
   NEXT_PUBLIC_PAYMENT_SERVICE_URL=https://pay-v2-testnet.youtick.net \
-  NEXT_PUBLIC_LIVEPEER_BRIDGE_URL=https://bridge-v2-testnet.youtick.net \
+  NEXT_PUBLIC_LIVEPEER_BRIDGE_URL=https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev \
+  NEXT_PUBLIC_V2_MEDIA_PROFILE=stream \
+  NEXT_PUBLIC_STREAM_CUSTOMER_CODE=7v4my51gigdqb5jn \
   NEXT_PUBLIC_APP_URL=http://localhost:3000 \
   NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1=true \
   NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2=false \
@@ -150,9 +152,8 @@ What each value does:
 - `NEXT_PUBLIC_V2_MEDIA_PROFILE=stream` with `NEXT_PUBLIC_STREAM_CUSTOMER_CODE=7v4my51gigdqb5jn`
   (M3) makes `/studio` pay new jobs under the Stream descriptor hash and accept only the Stream
   tus origin; it needs a Bridge whose `/__health` reports `streamConfigured: true`, otherwise the
-  upload stops before the fee. Leave both unset for the legacy profile (the default). From the
-  Stream cutover's *V2 Testnet Workers* run on, the relayer accepts only the Stream hash, so only a
-  `stream` build can start a V2 upload (`docs/v2-testnet-runbook.md`, "Stream cutover inputs").
+  upload stops before the fee. Leaving the profile unset disables new V2 upload payments.
+  The V2 ticket player accepts only Stream responses on the configured customer host.
 - `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` shows "Watch on this device" and renews a device in
   its last seven days. It needs a relayer deployed with `DAILY_DEVICE_LIMIT` and
   `TICKET_DAILY_DEVICE_LIMIT`, which no environment has yet; leave it out until then.

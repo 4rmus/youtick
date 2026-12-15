@@ -7,7 +7,6 @@
 // Every other step (preflight, intent, tus upload, heartbeat) is signed by the per-job upload key
 // and reuses lib/livepeer-upload unchanged. The job is confirmed only by `get_media_job` on chain.
 import { KeyPair, PublicKey, actions, buildDelegateAction, encodeDelegateAction } from 'near-api-js';
-import profiles from '../../../../protocol/paid-media-livepeer-v1/profiles.json';
 import { hasTitleContent } from '../../../../protocol/paid-media-livepeer-v1/title';
 import { requestDelegateApproval, type OidcEnvironment, type PopupLike } from '../near-auth/oidc';
 import { V2_MEDIA_CONFIG, type V2MediaProfile } from '../constants';
@@ -78,14 +77,6 @@ export function v2ProfileOf(profileConfigSha256: string): V2MediaProfile {
 
 export function processingWaitMs(profile: V2MediaProfile = V2_MEDIA_CONFIG.profile): number {
     return profile === 'stream' ? STREAM_PROCESSING_WAIT_MS : LEGACY_PROCESSING_WAIT_MS;
-}
-
-/**
- * Profile config hash a new V2 job is paid under (`NEXT_PUBLIC_V2_MEDIA_PROFILE`): the legacy
- * profile by default, the Stream descriptor hash with `stream`. The profile id stays `PROFILE_ID`.
- */
-export function v2UploadProfileHash(profile: V2MediaProfile = V2_MEDIA_CONFIG.profile): string {
-    return profile === 'stream' ? STREAM_PROFILE_HASH : profiles.legacy.hash;
 }
 
 /**
@@ -359,13 +350,12 @@ export async function authorizeV2PaidJob(input: {
     try {
         input.signal?.throwIfAborted();
         validateJobSessionIdentity(session.accountId, input.jobId);
-        const profileConfigSha256 = v2UploadProfileHash();
+        const profileConfigSha256 = STREAM_PROFILE_HASH;
         const existing = loadLivepeerJobSessionKey(session.accountId, input.jobId);
         const keyPair = existing?.keyPair ?? KeyPair.fromRandom('ed25519');
         const publicKey = keyPair.getPublicKey().toString();
         const uploadKeyExpiresAtMs = existing?.uploadKeyExpiresAtMs ?? String(now() + UPLOAD_KEY_LIFETIME_MS);
         const expectedSourceBytes = String(input.expectedSourceBytes);
-        const mediaProfile = V2_MEDIA_CONFIG.profile;
         const msg = buildUploadMessage({
             jobId: input.jobId, title: input.title, priceUsdc: input.priceUsdc, expectedSourceBytes,
             profileConfigSha256, uploadPublicKey: publicKey, uploadKeyExpiresAtMs,
@@ -382,9 +372,8 @@ export async function authorizeV2PaidJob(input: {
             throw new UploadError('livepeer_resume_required');
         }
         const args: UploadArgs = { receiver_id: config.marketContractId, amount: livepeerUploadFeeUsdc(input.expectedSourceBytes), msg };
-        if (mediaProfile === 'stream') {
-            await requireStreamConfigured(deps.fetch ?? ((...request: Parameters<typeof fetch>) => fetch(...request)), config.bridgeUrl);
-        }
+        if (V2_MEDIA_CONFIG.profile !== 'stream') throw new UploadError('media_provider_not_ready');
+        await requireStreamConfigured(deps.fetch ?? ((...request: Parameters<typeof fetch>) => fetch(...request)), config.bridgeUrl);
         const key = await deps.accessKey(session.accountId, session.publicKey);
         const nonce = key.nonce + 1n;
         const maxBlockHeight = key.blockHeight + DELEGATE_TTL_BLOCKS;
