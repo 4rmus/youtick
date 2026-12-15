@@ -24,11 +24,11 @@ import { parseArgs } from 'node:util';
 
 export const API_BASE = 'https://api.cloudflare.com/client/v4';
 export const TUS_VERSION = '1.0.0';
-export const HLS_JS_VERSION = '1.6.16';
+export const HLS_JS_VERSION = '1.7.5';
 export const HLS_JS_URL = `https://cdn.jsdelivr.net/npm/hls.js@${HLS_JS_VERSION}/dist/hls.min.js`;
-// sha384 of dist/hls.min.js from the hls.js@1.6.16 npm tarball (apps/web pins the
+// sha384 of dist/hls.min.js from the hls.js@1.7.5 npm tarball (apps/web pins the
 // same version); jsDelivr /npm/ serves the published file unmodified.
-export const HLS_JS_INTEGRITY = 'sha384-5E8B0pTlZZJMabWpC0fyYf6OUpe15jJij34BqBAh4NXoHAlLNOjCPRrwtOXOQFAn';
+export const HLS_JS_INTEGRITY = 'sha384-OYXwUsBNRex9vwWB4Qxhv5BJQXmysScivKT6Q/AC3xiCOcczxtUcVMrTZ4DbM7M2';
 export const MUTATION_GATE = 'STREAM_PROBE_MUTATIONS';
 const FILETYPES = {
     mp4: 'video/mp4',
@@ -2515,7 +2515,7 @@ const COMMANDS = {
     'head-lifetime': { proofDir: 'p2', needsApi: true, run: cmdHeadLifetime, summary: 'P2 tus HEAD at ready, +2 h, +12 h, after uploadExpiry, +25 h (--resume-at)' },
     storage: { proofDir: 'p3', needsApi: true, run: cmdStorage, summary: 'P3 storage-usage shape, reservation release, expiry drop, exhaustion (--allow-quota-fill)' },
     webhooks: { proofDir: 'p4', needsApi: true, run: cmdWebhooks, summary: 'P4 webhook GET/secret, rotation by PUT, retries after 503, inprogress, skew, meta keys' },
-    'renewal-page': { proofDir: 'p5', needsApi: true, run: cmdRenewalPage, summary: 'P5 local page: hls.js 1.6.16 and native renewal at the token lifetime' },
+    'renewal-page': { proofDir: 'p5', needsApi: true, run: cmdRenewalPage, summary: 'P5 local page: hls.js 1.7.5 and native renewal at the token lifetime' },
     containers: { proofDir: 'p6', needsApi: true, run: cmdContainers, summary: 'P6 mp4 mov avi webm wmv mkv flv ingest, one at a time' },
     'ready-timing': { proofDir: 'p7', needsApi: true, run: cmdReadyTiming, summary: 'P7 last PATCH → ready webhook → pctComplete 100 → all renditions complete' },
     keys: { proofDir: 'p8', needsApi: true, run: cmdKeys, summary: 'P8 key response shape, two-key overlap, claim variants, revocation of key A' },
