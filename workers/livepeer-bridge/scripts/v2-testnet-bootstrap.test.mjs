@@ -19,6 +19,7 @@ const key = () => KeyPair.fromRandom('ed25519').getPublicKey().toString();
 function filledPolicy(parentKey, wasm) {
     const policy = JSON.parse(readFileSync(new URL('./v2-testnet-bootstrap-policy.json', import.meta.url)));
     delete policy.status;
+    delete policy.continue_after_market;
     policy.parent.public_key = parentKey;
     const quote = key();
     policy.market.quote_public_key = quote;
@@ -31,7 +32,7 @@ function filledPolicy(parentKey, wasm) {
 
 function fixture(mode = 'normal') {
     const root = mkdtempSync(join(tmpdir(), 'v2-bootstrap-'));
-    const directory = join(root, 'plan'); const keyFile = join(root, 'parent.json');
+    let directory = join(root, 'plan'); const keyFile = join(root, 'parent.json');
     const parent = KeyPair.fromRandom('ed25519');
     const wasm = { market_v2: Buffer.from('market v2 wasm'), ckd_gate: Buffer.from('ckd gate wasm') };
     const policy = filledPolicy(parent.getPublicKey().toString(), wasm);
@@ -53,14 +54,20 @@ function fixture(mode = 'normal') {
     const response = (result) => ({ ok: true, json: async () => ({ result }) });
     const missing = () => ({ ok: true, json: async () => ({ error: { cause: { name: 'UNKNOWN_ACCOUNT' } } }) });
     const planned = plannedTransactions(policy);
+    let dropGate = mode === 'drop-gate';
     const fetchImpl = async (_url, request) => {
         const { method, params } = JSON.parse(request.body); calls.push(method);
         if (method === 'status') return response({ chain_id: mode === 'mainnet' ? 'mainnet' : 'testnet' });
         if (method === 'block') return response({ header: block() });
         if (method === 'EXPERIMENTAL_protocol_config') return response(config);
         if (method === 'gas_price') return response({ gas_price: '1' });
-        if (method === 'tx') return transactions.has(params.tx_hash) ? response(transactions.get(params.tx_hash)) : missing();
+        if (method === 'tx') return transactions.has(params.tx_hash) ? response(transactions.get(params.tx_hash))
+            : { ok: true, json: async () => ({ error: { cause: { name: 'UNKNOWN_TRANSACTION' } } }) };
         if (method === 'send_tx') {
+            if (dropGate && sent.length === 1) {
+                dropGate = false;
+                throw new Error('gate not submitted');
+            }
             assert.ok(existsSync(join(directory, 'public-plan.json')), 'public plan must precede sending');
             const signed = decodeSignedTransaction(Buffer.from(params.signed_tx_base64, 'base64'));
             const tx = signed.transaction; const txHash = codeHash(encodeTransaction(tx));
@@ -120,7 +127,17 @@ function fixture(mode = 'normal') {
         assert.ok(Object.hasOwn(views, params.method_name));
         return response({ result: Array.from(Buffer.from(JSON.stringify(views[params.method_name]))) });
     };
-    return { ctx, config, directory, keyFile, fetchImpl, sent, calls, states, usdc,
+    return { ctx, config, directory, keyFile, fetchImpl, sent, calls, states, usdc, transactions,
+        continueFrom(plan) {
+            directory = join(root, 'continuation');
+            policy.continue_after_market = {
+                block_hash: plan.block_hash, initial_parent_balance_yocto: plan.initial_parent_balance_yocto,
+                market_nonce: plan.transactions[0].nonce, market_tx: plan.transactions[0].tx_hash,
+                market_fee_yocto: plan.transactions[0].fee_quote_yocto, gate_tx: plan.transactions[1].tx_hash,
+            };
+            ctx.policyHash = hash(JSON.stringify(policy));
+            return directory;
+        },
         prepare: () => prepare(ctx, keyFile, directory, fetchImpl),
         execute: (digest) => execute(ctx, directory, digest, fetchImpl, async () => {}),
         cleanup: () => rmSync(root, { recursive: true, force: true }) };
@@ -201,6 +218,86 @@ test('bootstrap creates a keyless ckd-gate, initializes Market V2 and registers 
             assert.equal(f.sent.length, 2);
         } finally { f.cleanup(); }
     });
+});
+
+test('the dedicated RPC must report testnet and only receives status and submissions', async () => {
+    for (const network of ['mainnet', 'testnet']) {
+        const f = fixture();
+        try {
+            const prepared = await f.prepare();
+            const endpoint = 'https://testnet.invalid';
+            const methods = [];
+            const route = (url, request) => {
+                const { method, params } = JSON.parse(request.body);
+                if (url === endpoint) {
+                    methods.push(method);
+                    if (method === 'status') return { ok: true, json: async () => ({ result: { chain_id: network } }) };
+                    assert.equal(params.wait_until, 'NONE');
+                } else assert.notEqual(method, 'send_tx');
+                return f.fetchImpl(url, request);
+            };
+            const result = execute(f.ctx, f.directory, prepared.sha256, route, async () => {}, endpoint);
+            if (network === 'mainnet') {
+                await assert.rejects(result, /broadcast_network/);
+                assert.equal(f.sent.length, 0);
+            } else {
+                assert.equal((await result).status, 'PASS');
+                assert.deepEqual(methods, ['status', ...Array(7).fill('send_tx')]);
+                assert.equal(f.calls.filter((m) => m === 'tx').length, 7);
+            }
+        } finally { f.cleanup(); }
+    }
+});
+
+test('continuation only signs the six remaining transactions and accounts for the original debit', async () => {
+    const f = fixture('drop-gate');
+    try {
+        const first = await f.prepare();
+        const interrupted = await f.execute(first.sha256);
+        assert.deepEqual(interrupted.transactions.map((x) => x.status), ['VERIFIED', 'AMBIGUOUS']);
+        const directory = f.continueFrom(first.plan);
+        const next = await f.prepare();
+        assert.equal(existsSync(join(directory, 'signed', 'market_v2.txt')), false);
+        assert.equal(next.plan.transactions[0].tx_hash, first.plan.transactions[0].tx_hash);
+        assert.equal(next.plan.transactions[1].nonce, first.plan.transactions[1].nonce);
+        assert.notEqual(next.plan.transactions[1].tx_hash, first.plan.transactions[1].tx_hash);
+        const result = await f.execute(next.sha256);
+        assert.equal(result.status, 'PASS');
+        assert.equal(result.transactions[0].reconciled, true);
+        assert.equal(f.sent.length, 7);
+        assert.equal(BigInt(result.observed_parent_debit_yocto), f.ctx.policy.accounts.reduce((sum, a) => sum + BigInt(a.funding_yocto), 0n));
+    } finally { f.cleanup(); }
+});
+
+test('continuation rejects a different Market, a changed nonce or a known gate transaction before signing', async () => {
+    const f = fixture('drop-gate');
+    try {
+        const first = await f.prepare();
+        await f.execute(first.sha256);
+        const directory = f.continueFrom(first.plan);
+        const prior = f.ctx.policy.continue_after_market;
+        const market = f.states.get(first.plan.transactions[0].receiver_id);
+        const originalCode = market.code_hash;
+        market.code_hash = EMPTY;
+        await assert.rejects(f.prepare(), /target_account_state/);
+        market.code_hash = originalCode;
+        const gate = prior.gate_tx;
+        prior.gate_tx = prior.market_tx;
+        await assert.rejects(f.prepare(), /continuation_hash/);
+        prior.gate_tx = gate;
+        const budget = prior.initial_parent_balance_yocto;
+        prior.initial_parent_balance_yocto = '30000000000000000000000000';
+        await assert.rejects(f.prepare(), /continuation_budget/);
+        prior.initial_parent_balance_yocto = budget;
+        const nonce = prior.market_nonce;
+        prior.market_nonce = '1';
+        await assert.rejects(f.prepare(), /continuation_nonce/);
+        prior.market_nonce = nonce;
+        f.transactions.set(prior.gate_tx, { final_execution_status: 'INCLUDED' });
+        await assert.rejects(f.prepare(), /gate_transaction_known/);
+        assert.equal(existsSync(directory), false);
+        assert.equal(f.sent.length, 1);
+    } finally { f.cleanup(); }
 });
 
 test('policy rules: keyless gate, exact Bridge methods, distinct keys, budget, pinned gate config', () => {

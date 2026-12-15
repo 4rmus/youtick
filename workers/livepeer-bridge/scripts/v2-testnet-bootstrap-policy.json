@@ -46,6 +46,14 @@
     "market_v2": "29e7584172c5fd4b0d970ec8482b0c7cf58781872c394f0fd8be1b0e1ba14d47",
     "ckd_gate": "f656edd9146257709d1bd19cc41c710f4ae0864c006b443da0c1e3746d617fcb"
   },
+  "continue_after_market": {
+    "block_hash": "CprEezNoMH36q5voBuoQyz7SBJzD3R6o7gnE6rEsrbTD",
+    "initial_parent_balance_yocto": "11080051493475404299999998",
+    "market_nonce": "232967175000050",
+    "market_tx": "C94yGJWLuLLfnHwnsxSbftQzW4Fnvtu9E89MrpS1uV8B",
+    "market_fee_yocto": "141852952847670000000000",
+    "gate_tx": "88dCJ3Auxf6oBELcKiRwRB8bD6d35LxX1kGyJTBG5bSc"
+  },
   "accounts": [
     {
       "role": "market_v2",

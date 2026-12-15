@@ -196,6 +196,7 @@ jobs:
       - name: Send each transaction once and reconcile final state
         env:
           GH_TOKEN: ${{ github.token }}
+          V2_NEAR_RPC_URL: ${{ secrets.V2_NEAR_RPC_URL }}
           PLAN_SHA: ${{ steps.prepare.outputs.plan_sha256 }}
           PLAN_ARTIFACT_ID: ${{ steps.record.outputs.artifact-id }}
         run: |

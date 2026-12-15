@@ -6,19 +6,30 @@ The single-use policy targets six new accounts under `youtick-dev-v3.testnet`. T
 October bootstrap (run 37832347847, suffix `261007`) already ran. Never replay it or
 treat its receipt as proof of this setup. The dated records below describe that environment.
 
-1. Use the protected NEAR workflow with the reviewed policy and its own attested
+[Run 49606619782](https://github.com/4rmus/youtick/actions/runs/49606619782)
+verified the Market at block 282283468 and stopped at the gate with an ambiguous response.
+At final block 282283888 the Market was empty, the parent nonce still matched the
+Market transaction, the gate transaction was unknown and the remaining accounts were absent.
+The original plan SHA-256 was `c4211ed26b7dc0dca6ee44d75b3db67ad738b1e155971792fee7a6629ae34e77`.
+
+1. Use the protected NEAR workflow with the reviewed continuation policy and its own attested
    main build. The new accounts retain the existing testnet role public keys. The
    operator's function-call permission targets only the new Market. The CKD gate
    has no keys. The six transfers total 10 test NEAR and three USDC registrations
    cost 0.00375. The fee budget is 0.65 and the parent debit limit is 10.7 test NEAR.
-2. Require a successful receipt with seven verified transactions. The Market
+2. The continuation reconstructs both original hashes, verifies the Market and
+   checks the gate transaction is unknown. It never signs or resends the Market.
+   The gate must use the original next nonce. The six remaining transactions use
+   the protected testnet RPC for submission and the pinned public RPC for checks.
+   Stop on any other partial state. Never rerun the original plan.
+3. Require a successful receipt with seven verified entries including the reconciled Market. The Market
    postcheck requires zero publications and zero escrow. Reconcile a partial run
    using the recorded transaction hashes before considering any further action.
-3. Verify the gate code, configuration and absence of access keys against the
+4. Verify the gate code, configuration and absence of access keys against the
    attested WASM, then check the MPC domain key on testnet. Only then pin the
    new gate in the web client and update the Worker account IDs, operator epoch,
    read-model start block and refund tool in the cutover PR.
-4. Deploy the Workers and Stream Bridge through their protected testnet workflows.
+5. Deploy the Workers and Stream Bridge through their protected testnet workflows.
    Use the localhost acceptance origin, Stream enabled, the neutral operator
    permission and the card path off. Use funded NEAR Auth test accounts for
    upload and purchase. USDC registration alone does not fund invite credits.
