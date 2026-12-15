@@ -59,6 +59,7 @@ jobs:
         working-directory: legacy
         timeout-minutes: 27
         env:
+          OPERATOR_TOKEN: ${{ secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
         run: node ../scripts/legacy-studio/maintenance.mjs clean

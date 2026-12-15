@@ -4,7 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { JOBS } from './retire.mjs';
 
 const account = '06b7f27620c16d08f6fdff3748712a59';
-const namespace = '00a3503bb60440e78a75267144279fc0';
+const operator = process.env.OPERATOR_TOKEN;
+delete process.env.OPERATOR_TOKEN;
 const worker = 'youtick-livepeer-bridge-v2-testnet';
 const original = 'f47cb1f9-1127-488d-9b35-1be55724ae77';
 if (process.env.CLOUDFLARE_ACCOUNT_ID !== account || !process.env.CLOUDFLARE_API_TOKEN
@@ -41,22 +42,21 @@ async function switchTo(version) {
     throw Error('version_not_verified');
 }
 
-// This namespace is small. Never infer deletion from an incomplete listing.
-async function remaining() {
-    const url = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/durable_objects/namespaces/${namespace}/objects`;
-    const response = await fetch(url, {
-        headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN },
+// Read both objects through the pinned temporary version. Never infer absence from a list.
+async function remaining(candidate) {
+    const response = await fetch('https://bridge-v2-testnet.youtick.net/v1/operations/studio-status', {
+        headers: { Authorization: 'Bearer ' + operator },
         redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
-    const { success, result, result_info } = await response.json();
-    if (!response.ok || !success || !result?.length || result_info?.cursor
-        || result.some(item => !/^[0-9a-f]{64}$/.test(item.id) || typeof item.hasStoredData !== 'boolean')
-        || new Set(result.map(item => item.id)).size !== result.length) throw Error('unverified_listing');
-    return result.filter(item => JOBS.has(item.id) && item.hasStoredData).length;
+    if (!response.ok) throw Error('job_probe_http_' + response.status);
+    const { version, remaining: count } = await response.json();
+    if (version !== candidate || !Number.isInteger(count) || count < 0 || count > JOBS.size) throw Error('unverified_jobs');
+    return count;
 }
 
 if (process.argv[2] === 'clean') {
-    if (active() !== original || !await healthy(original) || await remaining() !== 2) throw Error('legacy_target_changed');
+    if (!/^[A-Za-z0-9_-]{32,256}$/.test(operator ?? '')) throw Error('missing_operator_authorization');
+    if (active() !== original || !await healthy(original)) throw Error('legacy_target_changed');
     process.env.WRANGLER_OUTPUT_FILE_PATH = process.cwd() + '/upload.ndjson';
     wrangler('versions', 'upload', 'bundle/index.js', '--no-bundle');
     delete process.env.WRANGLER_OUTPUT_FILE_PATH;
@@ -67,17 +67,17 @@ if (process.argv[2] === 'clean') {
         || active() !== original) throw Error('unexpected_version');
     writeFileSync('candidate-id', candidate, { flag: 'wx' });
     await switchTo(candidate);
-    for (let i = 0; i < 20; i++) {
-        await delay(60_000);
-        const count = await remaining();
-        console.log('Target instances with stored data:', count);
+    for (let i = 0; i <= 20; i++) {
+        if (i > 0) await delay(60_000);
+        const count = await remaining(candidate);
+        console.log('Target instances with stored data or an alarm:', count);
         if (count === 0) break;
-        if (i === 19) throw Error('retirement_unconfirmed');
+        if (i === 20) throw Error('retirement_unconfirmed');
     }
 } else if (process.argv[2] === 'restore') {
     const version = active();
     if (version === readFileSync('candidate-id', 'utf8')) await switchTo(original);
     else if (version !== original) throw Error('concurrent_deployment');
-    if (!await healthy(original) || await remaining() !== 0) throw Error('verify_legacy_jobs');
-    console.log('Original Worker restored. Neither target retains data.');
+    if (!await healthy(original)) throw Error('original_not_healthy');
+    console.log('Original Worker restored.');
 } else throw Error('invalid_action');

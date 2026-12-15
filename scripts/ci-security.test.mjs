@@ -10,7 +10,7 @@ import {
 } from './v2-testnet-bridge-release.mjs';
 import { MEDIA_ACCOUNT } from './v2-testnet-release.mjs';
 import { legacyBridgeStatus } from './v2-legacy-bridge-status.mjs';
-import { JOBS, retireStudioJob } from './legacy-studio/retire.mjs';
+import { JOBS, retireStudioJob, studioObjectStatus, studioStatus } from './legacy-studio/retire.mjs';
 
 const workflows = [
     'ci.yml',
@@ -35,8 +35,38 @@ test('Studio cleanup only runs manually in the default testnet account and resto
     assert.match(source, /ref: f0a73bf3de969e0524c1d98fb0c30c3312b6f4ce/);
     assert.match(source, /if: always\(\).*candidate-id[\s\S]+maintenance.mjs restore/);
     assert.deepEqual(new Set([...source.matchAll(/secrets\.(\w+)/g)].map(m => m[1])),
-        new Set(['V2_CLOUDFLARE_ACCOUNT_ID', 'V2_CLOUDFLARE_API_TOKEN']));
+        new Set(['V2_CLOUDFLARE_ACCOUNT_ID', 'V2_CLOUDFLARE_API_TOKEN', 'V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN']));
+    assert.equal(source.match(/secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN/g).length, 1);
     assert.doesNotMatch(source, /wrangler deploy (?!--dry-run)|\b(push|schedule|pull_request):/);
+});
+
+test('Studio status checks both exact objects and counts any remaining alarm or data without revealing contents', async () => {
+    const market = 'v2-market-261007.youtick-dev-v3.testnet';
+    const names = new Map([...JOBS].map(([key, id]) => [`job:testnet:${market}:${id}:1`, key]));
+    const [first, second] = JOBS.keys();
+    const data = new Map([[first, new Map([['job:v1', 'private details']])], [second, new Map()]]);
+    const alarms = new Map([[second, 100]]);
+    const binding = {
+        idFromName: name => names.get(name),
+        get: id => ({ fetch: async url => {
+            assert.equal(url, 'https://object/internal/studio-status');
+            return Response.json(await studioObjectStatus({ id, storage: {
+                list: ({ limit }) => { assert.equal(limit, 1); return data.get(id); },
+                getAlarm: () => alarms.get(id) ?? null,
+            } }));
+        } }),
+    };
+    const env = { LIVEPEER_CONTROL: binding, CF_VERSION_METADATA: { id: 'temporary' } };
+    assert.deepEqual(await studioStatus(env), { version: 'temporary', remaining: 2 });
+    alarms.clear();
+    assert.equal((await studioStatus(env)).remaining, 1);
+    data.get(first).clear();
+    assert.equal((await studioStatus(env)).remaining, 0);
+    await assert.rejects(studioObjectStatus({ id: 'operator' }), /unexpected_job/);
+    binding.get = () => ({ fetch: async () => Response.json({}) });
+    await assert.rejects(studioStatus(env), /invalid_job_status/);
+    binding.idFromName = () => 'wrong';
+    await assert.rejects(studioStatus(env), /unexpected_namespace/);
 });
 
 test('only the two matching retired Studio objects can erase their own storage', async () => {

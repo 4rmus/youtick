@@ -5,6 +5,27 @@ export const JOBS = new Map([
 ]);
 const MARKET = 'v2-market-261007.youtick-dev-v3.testnet';
 
+// These probes cannot select an arbitrary object or return keys or values.
+export async function studioStatus(env) {
+    let remaining = 0;
+    for (const [key, id] of JOBS) {
+        const object = env.LIVEPEER_CONTROL.idFromName(`job:testnet:${MARKET}:${id}:1`);
+        if (object.toString() !== key) throw Error('unexpected_namespace');
+        const result = await env.LIVEPEER_CONTROL.get(object).fetch('https://object/internal/studio-status');
+        if (!result.ok) throw Error('unverified_job');
+        const { empty } = await result.json();
+        if (typeof empty !== 'boolean') throw Error('invalid_job_status');
+        if (!empty) remaining++;
+    }
+    return { version: env.CF_VERSION_METADATA.id, remaining };
+}
+
+export async function studioObjectStatus(state) {
+    if (!JOBS.has(state.id.toString())) throw Error('unexpected_job');
+    const records = await state.storage.list({ limit: 1 });
+    return { empty: records.size === 0 && await state.storage.getAlarm() === null };
+}
+
 export async function retireStudioJob(state, env, readFinalPublicationById, expiresAt) {
     const id = JOBS.get(state.id.toString());
     if (!id || Date.now() >= expiresAt || env.VIDEO_ENVIRONMENT !== 'v2-testnet'
