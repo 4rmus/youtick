@@ -12,7 +12,7 @@ import { ScreeningCover, screeningTitle } from './ScreeningCover';
 import { ScreeningActions } from './ScreeningActions';
 import { MoreScreenings } from './MoreScreenings';
 
-export function TicketTerms({ tr }: { tr: boolean }) {
+function TicketTerms({ tr }: { tr: boolean }) {
     return <details className="ticket-rule group mt-5 pt-2 text-sm text-zinc-300">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 font-medium text-white">
             {tr ? 'Bilet nasıl işler?' : 'How your ticket works'}

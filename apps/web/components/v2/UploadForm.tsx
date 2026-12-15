@@ -269,6 +269,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const enough = fee !== null && availableBalance !== undefined && BigInt(availableBalance) >= BigInt(fee);
     const usdc = (micro: string) => tr ? formatUsdc(micro).replace('.', ',') : formatUsdc(micro);
     const priceUsdc = studioPrice(price);
+    const titleBytes = new TextEncoder().encode(title.trim()).length;
     const titleValid = validUploadTitle(title);
     const ready = recovery === 'new' && enough && titleValid && priceUsdc !== null;
 
@@ -557,9 +558,26 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                     {savedName && !file && <p className="mt-2 text-sm text-indigo-200 [overflow-wrap:anywhere]">{tr ? `Önceki yüklemeyi kontrol etmek için ${savedName} dosyasını seç.` : `To check your previous upload, choose ${savedName}.`}</p>}
                     {source && !source.ok && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS)[source.error]}</p>}
                 </div>
-                <ScreeningFields tr={tr} title={title} price={price} locked={locked}
-                    onTitle={value => { setTitle(value); setError(''); }}
-                    onPrice={value => { setPrice(value); setError(''); }} />
+                <div>
+                    <label htmlFor="studio-title" className="mb-2 block font-medium">{tr ? 'Eser adı' : 'Screening title'}</label>
+                    <input id="studio-title" className={field} value={title} disabled={locked} required placeholder={tr ? 'Bilette görünecek ad' : 'As it will appear on the ticket'}
+                        aria-invalid={!!title && !titleValid} onChange={(event) => { setTitle(event.target.value); setError(''); }} />
+                    {title && !titleValid && <p role="alert" className="mt-2 text-sm text-red-300">
+                        {titleBytes > MAX_TITLE_BYTES
+                            ? (tr ? 'Eser adı çok uzun. Bilette görünecek adı kısalt.' : 'The title is too long. Shorten the name shown on the ticket.')
+                            : (tr ? 'Eser adını tek satırda yaz. Yalnızca boşluk kullanma.' : 'Enter a title on one line. Don’t use spaces alone.')}
+                    </p>}
+                </div>
+                <div>
+                    <label htmlFor="studio-price" className="mb-2 block font-medium">{tr ? 'Bilet fiyatı' : 'Ticket price'}</label>
+                    <div className="relative">
+                        <input id="studio-price" className={`${field} pr-20`} disabled={locked} required inputMode="decimal" value={tr ? price.replace('.', ',') : price}
+                            aria-invalid={!priceUsdc} aria-describedby="studio-price-hint" onChange={(event) => { setPrice(tr ? event.target.value.replace(',', '.') : event.target.value); setError(''); }} />
+                        <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-zinc-300">USDC</span>
+                    </div>
+                    <p id="studio-price-hint" className="mt-2 text-sm text-zinc-400">{tr ? `Bilet başına KDV dahil en az ${MIN_PRICE} USDC.` : `Minimum ${MIN_PRICE} USDC per ticket, VAT included.`}</p>
+                    {!priceUsdc && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS).invalid_ticket_price}</p>}
+                </div>
             </div>
             <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:space-y-5 sm:p-7">
                 <h2 className="hidden text-xl font-semibold tracking-tight sm:block">{tr ? 'Yükleme özeti' : 'Upload summary'}</h2>
@@ -621,35 +639,4 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             </Card>
         </div>
     </div>;
-}
-
-export function ScreeningFields({ tr, title, price, locked, onTitle, onPrice }: {
-    tr: boolean; title: string; price: string; locked: boolean;
-    onTitle: (value: string) => void; onPrice: (value: string) => void;
-}) {
-    const titleBytes = new TextEncoder().encode(title.trim()).length;
-    const titleValid = validUploadTitle(title);
-    const priceUsdc = studioPrice(price);
-    return <>
-        <div>
-            <label htmlFor="studio-title" className="mb-2 block font-medium">{tr ? 'Eser adı' : 'Screening title'}</label>
-            <input id="studio-title" className={field} value={title} disabled={locked} required placeholder={tr ? 'Bilette görünecek ad' : 'As it will appear on the ticket'}
-                aria-invalid={!!title && !titleValid} onChange={(event) => onTitle(event.target.value)} />
-            {title && !titleValid && <p role="alert" className="mt-2 text-sm text-red-300">
-                {titleBytes > MAX_TITLE_BYTES
-                    ? (tr ? 'Eser adı çok uzun. Bilette görünecek adı kısalt.' : 'The title is too long. Shorten the name shown on the ticket.')
-                    : (tr ? 'Eser adını tek satırda yaz. Yalnızca boşluk kullanma.' : 'Enter a title on one line. Don’t use spaces alone.')}
-            </p>}
-        </div>
-        <div>
-            <label htmlFor="studio-price" className="mb-2 block font-medium">{tr ? 'Bilet fiyatı' : 'Ticket price'}</label>
-            <div className="relative">
-                <input id="studio-price" className={`${field} pr-20`} disabled={locked} required inputMode="decimal" value={tr ? price.replace('.', ',') : price}
-                    aria-invalid={!priceUsdc} aria-describedby="studio-price-hint" onChange={(event) => onPrice(tr ? event.target.value.replace(',', '.') : event.target.value)} />
-                <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-zinc-300">USDC</span>
-            </div>
-            <p id="studio-price-hint" className="mt-2 text-sm text-zinc-400">{tr ? `Bilet başına KDV dahil en az ${MIN_PRICE} USDC.` : `Minimum ${MIN_PRICE} USDC per ticket, VAT included.`}</p>
-            {!priceUsdc && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS).invalid_ticket_price}</p>}
-        </div>
-    </>;
 }

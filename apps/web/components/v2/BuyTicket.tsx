@@ -241,8 +241,24 @@ function Checkout({ publicationId, track }: {
         </ScreeningPage>;
     }
 
-    const price = <TicketPrice title={item.title} label={byCard ? cardPrice! : priceLabel!} byCard={byCard} turkish={turkish} />;
-    const cancellation = cancellationText(turkish);
+    const price = <div className="space-y-2 border-y border-white/15 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 basis-32">
+                <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-spotlight" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
+                <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{item.title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
+            </div>
+            <div className="min-w-0 sm:text-right">
+                {byCard && <span className="block text-sm text-zinc-300">{turkish ? 'Ara toplam' : 'Subtotal'}</span>}
+                <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{displayPrice(byCard ? cardPrice! : priceLabel!, turkish)}</strong>
+            </div>
+        </div>
+        <p className="text-sm text-zinc-300">{byCard
+            ? (turkish ? 'Ödemeyi onaylamadan önce vergiler dahil toplam tutarı kart formunda kontrol et.' : 'Check the total, including any tax, on the card form before you confirm payment.')
+            : (turkish ? 'KDV dahil · youtick bakiyenden ödenir.' : 'VAT included · Paid from your youtick balance.')}</p>
+    </div>;
+    const cancellation = turkish
+        ? 'Oynatma başlamadıysa bileti aldığın tarihten itibaren 14 gün içinde cayabilirsin.'
+        : 'You can cancel within 14 days of purchase if playback hasn’t started.';
 
     if (!signedIn) {
         return <ScreeningPage item={item}>
@@ -347,7 +363,12 @@ function Checkout({ publicationId, track }: {
                 {config.auth.network === 'testnet' && <> {turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.</>}
             </p>)}
         {!cardBusy && <>
-            <CheckoutTerms turkish={turkish} byCard={byCard} />
+            <p className="text-sm leading-relaxed text-zinc-300">
+                {cancellation}{' '}
+                {byCard ? (turkish ? 'Kart iadesi istemek için Biletlerim’deki bilet kodunla destek ekibine yaz.' : 'To request a card refund, email support with the ticket code in My tickets.')
+                    : (turkish ? 'Teknik sorun veya içerik uyuşmazlığı için 27 gün içinde Biletlerim’den başvur. Yanıt süresi 72 saat.'
+                        : 'For technical issues or misdescribed content, apply in My tickets within 27 days. We reply within 72 hours.')}
+            </p>
             <InstantAccessConsent tr={turkish} checked={consented} onChange={checked => setAccepted(checked ? scope : null)} disabled={busy} />
         </>}
         {byCard && CARD_RAIL && cardPrice ? <CardCheckout config={config} tr={turkish} paymentServiceUrl={config.paymentServiceUrl!}
@@ -365,39 +386,4 @@ function Checkout({ publicationId, track }: {
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
             : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}
     </ScreeningPage>;
-}
-
-export function TicketPrice({ title, label, byCard, turkish }: {
-    title?: string | null; label: string; byCard: boolean; turkish: boolean;
-}) {
-    return <div className="space-y-2 border-y border-white/15 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-1 basis-32">
-                <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-spotlight" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
-                <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
-            </div>
-            <div className="min-w-0 sm:text-right">
-                {byCard && <span className="block text-sm text-zinc-300">{turkish ? 'Ara toplam' : 'Subtotal'}</span>}
-                <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{displayPrice(label, turkish)}</strong>
-            </div>
-        </div>
-        <p className="text-sm text-zinc-300">{byCard
-            ? (turkish ? 'Ödemeyi onaylamadan önce vergiler dahil toplam tutarı kart formunda kontrol et.' : 'Check the total, including any tax, on the card form before you confirm payment.')
-            : (turkish ? 'KDV dahil · youtick bakiyenden ödenir.' : 'VAT included · Paid from your youtick balance.')}</p>
-    </div>;
-}
-
-function cancellationText(turkish: boolean) {
-    return turkish
-        ? 'Oynatma başlamadıysa bileti aldığın tarihten itibaren 14 gün içinde cayabilirsin.'
-        : 'You can cancel within 14 days of purchase if playback hasn’t started.';
-}
-
-export function CheckoutTerms({ turkish, byCard }: { turkish: boolean; byCard: boolean }) {
-    return <p className="text-sm leading-relaxed text-zinc-300">
-        {cancellationText(turkish)}{' '}
-        {byCard ? (turkish ? 'Kart iadesi istemek için Biletlerim’deki bilet kodunla destek ekibine yaz.' : 'To request a card refund, email support with the ticket code in My tickets.')
-            : (turkish ? 'Teknik sorun veya içerik uyuşmazlığı için 27 gün içinde Biletlerim’den başvur. Yanıt süresi 72 saat.'
-                : 'For technical issues or misdescribed content, apply in My tickets within 27 days. We reply within 72 hours.')}
-    </p>;
 }
