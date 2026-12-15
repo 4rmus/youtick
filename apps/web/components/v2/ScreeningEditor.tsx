@@ -223,7 +223,10 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                             : (tr ? 'YouTube, Vimeo veya doğrudan MP4 bağlantısı yapıştır.' : 'Paste a YouTube, Vimeo or direct MP4 link.')}
                     </p>}
                 </div>
-                <PublicationNotice tr={tr} trailer={!!trailer} />
+                <p className="text-sm leading-relaxed text-zinc-300">{trailer
+                    ? (tr ? 'Hesabını doğruladığında tanıtımın ve fragman bağlantın herkese görünür. Yalnızca ücretsiz izlenebilen bir fragman paylaş.'
+                        : 'Your screening details and trailer link become public when you confirm your account. Only share a trailer anyone can watch for free.')
+                    : (tr ? 'Hesabını doğruladığında tanıtımın herkese görünür.' : 'Your screening details become public when you confirm your account.')}</p>
                 {error && <p role="alert" className={publicPage.alert}>{error}</p>}
                 {saved ? <div role="status" className="flex flex-wrap items-center gap-3">
                     <Check className="size-5 text-emerald-300" />{tr ? 'Tanıtım yayımlandı' : 'Details published'}
@@ -246,11 +249,4 @@ function useCover(existing?: string) {
         url: edit.value === 'keep' ? existing : edit.preview,
         set: (value: CoverEdit) => setEdit({ value, preview: typeof value === 'string' ? undefined : URL.createObjectURL(value) }),
     };
-}
-
-export function PublicationNotice({ tr, trailer }: { tr: boolean; trailer: boolean }) {
-    return <p className="text-sm leading-relaxed text-zinc-300">{trailer
-        ? (tr ? 'Hesabını doğruladığında tanıtımın ve fragman bağlantın herkese görünür. Yalnızca ücretsiz izlenebilen bir fragman paylaş.'
-            : 'Your screening details and trailer link become public when you confirm your account. Only share a trailer anyone can watch for free.')
-        : (tr ? 'Hesabını doğruladığında tanıtımın herkese görünür.' : 'Your screening details become public when you confirm your account.')}</p>;
 }

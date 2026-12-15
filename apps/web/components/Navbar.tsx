@@ -12,7 +12,7 @@ import { openingProgrammeMode } from '@/components/landing/opening-programme';
 import { isClosedViewerPage } from '@/components/landing/landing-paths';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
-import { isScreenPreview, previewScreensEnabled, studioEnabled, v2Config } from '@/lib/v2/config';
+import { studioEnabled, v2Config } from '@/lib/v2/config';
 import { FEATURE_FLAGS, LAUNCH_STAGE } from '@/lib/constants';
 
 const TURKISH_PATHS = ['/tr', '/tr/apply', '/tr/notify', '/tr/faq', '/tr/report'];
@@ -25,7 +25,7 @@ const LANGUAGE_COUNTERPARTS: Readonly<Record<string, string>> = {
     '/report': '/tr/report', '/tr/report': '/report',
 };
 
-function TicketNavigation({ pathname, market }: { pathname: string; market?: string }) {
+function TicketNavigation({ pathname, market }: { pathname: string; market: string }) {
     const { turkish } = useBrowserLanguages();
     useEffect(() => {
         if (!turkish) return;
@@ -33,8 +33,8 @@ function TicketNavigation({ pathname, market }: { pathname: string; market?: str
         document.documentElement.lang = 'tr';
         return () => { document.documentElement.lang = language; };
     }, [turkish]);
-    const studio = !market || studioEnabled(market);
-    const discover = market && (FEATURE_FLAGS.enableStream || FEATURE_FLAGS.enableDerivedReadModel);
+    const studio = studioEnabled(market);
+    const discover = FEATURE_FLAGS.enableStream || FEATURE_FLAGS.enableDerivedReadModel;
     const link = 'relative inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full px-2 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/5 hover:text-white aria-[current]:bg-spotlight/12 aria-[current]:text-spotlight sm:px-4 sm:text-[15px]';
     return <nav lang={turkish ? 'tr' : 'en'} className="ticket-navigation sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
         <div className="container mx-auto flex min-h-16 items-center gap-2 px-4 min-[360px]:gap-4 sm:gap-7">
@@ -45,9 +45,6 @@ function TicketNavigation({ pathname, market }: { pathname: string; market?: str
             <Link href="/tickets" aria-current={pathname === '/tickets' ? 'page' : undefined} className={link}>
                 <Ticket className="hidden size-4 min-[390px]:block" aria-hidden="true" />{turkish ? 'Biletlerim' : 'My tickets'}
             </Link>
-            {!market && <Link href="/tickets/buy" aria-current={pathname === '/tickets/buy' ? 'page' : undefined} className={link}>
-                {turkish ? 'Ödeme' : 'Checkout'}
-            </Link>}
             {studio && <Link href="/studio" aria-current={pathname === '/studio' ? 'page' : undefined} className={`${link} min-w-11`}>
                 <Clapperboard className="size-4" aria-hidden="true" /><span className="sr-only sm:not-sr-only">{turkish ? 'Stüdyo' : 'Studio'}</span>
             </Link>}
@@ -62,7 +59,6 @@ export function Navbar() {
     if (!closed && Object.hasOwn(TURKISH_APP_TITLES, pathname)) {
         const config = v2Config();
         if (config) return <TicketNavigation pathname={pathname} market={config.marketContractId} />;
-        if (isScreenPreview(pathname)) return <TicketNavigation pathname={pathname} />;
     }
     // The public pages use the landing navigation in their own language.
     const locale: LandingLocale = TURKISH_PATHS.includes(pathname) || (closed && turkish) ? 'tr' : 'en';
@@ -74,8 +70,6 @@ export function Navbar() {
     const otherLocale: LandingLocale = locale === 'tr' ? 'en' : 'tr';
     const showNotice = ![landingHome, ctas.primary.href, ctas.secondary.href].includes(pathname);
     const links = [
-        ...(previewScreensEnabled() && (pathname === landingHome || closed)
-            ? [{ href: '/tickets', label: locale === 'tr' ? 'Biletlerim' : 'My tickets' }] : []),
         ...(closed ? [ctas.secondary] : []),
         ...sections.map(({ hash, label }) => ({ href: `${landingHome}#${hash}`, label })),
         { href: faqHref(locale), label: locale === 'tr' ? 'SSS' : 'FAQ' },

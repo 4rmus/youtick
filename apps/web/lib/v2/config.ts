@@ -17,16 +17,6 @@ export function studioEnabled(marketContractId: string): boolean {
     return FEATURE_FLAGS.enableStream && NEAR_CONFIG.marketContractId === marketContractId;
 }
 
-// A Preview build without V2 can show examples, never an authenticated session.
-export function previewScreensEnabled() {
-    return process.env.NEXT_PUBLIC_APP_URL === 'https://preview.youtick.net'
-        && process.env.NEXT_PUBLIC_NEAR_NETWORK === 'testnet' && !v2Config();
-}
-
-export function isScreenPreview(pathname: string) {
-    return ['/tickets', '/tickets/buy', '/studio'].includes(pathname) && previewScreensEnabled();
-}
-
 const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 
 function httpsOrigin(value: string | undefined): string | null {
