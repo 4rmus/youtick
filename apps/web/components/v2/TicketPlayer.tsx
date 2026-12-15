@@ -14,7 +14,7 @@ import { watermarkCode, watermarkPosition, watermarkSlot, WATERMARK_MOVE_MS } fr
 const REFRESH_BEFORE_EXPIRY_MS = 60_000;
 const control = 'inline-flex size-11 shrink-0 items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-indigo-300 disabled:opacity-50';
 
-const ticketCopy = {
+export const ticketCopy = {
     en: {
         first: 'Starting playback uses your ticket. You can watch again while the title is on youtick. You can still report technical problems or content that differs from the description.',
         code: (value: string) => `Your ticket code ${value} is shown over the video while it plays.`,

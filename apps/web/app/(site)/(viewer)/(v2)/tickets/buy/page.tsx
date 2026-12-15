@@ -1,5 +1,6 @@
 import { headers } from 'next/headers';
-import { v2Config } from '@/lib/v2/config';
+import { isScreenPreview, v2Config } from '@/lib/v2/config';
+import { PreviewScreen } from '@/components/v2/PreviewScreen';
 import { screeningCard } from '@/lib/v2/screening-card';
 import { appTitle } from '@/app/(site)/app-title';
 import { Instrument_Sans } from 'next/font/google';
@@ -20,6 +21,7 @@ export async function generateMetadata(props: Props) {
 }
 
 export default async function BuyTicketPage(props: Props) {
+    if (isScreenPreview('/tickets/buy')) return <PreviewScreen screen="buy" />;
     const id = await publicationId(props);
     // Following a related work must not reuse another screening’s consent or purchase state.
     return <div className={`${sans.variable} min-h-[calc(100svh-4rem)] bg-[#0b0b0c] font-landing`}>

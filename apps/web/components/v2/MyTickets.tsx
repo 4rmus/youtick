@@ -234,17 +234,21 @@ export function MyTickets() {
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
-                    {!showingPlayer && (ticket.rail === 'card' ? <details className="ticket-rule group w-full pt-1 text-sm">
-                        <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
-                        <p className="text-zinc-300">{turkish ? 'İade istemek için bilet kodunla destek ekibine e-posta gönder. Video açılmadıysa sorunu anlat. Onaylanan tutar ödeme yaptığın karta döner.'
-                            : 'To request a refund, email support with your ticket code. If the video didn’t play, describe the problem. Approved refunds go back to the card you used.'}</p>
-                        <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {watermarkCode(ticket.ticket_id)}</p>
-                        <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:contact@youtick.net?subject=Ticket%20${watermarkCode(ticket.ticket_id)}`}>contact@youtick.net</a>
-                    </details> : <RefundRequest binding={{ network: config.auth.network, contractId: config.marketContractId }}
+                    {!showingPlayer && (ticket.rail === 'card' ? <CardRefundDetails turkish={turkish} code={watermarkCode(ticket.ticket_id)} /> : <RefundRequest binding={{ network: config.auth.network, contractId: config.marketContractId }}
                         purchase={ticket} ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl}
                         takenDown={takenDown} turkish={turkish} onChange={() => void tickets.refetch()} />)}
                 </div>
             </Card>;
         })}
     </div>;
+}
+
+export function CardRefundDetails({ turkish, code }: { turkish: boolean; code: string }) {
+    return <details className="ticket-rule group w-full pt-1 text-sm">
+        <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
+        <p className="text-zinc-300">{turkish ? 'İade istemek için bilet kodunla destek ekibine e-posta gönder. Video açılmadıysa sorunu anlat. Onaylanan tutar ödeme yaptığın karta döner.'
+            : 'To request a refund, email support with your ticket code. If the video didn’t play, describe the problem. Approved refunds go back to the card you used.'}</p>
+        <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {code}</p>
+        <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:contact@youtick.net?subject=Ticket%20${code}`}>contact@youtick.net</a>
+    </details>;
 }

@@ -161,6 +161,10 @@ export function CardCheckout(props: {
     return <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={phase === 'opening' || !props.device || !props.consentVersion} onClick={() => void start()}>
         {phase === 'opening' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CreditCard className="h-4 w-4" aria-hidden="true" />}
         {phase === 'opening' ? (tr ? 'Ödeme hazırlanıyor…' : 'Preparing the payment…')
-            : tr ? 'Kartla ödemeye geç' : 'Continue to card payment'}
+            : cardPaymentLabel(tr)}
     </Button>;
+}
+
+export function cardPaymentLabel(tr: boolean) {
+    return tr ? 'Kartla ödemeye geç' : 'Continue to card payment';
 }

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { isClosedViewerPage, LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
-import { v2Config } from '@/lib/v2/config';
+import { isScreenPreview, v2Config } from '@/lib/v2/config';
 import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
 import { cn } from '@/lib/utils';
 
@@ -34,7 +34,7 @@ const APP_LINKS_TR = [
 export function LegalFooter({ lang }: { lang: 'en' | 'tr' }) {
     const pathname = usePathname();
     const { turkish } = useBrowserLanguages();
-    const app = Object.hasOwn(TURKISH_APP_TITLES, pathname) && !!v2Config();
+    const app = Object.hasOwn(TURKISH_APP_TITLES, pathname) && (!!v2Config() || isScreenPreview(pathname));
     const appTr = app && turkish;
     const locale = turkish && (app || isClosedViewerPage(pathname)) ? 'tr' : lang;
     const links = appTr ? APP_LINKS_TR : LEGAL_LINKS[locale];
