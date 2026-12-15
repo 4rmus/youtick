@@ -88,6 +88,11 @@ const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const POSITIVE = /^[1-9][0-9]{0,30}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 
+/** A signing account owns its own nonce queue, invites and spending counters. */
+export function relayerControlId(env: Env): DurableObjectId {
+    return env.RELAYER_CONTROL!.idFromName(`relayer:${env.NEAR_NETWORK}:${env.RELAYER_ACCOUNT_ID}`);
+}
+
 /** Returns null unless every value is present and well-formed; the relayer then answers 503. */
 export function relayerConfig(env: Env): RelayerConfig | null {
     const network = env.NEAR_NETWORK;

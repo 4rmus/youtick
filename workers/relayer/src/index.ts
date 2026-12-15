@@ -7,7 +7,7 @@
 // - submits `add_device` signed by a ticket key, so a viewer links or renews a playback device with no
 //   NEAR transaction of their own (decision O12).
 // It never sees ticket keys or CKD secrets; the CKD response is encrypted to the browser's key.
-import { relayerConfig, type Env, type RelayerConfig } from './env';
+import { relayerConfig, relayerControlId, type Env, type RelayerConfig } from './env';
 import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity } from './jwt';
 import { createNearClient, fastAuthAccount, fastAuthKey, type NearClient } from './near';
 import { checkAddDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUploadMessage, deviceRequestId, parseAddDeviceArgs } from './market';
@@ -93,8 +93,7 @@ async function adminAuthorized(request: Request, config: RelayerConfig, env: Env
 }
 
 function control(env: Env): DurableObjectStub {
-    const namespace = env.RELAYER_CONTROL!;
-    return namespace.get(namespace.idFromName('relayer-v1'));
+    return env.RELAYER_CONTROL!.get(relayerControlId(env));
 }
 
 async function forward(env: Env, path: string, body: Record<string, unknown>, headers: Record<string, string>): Promise<Response> {

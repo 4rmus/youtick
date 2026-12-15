@@ -213,9 +213,11 @@ function setup(overrides: Partial<Env> = {}) {
         INVITE_TTL_DAYS: '30', ALLOWED_ORIGINS: ORIGIN, RELAYER_ADMIN_TOKEN: ADMIN,
         ...overrides,
     };
-    const control = new RelayerControl(state, env, { near, now: () => clock, sleep: async () => undefined });
+    const name = `relayer:${env.NEAR_NETWORK}:${env.RELAYER_ACCOUNT_ID}`;
+    const id = { equals: (other: { name: string }) => other.name === name };
+    const control = new RelayerControl(Object.assign(state, { id }), env, { near, now: () => clock, sleep: async () => undefined });
     env.RELAYER_CONTROL = {
-        idFromName: () => 'id',
+        idFromName: vi.fn((name: string) => ({ name })),
         get: () => ({ fetch: (request: Request) => control.fetch(request) }),
     } as unknown as DurableObjectNamespace;
     // Tokens in tests are "sub|nonce"; the real verifier is covered in jwt.test.ts.
@@ -567,6 +569,20 @@ describe('NEAR Auth purchases', () => {
         expect(chain.relayed).toHaveLength(1);
         expect(await call('/v1/purchases/status', { purchase_id: 'f'.repeat(64) })).toEqual({ status: 404, body: { error: 'purchase_not_found' } });
         expect(await call('/v1/purchases/status', { purchase_id: id, access_token: 'x' })).toEqual({ status: 400, body: { error: 'invalid_request' } });
+    });
+
+    it('isolates the transaction queue by signer and ignores a previous account’s alarm', async () => {
+        const { env, call, chain, alarm } = setup();
+        chain.statusUnavailable = true;
+        expect((await call('/v1/purchases', (await purchase('buyer-8')).body)).status).toBe(202);
+        expect(env.RELAYER_CONTROL!.idFromName).toHaveBeenCalledWith(`relayer:testnet:${RELAYER}`);
+        chain.statusUnavailable = false;
+        env.RELAYER_ACCOUNT_ID = 'new-relayer.testnet';
+        await alarm();
+        expect(chain.relayed).toHaveLength(0);
+        env.RELAYER_ACCOUNT_ID = RELAYER;
+        await alarm();
+        expect(chain.relayed).toHaveLength(1);
     });
 
     it('relays an approved purchase from the alarm when the client stops asking, and drops it after a day', async () => {
