@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { KeyPair, PublicKey, baseEncode, encodeTransaction, decodeSignedTransaction } from 'near-api-js';
 import {
-    ARTIFACT_FILES, BRIDGE_METHODS, TESTNET_USDC, USDC_ROLES, validatePolicy, buildActions, plannedTransactions, upfrontFee, prepare, execute, loadInputs,
+    pacedTransport, ARTIFACT_FILES, BRIDGE_METHODS, TESTNET_USDC, USDC_ROLES, validatePolicy, buildActions, plannedTransactions, upfrontFee, prepare, execute, loadInputs,
 } from './v2-testnet-bootstrap.mjs';
 import { generate, KEY_NAMES } from './v2-testnet-keygen.mjs';
 
@@ -220,6 +220,22 @@ test('bootstrap creates a keyless ckd-gate, initializes Market V2 and registers 
     });
 });
 
+test('paced RPC retries only transient reads, never broadcasts or permanent failures', async () => {
+    for (const [method, status, attempts] of [['query', 429, 2], ['status', 503, 2], ['query', 403, 1], ['send_tx', 429, 1]]) {
+        let count = 0;
+        const send = pacedTransport(async () => new Response('{}', { status: ++count === 1 ? status : 200 }), async () => {});
+        const response = await send('https://test.invalid', { body: JSON.stringify({ method }) });
+        assert.equal(count, attempts);
+        assert.equal(response.status, attempts === 2 ? 200 : status);
+    }
+    let calls = 0;
+    const send = pacedTransport(async () => { calls++; throw Error('unavailable'); }, async () => {});
+    await assert.rejects(send('https://test.invalid', { body: '{"method":"send_tx"}' }));
+    assert.equal(calls, 1);
+    await assert.rejects(send('https://test.invalid', { body: '{"method":"block"}' }));
+    assert.equal(calls, 4);
+});
+
 test('the dedicated RPC must report testnet and only receives status and submissions', async () => {
     for (const network of ['mainnet', 'testnet']) {
         const f = fixture();
@@ -281,6 +297,11 @@ test('continuation rejects a different Market, a changed nonce or a known gate t
         market.code_hash = EMPTY;
         await assert.rejects(f.prepare(), /target_account_state/);
         market.code_hash = originalCode;
+        prior.unsubmitted_block_hash = prior.block_hash;
+        prior.unsubmitted_gate_tx = prior.market_tx;
+        await assert.rejects(f.prepare(), /continuation_hash/);
+        delete prior.unsubmitted_block_hash;
+        delete prior.unsubmitted_gate_tx;
         const gate = prior.gate_tx;
         prior.gate_tx = prior.market_tx;
         await assert.rejects(f.prepare(), /continuation_hash/);

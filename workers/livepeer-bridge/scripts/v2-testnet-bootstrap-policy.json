@@ -52,6 +52,8 @@
     "market_nonce": "232967175000050",
     "market_tx": "C94yGJWLuLLfnHwnsxSbftQzW4Fnvtu9E89MrpS1uV8B",
     "market_fee_yocto": "141852952847670000000000",
+    "unsubmitted_block_hash": "7qtmEkpaT3thCrPBGfZnaUbmHxrRkGrewwpQaHZSRedU",
+    "unsubmitted_gate_tx": "FkV9speeSJCFqNPbznG62zQ9W7e9HVfQbUo5pQfYxNd6",
     "gate_tx": "88dCJ3Auxf6oBELcKiRwRB8bD6d35LxX1kGyJTBG5bSc"
   },
   "accounts": [
