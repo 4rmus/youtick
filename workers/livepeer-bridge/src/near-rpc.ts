@@ -3,39 +3,12 @@ import type { Env } from './env';
 import type {
     JsonObject,
     OnChainJob,
-    PublicTestnetBetaJob,
-    PublicTestnetBetaState,
     FinalizePublication,
 } from './types';
 import { ACCOUNT_ID_PATTERN } from './constants';
 import { requireObject, isHttpsUrl, bytesToBase64 } from './helpers';
 
 type FinalJob = { job: OnChainJob; blockHash: string };
-const SPONSORED_UPLOAD_FINAL_BLOCK_MAX_AGE_MS = 60_000;
-
-export async function readFinalBlock(env: Env): Promise<{ height: number; timestampMs: number }> {
-    const payload = await nearRpcRaw(env, 'block', { finality: 'final' });
-    const result = requireObject(payload.result, 'near_finalize_pending');
-    const header = requireObject(result.header, 'near_finalize_pending');
-    if (typeof header.height !== 'number'
-        || !Number.isSafeInteger(header.height)
-        || header.height < 1
-        || typeof header.timestamp_nanosec !== 'string'
-        || !/^[1-9][0-9]{0,29}$/.test(header.timestamp_nanosec)) {
-        throw new Error('near_finalize_pending');
-    }
-    const timestampMsBig = BigInt(header.timestamp_nanosec) / 1_000_000n;
-    if (timestampMsBig > BigInt(Number.MAX_SAFE_INTEGER)) {
-        throw new Error('near_finalize_pending');
-    }
-    const timestampMs = Number(timestampMsBig);
-    const now = Date.now();
-    if (timestampMs > now || now - timestampMs > SPONSORED_UPLOAD_FINAL_BLOCK_MAX_AGE_MS) {
-        throw new Error('near_finalize_pending');
-    }
-    return { height: header.height, timestampMs };
-}
-
 export async function readFinalMediaJob(env: Env, jobId: string): Promise<FinalJob> {
     if (!isHttpsUrl(env.NEAR_RPC_URL) || !ACCOUNT_ID_PATTERN.test(env.MARKET_CONTRACT_ID || '')) {
         throw new Error('runtime_not_configured');
@@ -79,103 +52,6 @@ export async function readFinalMediaJob(env: Env, jobId: string): Promise<FinalJ
     }
     if (!job || typeof job !== 'object' || Array.isArray(job)) throw new Error('near_job_not_found');
     return { job: job as OnChainJob, blockHash: payload.result.block_hash };
-}
-
-export async function readFinalPublicTestnetBetaJob(
-    env: Env,
-    jobId: string,
-): Promise<PublicTestnetBetaJob | null> {
-    const value = await readFinalPublicTestnetBetaView(
-        env,
-        'get_public_testnet_beta_job',
-        { job_id: jobId },
-    );
-    return value === null
-        ? null
-        : requireObject(value, 'near_job_response_invalid') as PublicTestnetBetaJob;
-}
-
-export async function readFinalPublicTestnetBetaState(env: Env): Promise<PublicTestnetBetaState | null> {
-    const value = await readFinalPublicTestnetBetaView(
-        env,
-        'get_public_testnet_beta_state',
-        {},
-    );
-    return value === null
-        ? null
-        : requireObject(value, 'near_job_response_invalid') as PublicTestnetBetaState;
-}
-
-export async function hasFinalPublicTestnetBetaJobToday(env: Env, creatorId: string): Promise<boolean> {
-    const value = await readFinalPublicTestnetBetaView(
-        env,
-        'has_public_testnet_beta_job_today',
-        { creator_id: creatorId },
-    );
-    if (typeof value !== 'boolean') throw new Error('near_job_response_invalid');
-    return value;
-}
-
-export async function readFinalPublicTestnetBetaView(
-    env: Env,
-    methodName: string,
-    args: JsonObject,
-): Promise<unknown> {
-    const payload = await nearRpc(env, {
-        request_type: 'call_function',
-        finality: 'final',
-        account_id: env.MARKET_CONTRACT_ID,
-        method_name: methodName,
-        args_base64: bytesToBase64(new TextEncoder().encode(JSON.stringify(args))),
-    });
-    const result = requireObject(payload.result, 'near_job_query_failed');
-    if (!Array.isArray(result.result)) throw new Error('near_job_query_failed');
-    let value: unknown;
-    try {
-        value = JSON.parse(new TextDecoder().decode(Uint8Array.from(result.result as number[])));
-    } catch {
-        throw new Error('near_job_response_invalid');
-    }
-    return value;
-}
-
-export async function readFinalAccessKey(
-    env: Env,
-    accountId: string,
-    publicKey: string,
-): Promise<{ permission: 'FullAccess' | JsonObject }> {
-    let response: Response;
-    let payload: { result?: { permission?: unknown }; error?: unknown };
-    try {
-        response = await dependencyFetch('near_rpc', 'device_certificate_key', env.NEAR_RPC_URL!, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                jsonrpc: '2.0',
-                id: 'youtick-device-certificate-key',
-                method: 'query',
-                params: {
-                    request_type: 'view_access_key',
-                    finality: 'final',
-                    account_id: accountId,
-                    public_key: publicKey,
-                },
-            }),
-            signal: AbortSignal.timeout(2_500),
-        });
-        payload = await response.json() as typeof payload;
-    } catch {
-        throw new Error('playback_authorization_unavailable');
-    }
-    if (!response.ok) throw new Error('playback_authorization_unavailable');
-    if (payload.error) {
-        const detail = JSON.stringify(payload.error);
-        throw new Error(/UNKNOWN_ACCESS_KEY|does not exist|not found/i.test(detail)
-            ? 'playback_denied'
-            : 'playback_authorization_unavailable');
-    }
-    if (payload.result?.permission !== 'FullAccess') throw new Error('playback_denied');
-    return { permission: 'FullAccess' };
 }
 
 export async function nearPlaybackView(

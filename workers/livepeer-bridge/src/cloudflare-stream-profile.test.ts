@@ -6,10 +6,8 @@ import {
     describeMediaProfile,
     mediaProfileFamily,
     streamDescribeProfile,
-    streamSupportsProfile,
     supportsMediaProfile,
 } from './media-provider';
-import { livepeerProfiles, livepeerSupportsProfile } from './livepeer-provider';
 import { rawStreamFixture, streamFixtureNames, streamJson, streamText } from './stream-test-fixtures';
 
 // The sortedJson rule of scripts/check-paid-media-livepeer-v1.mjs.
@@ -46,22 +44,13 @@ it('pins the Stream descriptor hash to the sortedJson of the entry without its h
     });
 });
 
-it('unions both catalogs and keeps every hash in exactly one adapter', () => {
-    const studioHashes = Object.values(studioProfiles).map((entry) => entry.hash);
-    expect(studioHashes).not.toContain(STREAM_PROFILE_HASH);
-    for (const hash of studioHashes) {
-        expect(mediaProfileFamily(hash)).toBe('studio');
-        expect(supportsMediaProfile(hash)).toBe(true);
-        expect(livepeerSupportsProfile(hash)).toBe(true);
-        expect(streamSupportsProfile(hash)).toBe(false);
-        expect(() => streamDescribeProfile(hash)).toThrow('unsupported_profile');
-        expect(describeMediaProfile(hash).renditions).toEqual(
-            livepeerProfiles(hash).map(({ width, height }) => ({ width, height })),
-        );
+it('accepts only the Stream catalog and rejects all retired profile hashes', () => {
+    for (const { hash } of Object.values(studioProfiles)) {
+        expect(mediaProfileFamily(hash)).toBeNull();
+        expect(supportsMediaProfile(hash)).toBe(false);
+        expect(() => describeMediaProfile(hash)).toThrow('unsupported_profile');
     }
     expect(mediaProfileFamily(STREAM_PROFILE_HASH)).toBe('stream');
-    expect(livepeerSupportsProfile(STREAM_PROFILE_HASH)).toBe(false);
-    expect(() => livepeerProfiles(STREAM_PROFILE_HASH)).toThrow('unsupported_profile');
     expect(streamDescribeProfile(STREAM_PROFILE_HASH).renditions.map((size) => size.height))
         .toEqual([240, 360, 480, 720, 1080]);
     for (const unknown of ['0'.repeat(64), '', null, 7, undefined]) {

@@ -11,9 +11,9 @@ import {
     json,
     withCors,
 } from './helpers';
-import { studioActive, streamMaxDurationSeconds, validAdmissionConfig } from './config';
+import { streamEnabled, streamMaxDurationSeconds, validAdmissionConfig } from './config';
 import { jobObjectName, admissionObjectName } from './object-names';
-import { parseUploadIntentRequest, parseUploadHeartbeatRequest } from './control-requests';
+import { parseUploadIntentRequest, parseUploadHeartbeatRequest, parseUploadCancellationRequest } from './control-requests';
 
 type UploadPreflightRequest = {
     creator_id: string;
@@ -52,7 +52,9 @@ export async function forwardUploadHeartbeat(request: Request, env: Env): Promis
         if (!env.LIVEPEER_CONTROL) throw new Error('runtime_not_configured');
         const forwardingRequest = request.clone();
         // The account limit runs in the object once the signature and on-chain key binding are verified.
-        const input = await parseUploadHeartbeatRequest(request, env);
+        const input = new URL(request.url).pathname === '/v1/upload-cancellations'
+            ? await parseUploadCancellationRequest(request, env)
+            : await parseUploadHeartbeatRequest(request, env);
         const object = env.LIVEPEER_CONTROL.get(env.LIVEPEER_CONTROL.idFromName(jobObjectName(
             input.envelope.network,
             input.envelope.contract_id,
@@ -91,7 +93,7 @@ export async function forwardUploadPreflight(request: Request, env: Env): Promis
                 creator: input.creator_id,
                 expectedSourceBytes: input.expected_source_bytes,
                 // Stream-only Market V2: the preflight also answers the reservation budget.
-                ...(!studioActive(env) && streamMaxDurationSeconds(env) !== null
+                ...(streamEnabled(env) && streamMaxDurationSeconds(env) !== null
                     ? { reservedSeconds: streamMaxDurationSeconds(env) } : {}),
             }),
         })), corsOrigin);

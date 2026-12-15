@@ -7,7 +7,6 @@ import {
     formatLog,
     sha256Hex,
     allowedOrigins,
-    validApiKey,
     base64Decode,
     safeErrorCode,
     json,
@@ -18,14 +17,10 @@ import {
     isMarketV2,
     rateLimitedEnvironment,
     creatorAllowlist,
-    isPublicTestnetEnvironment,
-    isPublicBetaPacket,
     isMarketV2TestnetCreatorScope,
     streamEnabled,
-    studioActive,
     validStreamConfig,
     validWebhookConfig,
-    validStudioWebhookSecrets,
     validStreamWebhookConfig,
     validWebhookQueuePolicy,
     validTerminalArchiveConfig,
@@ -33,82 +28,55 @@ import {
     validAdmissionConfig,
     validAdmissionReopenConfig,
     validOperatorStatusConfig,
-    validProviderVerificationConfig,
     validPlaybackConfig,
-    validPlaybackV2Config,
-    validCreatorFeeQuoteConfig,
-    validSponsoredUploadQuoteConfig,
-    validSponsoredUploadRelayConfig,
 } from './config';
 import { jobObjectName } from './object-names';
-import { requirePublicUploadPolicy, publicBetaRateLimitResponse } from './public-testnet-beta';
-import { mediaProvider } from './provider-registry';
+import { rateLimitResponse } from './request-limits';
 import { streamHealthBlock } from './admission';
 import { runScheduledRelease } from './operator-outbox';
 import {
     forwardAdmissionReopen,
-    forwardPublicBetaAssetDelete,
     forwardAdmissionStatus,
     forwardOperatorOutboxStatus,
     forwardOperatorOutboxArchiveScan,
 } from './operator-routes';
 import { logStreamStorageHeadroom } from './upload-job-lifecycle';
 import { creatorReport } from './creator-report';
-import { CREATOR_PENDING_UPLOAD_ROUTE, forwardCreatorPendingUpload } from './creator-pending-upload';
 import { forwardUploadIntent, forwardUploadHeartbeat, forwardUploadPreflight } from './upload-routes';
 import {
-    forwardLivepeerWebhook,
     forwardProviderWebhook,
     parseLivepeerWebhookQueueMessage,
 } from './webhook-ingress';
-import { forwardCreatorFeeQuote } from './creator-fee-quotes';
-import { issueStatelessPlaybackToken } from './playback-v2';
 import { issueTicketPlaybackToken } from './playback-tickets';
-import { forwardPlaybackToken } from './playback-v1';
-import { forwardSponsoredUploadQuote, forwardSponsoredUploadRelay } from './sponsored-upload';
 import { publicationCoverRoute, publicationCover } from './publication-cover';
 
 export type { Env } from './env';
 export { sanitizeForLog, formatLog } from './helpers';
 export { jobObjectName, operatorObjectName, admissionObjectName } from './object-names';
-export { resetPublicUploadPolicyCache, requirePublicUploadPolicy } from './public-testnet-beta';
 export { dueReleaseTicketIds, runScheduledRelease } from './operator-outbox';
 export {
     forwardAdmissionReopen,
-    forwardPublicBetaAssetDelete,
     forwardAdmissionStatus,
     forwardOperatorOutboxStatus,
     forwardOperatorOutboxArchiveScan,
 } from './operator-routes';
-export { forwardCreatorPendingUpload } from './creator-pending-upload';
 export { forwardUploadIntent, forwardUploadHeartbeat, forwardUploadPreflight } from './upload-routes';
-export { forwardLivepeerWebhook, forwardProviderWebhook } from './webhook-ingress';
-export { forwardCreatorFeeQuote } from './creator-fee-quotes';
-export { playbackAuthorizationCacheRecordCount } from './playback-v2';
-export { forwardPlaybackToken } from './playback-v1';
-export {
-    forwardSponsoredUploadQuote,
-    forwardSponsoredUploadRelay,
-    parseSponsoredUploadRelayRequest,
-} from './sponsored-upload';
 export { LivepeerControl } from './livepeer-control';
 
 const PUBLIC_CONTROL_REQUESTS_IMPLEMENTED = true;
-const PUBLIC_BETA_RATE_LIMIT_ROUTES = new Set([
+const RATE_LIMIT_ROUTES = new Set([
     '/v1/upload-preflight',
     '/v1/upload-intents',
     '/v1/upload-heartbeats',
-    '/v1/sponsored-upload-quotes',
-    '/v1/sponsored-upload-relays',
-    '/v1/playback-tokens',
-    '/v2/playback-tokens',
+    '/v1/upload-cancellations',
     '/v3/playback-tokens',
 ]);
 let edgeColdStartPending = true;
 
 const bridgeWorker = {
-    async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
+    async fetch(request: Request, env: Env): Promise<Response> {
         const url = new URL(request.url);
+        if (url.pathname !== '/__health' && !isMarketV2(env)) return json({ error: 'not_found' }, 404);
         if (url.pathname === '/v2/creator-report') return creatorReport(request, env);
         // The V2 web reads `streamConfigured` here before it takes an upload fee, so the configured
         // web origins may read health cross-origin (GET only, no credentials).
@@ -120,39 +88,28 @@ const bridgeWorker = {
         if (request.method === 'GET' && url.pathname === '/__health') {
             // Health stays observable without the binding; it reports publicBetaRateLimitReady itself.
             if (env.PUBLIC_BETA_RATE_LIMITER && rateLimitedEnvironment(env)) {
-                const limited = await publicBetaRateLimitResponse(request, env, '/__health');
+                const limited = await rateLimitResponse(request, env, '/__health');
                 if (limited?.status === 429) return withHealthCors(limited, request, env);
-            }
-            if (isPublicTestnetEnvironment(env)) {
-                try { await requirePublicUploadPolicy(env); }
-                catch { return withHealthCors(json({ status: 'error', error: 'deployment_binding_mismatch' }, 503), request, env); }
             }
             return withHealthCors(json({
                 status: 'ok',
                 service: 'livepeer-bridge',
                 compactUpload: { version: 1, network: env.NEAR_NETWORK, market: env.MARKET_CONTRACT_ID },
                 versionId: env.CF_VERSION_METADATA.id,
-                stage: env.LIVEPEER_BRIDGE_ENABLED === 'true' ? 'ENABLED' : 'DISABLED',
+                stage: isMarketV2(env) && env.LIVEPEER_BRIDGE_ENABLED === 'true' ? 'ENABLED' : 'DISABLED',
                 publicControlImplemented: PUBLIC_CONTROL_REQUESTS_IMPLEMENTED,
-                providerMutationEnabled: env.LIVEPEER_BRIDGE_ENABLED === 'true'
+                providerMutationEnabled: streamEnabled(env) && env.LIVEPEER_BRIDGE_ENABLED === 'true'
                     && env.LIVEPEER_PROVIDER_MUTATIONS_ENABLED === 'true',
-                operatorMutationEnabled: env.LIVEPEER_BRIDGE_ENABLED === 'true'
+                operatorMutationEnabled: isMarketV2(env) && env.LIVEPEER_BRIDGE_ENABLED === 'true'
                     && env.LIVEPEER_OPERATOR_MUTATIONS_ENABLED === 'true'
-                    && (isPublicBetaPacket(env) || isPublicTestnetEnvironment(env) || isMarketV2TestnetCreatorScope(env)
+                    && (isMarketV2TestnetCreatorScope(env)
                         || (JOB_ID_PATTERN.test(env.LIVEPEER_OPERATOR_JOB_ID || '')
                             && creatorAllowlist(env).size === 1)),
                 operatorJobFingerprint: JOB_ID_PATTERN.test(env.LIVEPEER_OPERATOR_JOB_ID || '')
                     ? await sha256Hex(env.LIVEPEER_OPERATOR_JOB_ID!)
                     : null,
-                sponsoredUploadQuoteReady: env.LIVEPEER_BRIDGE_ENABLED === 'true'
-                    && env.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true'
-                    && Boolean(env.LIVEPEER_CONTROL)
-                    && validSponsoredUploadQuoteConfig(env),
-                sponsoredUploadRelayReady: env.LIVEPEER_BRIDGE_ENABLED === 'true'
-                    && env.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true'
-                    && env.LIVEPEER_SPONSOR_RELAYER_MUTATIONS_ENABLED === 'true'
-                    && Boolean(env.LIVEPEER_CONTROL)
-                    && validSponsoredUploadRelayConfig(env),
+                sponsoredUploadQuoteReady: false,
+                sponsoredUploadRelayReady: false,
                 newUploadReady: env.LIVEPEER_BRIDGE_ENABLED === 'true'
                     && env.LIVEPEER_NEW_UPLOADS_ENABLED === 'true'
                     && env.LIVEPEER_PROVIDER_MUTATIONS_ENABLED === 'true'
@@ -168,16 +125,8 @@ const bridgeWorker = {
                     && env.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED === 'true'
                     && Boolean(env.LIVEPEER_CONTROL)
                     && validPlaybackConfig(env),
-                playbackV2Ready: env.LIVEPEER_BRIDGE_ENABLED === 'true'
-                    && env.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED === 'true'
-                    && env.LIVEPEER_PLAYBACK_V2_ENABLED === 'true'
-                    && validPlaybackV2Config(env),
-                playbackShadowV2Ready: env.LIVEPEER_BRIDGE_ENABLED === 'true'
-                    && env.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED === 'true'
-                    && env.LIVEPEER_PLAYBACK_SHADOW_V2_ENABLED === 'true'
-                    && Boolean(env.LIVEPEER_CONTROL)
-                    && validPlaybackConfig(env)
-                    && validPlaybackV2Config(env),
+                playbackV2Ready: false,
+                playbackShadowV2Ready: false,
                 webhookQueueReady: env.LIVEPEER_BRIDGE_ENABLED === 'true'
                     && env.LIVEPEER_WEBHOOK_QUEUE_ENABLED === 'true'
                     && Boolean(env.LIVEPEER_EVENTS)
@@ -186,7 +135,7 @@ const bridgeWorker = {
                 uploadJobArchiveReady: validTerminalArchiveConfig(env),
                 operatorOutboxArchiveReady: validOperatorArchiveConfig(env),
                 publicBetaRateLimitReady: rateLimitedEnvironment(env) && Boolean(env.PUBLIC_BETA_RATE_LIMITER),
-                mediaProvider: { kind: studioActive(env) ? mediaProvider(env).id : 'stream' },
+                mediaProvider: { kind: streamEnabled(env) ? 'stream' : null },
                 // Never true with the flag off: empty STREAM_* values then mean "not configured".
                 streamConfigured: streamEnabled(env) && validStreamConfig(env),
                 ...(streamEnabled(env) ? { stream: await streamHealthBlock(env) } : {}),
@@ -194,9 +143,9 @@ const bridgeWorker = {
         }
 
         if (request.method === 'POST'
-            && PUBLIC_BETA_RATE_LIMIT_ROUTES.has(url.pathname)
+            && RATE_LIMIT_ROUTES.has(url.pathname)
             && rateLimitedEnvironment(env)) {
-            const limited = await publicBetaRateLimitResponse(request, env, url.pathname);
+            const limited = await rateLimitResponse(request, env, url.pathname);
             if (limited) return limited;
         }
 
@@ -220,28 +169,18 @@ const bridgeWorker = {
             if (env.LIVEPEER_BRIDGE_ENABLED !== 'true') {
                 return json({ error: 'control_plane_disabled' }, 503);
             }
-            if (!(validApiKey(env.LIVEPEER_API_KEY) || validStreamConfig(env)) || !validPlaybackConfig(env)) {
+            if (!validPlaybackConfig(env)) {
                 return json({ error: 'runtime_not_configured' }, 503);
             }
             return publicationCover(request, env, coverRoute.jobId, coverRoute.generation);
         }
 
         if (request.method === 'OPTIONS'
-            && ['/v1/upload-preflight', '/v1/upload-intents', '/v1/upload-heartbeats', '/v1/playback-tokens', '/v2/playback-tokens', '/v3/playback-tokens', '/v1/creator-fee-quotes/near', '/v1/sponsored-upload-quotes', '/v1/sponsored-upload-relays']
+            && ['/v1/upload-preflight', '/v1/upload-intents', '/v1/upload-heartbeats', '/v1/upload-cancellations', '/v3/playback-tokens']
                 .includes(url.pathname)) {
             const origin = request.headers.get('Origin') || '';
             if (!allowedOrigins(env).has(origin)) return json({ error: 'origin_denied' }, 403);
             return withCors(new Response(null, { status: 204 }), origin);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v1/livepeer-webhooks') {
-            if (env.LIVEPEER_BRIDGE_ENABLED !== 'true') {
-                return json({ error: 'control_plane_disabled' }, 503);
-            }
-            if (!env.LIVEPEER_CONTROL || !validWebhookConfig(env) || !validStudioWebhookSecrets(env)) {
-                return json({ error: 'runtime_not_configured' }, 503);
-            }
-            return forwardLivepeerWebhook(request, env);
         }
 
         if (request.method === 'POST' && url.pathname === '/v1/stream-webhooks') {
@@ -262,19 +201,6 @@ const bridgeWorker = {
                 return json({ error: 'runtime_not_configured' }, 503);
             }
             return forwardAdmissionReopen(request, env);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v1/operations/provider-assets/delete') {
-            if (env.LIVEPEER_BRIDGE_ENABLED !== 'true'
-                || env.LIVEPEER_PROVIDER_MUTATIONS_ENABLED !== 'true'
-                || (!isPublicBetaPacket(env) && !isPublicTestnetEnvironment(env))) {
-                return json({ error: 'control_plane_disabled' }, 503);
-            }
-            if (!env.LIVEPEER_CONTROL || !validAdmissionReopenConfig(env)
-                || !validProviderVerificationConfig(env)) {
-                return json({ error: 'runtime_not_configured' }, 503);
-            }
-            return forwardPublicBetaAssetDelete(request, env);
         }
 
         if (request.method === 'GET' && url.pathname === '/v1/operations/admission-status') {
@@ -310,7 +236,7 @@ const bridgeWorker = {
             if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED || env.LIVEPEER_BRIDGE_ENABLED !== 'true') {
                 return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
             }
-            if (!env.LIVEPEER_CONTROL || !validAdmissionConfig(env)) {
+            if (!streamEnabled(env) || !env.LIVEPEER_CONTROL || !validAdmissionConfig(env)) {
                 return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
             }
             return forwardUploadPreflight(request, env);
@@ -328,46 +254,16 @@ const bridgeWorker = {
             return forwardUploadIntent(request, env);
         }
 
-        if (request.method === 'POST' && url.pathname === '/v1/upload-heartbeats') {
+        if (request.method === 'POST' && ['/v1/upload-heartbeats', '/v1/upload-cancellations'].includes(url.pathname)) {
             const origin = request.headers.get('Origin') || '';
             const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
             if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED || env.LIVEPEER_BRIDGE_ENABLED !== 'true') {
                 return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
             }
-            if (!env.LIVEPEER_CONTROL || !validAdmissionConfig(env)) {
+            if (!streamEnabled(env) || !env.LIVEPEER_CONTROL || !validAdmissionConfig(env)) {
                 return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
             }
             return forwardUploadHeartbeat(request, env);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v1/playback-tokens') {
-            const origin = request.headers.get('Origin') || '';
-            const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
-            if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED || env.LIVEPEER_BRIDGE_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (env.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (!env.LIVEPEER_CONTROL || !validPlaybackConfig(env)) {
-                return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
-            }
-            return forwardPlaybackToken(request, env, context);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v2/playback-tokens') {
-            const origin = request.headers.get('Origin') || '';
-            const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
-            if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED
-                || env.LIVEPEER_BRIDGE_ENABLED !== 'true'
-                || env.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED !== 'true'
-                || env.LIVEPEER_PLAYBACK_V2_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (!validPlaybackV2Config(env)) {
-                return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
-            }
-            return withCors(await issueStatelessPlaybackToken(request, env), corsOrigin);
         }
 
         if (request.method === 'POST' && url.pathname === '/v3/playback-tokens') {
@@ -380,69 +276,10 @@ const bridgeWorker = {
                 || !isMarketV2(env)) {
                 return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
             }
-            if (!validPlaybackV2Config(env)) {
+            if (!validPlaybackConfig(env)) {
                 return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
             }
             return withCors(await issueTicketPlaybackToken(request, env), corsOrigin);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v1/creator-fee-quotes/near') {
-            const origin = request.headers.get('Origin') || '';
-            const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
-            if (env.LIVEPEER_BRIDGE_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (!env.LIVEPEER_CONTROL || !validCreatorFeeQuoteConfig(env)) {
-                return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
-            }
-            return forwardCreatorFeeQuote(request, env);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v1/sponsored-upload-quotes') {
-            const origin = request.headers.get('Origin') || '';
-            const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
-            if (env.LIVEPEER_BRIDGE_ENABLED !== 'true'
-                || env.LIVEPEER_SPONSORED_UPLOADS_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (!env.LIVEPEER_CONTROL || !validSponsoredUploadQuoteConfig(env)) {
-                return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
-            }
-            return forwardSponsoredUploadQuote(request, env);
-        }
-
-        if (request.method === 'POST' && url.pathname === '/v1/sponsored-upload-relays') {
-            const origin = request.headers.get('Origin') || '';
-            const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
-            if (env.LIVEPEER_BRIDGE_ENABLED !== 'true'
-                || env.LIVEPEER_SPONSORED_UPLOADS_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (env.LIVEPEER_SPONSOR_RELAYER_MUTATIONS_ENABLED !== 'true') {
-                return withCors(json({ error: 'sponsor_relay_mutations_disabled' }, 503), corsOrigin);
-            }
-            if (!env.LIVEPEER_CONTROL || !validSponsoredUploadRelayConfig(env)) {
-                return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
-            }
-            return forwardSponsoredUploadRelay(request, env);
-        }
-
-        const pendingUploadRoute = url.pathname.match(/^\/v1\/creators\/([^/]+)\/pending-upload$/);
-        if (request.method === 'GET' && pendingUploadRoute) {
-            const origin = request.headers.get('Origin') || '';
-            const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
-            if (env.LIVEPEER_BRIDGE_ENABLED !== 'true'
-                || env.LIVEPEER_SPONSORED_UPLOADS_ENABLED !== 'true') {
-                return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
-            }
-            if (!env.LIVEPEER_CONTROL) {
-                return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
-            }
-            if (rateLimitedEnvironment(env)) {
-                const limited = await publicBetaRateLimitResponse(request, env, CREATOR_PENDING_UPLOAD_ROUTE);
-                if (limited) return withCors(limited, corsOrigin);
-            }
-            return forwardCreatorPendingUpload(decodeURIComponent(pendingUploadRoute[1]), env, corsOrigin);
         }
 
         return json({ error: 'not_found', endpoints: ['/__health'] }, 404);
@@ -450,13 +287,13 @@ const bridgeWorker = {
 };
 
 export default {
-    async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
+    async fetch(request: Request, env: Env, _context?: ExecutionContext): Promise<Response> {
         const startedAtMs = Date.now();
         const coldStart = request.cf ? edgeColdStartPending : false;
         if (request.cf) edgeColdStartPending = false;
         let status = 500;
         try {
-            const response = await bridgeWorker.fetch(request, env, context);
+            const response = await bridgeWorker.fetch(request, env);
             status = response.status;
             return response;
         } finally {
@@ -476,6 +313,7 @@ export default {
     },
 
     async scheduled(_controller: ScheduledController, env: Env, context: ExecutionContext): Promise<void> {
+        if (!isMarketV2(env)) return;
         context.waitUntil(runScheduledRelease(env).then(() => undefined, (error) => {
             console.error(formatLog('market_v2_release_failed', { code: safeErrorCode(error) }));
         }));
@@ -488,7 +326,7 @@ export default {
 
     async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
         const deliver = async (message: Message<unknown>) => {
-            if (env.LIVEPEER_WEBHOOK_QUEUE_ENABLED !== 'true'
+            if (!streamEnabled(env) || env.LIVEPEER_WEBHOOK_QUEUE_ENABLED !== 'true'
                 || !env.LIVEPEER_CONTROL
                 || !validWebhookQueuePolicy(env)) {
                 message.retry();
@@ -552,7 +390,7 @@ export default {
                 }));
             }
         };
-        const parallelism = isPublicTestnetEnvironment(env) ? 10 : 1;
+        const parallelism = 1;
         for (let offset = 0; offset < batch.messages.length; offset += parallelism) {
             await Promise.all(batch.messages.slice(offset, offset + parallelism).map(deliver));
         }

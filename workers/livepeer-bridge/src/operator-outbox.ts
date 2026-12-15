@@ -37,13 +37,11 @@ import {
     finalizeMethod,
     suspendMethod,
     marketProfileId,
-    isPublicTestnetEnvironment,
     operatorJobAllowed,
     validOperatorConfig,
 } from './config';
 import { operatorObjectName } from './object-names';
 import {
-    readFinalMediaJob,
     finalTicketStatus,
     sendTransaction,
     queryTransaction,
@@ -51,7 +49,6 @@ import {
     finalPublicationSalesSuspended,
     nearRpc,
 } from './near-rpc';
-import { requirePublicUploadPolicy, publicUploadJobDeadline } from './public-testnet-beta';
 import { supportedMediaProfile } from './provider-registry';
 import { scheduleAlarmNoLaterThan } from './alarm-schedule';
 
@@ -82,11 +79,6 @@ const MARK_WATCHED_GAS = 100_000_000_000_000n;
 const RELEASE_EXPIRED_GAS = 150_000_000_000_000n;
 const RELEASE_BATCH_SIZE = 25;
 const ESCROW_RELEASE_MS = 30 * 24 * 60 * 60 * 1000;
-// A stored record written under a V1 method name maps to its Market V2 name.
-const LEGACY_METHOD_ALIASES = new Map<OutboxMethod, OutboxMethod>([
-    ['finalize_livepeer_publication', 'finalize_publication'],
-    ['suspend_livepeer_sales', 'suspend_sales'],
-]);
 // Per-ticket settlements: the chain is the durable record, so confirmed records are deleted and
 // never archived (the operator object's record budget must not grow with tickets).
 const EPHEMERAL_OUTBOX_METHODS = new Set<OutboxMethod>(['mark_watched', 'release_expired']);
@@ -454,18 +446,6 @@ export async function processFinalizeOutbox(
         || input.submission.generation !== 1) {
         throw new Error('operator_unauthorized');
     }
-    if (isPublicTestnetEnvironment(env)) {
-        await requirePublicUploadPolicy(env);
-        const { job } = await readFinalMediaJob(env, input.submission.job_id);
-        publicUploadJobDeadline(job);
-        if (job.job_id !== input.submission.job_id || job.creator_id !== input.submission.creator_id
-            || job.generation !== input.submission.generation
-            || job.expected_source_bytes !== input.submission.expected_source_bytes
-            || job.profile_id !== input.submission.profile_id
-            || job.profile_config_sha256 !== input.submission.profile_config_sha256) {
-            throw new Error('on_chain_job_mismatch');
-        }
-    }
     const result = await processOperatorOutbox(
         state,
         env,
@@ -485,7 +465,6 @@ export async function processSuspendSalesOutbox(
     if (!operatorJobAllowed(env, input.publicationId)) {
         throw new Error('operator_unauthorized');
     }
-    if (isPublicTestnetEnvironment(env)) await requirePublicUploadPolicy(env);
     const result = await processOperatorOutbox(
         state,
         env,
@@ -509,28 +488,11 @@ async function processOperatorOutbox(
     const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
     const publicKey = await signer.getPublicKey();
     const key = `outbox:${input.idempotencyKey}`;
-    let legacyConfirmed = false as boolean;
     let record = await state.storage.transaction(async (transaction) => {
         const existing = await transaction.get<OperatorRecord>(key);
         if (existing) {
             if (existing.payloadSha256 !== input.payloadSha256) throw new Error('outbox_conflict');
-            if (existing.method !== undefined && existing.method !== method) {
-                // Records written under the V1 names before the MC rename (V2 testnet only).
-                if (LEGACY_METHOD_ALIASES.get(existing.method) !== method) throw new Error('outbox_conflict');
-                if (existing.state === 'CONFIRMED') {
-                    // Already executed: idempotent success, the stored method stays as archived.
-                    legacyConfirmed = true;
-                    return existing;
-                }
-                // An unconfirmed legacy finalization can never land (old profile id); the guarded
-                // advanceFinalization never retries it, so a new request for it is a conflict.
-                if (method !== 'suspend_sales') throw new Error('outbox_conflict');
-                // The payload hash is method-less; a signed V1-name transaction can only fail on the
-                // MC contract, so it is dropped and the same record is re-signed under the new name.
-                const rekeyed = normalizeOperatorRecord(clearSignedTransaction(existing), method);
-                await transaction.put(key, rekeyed);
-                return rekeyed;
-            }
+            if (existing.method !== undefined && existing.method !== method) throw new Error('outbox_conflict');
             const normalized = normalizeOperatorRecord(existing, method);
             await transaction.put(key, normalized);
             return normalized;
@@ -551,21 +513,12 @@ async function processOperatorOutbox(
         await transaction.put(key, created);
         return created;
     });
-    if (legacyConfirmed) return { confirmed: true, txHash: record.txHash || null, status: 200 };
 
     if (await isConfirmed()) {
         record = await persistConfirmedOperatorRecord(state, env, key, record);
         return { confirmed: true, txHash: record.txHash || null, status: 200 };
     }
 
-    if (isPublicTestnetEnvironment(env) && record.state === 'BROADCAST' && record.txHash) {
-        const confirmed = await pollOperatorFinality(env, record.txHash, isConfirmed);
-        if (confirmed) record = await persistConfirmedOperatorRecord(state, env, key, record);
-        else if (record.nonce) console.warn(formatLog('operator_nonce_pending_observed', {
-            method, state: record.state, ageMs: Math.max(0, Date.now() - record.createdAtMs),
-        }));
-        return { confirmed, txHash: record.txHash || null, status: confirmed ? 200 : 202 };
-    }
 
     if (record.state === 'BROADCAST' && record.txHash) {
         const status = await queryTransaction(env, record.txHash);
@@ -633,11 +586,6 @@ async function processOperatorOutbox(
         await state.storage.put(key, record);
     }
 
-    if (isPublicTestnetEnvironment(env)) {
-        // A lost response must enter read-only reconciliation, never another send.
-        record = { ...record, state: 'BROADCAST' };
-        await state.storage.put(key, record);
-    }
     let broadcast: 'sent' | 'invalid_nonce' | 'failed' | 'unknown';
     try {
         broadcast = await sendTransaction(env, record.signedTxBase64!);
@@ -649,15 +597,6 @@ async function processOperatorOutbox(
     if (await isConfirmed()) {
         record = await persistConfirmedOperatorRecord(state, env, key, record);
         return { confirmed: true, txHash: record.txHash || null, status: 200 };
-    }
-    if (isPublicTestnetEnvironment(env)) {
-        if (broadcast === 'failed' || broadcast === 'invalid_nonce') throw new Error('near_finalize_failed');
-        const confirmed = await pollOperatorFinality(env, record.txHash!, isConfirmed);
-        if (confirmed) record = await persistConfirmedOperatorRecord(state, env, key, record);
-        else if (record.nonce) console.warn(formatLog('operator_nonce_pending_observed', {
-            method, state: record.state, ageMs: Math.max(0, Date.now() - record.createdAtMs),
-        }));
-        return { confirmed, txHash: record.txHash || null, status: confirmed ? 200 : 202 };
     }
     if (broadcast === 'failed') throw new Error('near_finalize_failed');
     if (broadcast === 'invalid_nonce') {
@@ -671,16 +610,6 @@ async function processOperatorOutbox(
         }));
     }
     return { confirmed: false, txHash: record.txHash || null, status: 202 };
-}
-
-async function pollOperatorFinality(env: Env, txHash: string, isConfirmed: () => Promise<boolean>): Promise<boolean> {
-    for (const delay of [0, 250, 750]) {
-        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-        const status = await queryTransaction(env, txHash).catch(() => 'unknown');
-        if (await isConfirmed().catch(() => false)) return true;
-        if (status === 'failed' || status === 'invalid_nonce') throw new Error('near_finalize_failed');
-    }
-    return false;
 }
 
 async function readOperatorAccessKey(

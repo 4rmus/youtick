@@ -79,7 +79,6 @@ export function createState(): TestState {
     return { state: { storage } as unknown as DurableObjectState, values, alarms };
 }
 
-/** Market V2 with the Stream flag on: no LIVEPEER_API_KEY, no Studio JWT key, no Studio webhook secret. */
 export function streamEnv(keys: StreamKeys, overrides: Partial<Env> = {}): Env {
     return {
         CF_VERSION_METADATA: { id: 'worker-version-test', tag: 'test', timestamp: '2026-10-22T00:00:00.000Z' },
@@ -101,7 +100,6 @@ export function streamEnv(keys: StreamKeys, overrides: Partial<Env> = {}): Env {
         NEAR_NETWORK: 'testnet',
         NEAR_RPC_URL: RPC_URL,
         MARKET_CONTRACT_ID: CONTRACT_ID,
-        ACCESS_CONTRACT_ID: 'paid-media-access.testnet',
         NEAR_OPERATOR_ACCOUNT_ID: 'livepeer-bridge.testnet',
         NEAR_OPERATOR_PRIVATE_KEY: OPERATOR_PRIVATE_KEY,
         NEAR_OPERATOR_KEY_EPOCH: '1',

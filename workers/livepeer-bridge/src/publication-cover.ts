@@ -1,3 +1,4 @@
+import { streamSupportsProfile } from './media-provider';
 import {
     MAX_PUBLICATION_COVER_BYTES,
     publicationCoverContentType,
@@ -8,7 +9,7 @@ import { JOB_ID_PATTERN, PLAYBACK_ID_PATTERN } from './constants';
 import { formatLog, safeErrorCode, json } from './helpers';
 import { rateLimitedEnvironment } from './config';
 import { readFinalPublicationById } from './near-rpc';
-import { publicBetaRateLimitResponse } from './public-testnet-beta';
+import { rateLimitResponse } from './request-limits';
 import { mediaProvider, publicationProfileHash } from './provider-registry';
 
 const PUBLICATION_COVER_CACHE_SECONDS = 24 * 60 * 60;
@@ -52,12 +53,14 @@ export async function publicationCover(
             if (hit) return hit;
         }
         if (rateLimitedEnvironment(env)) {
-            const limited = await publicBetaRateLimitResponse(request, env, '/v1/publication-covers');
+            const limited = await rateLimitResponse(request, env, '/v1/publication-covers');
             if (limited) return limited;
         }
 
         const publication = await readFinalPublicationById(env, jobId);
         if (publication?.publication_id !== jobId
+            || publication.profile_id !== 'paid-media-v1'
+            || !streamSupportsProfile(publication.profile_config_sha256)
             || publication.generation !== generation
             || !['ACTIVE', 'SALES_SUSPENDED'].includes(String(publication.availability))
             || typeof publication.playback_id !== 'string'
@@ -99,7 +102,7 @@ function publicationCoverCacheKey(
 ): Request {
     const origin = new URL(request.url).origin;
     const scope = `${encodeURIComponent(env.NEAR_NETWORK!)}:${encodeURIComponent(env.MARKET_CONTRACT_ID!)}`;
-    return new Request(`${origin}/__cache/publication-covers/${scope}/${encodeURIComponent(jobId)}/${generation}`);
+    return new Request(`${origin}/__cache/stream-covers/${scope}/${encodeURIComponent(jobId)}/${generation}`);
 }
 
 function publicCoverResponse(body: ArrayBuffer | Uint8Array, contentType: PublicationCoverContentType): Response {

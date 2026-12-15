@@ -1,5 +1,4 @@
 import { mediaProfileFamily } from './media-provider';
-import type { Env } from './env';
 import type {
     UploadIntentRequest,
     UploadHeartbeatRequest,
@@ -139,16 +138,10 @@ export function requireExactChainJob(input: UploadIntentRequest, job: OnChainJob
 
 export function jobRecord(
     input: UploadIntentRequest,
-    env: Env,
     absoluteDeadlineAtMs?: string,
 ): JobRecord {
     // The adapter is fixed at creation from the profile hash and never re-derived later.
-    const stream = mediaProfileFamily(input.body.profile_config_sha256) === 'stream';
-    if (!stream && (typeof env.LIVEPEER_API_TOKEN_NAME !== 'string'
-        || env.LIVEPEER_API_TOKEN_NAME.length < 1
-        || env.LIVEPEER_API_TOKEN_NAME.length > 128)) {
-        throw new Error('runtime_not_configured');
-    }
+    if (mediaProfileFamily(input.body.profile_config_sha256) !== 'stream') throw new Error('unsupported_profile');
     const createdAtMs = Date.now();
     return {
         schema: 'youtick.livepeer-control-job.v2',
@@ -165,7 +158,7 @@ export function jobRecord(
         profileConfigSha256: input.body.profile_config_sha256,
         createdAtMs,
         stateChangedAtMs: createdAtMs,
-        ...(stream ? { provider: 'stream' as const } : { apiTokenName: env.LIVEPEER_API_TOKEN_NAME }),
+        provider: 'stream',
         ...(absoluteDeadlineAtMs === undefined
             ? {}
             : { absoluteDeadlineAtMs: Number(absoluteDeadlineAtMs) }),

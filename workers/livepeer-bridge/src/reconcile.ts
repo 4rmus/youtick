@@ -10,9 +10,9 @@ import {
     RECONCILE_BACKOFF_MS,
 } from './constants';
 import { canonicalJson, safeErrorCode } from './helpers';
-import { operatorJobAllowed, validStreamConfig, validStudioVerificationConfig } from './config';
+import { operatorJobAllowed, validStreamConfig } from './config';
 import { readFinalPublication, publicationMatches } from './near-rpc';
-import { publicBetaDeadlineExpired } from './public-testnet-beta';
+import { uploadDeadlineExpired } from './request-limits';
 import { mediaProvider, jobProviderKind } from './provider-registry';
 import { scheduleReconcile } from './alarm-schedule';
 import { tryAutoCloseAdmission } from './admission';
@@ -220,11 +220,11 @@ type VerifiedPublication = {
 export async function verifyReadyProviderAsset(
     state: DurableObjectState, env: Env, job: JobRecord, mode: VerificationMode,
 ): Promise<VerifiedPublication | null> {
-    if (!(jobProviderKind(job) === 'stream' ? validStreamConfig(env) : validStudioVerificationConfig(env))
+    if (!validStreamConfig(env)
         || !job.assetId || !job.playbackId || !job.projectId) {
         throw new Error('runtime_not_configured');
     }
-    if (job.state !== 'ONCHAIN_PUBLISHED' && publicBetaDeadlineExpired(job)) {
+    if (job.state !== 'ONCHAIN_PUBLISHED' && uploadDeadlineExpired(job)) {
         throw new Error('provider_verification_incomplete');
     }
     try {
@@ -236,7 +236,7 @@ export async function verifyReadyProviderAsset(
             assetId: job.assetId,
             playbackId: job.playbackId,
             projectId: job.projectId,
-            expectedProjectId: jobProviderKind(job) === 'stream' ? env.STREAM_ACCOUNT_ID! : env.LIVEPEER_PROJECT_ID!,
+            expectedProjectId: env.STREAM_ACCOUNT_ID!,
             apiTokenName: job.apiTokenName,
             checkpoint: job.providerVerification,
             tusEndpoint: job.tusEndpoint,
@@ -255,7 +255,7 @@ export async function verifyReadyProviderAsset(
             // streamProgress is observability a concurrent Stream webhook may update mid-verification.
             if (!current || canonicalJson({ ...current, providerVerification: undefined, streamProgress: undefined })
                 !== canonicalJson({ ...job, providerVerification: undefined, streamProgress: undefined })
-                || current.state !== 'ONCHAIN_PUBLISHED' && publicBetaDeadlineExpired(current)) {
+                || current.state !== 'ONCHAIN_PUBLISHED' && uploadDeadlineExpired(current)) {
                 throw new Error('provider_verification_incomplete');
             }
             if ('pending' in verified) {

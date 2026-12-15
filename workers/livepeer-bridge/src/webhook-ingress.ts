@@ -12,19 +12,11 @@ import {
     safeErrorCode,
     json,
 } from './helpers';
-import { validWebhookConfig, validStreamWebhookConfig, validWebhookQueuePolicy } from './config';
+import { validStreamWebhookConfig, validWebhookQueuePolicy } from './config';
 import { jobObjectName } from './object-names';
 import { mediaProvider } from './provider-registry';
 import { signalStreamAdmission } from './admission';
 
-export function forwardLivepeerWebhook(request: Request, env: Env): Promise<Response> {
-    return forwardProviderWebhook(request, env, 'studio');
-}
-
-/**
- * One ingress pipeline per adapter route: the adapter authenticates and routes the raw body
- * before any Queue send or job-object call; the job object re-parses the same bytes.
- */
 export async function forwardProviderWebhook(
     request: Request,
     env: Env,
@@ -33,7 +25,7 @@ export async function forwardProviderWebhook(
     const startedAtMs = Date.now();
     try {
         if (!env.LIVEPEER_CONTROL
-            || !(kind === 'stream' ? validStreamWebhookConfig(env) : validWebhookConfig(env))) {
+            || kind !== 'stream' || !validStreamWebhookConfig(env)) {
             throw new Error('runtime_not_configured');
         }
         const rawBody = new Uint8Array(await request.arrayBuffer());
@@ -90,7 +82,7 @@ export async function forwardProviderWebhook(
         }));
     } catch (error) {
         const code = safeErrorCode(error);
-        console.error(formatLog(kind === 'stream' ? 'stream_webhook_rejected' : 'livepeer_webhook_failed', { code }));
+        console.error(formatLog('stream_webhook_rejected', { code }));
         return json({ error: code }, errorStatus(code));
     }
 }
@@ -107,7 +99,7 @@ export function parseLivepeerWebhookQueueMessage(value: unknown): LivepeerWebhoo
         'raw_body_base64',
         ...['provider', 'signed_time_ms'].filter((key) => input[key] !== undefined),
     ], 'invalid_webhook');
-    if ((input.provider !== undefined && input.provider !== 'stream')
+    if ((input.provider !== 'stream')
         || (input.signed_time_ms !== undefined
             && (typeof input.signed_time_ms !== 'string' || !/^[1-9][0-9]{0,15}$/.test(input.signed_time_ms)))) {
         throw new Error('invalid_webhook');

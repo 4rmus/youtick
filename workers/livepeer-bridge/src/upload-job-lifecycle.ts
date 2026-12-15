@@ -1,24 +1,21 @@
 import { CloudflareStreamProvider } from './cloudflare-stream-provider';
 import { commitUploadJobArchive, type UploadJobArchive } from './upload-job-archive';
 import type { Env } from './env';
-import type { JobState, JobRecord } from './types';
+import type { JobRecord } from './types';
 import {
     CONTROL_MAX_FUTURE_MS,
     LIFECYCLE_DELETE_BATCH,
     JOB_KEY,
     RECONCILE_BACKOFF_MS,
-    LEGACY_PROFILE_ID,
 } from './constants';
 import { formatLog, canonicalJson, sha256Hex, safeErrorCode, json } from './helpers';
 import {
-    isMarketV2,
     operatorJobAllowed,
     positiveIntegerVar,
     streamMaxDurationSeconds,
     validStreamConfig,
 } from './config';
-import { finalPublicationMatches } from './near-rpc';
-import { publicBetaDeadlineExpired } from './public-testnet-beta';
+import { uploadDeadlineExpired } from './request-limits';
 import { streamProvider, mediaProvider, jobProviderKind } from './provider-registry';
 import { ensureReconcileScheduled, scheduleReconcile, scheduleAlarmNoLaterThan } from './alarm-schedule';
 import { signalStreamAdmission, closeAdmissionAfterAmbiguousDelete, updateAdmission } from './admission';
@@ -249,11 +246,8 @@ export async function advanceFinalization(
     env: Env,
     job: JobRecord,
 ): Promise<Response> {
-    if (publicBetaDeadlineExpired(job)) {
+    if (uploadDeadlineExpired(job)) {
         return expireJob(state, env, job);
-    }
-    if (isLegacyProfileJobOnMarketV2(env, job)) {
-        return settleLegacyProfileJob(state, env, job);
     }
     if (!operatorJobAllowed(env, job.jobId, job.creator) || job.generation !== 1) {
         return json({ accepted: true, ignored: true }, 202);
@@ -298,67 +292,6 @@ async function expireJob(
     env: Env,
     job: JobRecord,
 ): Promise<Response> {
-    if (jobProviderKind(job) === 'stream') {
-        await terminateStreamJob(state, env, job, 'UPLOAD_EXPIRED', 'job_expired');
-        return json({ accepted: true, expired: true }, 202);
-    }
-    const expired = transitionJob(job, 'UPLOAD_EXPIRED');
-    await state.storage.put(JOB_KEY, expired);
-    await scheduleTerminalArchive(state, env, expired);
-    await updateAdmission(env, expired, 'UPLOAD_EXPIRED');
+    await terminateStreamJob(state, env, job, 'UPLOAD_EXPIRED', 'job_expired');
     return json({ accepted: true, expired: true }, 202);
-}
-
-// A job stored with the V1 profile id before the MC rename can never finalize on Market V2
-// (assert_profile requires the neutral id and job.profile_id == submission.profile_id).
-export function isLegacyProfileJobOnMarketV2(env: Env, job: JobRecord): boolean {
-    return isMarketV2(env) && job.profileId === LEGACY_PROFILE_ID;
-}
-
-// States from which UPLOAD_EXPIRED is a legal transition before a publication exists.
-const LEGACY_PROFILE_EXPIRABLE_STATES = new Set<JobState>([
-    'AUTHORIZED', 'LEASED', 'PROVIDER_CREATE_PENDING', 'UPLOAD_READY', 'UPLOADING', 'PROCESSING',
-]);
-
-export async function expireLegacyProfileJob(
-    state: DurableObjectState,
-    env: Env,
-    job: JobRecord,
-): Promise<Response | null> {
-    if (!isLegacyProfileJobOnMarketV2(env, job) || !LEGACY_PROFILE_EXPIRABLE_STATES.has(job.state)) return null;
-    console.warn(formatLog('legacy_profile_job_expired', { fromState: job.state, generation: job.generation }));
-    logJobStateTransition(job.state, 'UPLOAD_EXPIRED', job);
-    return expireJob(state, env, job);
-}
-
-// Never forwards a finalization: a publication already final on chain is adopted, anything else expires.
-export async function settleLegacyProfileJob(
-    state: DurableObjectState,
-    env: Env,
-    job: JobRecord,
-): Promise<Response> {
-    let published = false;
-    if (job.publication) {
-        try {
-            published = await finalPublicationMatches(env, job.publication);
-        } catch (error) {
-            if (safeErrorCode(error) !== 'near_finalize_mismatch') {
-                // NEAR is unavailable: keep the job and read again later; nothing is signed.
-                await scheduleReconcile(state, Date.now() + RECONCILE_BACKOFF_MS[0]);
-                return json({ accepted: true, pending: true }, 202);
-            }
-        }
-    }
-    if (!published) {
-        console.warn(formatLog('legacy_profile_job_expired', { fromState: job.state, generation: job.generation }));
-        logJobStateTransition(job.state, 'UPLOAD_EXPIRED', job);
-        return expireJob(state, env, job);
-    }
-    const { finalizeRetry: _retry, ...withoutRetry } = job;
-    const record = transitionJob(withoutRetry, 'ONCHAIN_PUBLISHED');
-    await state.storage.put(JOB_KEY, record);
-    logJobStateTransition(job.state, record.state, job);
-    await updateAdmission(env, record, 'ONCHAIN_PUBLISHED');
-    await ensureReconcileScheduled(state);
-    return json({ accepted: true, finalized: true });
 }

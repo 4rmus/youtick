@@ -20,9 +20,8 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
     const sources = await Promise.all([
         ...bridgeSources,
         'read-model/api.mjs',
-        'contracts/nft-ticket/src/lib.rs',
+        'contracts/market-v2/src/lib.rs',
         'workers/livepeer-bridge/scripts/near-finality-canary.mjs',
-        'workers/livepeer-bridge/scripts/tus-resume-canary.mjs',
         'workers/livepeer-bridge/wrangler.toml',
         'apps/web/app/api/near-rpc/proxy.ts',
     ].map((path) => readFile(new URL(path, root), 'utf8')));
@@ -80,15 +79,12 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
             id, source_status: sourceStatus, operator, threshold, unit,
         }) => [id, sourceStatus, operator, threshold, unit]),
         [
-            ['legacy_v2_shadow_mismatch_ratio', 'SOURCE_READY', '=', 0, 'ratio'],
-            ['upload_resume_success_ratio', 'SOURCE_PARTIAL', '>=', 0.99, 'ratio'],
+            ['upload_resume_success_ratio', 'EXTERNAL_EVIDENCE_REQUIRED', '>=', 0.99, 'ratio'],
             ['upload_recovery_duplicate_payment_count', 'EXTERNAL_EVIDENCE_REQUIRED', '=', 0, 'count'],
             ['upload_recovery_duplicate_provider_asset_count', 'SOURCE_PARTIAL', '=', 0, 'count'],
             ['durable_object_max_persistent_records', 'SOURCE_READY', '<=', 256, 'records_per_object'],
         ],
     );
-    assert.ok(source.includes(`'${policy.acceptance_gates[0].source_event}'`));
-    assert.ok(source.includes(policy.acceptance_gates[1].source_receipt));
     const durableObjectGate = policy.acceptance_gates.find(
         ({ id }) => id === 'durable_object_max_persistent_records',
     );

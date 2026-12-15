@@ -1,8 +1,7 @@
 import type { Env } from './env';
 import type { JsonObject } from './types';
-import { MAX_CONTROL_BODY_BYTES, SPONSORED_RELAY_REJECTION_CODES } from './constants';
+import { MAX_CONTROL_BODY_BYTES } from './constants';
 
-type SponsoredRelayRejectionReason = keyof typeof SPONSORED_RELAY_REJECTION_CODES;
 const DEFAULT_ALLOWED_ORIGINS = 'https://youtick.net,https://www.youtick.net';
 const SAFE_ERROR_CODES = new Set([
     'invalid_creator_pending_upload',
@@ -29,8 +28,6 @@ const SAFE_ERROR_CODES = new Set([
     'invalid_playback_v2_request',
     'invalid_playback_v3_request',
     'playback_pending',
-    'invalid_sponsored_upload_quote_request',
-    'invalid_sponsored_upload_relay',
     'invalid_upload_preflight',
     'invalid_upload_intent',
     'invalid_webhook',
@@ -289,16 +286,9 @@ export function errorStatus(code: string): number {
 }
 
 export function safeErrorCode(error: unknown): string {
-    if (sponsoredRelayRejectionReason(error)) return 'invalid_sponsored_upload_relay';
     return error instanceof Error && SAFE_ERROR_CODES.has(error.message)
         ? error.message
         : 'internal_error';
-}
-
-export function sponsoredRelayRejectionReason(error: unknown): SponsoredRelayRejectionReason | undefined {
-    if (!(error instanceof Error)) return undefined;
-    return (Object.keys(SPONSORED_RELAY_REJECTION_CODES) as SponsoredRelayRejectionReason[])
-        .find((reason) => SPONSORED_RELAY_REJECTION_CODES[reason] === error.message);
 }
 
 export function json(body: JsonObject, status = 200): Response {

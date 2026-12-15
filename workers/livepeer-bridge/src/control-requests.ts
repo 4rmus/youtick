@@ -140,7 +140,7 @@ function parseUploadBody(value: unknown, env: Env): UploadIntentBody {
         || !isLivepeerSourceType(body.source_type)
         || body.profile_id !== marketProfileId(env)
         || !uploadProfileAccepted(env, body.profile_config_sha256)
-        || (body.recovery !== undefined && !['reconcile', 'resume'].includes(String(body.recovery)))) {
+        || (body.recovery !== undefined && body.recovery !== 'reconcile')) {
         throw new Error('invalid_upload_intent');
     }
     return body as UploadIntentBody;
@@ -196,7 +196,7 @@ export function parseControlEnvelope(value: unknown): ControlEnvelope {
     if (envelope.domain !== 'youtick.paid-media-livepeer-v1.control'
         || !['2', '3'].includes(String(envelope.version))
         || envelope.method !== 'POST'
-        || !['/v1/upload-intents', '/v1/upload-heartbeats', '/v1/upload-cancellations', '/v1/playback-tokens']
+        || !['/v1/upload-intents', '/v1/upload-heartbeats', '/v1/upload-cancellations']
             .includes(String(envelope.route))
         || !['testnet', 'mainnet'].includes(String(envelope.network))
         || typeof envelope.contract_id !== 'string'

@@ -2,17 +2,7 @@ import type { MediaProfileId, OutboxMethod } from './types';
 
 export const MAX_CONTROL_BODY_BYTES = 64 * 1024;
 export const MAX_SOURCE_BYTES = 20_000_000_000n;
-export const PUBLIC_TESTNET_BETA_MAX_SOURCE_BYTES = 1_000_000_000n;
 export const MIN_CREATOR_UPLOAD_FEE_USD_MICROS = 500_000n;
-export const CREATOR_FEE_QUOTE_LIFETIME_MS = 120_000;
-export const SPONSORED_RELAY_REJECTION_CODES = Object.freeze({
-    delegate_decode: 'invalid_sponsored_upload_relay_delegate_decode',
-    delegate_shape: 'invalid_sponsored_upload_relay_delegate_shape',
-    quote_validation: 'invalid_sponsored_upload_relay_quote_validation',
-    signature_validation: 'invalid_sponsored_upload_relay_signature_validation',
-    freshness: 'invalid_sponsored_upload_relay_freshness',
-    access_key: 'invalid_sponsored_upload_relay_access_key',
-});
 export const CONTROL_MAX_FUTURE_MS = 5 * 60 * 1000;
 export const LIFECYCLE_DELETE_BATCH = 128;
 export const PLAYBACK_MIN_TTL_SECONDS = 120;

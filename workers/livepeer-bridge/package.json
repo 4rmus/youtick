@@ -7,9 +7,6 @@
         "node": ">=24 <25"
     },
     "scripts": {
-        "canary:playback": "node --env-file-if-exists=.dev.vars scripts/playback-canary.mjs",
-        "canary:playback:live": "node --env-file-if-exists=.dev.vars scripts/live-playback-canary.mjs",
-        "canary:provider": "node --env-file-if-exists=.dev.vars scripts/provider-canary.mjs",
         "canary:stream:keys": "node scripts/stream-canary.mjs keys",
         "canary:stream:ladder": "node scripts/stream-canary.mjs ladder",
         "canary:stream:playback": "node scripts/stream-canary.mjs playback",
@@ -21,22 +18,17 @@
         "probe:stream": "node scripts/stream-probe.mjs",
         "deploy": "wrangler deploy",
         "test": "vitest",
-        "test:playback-v2-abuse": "PLAYBACK_V2_ABUSE_TEST=1 vitest --run src/playback-v2.test.ts -t '100k unauthorized'",
-        "test:playback-v2-load": "PLAYBACK_V2_LOAD_TEST=1 vitest --run src/playback-v2.test.ts -t '1k'",
         "test:provider-canary": "node --test scripts/*.test.mjs",
         "test:run": "vitest --run"
     },
     "devDependencies": {
         "@cloudflare/workers-types": "5.20261208.1",
-        "esbuild": "0.28.2",
-        "tus-js-client": "4.3.1",
         "typescript": "5.9.3",
         "vitest": "4.1.12",
         "wrangler": "4.173.1"
     },
     "dependencies": {
         "@defuse-protocol/one-click-sdk-typescript": "0.1.25",
-        "borsh": "2.0.0",
         "near-api-js": "7.3.0"
     }
 }
