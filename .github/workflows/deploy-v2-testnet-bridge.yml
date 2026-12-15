@@ -110,6 +110,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: workers/livepeer-bridge/package-lock.json
+      - name: Verify the V2 cutover and Preview login before opening the origin
+        if: inputs.mode == 'preview'
+        run: node scripts/preview-v2.mjs --auth-only
       - run: npm ci --no-audit --no-fund --prefer-offline
         working-directory: workers/livepeer-bridge
       - name: Build the Bridge without deploying

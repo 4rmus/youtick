@@ -93,6 +93,9 @@ jobs:
             workers/relayer/package-lock.json
             workers/payment-service/package-lock.json
             workers/livepeer-bridge/package-lock.json
+      - name: Verify the V2 cutover and Preview login before opening the origin
+        if: inputs.mode == 'preview'
+        run: node scripts/preview-v2.mjs --auth-only
       - run: npm ci --no-audit --no-fund --prefer-offline
         working-directory: workers/relayer
       - run: npm ci --no-audit --no-fund --prefer-offline

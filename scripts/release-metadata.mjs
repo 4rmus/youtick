@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import process from "node:process";
+import { PREVIEW_V2_WEB } from "./preview-v2.mjs";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const GIT_SHA_RE = /^[a-f0-9]{40}$/;
@@ -301,7 +302,7 @@ function envValue(environment, key) {
   return value;
 }
 
-function buildConfig(environment) {
+function buildConfig(environment, previewV2 = false) {
   if (environment !== "public-testnet" && !Object.hasOwn(TARGETS, environment)) fail("--environment must be preview, production, or public-testnet");
 
   const web = Object.fromEntries(WEB_KEYS.map((key) => [key, envValue(environment, key)]));
@@ -511,14 +512,23 @@ function buildConfig(environment) {
   bridge.LIVEPEER_JWT_ISSUER = normalizeOrigin(bridge.LIVEPEER_JWT_ISSUER, "LIVEPEER_JWT_ISSUER");
 
   if (web.NEXT_PUBLIC_NEAR_NETWORK !== bridge.NEAR_NETWORK) fail("web and Bridge NEAR_NETWORK must match");
-  if (web.NEXT_PUBLIC_MARKET_CONTRACT_ID !== bridge.MARKET_CONTRACT_ID) {
+  // Only the Preview web bundle moves to V2. The retired Bridge keeps its original binding.
+  if (previewV2) {
+    if (environment !== "preview" || web.NEXT_PUBLIC_NEAR_NETWORK !== "testnet" || !closedCanary
+        || derivedReadModel !== "false" || paymentMode !== "off"
+        || bridge.MARKET_CONTRACT_ID !== PREVIEW_CONTRACT_IDS.market
+        || ![PREVIEW_CONTRACT_IDS.market, PREVIEW_V2_WEB.NEXT_PUBLIC_MARKET_CONTRACT_ID].includes(web.NEXT_PUBLIC_MARKET_CONTRACT_ID)) {
+      fail("preview_v2_requires_isolated_testnet");
+    }
+    Object.assign(web, PREVIEW_V2_WEB);
+  } else if (web.NEXT_PUBLIC_MARKET_CONTRACT_ID !== bridge.MARKET_CONTRACT_ID) {
     fail("web and Bridge MARKET_CONTRACT_ID must match");
   }
   if (web.NEXT_PUBLIC_ACCESS_CONTRACT_ID !== bridge.ACCESS_CONTRACT_ID) {
     fail("web and Bridge ACCESS_CONTRACT_ID must match");
   }
   if (environment === "preview") {
-    if (web.NEXT_PUBLIC_MARKET_CONTRACT_ID !== PREVIEW_CONTRACT_IDS.market) {
+    if (!previewV2 && web.NEXT_PUBLIC_MARKET_CONTRACT_ID !== PREVIEW_CONTRACT_IDS.market) {
       fail(`PREVIEW_MARKET_CONTRACT_ID must be exactly ${PREVIEW_CONTRACT_IDS.market}`);
     }
     if (web.NEXT_PUBLIC_ACCESS_CONTRACT_ID !== PREVIEW_CONTRACT_IDS.access) {
@@ -616,7 +626,9 @@ function validateConfig(config, environment) {
   assertKeys(config.targets.web, ["worker", "domain"], "config.targets.web");
   assertKeys(config.targets.bridge, ["worker", "domain"], "config.targets.bridge");
   if (JSON.stringify(config.targets) !== JSON.stringify(environment === "public-testnet" ? PUBLIC_TESTNET_TARGET : TARGETS[environment])) fail("config targets are not allowed");
-  assertKeys(config.web, environment === "public-testnet" ? [...WEB_KEYS, "NEXT_PUBLIC_VIDEO_ENVIRONMENT", ...(Object.hasOwn(config.web, "NEXT_PUBLIC_ENABLE_CURRENT_CATALOG") ? ["NEXT_PUBLIC_ENABLE_CURRENT_CATALOG"] : [])] : WEB_KEYS, "config.web");
+  const previewV2 = environment === "preview" && config.web?.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2 === "true";
+  const webKeys = previewV2 ? [...new Set([...WEB_KEYS, ...Object.keys(PREVIEW_V2_WEB)])] : WEB_KEYS;
+  assertKeys(config.web, environment === "public-testnet" ? [...WEB_KEYS, "NEXT_PUBLIC_VIDEO_ENVIRONMENT", ...(Object.hasOwn(config.web, "NEXT_PUBLIC_ENABLE_CURRENT_CATALOG") ? ["NEXT_PUBLIC_ENABLE_CURRENT_CATALOG"] : [])] : webKeys, "config.web");
   assertKeys(config.bridge, environment === "public-testnet" ? [...BRIDGE_KEYS, ...PUBLIC_TESTNET_BRIDGE_KEYS, ...(Object.hasOwn(config.bridge, "READ_MODEL_CURRENT_CATALOG_ENABLED") ? ["READ_MODEL_CURRENT_CATALOG_ENABLED"] : [])] : BRIDGE_KEYS, "config.bridge");
 
   const prefix = environment.toUpperCase().replaceAll("-", "_");
@@ -627,7 +639,7 @@ function validateConfig(config, environment) {
     process.env[name] = value;
   }
   try {
-    if (canonicalJson(buildConfig(environment)) !== canonicalJson(config)) fail(`${environment} config is not canonical`);
+    if (canonicalJson(buildConfig(environment, previewV2)) !== canonicalJson(config)) fail(`${environment} config is not canonical`);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];
@@ -700,7 +712,7 @@ async function commandConfig(options) {
   } else {
     if (options['catalog-mode']) fail('catalog_mode_requires_public_input_config');
     if (options.mode) fail("mode_requires_public_input_config");
-    config = buildConfig(environment);
+    config = buildConfig(environment, environment === "preview" && process.env.PREVIEW_V2_STREAM === "true");
   }
   await mkdir(dirname(output), { recursive: true });
   await writeFile(output, canonicalJson(config), { flag: "w" });

@@ -368,5 +368,6 @@ test('Preview access is an explicit protected testnet mode, never the default', 
         assert.ok(source.includes('default: closed\n        options: [closed, acceptance, preview]'));
         assert.ok(source.includes('"$RELEASE_MODE" =~ ^(closed|acceptance|preview)$'));
         assert.ok(source.includes('.mode == $mode'));
+        assert.ok(source.includes("if: inputs.mode == 'preview'\n        run: node scripts/preview-v2.mjs --auth-only"));
     }
 });
