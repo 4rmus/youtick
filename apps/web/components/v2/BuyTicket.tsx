@@ -360,7 +360,11 @@ function Checkout({ publicationId, track }: {
             ? <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
             : <p className="text-sm text-amber-200">
                 {turkish ? 'Bakiyen bu bilet için yetersiz.' : 'Your balance is too low for this ticket.'}
-                {config.auth.network === 'testnet' && <> {turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.</>}
+                {config.auth.network === 'testnet' && <> {turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.
+                    <button type="button" className="block min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>
+                        {turkish ? 'Bakiyeyi yenile' : 'Refresh balance'}
+                    </button>
+                </>}
             </p>)}
         {!cardBusy && <>
             <p className="text-sm leading-relaxed text-zinc-300">
