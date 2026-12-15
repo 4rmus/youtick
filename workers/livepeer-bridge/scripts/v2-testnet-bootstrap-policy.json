@@ -39,43 +39,43 @@
     "storage_deposit_yocto": "1250000000000000000000"
   },
   "initialization_gas": "100000000000000",
-  "max_parent_debit_yocto": "20000000000000000000000000",
-  "max_upfront_fees_yocto": "1000000000000000000000000",
-  "expected_protocol_version": 87,
+  "max_parent_debit_yocto": "10700000000000000000000000",
+  "max_upfront_fees_yocto": "650000000000000000000000",
+  "expected_protocol_version": 89,
   "wasm_sha256": {
-    "market_v2": "92512d47a84089d80536a2ebfe95fd7eb70d505e9a51150f5ab9e7164f1ce5b5",
-    "ckd_gate": "c79b61629976f069aedaf4b3106e02813c6ef35d18620829de9ba3d55fb7a9c2"
+    "market_v2": "29e7584172c5fd4b0d970ec8482b0c7cf58781872c394f0fd8be1b0e1ba14d47",
+    "ckd_gate": "f656edd9146257709d1bd19cc41c710f4ae0864c006b443da0c1e3746d617fcb"
   },
   "accounts": [
     {
       "role": "market_v2",
-      "account_id": "v2-market-261007.youtick-dev-v3.testnet",
-      "funding_yocto": "6000000000000000000000000",
+      "account_id": "v2-market-261215.youtick-dev-v3.testnet",
+      "funding_yocto": "5800000000000000000000000",
       "keys": [{ "public_key": "ed25519:6dETbbPJPXgNRB9rrnXt1Ru7QMAqTvwWLcaQ56TYqnEo", "permission": "FullAccess" }]
     },
     {
       "role": "ckd_gate",
-      "account_id": "v2-ckd-gate-261007.youtick-dev-v3.testnet",
-      "funding_yocto": "3000000000000000000000000",
+      "account_id": "v2-ckd-gate-261215.youtick-dev-v3.testnet",
+      "funding_yocto": "2600000000000000000000000",
       "keys": []
     },
     {
       "role": "relayer",
-      "account_id": "v2-relayer-261007.youtick-dev-v3.testnet",
-      "funding_yocto": "5000000000000000000000000",
+      "account_id": "v2-relayer-261215.youtick-dev-v3.testnet",
+      "funding_yocto": "800000000000000000000000",
       "keys": [{ "public_key": "ed25519:4xHFVB1DPniBxkgSS3jjro8DKsPUkE3HtUeuY2kupi2R", "permission": "FullAccess" }]
     },
     {
       "role": "bridge_operator",
-      "account_id": "v2-bridge-261007.youtick-dev-v3.testnet",
-      "funding_yocto": "1000000000000000000000000",
+      "account_id": "v2-bridge-261215.youtick-dev-v3.testnet",
+      "funding_yocto": "600000000000000000000000",
       "keys": [
         { "public_key": "ed25519:36LsBSFPx3cPvuS5gd7xgD8rC64FQhxUQMgPj8Fo68tK", "permission": "FullAccess" },
         {
           "public_key": "ed25519:BDyHUFs1wbkaQJQ2Tq4AcyJWHanaC8j4spLQRwAKiYed",
           "permission": {
             "FunctionCall": {
-              "receiver_id": "v2-market-261007.youtick-dev-v3.testnet",
+              "receiver_id": "v2-market-261215.youtick-dev-v3.testnet",
               "method_names": ["finalize_publication", "suspend_sales", "mark_watched", "release_expired"],
               "allowance": "500000000000000000000000"
             }
@@ -85,14 +85,14 @@
     },
     {
       "role": "payment_operator",
-      "account_id": "v2-payments-261007.youtick-dev-v3.testnet",
-      "funding_yocto": "500000000000000000000000",
+      "account_id": "v2-payments-261215.youtick-dev-v3.testnet",
+      "funding_yocto": "150000000000000000000000",
       "keys": [{ "public_key": "ed25519:AXJoFhX1opFJKeaDpfydUEN7CqehkziQTTbEC67cDJgY", "permission": "FullAccess" }]
     },
     {
       "role": "tax",
-      "account_id": "v2-tax-261007.youtick-dev-v3.testnet",
-      "funding_yocto": "200000000000000000000000",
+      "account_id": "v2-tax-261215.youtick-dev-v3.testnet",
+      "funding_yocto": "50000000000000000000000",
       "keys": [{ "public_key": "ed25519:EkvueQyerTzjG9rkAWdusHrEvyotJ7Eo5KCyosdUJoUx", "permission": "FullAccess" }]
     }
   ]
