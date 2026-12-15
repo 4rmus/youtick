@@ -402,7 +402,7 @@ export async function authorizeV2PaidJob(input: {
 }
 
 /** Bridge job states in which the source is still expected from this client. */
-const UPLOADABLE_STATES = ['UPLOAD_READY', 'UPLOADING'];
+const UPLOADABLE_STATES = ['AUTHORIZED', 'LEASED', 'UPLOAD_READY', 'UPLOADING'];
 /** Bridge job states that end an upload; a new job (and a new fee) is the only way forward. */
 export const TERMINAL_UPLOAD_STATES = ['UPLOAD_EXPIRED', 'PROVIDER_FAILED', 'CANCELLED', 'AUTO_CLOSED'];
 
@@ -528,8 +528,12 @@ export async function prepareV2UploadResume(input: {
             sourceType: source.sourceType, sourceFingerprintSha256: draft.sourceFingerprintSha256, signal: input.signal,
             profileId: PROFILE_ID, profileConfigSha256: job.profile_config_sha256,
         };
-        const status = await requestMediaUploadIntent({ ...intent, recovery: 'reconcile' });
-        if (!UPLOADABLE_STATES.includes(status.state)) return status;
+        const status = await requestMediaUploadIntent({ ...intent, recovery: 'reconcile' }).catch((error: unknown) => {
+            // The Bridge verified this paid job but has no reservation if the first intent never arrived.
+            if (error instanceof Error && error.message === 'provider_recovery_not_ready') return null;
+            throw error;
+        });
+        if (status && !UPLOADABLE_STATES.includes(status.state)) return status;
         return await requestMediaUploadIntent(intent);
     } catch (error) {
         closePopup();

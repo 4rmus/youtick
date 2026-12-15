@@ -156,6 +156,20 @@ describe('Media browser upload', () => {
         expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).body.recovery).toBe('reconcile');
     });
 
+    it('accepts pre-allocation states and rejects an ambiguous Stream creation on a status probe', async () => {
+        provisionJobSession();
+        const input = { ...profile, accountId: 'creator.testnet', jobId: 'job-001', generation: 1, recovery: 'reconcile' as const,
+            expectedSourceBytes: SOURCE_BYTES, sourceFingerprintSha256: SOURCE_FINGERPRINT, sourceType: 'mp4' as const };
+        const fetchMock = vi.fn();
+        vi.stubGlobal('fetch', fetchMock);
+        for (const state of ['AUTHORIZED', 'LEASED', 'CREATE_AMBIGUOUS']) {
+            fetchMock.mockResolvedValueOnce(Response.json({ job_id: input.jobId, generation: 1, state }));
+            const request = requestMediaUploadIntent(input);
+            if (state === 'CREATE_AMBIGUOUS') await expect(request).rejects.toThrow('livepeer_upload_status_unavailable');
+            else await expect(request).resolves.toMatchObject({ state });
+        }
+    });
+
     it('signs a lease heartbeat with the same session-only upload key', async () => {
         provisionJobSession();
         const fetchMock = vi.fn().mockResolvedValue(Response.json({

@@ -358,6 +358,34 @@ describe('NEAR Auth upload resume', () => {
         for (const [call] of intent.request.mock.calls) expect(call).toMatchObject({ profileId: 'paid-media-v1' });
     });
 
+    it.each(['provider_recovery_not_ready', 'AUTHORIZED', 'LEASED', 'provider_create_ambiguous', 'rpc_unavailable'])(
+        'only starts a missing or unallocated Stream upload on resume (%s)', async (state) => {
+            await draft();
+            const key = KeyPair.fromRandom('ed25519');
+            const expiry = String(NOW + 60_000);
+            persistMediaJobSessionKey(session.accountId, JOB, key, expiry);
+            const h = harness({ job: () => ({
+                job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH,
+                status: 'Authorized', upload_public_key: key.getPublicKey().toString(), upload_key_expires_at_ms: expiry,
+            }) });
+            if (state === 'AUTHORIZED' || state === 'LEASED') intent.request.mockResolvedValueOnce({ job_id: JOB, generation: 1, state });
+            else intent.request.mockRejectedValueOnce(new Error(state));
+            intent.request.mockResolvedValueOnce({ job_id: JOB, generation: 1, created: true });
+            const resume = prepareV2UploadResume({ config, session, jobId: JOB, file, popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps });
+            if (state === 'provider_create_ambiguous' || state === 'rpc_unavailable') {
+                await expect(resume).rejects.toThrow(state);
+                expect(intent.request).toHaveBeenCalledTimes(1);
+            } else {
+                await expect(resume).resolves.toMatchObject({ job_id: JOB, created: true });
+                const [probe, create] = intent.request.mock.calls;
+                expect(probe[0]).toEqual({ ...create[0], recovery: 'reconcile' });
+                expect(create[0]).toMatchObject({ accountId: session.accountId, jobId: JOB, generation: 1 });
+                expect(create[0]).not.toHaveProperty('recovery');
+            }
+            expect(h.requests).toEqual([]);
+        },
+    );
+
     it('needs no approval when this tab still holds the job key', async () => {
         await draft();
         const keyPair = KeyPair.fromRandom('ed25519');
