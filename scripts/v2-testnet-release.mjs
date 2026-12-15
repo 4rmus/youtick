@@ -19,10 +19,10 @@ export const MODES = Object.freeze(['closed', 'acceptance', 'preview']);
 /** The payment service's card path (roadmap E8.3): `off`, or on with the Cleeng sandbox (acceptance only). */
 export const CARD_PATHS = Object.freeze(['off', 'sandbox']);
 export const PARENT = 'youtick-dev-v3.testnet';
-export const MARKET_V2 = `v2-market-261007.${PARENT}`;
-const RELAYER = `v2-relayer-261007.${PARENT}`;
-const CKD_GATE = `v2-ckd-gate-261007.${PARENT}`;
-export const PAYMENT_OPERATOR = `v2-payments-261007.${PARENT}`;
+export const MARKET_V2 = `v2-market-261215.${PARENT}`;
+const RELAYER = `v2-relayer-261215.${PARENT}`;
+const CKD_GATE = `v2-ckd-gate-261215.${PARENT}`;
+export const PAYMENT_OPERATOR = `v2-payments-261215.${PARENT}`;
 /** The only methods the card path's function-call key may call (gate E8.0); never a full-access key. */
 export const CARD_OPERATOR_METHODS = Object.freeze(['issue_card_ticket', 'void_card_ticket']);
 /** Cleeng sandbox publisher (broadcaster) id, public; created by the owner on 2026-10-15. */
@@ -33,11 +33,9 @@ export const PREVIEW_ORIGIN = 'https://preview.youtick.net';
 export const PREVIEW_ORIGINS = `${ACCEPTANCE_ORIGIN},${PREVIEW_ORIGIN}`;
 export const DENIED_ORIGIN = 'https://release-smoke.invalid';
 const VAT_KEY_VERSION = '1';
-// W3: the V2 read model. Market V2's first job, publication and ticket events are after this block
-// (2026-10-13, 15:40 UTC); the Bridge's release job needs tickets and publications, not the bootstrap-only
-// governance events before it. The D1 database is created by the owner and its id is the repository
-// variable V2_READ_MODEL_D1_ID (docs/v2-testnet-runbook.md, W3).
-export const READ_MODEL_START_BLOCK_HEIGHT = '272905000';
+// Block verified after the new Market and gate were initialized and before any creator upload.
+// The existing D1 tables partition records and finality watermarks by network and contract.
+export const READ_MODEL_START_BLOCK_HEIGHT = '282290607';
 export const READ_MODEL_D1_NAME = 'youtick-market-read-model-v2-testnet';
 export const READ_MODEL_D1_BINDING = 'MARKET_READ_MODEL';
 const V1_READ_MODEL_D1_ID = '50b1e14f-2b06-444b-98cf-b828f11277ef';

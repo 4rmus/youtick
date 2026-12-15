@@ -128,11 +128,11 @@ export type CkdNetwork = 'testnet' | 'mainnet';
  */
 export const CKD_TRUST_ROOTS: Readonly<Record<CkdNetwork, readonly CkdTrustRoot[]>> = Object.freeze({
     testnet: Object.freeze([
-        // V2 testnet bootstrap, GitHub run 37832347847 (source 9592674): keyless, code hash = CI ckd_gate.wasm
-        // (re-checked 2026-10-14 with scripts/verify-ckd-gate.mjs; record in contracts/ckd-gate/README.md).
+        // Fresh Market V2 testnet. Run 49620374234, verified at block 282290607 with
+        // scripts/verify-ckd-gate.mjs against the attested gate from CI 49616697215.
         // MPC key: v1.signer-prod.testnet `public_key({ domain_id: 2 })`, domain 2 = ConfidentialKeyDerivation.
         Object.freeze({
-            gateAccountId: 'v2-ckd-gate-261007.youtick-dev-v3.testnet',
+            gateAccountId: 'v2-ckd-gate-261215.youtick-dev-v3.testnet',
             mpcPublicKey: 'bls12381g2:xeYho48G2Sr9oJz4gw9sLGZGspeeKpHZvMDAwWvoNTRnVMFJH96GxX98TT2MRhTtsot1wcGR1Ti2Xh8PCsbYJ2enbLNdJXDvTYSK8aTE3nJ5NZXU7Kt1F6mFtReWs5pR4kj',
             role: 'current',
         }),
