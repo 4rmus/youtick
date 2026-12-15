@@ -35,15 +35,15 @@ The V2 pages (`/tickets`, `/invite`, `/studio`) need the V2 Workers and Market V
 and the shared NEAR Auth testnet client only allows `http://localhost:3000`.
 Build with OpenNext and serve the Worker locally; `--local` keeps the rate limiters in
 Miniflare. Rebuild after changing any `NEXT_PUBLIC_*` value. Account ids are the V2 testnet
-bootstrap of 2026-10-07 (`docs/v2-testnet-runbook.md`); the relayer, payment service and
+bootstrap of 2026-12-15 (`docs/v2-testnet-runbook.md`); the relayer, payment service and
 Bridge must be deployed in `acceptance` mode.
 
 ```bash
 cd apps/web
 export NEXT_PUBLIC_NEAR_NETWORK=testnet \
-  NEXT_PUBLIC_MARKET_CONTRACT_ID=v2-market-261007.youtick-dev-v3.testnet \
-  NEXT_PUBLIC_MARKET_V2_CONTRACT_ID=v2-market-261007.youtick-dev-v3.testnet \
-  NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID=v2-ckd-gate-261007.youtick-dev-v3.testnet \
+  NEXT_PUBLIC_MARKET_CONTRACT_ID=v2-market-261215.youtick-dev-v3.testnet \
+  NEXT_PUBLIC_MARKET_V2_CONTRACT_ID=v2-market-261215.youtick-dev-v3.testnet \
+  NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID=v2-ckd-gate-261215.youtick-dev-v3.testnet \
   NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2=true \
   NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID=np8paqIpMWmNbzT4xAvOOapZBjsOpptl \
   NEXT_PUBLIC_RELAYER_URL=https://relayer-v2-testnet.youtick.net \
@@ -243,7 +243,7 @@ node --test scripts/check-paid-media-v1.test.mjs
 
 ## Market v2 contract
 
-`contracts/market-v2` runs on V2 testnet only (`v2-market-261007.youtick-dev-v3.testnet`);
+`contracts/market-v2` runs on V2 testnet only (`v2-market-261215.youtick-dev-v3.testnet`);
 code upgrades are owner-signed (`docs/v2-testnet-runbook.md`). Same toolchain as the other
 contracts:
 
@@ -293,7 +293,7 @@ equal to a given WASM, and the expected `config`. Its unit test is `scripts/veri
 
 ```bash
 node scripts/verify-ckd-gate.mjs check --network testnet \
-  --account v2-ckd-gate-261007.youtick-dev-v3.testnet --wasm <ckd_gate.wasm>
+  --account v2-ckd-gate-261215.youtick-dev-v3.testnet --wasm <ckd_gate.wasm>
 ```
 
 ## Read model
@@ -542,7 +542,7 @@ npx tsc --noEmit
 node --test scripts/history-targeted-scan.test.mjs
 # Read-only against the live index and neardata; never writes D1:
 node scripts/history-targeted-scan.mjs --dry-run --network=testnet \
-  --contract=v2-market-261007.youtick-dev-v3.testnet --from=<D1 watermark>
+  --contract=v2-market-261215.youtick-dev-v3.testnet --from=<D1 watermark>
 ```
 
 Tests use mocked FastNEAR and neardata responses: index paging and the receipt

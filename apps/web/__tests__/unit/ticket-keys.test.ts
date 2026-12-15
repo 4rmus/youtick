@@ -245,7 +245,7 @@ describe('CKD through ckd-gate', () => {
     });
 
     it('trusts only the pinned V2 testnet gate and no mainnet gate', () => {
-        expect(CKD_TRUST_ROOTS.testnet.map((root) => root.gateAccountId)).toEqual(['v2-ckd-gate-261007.youtick-dev-v3.testnet']);
+        expect(CKD_TRUST_ROOTS.testnet.map((root) => root.gateAccountId)).toEqual(['v2-ckd-gate-261215.youtick-dev-v3.testnet']);
         for (const root of CKD_TRUST_ROOTS.testnet) {
             expect(() => decodeG2(root.mpcPublicKey)).not.toThrow();
             expect(Object.isFrozen(root)).toBe(true);

@@ -32,7 +32,7 @@ export const BRIDGE = Object.freeze({
 export function bridgeHost() {
     return workersDevHost(BRIDGE.worker);
 }
-const BRIDGE_ACCOUNT = `v2-bridge-261007.${PARENT}`;
+const BRIDGE_ACCOUNT = `v2-bridge-261215.${PARENT}`;
 // Function-call key of the Bridge account from v2-testnet-bootstrap-policy.json (bridge_operator.keys[1]).
 const OPERATOR_PUBLIC_KEY = 'ed25519:BDyHUFs1wbkaQJQ2Tq4AcyJWHanaC8j4spLQRwAKiYed';
 // The operator must be scoped to exactly the Market V2 methods.
@@ -154,7 +154,8 @@ export const FIXED_VARS = Object.freeze({
     LIVEPEER_JWT_PUBLIC_KEY: '',
     LIVEPEER_JWT_ISSUER: '',
     NEAR_OPERATOR_ACCOUNT_ID: BRIDGE_ACCOUNT,
-    NEAR_OPERATOR_KEY_EPOCH: '1',
+    // Operator objects are keyed by public key and epoch. The new signing account needs a fresh nonce queue.
+    NEAR_OPERATOR_KEY_EPOCH: '2',
     NEAR_SPONSOR_RELAYER_ACCOUNT_ID: '',
     CREATOR_FEE_QUOTE_KEY_VERSION: QUOTE_KEY_VERSION,
     LIVEPEER_PLAYBACK_V2_ENABLED: 'false',

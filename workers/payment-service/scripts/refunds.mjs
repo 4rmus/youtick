@@ -20,8 +20,8 @@ import { pathToFileURL } from 'node:url';
 export const DEFAULTS = Object.freeze({
     PAYMENT_SERVICE_URL: 'https://pay-v2-testnet.youtick.net',
     NEAR_RPC_URL: 'https://rpc.testnet.near.org',
-    MARKET_V2_CONTRACT_ID: 'v2-market-261007.youtick-dev-v3.testnet',
-    PAYMENT_OPERATOR_ID: 'v2-payments-261007.youtick-dev-v3.testnet',
+    MARKET_V2_CONTRACT_ID: 'v2-market-261215.youtick-dev-v3.testnet',
+    PAYMENT_OPERATOR_ID: 'v2-payments-261215.youtick-dev-v3.testnet',
 });
 export const ANSWER_WITHIN_MS = 72 * 60 * 60 * 1000;
 export const REFUND_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;

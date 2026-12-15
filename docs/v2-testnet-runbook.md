@@ -2,6 +2,19 @@
 
 ## Stream acceptance bootstrap (261215)
 
+The [protected setup](https://github.com/4rmus/youtick/actions/runs/49620374234) completed
+on 2026-12-15 with seven verified entries. The Market was reconciled and six remaining
+transactions were submitted. The total parent debit was 10.0553962623694863 test NEAR.
+The Market had zero publications and zero escrow. All three USDC registrations were verified
+by block 282290778. The policy is spent. Do not dispatch it again.
+
+The deployment targets the `261215` accounts, operator epoch 2 and read-model block
+282290607. The relayer state is scoped by its NEAR account. The active CKD gate belongs
+to the new Market. The October Market and its gate are a separate test environment.
+Card payments stay off. Use the [local acceptance instructions](./testing.md#local-run-against-the-v2-testnet).
+
+### Setup record
+
 The single-use policy targets six new accounts under `youtick-dev-v3.testnet`. The
 October bootstrap (run 37832347847, suffix `261007`) already ran. Never replay it or
 treat its receipt as proof of this setup. The dated records below describe that environment.

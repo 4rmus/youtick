@@ -41,12 +41,13 @@ The contract pays the 1 yoctoNEAR MPC deposit. There is no owner, upgrade or mig
 
 | Network | Account | Source | Build | WASM sha256 / code hash | Verified |
 |---|---|---|---|---|---|
+| testnet | `v2-ckd-gate-261215.youtick-dev-v3.testnet` | `88a3f27` | CI run 49616697215, bootstrap 49620374234 | `f656edd9146257709d1bd19cc41c710f4ae0864c006b443da0c1e3746d617fcb` / `HacB6wgA5eEEB9uy82pJDz4YzhHAFxDJdvFAxLBL7La6` | 2026-12-15, testnet block 282290607. Keyless, matching code hash and configuration. Domain 2 MPC public key verified at block 282290620. |
 | testnet | `v2-ckd-gate-261007.youtick-dev-v3.testnet` | `9592674` (contract source unchanged since) | CI run 37829015302, `non-reproducible-wasm` | `c79b61629976f069aedaf4b3106e02813c6ef35d18620829de9ba3d55fb7a9c2` / `ESBYxppi6NzkeFJfBTxPTPvbGfjx5A7doCZqZNBwapcq` | 2026-10-14: no access keys, code hash = that CI WASM, `config` as expected (`scripts/verify-ckd-gate.mjs`, PROVIDER testnet) |
 
-The testnet gate was deployed by the V2 testnet bootstrap (run 37832347847) before the reproducible
-build existed, so its NEP-330 `link` and `build_info` are empty. It stays: a new gate would give every
-test user a new secret. The CI artifact holding its WASM expires on 2026-11-07; the hashes above are the
-record. Builds from E4 on embed NEP-330 `link` (Cargo.toml `repository`), so no later build, even a
+The October testnet gate was deployed by the V2 testnet bootstrap (run 37832347847) before the reproducible
+build existed, so its NEP-330 `link` and `build_info` are empty. The October gate remains on chain.
+The new test Market uses a separate gate and derives different ticket secrets. The table records
+the hashes for both deployments. Builds from E4 on embed NEP-330 `link` (Cargo.toml `repository`), so no later build, even a
 non-reproducible one, reproduces `ESBYxppi…`; the contract's behaviour is the same. The first gate built
 reproducibly will be mainnet's.
 

@@ -97,7 +97,7 @@ function fakeFetch({
             const body = JSON.parse(init.body);
             if (body.method === 'status') return jsonResponse(200, { result: { chain_id: chainId } });
             if (body.params.request_type === 'view_access_key') {
-                return jsonResponse(200, body.params.public_key === operator.public && body.params.account_id === 'v2-bridge-261007.youtick-dev-v3.testnet'
+                return jsonResponse(200, body.params.public_key === operator.public && body.params.account_id === 'v2-bridge-261215.youtick-dev-v3.testnet'
                     ? { result: { permission: { FunctionCall: { receiver_id: receiver, method_names: methods, allowance: '1' } } } }
                     : { error: { cause: { name: 'UNKNOWN_ACCESS_KEY' } } });
             }
@@ -157,6 +157,7 @@ test('the repository Bridge config sanitizes to Market V2 vars with no Queue, D1
         const lines = config.split('\n').filter((line) => line.startsWith(`${key} = `));
         assert.deepEqual(lines, [`${key} = ${JSON.stringify(value)}`], key);
     }
+    assert.equal(bridgeVars().NEAR_OPERATOR_KEY_EPOCH, '2');
     assert.match(config, /^MARKET_PROTOCOL = "v2"$/m);
     assert.match(config, /^VIDEO_ENVIRONMENT = "v2-testnet"$/m);
     // W3: the release flag travels as a mode flag, not a fixed var.

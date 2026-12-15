@@ -3,7 +3,7 @@
 // derives accounts; this object only receives verified, minimal inputs (never raw subjects).
 import { KeyPairSigner, Signature, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
 import type { Env } from './env';
-import { relayerConfig, type RelayerConfig } from './env';
+import { relayerConfig, relayerControlId, type RelayerConfig } from './env';
 import { createNearClient, type NearClient, type TxOutcome } from './near';
 import {
     checkAddDeviceArgs, deviceRequestId, isCanonicalEd25519, parseAddDeviceArgs, purchaseExpiresAtMs, ticketDevices, uploadExpiresAtMs,
@@ -218,6 +218,7 @@ export class RelayerControl {
      * links whose client stopped asking, and removes finished records after their TTL.
      */
     async alarm(): Promise<void> {
+        if (!this.state.id.equals(relayerControlId(this.env))) return;
         const config = relayerConfig(this.env);
         let pending = false;
         for (const [key, record] of await this.state.storage.list<TxRecord>({ prefix: 'tx:ckd:' })) {
