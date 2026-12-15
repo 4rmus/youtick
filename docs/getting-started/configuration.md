@@ -2,27 +2,17 @@
 
 ## Web
 
-Required public variables:
+The default web build requires `NEXT_PUBLIC_MARKET_CONTRACT_ID`. For the ticket application,
+set `NEXT_PUBLIC_NEAR_NETWORK=testnet`, supply the same account for
+`NEXT_PUBLIC_MARKET_V2_CONTRACT_ID` and set `NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2=true`.
+The V2 configuration requires a NEAR Auth client ID, a trusted CKD gate, a relayer
+origin and `NEXT_PUBLIC_MEDIA_BRIDGE_URL`. Supply `NEXT_PUBLIC_PAYMENT_SERVICE_URL`
+for checkout. See [local testing](../testing.md#local-run-against-the-v2-testnet)
+for the exact environment names.
 
-```text
-NEXT_PUBLIC_NEAR_NETWORK=testnet
-NEXT_PUBLIC_MARKET_CONTRACT_ID=<fresh-market-account>
-NEXT_PUBLIC_ACCESS_CONTRACT_ID=<fresh-access-account>
-NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1=false
-NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2=false
-NEXT_PUBLIC_ENABLE_PLAYBACK_SHADOW_V2=false
-NEXT_PUBLIC_ENABLE_LIVEPEER_NEAR_CREATOR_FEE=false
-NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL=false
-NEXT_PUBLIC_MULTI_ASSET_PAYMENTS_MODE=off
-NEXT_PUBLIC_LIVEPEER_BRIDGE_URL=https://<bridge-host>
-NEXT_PUBLIC_LIVEPEER_CREATOR_FEE_GAS_RESERVE_YOCTO=<approved-positive-yoctonear>
-NEXT_PUBLIC_PAYMENT_GAS_RESERVE_YOCTO=<approved-positive-yoctonear>
-```
-
-`NEXT_PUBLIC_USDC_CONTRACT_ID` may override the network's known USDC
-contract. Missing or invalid market/access IDs fail closed. The gas reserve is
-required by the upload transaction and must be an approved positive integer.
-A true web gate does not enable the Worker.
+Media is off by default. Use `NEXT_PUBLIC_V2_MEDIA_PROFILE=stream` with
+`NEXT_PUBLIC_STREAM_CUSTOMER_CODE`. The old V1 gate does not activate Studio.
+`NEXT_PUBLIC_USDC_CONTRACT_ID` may override the network's known USDC contract.
 
 The derived read path has a separate closed gate. When explicitly enabled,
 `NEXT_PUBLIC_MARKET_READ_MODEL_URL` must be an exact HTTPS origin. The D1 Worker
@@ -57,8 +47,7 @@ MARKET_READ_MODEL=<unbound D1 binding>
 
 It is testnet-only and may be enabled only after `0003_upload_job_archives.sql`
 is applied to the exact pilot D1. Archive success never enables 14-day
-`deleteAll()`; destructive cleanup remains blocked until legacy v1 playback no
-longer reads UploadJob state and the D1 commit is externally proven.
+`deleteAll()`.
 
 Operator outbox archive uses the independent
 `OPERATOR_OUTBOX_ARCHIVE_ENABLED=false` gate and requires
@@ -88,65 +77,11 @@ is mandatory before either mode can start a conversion. Web and Bridge modes
 must match. A stored conversion continues status polling when the mode returns
 to `off`, but no new quote is created.
 
-## Livepeer Bridge
+## Media Bridge
 
-Non-secret values belong in `workers/livepeer-bridge/wrangler.toml`:
-
-- `LIVEPEER_BRIDGE_ENABLED=false`
-- `LIVEPEER_NEW_UPLOADS_ENABLED=false`
-- `LIVEPEER_PLAYBACK_ISSUANCE_ENABLED=false`
-- `LIVEPEER_PROVIDER_MUTATIONS_ENABLED=false`
-- `LIVEPEER_OPERATOR_MUTATIONS_ENABLED=false`
-- `LIVEPEER_PLAYBACK_V2_ENABLED=false`
-- `LIVEPEER_PLAYBACK_SHADOW_V2_ENABLED=false`
-- `LIVEPEER_WEBHOOK_QUEUE_ENABLED=false`
-- Queue pilot policy: batch `10`, timeout `5s`, retries `3`, concurrency `1`,
-  retention `345600s`, DLQ `youtick-livepeer-events-dlq-testnet`
-- `LIVEPEER_NEAR_CREATOR_FEE_ENABLED=false`
-- `ALLOWED_ORIGINS`
-- `NEAR_NETWORK`, `NEAR_RPC_URL`
-- `MARKET_CONTRACT_ID`, `ACCESS_CONTRACT_ID`
-- `LIVEPEER_PROJECT_ID`, `LIVEPEER_API_TOKEN_NAME`
-- `LIVEPEER_CREATOR_ALLOWLIST`
-- `LIVEPEER_MONTHLY_OPERATION_BUDGET_USD_MICROS`
-- `LIVEPEER_JOB_OPERATION_RESERVATION_USD_MICROS`
-- `LIVEPEER_PAID_MEDIA_OPERATOR_ID`
-- `LIVEPEER_JWT_PUBLIC_KEY`, `LIVEPEER_JWT_ISSUER`
-- `NEAR_OPERATOR_ACCOUNT_ID`, `NEAR_OPERATOR_KEY_EPOCH`
-- `CREATOR_FEE_QUOTE_KEY_VERSION`
-- `MULTI_ASSET_PAYMENTS_MODE=off`
-- `MULTI_ASSET_PAYMENT_ASSET_IDS`
-
-Set these only as Worker secrets:
-
-- `LIVEPEER_API_KEY`
-- `LIVEPEER_WEBHOOK_SECRET` and optional previous value during rotation
-- `LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN` and optional previous value
-- `LIVEPEER_JWT_PRIVATE_KEY`
-- `NEAR_OPERATOR_PRIVATE_KEY`
-- `CREATOR_FEE_QUOTE_PRIVATE_KEY`
-- `ONECLICK_API_KEY`
-
-The monthly and per-job provider budget values must both be configured before
-admission can open. Do not enable either runtime gate as part of configuration
-or deployment preparation.
-
-Stateless playback requires all three of the web paid-media gate, the web v2
-authorizer gate and the Bridge v2 gate, plus `LIVEPEER_API_KEY` for the bounded
-provider-policy check. The v2 pair is currently a source-only closed default
-and is not wired into Preview/Production release variables.
-
-Webhook Queue transport is also source-only and closed. Enabling it requires a
-`LIVEPEER_EVENTS` Queue producer/consumer binding and DLQ whose provider-side
-configuration exactly matches the tracked pilot policy. The Worker fails closed
-on value drift. Dedicated testnet Queue/DLQ resources and their source Wrangler
-configuration now exist, but no Worker deployment or provider-side
-producer/consumer attachment exists and the runtime gate remains false.
-
-Multi-asset quotes are mainnet-only. The allowlist is a comma-separated subset
-of the built-in canonical 1Click asset IDs. Release environments retain
-`ONECLICK_API_KEY` and the positive payment gas reserve in every mode so an
-existing conversion can still finish after quote creation is switched off.
+The public site release keeps media operations closed. The separate V2 workflow
+configures Stream and the Market V2 operator. The existing `LIVEPEER_*` gate and
+binding names identify deployment resources.
 
 ### V2 Bridge on Cloudflare Stream
 
@@ -155,7 +90,6 @@ release (`scripts/v2-testnet-bridge-release.mjs`) writes no Livepeer Studio
 configuration (`LIVEPEER_PROJECT_ID`, `LIVEPEER_API_TOKEN_NAME`,
 `LIVEPEER_JWT_PUBLIC_KEY` and `LIVEPEER_JWT_ISSUER` are empty) and deploys none
 of `LIVEPEER_API_KEY`, `LIVEPEER_WEBHOOK_SECRET` or `LIVEPEER_JWT_PRIVATE_KEY`.
-V1 (Preview, public testnet) keeps the Studio values above.
 
 Non-secret values, written into `[vars]` by the release:
 
@@ -209,15 +143,7 @@ A returned secret that differs fails `stream_webhook_secret_mismatch_or_masked`
 URL check, skips the comparison and records `secret-not-compared` in the
 receipt; on an `acceptance` run the receipt also carries a warning.
 
-The relayer guards the same boundary for NEAR Auth uploads (gate M2-G7):
-`UPLOAD_PROFILE_HASH_ALLOWLIST` in `workers/relayer` is an optional
-comma-separated list of lowercase SHA-256 hex digests. When set, the relayer
-refuses (`profile_not_allowed`, before any signature or fee) an upload whose
-`profile_config_sha256` is not listed; Market V2 itself accepts any 64-hex
-digest. Unset or empty keeps that behaviour; a malformed list refuses every
-upload (`uploads_misconfigured`, 503) while the other routes keep working. Since M3
-the V2 testnet release (`scripts/v2-testnet-release.mjs`) pins it to the Stream
-descriptor hash (`protocol/paid-media-v1/stream-profile.json`), deployed with the
-Bridge's Stream flag, so only a web build with `NEXT_PUBLIC_V2_MEDIA_PROFILE=stream`
-can start a V2 upload there; for other targets an empty list keeps the permissive
-behaviour.
+The relayer accepts the hash in `protocol/paid-media-v1/stream-profile.json` only.
+`UPLOAD_PROFILE_HASH_ALLOWLIST` can narrow this restriction. Empty or absent values
+still require the Stream hash. A malformed list closes uploads with
+`uploads_misconfigured` and leaves other routes available.

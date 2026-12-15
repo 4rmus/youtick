@@ -64,7 +64,7 @@ jobs:
         run: |
           mkdir -p "${RUNNER_TEMP}/contract-sboms"
           created="$(git show -s --format=%cI "${GITHUB_SHA}")"
-          for contract in nft-ticket market-v2 ckd-gate access-control; do
+          for contract in market-v2 ckd-gate; do
             audit_json="${RUNNER_TEMP}/${contract}-audit.json"
             metadata="${RUNNER_TEMP}/${contract}-metadata.json"
             packages="${RUNNER_TEMP}/${contract}-wasm-packages.txt"
@@ -167,10 +167,6 @@ jobs:
                 apps/web/*)
                   web=true
                   ;;
-                workers/livepeer-bridge/scripts/market-code-update*)
-                  bridge=true
-                  contracts=true
-                  ;;
                 workers/livepeer-bridge/scripts/v2-testnet-bootstrap*)
                   # Bootstrap policies need a same-commit CI run that retains attested contract bytes.
                   bridge=true
@@ -185,27 +181,19 @@ jobs:
                 workers/payment-service/*)
                   payments=true
                   ;;
-                protocol/paid-media-livepeer-v1/*|scripts/check-paid-media-livepeer-v1.mjs)
+                protocol/paid-media-v1/*|scripts/check-paid-media-v1.mjs|scripts/check-paid-media-v1.test.mjs|protocol/youtick-market-v2/*|scripts/check-youtick-market-v2.mjs)
                   web=true
                   contracts=true
                   protocol=true
                   bridge=true
-                  ;;
-                protocol/paid-media-v1/*|scripts/check-paid-media-v1.mjs|scripts/check-paid-media-v1.test.mjs)
-                  # V2 media descriptors (OD19): read by the Bridge, and by the web upload path from M3.
-                  web=true
-                  protocol=true
-                  bridge=true
-                  ;;
-                protocol/youtick-market-v2/*|scripts/check-youtick-market-v2.mjs)
-                  protocol=true
+                  relayer=true
                   payments=true
                   ;;
                 contracts/ckd-gate/*|scripts/verify-ckd-gate.mjs|scripts/verify-ckd-gate.test.mjs)
                   contracts=true
                   ckd_gate=true
                   ;;
-                contracts/*|scripts/check-paid-media-livepeer-v1-abi.mjs)
+                contracts/*)
                   contracts=true
                   ;;
                 docs/*)
@@ -293,7 +281,7 @@ jobs:
       - run: npm run build
 
   livepeer-bridge:
-    name: Livepeer Bridge
+    name: Stream Bridge
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-changes
@@ -400,13 +388,6 @@ jobs:
       - name: Install Wasm target for sandbox tests
         if: matrix.task == 'tests'
         run: rustup target add wasm32-unknown-unknown
-      - name: Test market
-        if: matrix.task == 'tests'
-        working-directory: contracts/nft-ticket
-        run: |
-          cargo test --lib
-          cargo test --test paid_media_livepeer_v1
-          cargo test --test sandbox
       - name: Test market v2
         if: matrix.task == 'tests'
         working-directory: contracts/market-v2
@@ -418,24 +399,16 @@ jobs:
         if: matrix.task == 'tests'
         working-directory: contracts/ckd-gate
         run: cargo test --locked
-      - name: Test access control
-        if: matrix.task == 'tests'
-        working-directory: contracts/access-control
-        run: cargo test
       - name: Check formatting
         if: matrix.task == 'quality'
         run: |
-          (cd contracts/nft-ticket && cargo fmt --all --check)
           (cd contracts/market-v2 && cargo fmt --all --check)
           (cd contracts/ckd-gate && cargo fmt --all --check)
-          (cd contracts/access-control && cargo fmt --all --check)
       - name: Lint contracts
         if: matrix.task == 'quality'
         run: |
-          (cd contracts/nft-ticket && cargo clippy --all-targets -- -D warnings)
           (cd contracts/market-v2 && cargo clippy --all-targets -- -D warnings)
           (cd contracts/ckd-gate && cargo clippy --locked --all-targets -- -D warnings)
-          (cd contracts/access-control && cargo clippy --all-targets)
       - name: Install Wasm target for ABI builds
         if: matrix.task == 'quality'
         run: rustup target add wasm32-unknown-unknown
@@ -456,80 +429,8 @@ jobs:
       - name: Build contract ABIs
         if: matrix.task == 'quality'
         run: |
-          (cd contracts/nft-ticket && cargo near build non-reproducible-wasm)
           (cd contracts/market-v2 && cargo near build non-reproducible-wasm)
           (cd contracts/ckd-gate && cargo near build non-reproducible-wasm --locked)
-          (cd contracts/access-control && cargo near build non-reproducible-wasm)
-      - name: Check exact ABI
-        if: matrix.task == 'quality'
-        run: node scripts/check-paid-media-livepeer-v1-abi.mjs
-      - name: Package exact Market runtime artifact
-        if: matrix.task == 'quality'
-        run: |
-          node workers/livepeer-bridge/scripts/market-code-update.mjs artifact \
-            --wasm contracts/nft-ticket/target/near/youtick_nft.wasm \
-            --abi contracts/nft-ticket/target/near/youtick_nft_abi.json \
-            --lockfile contracts/nft-ticket/Cargo.lock \
-            --output-dir "${RUNNER_TEMP}/market-runtime" \
-            --sha "${GITHUB_SHA}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}"
-      - name: Upload same-run Market runtime candidate
-        if: >-
-          matrix.task == 'quality' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: market-runtime-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/market-runtime
-          retention-days: 1
-          if-no-files-found: error
-      - name: Package exact Public Testnet Market runtime artifact
-        if: matrix.task == 'quality'
-        run: |
-          node workers/livepeer-bridge/scripts/market-code-update.mjs artifact --target public-testnet \
-            --wasm contracts/nft-ticket/target/near/youtick_nft.wasm \
-            --abi contracts/nft-ticket/target/near/youtick_nft_abi.json \
-            --lockfile contracts/nft-ticket/Cargo.lock \
-            --output-dir "${RUNNER_TEMP}/public-testnet-market-runtime" \
-            --sha "${GITHUB_SHA}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}"
-      - name: Upload same-run Public Testnet Market runtime candidate
-        if: >-
-          matrix.task == 'quality' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: public-testnet-market-runtime-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/public-testnet-market-runtime
-          retention-days: 1
-          if-no-files-found: error
-      - name: Package exact Access runtime artifact
-        if: matrix.task == 'quality'
-        run: |
-          mkdir -p "${RUNNER_TEMP}/access-runtime"
-          cp contracts/access-control/target/near/youtick_access_control.wasm \
-            contracts/access-control/target/near/youtick_access_control_abi.json \
-            contracts/access-control/Cargo.lock "${RUNNER_TEMP}/access-runtime/"
-          jq -n --arg sha "${GITHUB_SHA}" --arg run "${GITHUB_RUN_ID}" --arg attempt "${GITHUB_RUN_ATTEMPT}" \
-            '{schema:"youtick.access-runtime-artifact.v1",source_sha:$sha,ci:{run_id:$run,run_attempt:$attempt}}' \
-            > "${RUNNER_TEMP}/access-runtime/provenance.json"
-          (cd "${RUNNER_TEMP}/access-runtime" && \
-            sha256sum youtick_access_control.wasm youtick_access_control_abi.json Cargo.lock provenance.json > SHA256SUMS)
-      - name: Upload same-run Access runtime candidate
-        if: >-
-          matrix.task == 'quality' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: access-runtime-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/access-runtime
-          retention-days: 1
-          if-no-files-found: error
       - name: Package exact V2 runtime artifact
         if: matrix.task == 'quality'
         run: |
@@ -555,98 +456,6 @@ jobs:
           name: v2-runtime-candidate-${{ github.sha }}
           path: ${{ runner.temp }}/v2-runtime
           retention-days: 1
-          if-no-files-found: error
-
-  market-runtime-artifact:
-    name: Retain exact Market runtime artifact
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs:
-      - detect-changes
-      - contracts
-    if: >-
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      needs.detect-changes.outputs.contracts == 'true' &&
-      needs.contracts.result == 'success'
-    permissions:
-      actions: read
-      attestations: write
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: market-runtime-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/market-runtime
-      - name: Verify same-run Market runtime candidate
-        run: |
-          node workers/livepeer-bridge/scripts/market-code-update.mjs verify-artifact \
-            --artifact-dir "${RUNNER_TEMP}/market-runtime" \
-            --sha "${GITHUB_SHA}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}"
-      - name: Attest exact Market runtime provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-checksums: ${{ runner.temp }}/market-runtime/SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: market-contract-${{ github.sha }}
-          path: ${{ runner.temp }}/market-runtime
-          retention-days: 30
-          if-no-files-found: error
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: public-testnet-market-runtime-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/public-testnet-market-runtime
-      - name: Verify same-run Public Testnet Market runtime candidate
-        run: |
-          node workers/livepeer-bridge/scripts/market-code-update.mjs verify-artifact --target public-testnet \
-            --artifact-dir "${RUNNER_TEMP}/public-testnet-market-runtime" \
-            --sha "${GITHUB_SHA}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}"
-      - name: Attest exact Public Testnet Market runtime provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-checksums: ${{ runner.temp }}/public-testnet-market-runtime/SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: public-testnet-market-contract-${{ github.sha }}
-          path: ${{ runner.temp }}/public-testnet-market-runtime
-          retention-days: 30
-          if-no-files-found: error
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: access-runtime-candidate-${{ github.sha }}
-          path: ${{ runner.temp }}/access-runtime
-      - name: Verify same-run Access runtime candidate
-        run: |
-          cd "${RUNNER_TEMP}/access-runtime"
-          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 5
-          for file in youtick_access_control.wasm youtick_access_control_abi.json Cargo.lock provenance.json SHA256SUMS; do
-            test -f "$file" && test ! -L "$file" && test -s "$file"
-          done
-          jq -e --arg sha "${GITHUB_SHA}" --arg run "${GITHUB_RUN_ID}" --arg attempt "${GITHUB_RUN_ATTEMPT}" \
-            '. == {schema:"youtick.access-runtime-artifact.v1",source_sha:$sha,ci:{run_id:$run,run_attempt:$attempt}}' provenance.json
-          cmp Cargo.lock "${GITHUB_WORKSPACE}/contracts/access-control/Cargo.lock"
-          sha256sum youtick_access_control.wasm youtick_access_control_abi.json Cargo.lock provenance.json | cmp - SHA256SUMS
-      - name: Attest exact Access runtime provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-checksums: ${{ runner.temp }}/access-runtime/SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: access-contract-${{ github.sha }}
-          path: ${{ runner.temp }}/access-runtime
-          retention-days: 30
           if-no-files-found: error
 
   v2-runtime-artifact:
@@ -700,7 +509,7 @@ jobs:
           if-no-files-found: error
 
   protocol:
-    name: Livepeer Protocol
+    name: Market V2 and Stream protocols
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: detect-changes
@@ -710,7 +519,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-      - run: node scripts/check-paid-media-livepeer-v1.mjs
       # protocol/paid-media-v1/stream-profile.json is committed by the M2 Bridge gate; it lands in the same push as this step.
       - run: node scripts/check-paid-media-v1.mjs
       - run: node --test scripts/check-paid-media-v1.test.mjs
@@ -814,7 +622,6 @@ jobs:
       - protocol
       - docs
       - codeql
-      - market-runtime-artifact
       - v2-runtime-artifact
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:

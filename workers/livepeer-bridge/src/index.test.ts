@@ -1,9 +1,8 @@
-import { createStreamKeys, streamBackend, streamEnv, streamIntentRequest, finalJobRpc, streamCancellationRequest, type StreamKeys } from './stream-test-harness';
+import { CREATOR, streamEnvelope, streamIntentBody, createStreamKeys, streamBackend, streamEnv, streamIntentRequest, finalJobRpc, streamCancellationRequest, type StreamKeys } from './stream-test-harness';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     KeyPair,
 } from 'near-api-js';
-import vectors from '../../../protocol/paid-media-livepeer-v1/golden-vectors.json';
 import handler, {
     LivepeerControl,
     formatLog,
@@ -12,7 +11,7 @@ import handler, {
 } from './index';
 const ORIGIN = 'https://app.youtick.net';
 const RPC_URL = 'https://rpc.testnet.near.org';
-const CONTRACT_ID = 'paid-media-livepeer-v1.testnet';
+const CONTRACT_ID = 'market-v2.testnet';
 const OPERATOR_ID = 'paid-media-operator.testnet';
 const OPERATOR_TOKEN = 'test-paid-media-operator-token-32-bytes';
 const OPERATOR_TOKEN_PREVIOUS = 'previous-paid-media-operator-token-32-bytes';
@@ -95,7 +94,7 @@ function createEnv(overrides?: Partial<Env>): Env {
         NEAR_NETWORK: 'testnet',
         NEAR_RPC_URL: RPC_URL,
         MARKET_CONTRACT_ID: CONTRACT_ID,
-        LIVEPEER_CREATOR_ALLOWLIST: String(vectors.upload_intent.envelope.account_id),
+        LIVEPEER_CREATOR_ALLOWLIST: CREATOR,
         LIVEPEER_MONTHLY_OPERATION_BUDGET_USD_MICROS: '1000000000',
         LIVEPEER_JOB_OPERATION_RESERVATION_USD_MICROS: '100000000',
         LIVEPEER_WEBHOOK_QUEUE_BATCH_SIZE: '10',
@@ -159,7 +158,7 @@ function uploadPreflightRequest(
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: origin },
         body: JSON.stringify({
-            creator_id: String(vectors.upload_intent.envelope.account_id),
+            creator_id: CREATOR,
             job_id: 'job-preflight',
             generation: 1,
             expected_source_bytes: '1000',
@@ -174,7 +173,7 @@ async function controlRequest(overrides?: {
     signature?: Uint8Array;
     keyPair?: CryptoKeyPair;
 }): Promise<Request> {
-    const input = structuredClone(vectors.upload_intent) as {
+    const input = { body: streamIntentBody(), envelope: streamEnvelope } as {
         body: Record<string, unknown>;
         envelope: Record<string, unknown>;
     };
@@ -673,7 +672,7 @@ describe('V2 Bridge controls', () => {
         expect((await admission.fetch(admissionRequest('reserve', {
             jobId: 'job-active',
             generation: 1,
-            creator: String(vectors.upload_intent.envelope.account_id),
+            creator: CREATOR,
             expectedSourceBytes: '1000',
         }))).status).toBe(200);
         const before = structuredClone(admissionState.values.get('admission:v1'));
@@ -696,7 +695,7 @@ describe('V2 Bridge controls', () => {
         const response = await admission.fetch(admissionRequest('reserve', {
             jobId: 'job-at-capacity',
             generation: 1,
-            creator: String(vectors.upload_intent.envelope.account_id),
+            creator: CREATOR,
             expectedSourceBytes: '1000',
         }));
 
@@ -707,7 +706,7 @@ describe('V2 Bridge controls', () => {
     });
 
     it('enforces one active job and two UTC-day attempts per creator', async () => {
-        const creator = String(vectors.upload_intent.envelope.account_id);
+        const creator = CREATOR;
         const control = new LivepeerControl(createState().state, createEnv());
         const reserve = (jobId: string) => control.fetch(admissionRequest('reserve', {
             jobId,
@@ -751,7 +750,7 @@ describe('V2 Bridge controls', () => {
         let now = 1_785_600_000_000;
         vi.spyOn(Date, 'now').mockImplementation(() => now);
         const creators = [
-            String(vectors.upload_intent.envelope.account_id),
+            CREATOR,
             'soteri.testnet',
             'terenti.testnet',
         ];
@@ -786,7 +785,7 @@ describe('V2 Bridge controls', () => {
     it('renews a normal lease every five minutes and releases it after thirty', async () => {
         let now = 1_785_600_000_000;
         vi.spyOn(Date, 'now').mockImplementation(() => now);
-        const creator = String(vectors.upload_intent.envelope.account_id);
+        const creator = CREATOR;
         const state = createState();
         const control = new LivepeerControl(state.state, createEnv());
         const reserved = await control.fetch(admissionRequest('reserve', {
@@ -838,7 +837,7 @@ describe('V2 Bridge controls', () => {
     });
 
     it('does not let one allowlisted creator exhaust another creator daily quota', async () => {
-        const firstCreator = String(vectors.upload_intent.envelope.account_id);
+        const firstCreator = CREATOR;
         const secondCreator = 'soteri.testnet';
         const control = new LivepeerControl(createState().state, createEnv({
             LIVEPEER_CREATOR_ALLOWLIST: `${firstCreator},${secondCreator}`,
@@ -874,7 +873,7 @@ describe('V2 Bridge controls', () => {
     it('reopens AUTO_CLOSED only with operator auth, matching closure evidence and idempotency', async () => {
         const now = 1_785_589_310_000;
         vi.spyOn(Date, 'now').mockReturnValue(now);
-        const creator = String(vectors.upload_intent.envelope.account_id);
+        const creator = CREATOR;
         const admissionState = createState();
         let admission!: LivepeerControl;
         const admissionFetch = vi.fn((request: Request) => admission.fetch(request));

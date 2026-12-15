@@ -7,8 +7,7 @@ import type {
 
 export type JsonObject = Record<string, unknown>;
 export type LivepeerSourceType = MediaSourceType;
-// V1 deployments keep the Livepeer-named profile; Market V2 (gate MC) uses the provider-neutral id.
-export type MediaProfileId = 'paid-media-livepeer-v1' | 'paid-media-v1';
+export type MediaProfileId = 'paid-media-v1';
 export type UploadIntentBody = {
     job_id: string;
     generation: number;

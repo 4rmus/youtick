@@ -276,3 +276,19 @@ it('closes retired media routes before parsing a body, regardless of old switche
         }
     }
 });
+
+it('cannot activate the retired deployment with its old flags', async () => {
+    const env = streamEnv(keys, { MARKET_PROTOCOL: undefined });
+    const health = await handler.fetch(new Request('https://bridge.test/__health'), env);
+    expect(await health.json()).toMatchObject({
+        stage: 'DISABLED', mediaRuntime: 'retired', providerMutationEnabled: false,
+        operatorMutationEnabled: false, newUploadReady: false, playbackReady: false, streamConfigured: false,
+    });
+    for (const path of ['/v1/upload-intents', '/v1/stream-webhooks', '/v3/playback-tokens']) {
+        for (const method of ['POST', 'OPTIONS']) {
+            const response = await handler.fetch(new Request('https://bridge.test' + path, { method, headers: { Origin: ORIGIN } }), env);
+            expect(response.status).toBe(404);
+            expect(response.headers.has('Access-Control-Allow-Origin')).toBe(false);
+        }
+    }
+});

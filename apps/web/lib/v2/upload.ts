@@ -446,12 +446,8 @@ export async function awaitV2Publication(input: {
 }
 
 /**
- * Resumes an upload whose fee was paid: replaces the upload key through the relayer when this tab
- * no longer holds it (or it expired), reads the Bridge's job state (`recovery: 'reconcile'`), and
- * asks for the upload intent again only while the Bridge still expects the source. The V2 Bridge
- * has no `recovery: 'resume'` path (that is the public-testnet lease recovery), so a job past the
- * upload comes back as a status for the caller to wait on. `popup` is used only when a key must be
- * replaced and is closed otherwise.
+ * Reconcile the paid job before retrying the transfer. Only a missing or expired
+ * upload key needs a new approval. The original upload fee is never retried here.
  */
 export async function prepareV2UploadResume(input: {
     config: V2Config;

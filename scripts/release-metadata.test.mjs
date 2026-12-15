@@ -242,60 +242,27 @@ test("workflows keep cumulative Preview release provenance", () => {
   assert.match(preview, /\.path == "\.github\/workflows\/deploy-preview\.yml"/);
   assert.match(preview, /git merge-base --is-ancestor "\$\{candidate_sha\}" "\$\{SHA\}"/);
   assert.match(preview, /git diff --name-only -z "\$\{baseline\}" "\$\{SHA\}"/);
+  assert.match(preview, /PREVIEW_LIVEPEER_BRIDGE_ENABLED: "false"/);
   assert.match(
     preview,
-    /if \[\[ "\$\{PREVIEW_LIVEPEER_BRIDGE_ENABLED\}" == "true" \]\]; then\s+deploy=true\s+echo "Preview Livepeer canary enabled; building current main \$\{SHA\}\."/,
-  );
-  assert.match(
-    preview,
-    /elif \[\[ "\$\{baseline\}" == "\$\{SHA\}" \]\] \\\s+&& \[\[ "\$\{PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED\}" == "false" \]\]; then\s+deploy=true\s+echo "Explicit closed Preview redeploy requested for current main \$\{SHA\}\."\s+elif \[\[ -z "\$\{baseline\}" \]\]; then/,
+    /if \[\[ "\$\{baseline\}" == "\$\{SHA\}" \]\] \\\s+&& \[\[ "\$\{PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED\}" == "false" \]\]; then\s+deploy=true\s+echo "Explicit closed Preview redeploy requested for current main \$\{SHA\}\."\s+elif \[\[ -z "\$\{baseline\}" \]\]; then/,
   );
   assert.match(preview, /apps\/web\/\*\|workers\/livepeer-bridge\/\*\|read-model\/\*/);
-  assert.match(preview, /contracts\/\*\|scripts\/check-paid-media-livepeer-v1-abi\.mjs\|docs\/\*/);
+  assert.match(preview, /contracts\/\*\|docs\/\*/);
   assert.match(preview, /cloudflare-release\.mjs write-bridge-wrangler/);
   assert.match(preview, /cloudflare-release\.mjs write-read-model-wrangler/);
   assert.match(preview, /--read-model "\$\{RUNNER_TEMP\}\/release\/read-model\.tar\.gz"/);
-  assert.match(
-    preview,
-    /LIVEPEER_JWT_PRIVATE_KEY: \$\{\{ secrets\.PREVIEW_LIVEPEER_JWT_PRIVATE_KEY \}\}/,
-  );
-  assert.match(preview, /PREVIEW_SPONSORED_UPLOAD_CANARY_ENABLED/);
-  assert.match(preview, /PREVIEW_PLAYBACK_V2_CANARY_ENABLED/);
-  assert.match(
-    preview,
-    /PREVIEW_LIVEPEER_OPERATOR_JOB_ID: .*PREVIEW_SPONSORED_UPLOAD_CANARY_ENABLED.*PREVIEW_MULTI_CREATOR_UPLOAD_CANARY_ENABLED.*PREVIEW_PLAYBACK_V2_CANARY_ENABLED/,
-  );
-  assert.match(preview, /PREVIEW_CREATOR_FEE_QUOTE_PRIVATE_KEY/);
-  assert.match(preview, /PREVIEW_NEAR_SPONSOR_RELAYER_PRIVATE_KEY/);
-  assert.match(preview, /PREVIEW_NEAR_SPONSOR_RELAYER_ACCOUNT_ID/);
-  assert.match(preview, /PREVIEW_NEAR_SPONSOR_RELAYER_KEY_EPOCH/);
-  assert.match(
-    preview,
-    /PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED: \$\{\{ vars\.PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED \}\}/,
-  );
+  assert.doesNotMatch(preview, /PREVIEW_(MULTI_CREATOR_UPLOAD|SPONSORED_UPLOAD|PLAYBACK_V2)_CANARY_ENABLED/);
+  assert.doesNotMatch(preview, /secrets\.PREVIEW_(?:LIVEPEER|CREATOR_FEE_QUOTE|NEAR_SPONSOR)/);
   for (const name of [
     "PREVIEW_NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1",
-    "PREVIEW_LIVEPEER_BRIDGE_ENABLED",
-  ]) {
-    assert.match(
-      preview,
-      new RegExp(`${name}: .*PREVIEW_MULTI_CREATOR_UPLOAD_CANARY_ENABLED.*PREVIEW_SPONSORED_UPLOAD_CANARY_ENABLED.*PREVIEW_PLAYBACK_V2_CANARY_ENABLED`),
-    );
-  }
-  for (const name of [
-    "PREVIEW_LIVEPEER_NEW_UPLOADS_ENABLED",
-    "PREVIEW_LIVEPEER_PROVIDER_MUTATIONS_ENABLED",
-  ]) {
-    assert.match(
-      preview,
-      new RegExp(`${name}: .*PREVIEW_MULTI_CREATOR_UPLOAD_CANARY_ENABLED.*PREVIEW_SPONSORED_UPLOAD_CANARY_ENABLED`),
-    );
-  }
-  for (const name of [
     "PREVIEW_NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2",
     "PREVIEW_LIVEPEER_PLAYBACK_ISSUANCE_ENABLED",
     "PREVIEW_LIVEPEER_PLAYBACK_V2_ENABLED",
-  ]) assert.match(preview, new RegExp(`${name}: .*PREVIEW_PLAYBACK_V2_CANARY_ENABLED`));
+    "PREVIEW_LIVEPEER_NEW_UPLOADS_ENABLED",
+    "PREVIEW_LIVEPEER_PROVIDER_MUTATIONS_ENABLED",
+    "PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED",
+  ]) assert.ok(preview.includes(name + ': "false"'));
   assert.doesNotMatch(promote, /PREVIEW_MULTI_CREATOR_UPLOAD_CANARY_ENABLED/);
   assert.doesNotMatch(promote, /PREVIEW_PLAYBACK_V2_CANARY_ENABLED/);
   assert.match(preview, /PRODUCTION_OPERATOR_OUTBOX_ARCHIVE_ENABLED: "false"/);

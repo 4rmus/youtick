@@ -212,10 +212,7 @@ async function assertCriticalAlertsBoundToOneChannel(policy) {
         transport: 'google_chat_webhook',
         selection_owner: 'USER',
         dispatcher: 'scripts/pilot-alerts.mjs',
-        schedule: '.github/workflows/pilot-alerts.yml',
-        enable_variable: 'PILOT_ALERTS_ENABLED',
-        webhook_secret: 'OPS_ALERT_CHAT_WEBHOOK_URL',
-        monitor_token_secret: 'PUBLIC_TESTNET_CLOUDFLARE_MONITOR_TOKEN',
+        schedule: null,
         evaluation_window_minutes: 10,
         fail_closed_alerts: ['read_model_telemetry_missing', 'pilot_alerts_query_failed', 'pilot_alerts_query_invalid',
             'pilot_alerts_not_configured'],
@@ -260,7 +257,5 @@ async function assertCriticalAlertsBoundToOneChannel(policy) {
     assert.equal(sample.schema, policy.alert_channel.envelope_schema);
     assert.equal(sample.channel, policy.alert_channel.id);
     for (const code of policy.alert_channel.fail_closed_alerts) assert.ok(dispatcher.includes(`'${code}'`), code);
-    const schedule = await readFile(new URL(policy.alert_channel.schedule, root), 'utf8');
-    for (const name of [policy.alert_channel.enable_variable, policy.alert_channel.webhook_secret,
-        policy.alert_channel.monitor_token_secret]) assert.ok(schedule.includes(name), name);
+    await assert.rejects(readFile(new URL('.github/workflows/pilot-alerts.yml', root)), { code: 'ENOENT' });
 }

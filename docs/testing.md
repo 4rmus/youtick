@@ -5,18 +5,10 @@
 ```bash
 cd apps/web
 npm ci
+export NEXT_PUBLIC_NEAR_NETWORK=testnet NEXT_PUBLIC_MARKET_CONTRACT_ID=market.testnet
 npm test -- --run
-npm run test:livepeer-canary
-# Local Brave device storage / mock wallet and chain only
-node scripts/device-session-browser-check.mjs
-# Local Brave + ffmpeg: real player SDK, synthetic media; no provider/wallet calls
-node scripts/player-browser-check.mjs
-# Focused 30-second synthetic source: actual 360p / 720p / 1080p decoding
+# Local Brave with a synthetic Stream ticket and FFmpeg media.
 node scripts/player-browser-check.mjs --full-hd
-# Combined 120-second 1080p fixture, full controls and native MP4 renewal (still not Safari HLS acceptance):
-node scripts/player-browser-check.mjs --full-hd --extended
-# Local device-activation UI: real React/transaction encoding, mock wallet/chain/token
-node scripts/player-device-browser-check.mjs
 npm run lint
 npm run build
 ```
@@ -26,84 +18,22 @@ and `near-read-budget.test.ts`. Discover (when the derived model is enabled)
 refreshes every 15 seconds per loaded page while visible: 15 seconds for one
 page, 45 for three. Every refresh still follows the complete cursor chain;
 deeper browsing trades freshness for fewer scheduled requests. Returning to one
-page restores the 15-second interval. Connected Profile activity remains at
-15 seconds. Both refresh on focus when stale and do not add React Query retries;
-focus, manual refresh and initial loading are outside the scheduled polling budget.
+page restores the 15-second interval. Manual refetch and initial loading are separate.
 Contract view calls
 use one abortable same-origin query with a 6,500ms deadline, covering response
 body delivery as well as headers. The proxy retains its existing 6,000ms budget.
 Transaction submission providers are unchanged. This is a per-contract-read
 deadline; a Discover fallback page can perform count and list reads sequentially.
 
-The V1 wallet connector (`@hot-labs/near-connect`) is created on visit only on
-the V1 pages (`/upload`, `/watch`, `/profile` and `/discover` without V2). Creating it fetches
-the wallet list from GitHub (jsDelivr as fallback) and opens its own browser
-storage, so the public, V2 and missing pages create it only on the first
-Connect. `wallet-provider-pages.test.ts` covers that split, Connect after the
-restore and pinned Meteor registration, and client-side navigation;
-`legal-pages.test.ts` keeps the connector out of the public privacy notice.
-
-The suite must cover upload processing, purchase, entitlement, creator
-playback, stranger denial, sale suspension, takedown and disabled gates.
-
-### Local run against public testnet (V1)
-
-`next dev` cannot serve the V1 flow. The `/api/near-rpc` proxy needs the
-Cloudflare rate-limit bindings and answers 503 without them, so Discover
-fails to load. Build with OpenNext and run the Worker locally instead.
-`--local` keeps the rate limiters in Miniflare and writes nothing to
-Cloudflare. The `NEXT_PUBLIC_*` values are compiled in, so rebuild after
-changing them.
-
-```bash
-cd apps/web
-export NEXT_PUBLIC_NEAR_NETWORK=testnet \
-  NEXT_PUBLIC_MARKET_CONTRACT_ID=video-market-v1-260907.youtick-dev-v3.testnet \
-  NEXT_PUBLIC_ACCESS_CONTRACT_ID=video-access-v1-260907.youtick-dev-v3.testnet \
-  NEXT_PUBLIC_VIDEO_ENVIRONMENT=public-testnet \
-  NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1=true \
-  NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2=true \
-  NEXT_PUBLIC_LIVEPEER_BRIDGE_URL=https://bridge-public-testnet.youtick.net \
-  NEXT_PUBLIC_ENABLE_LIVEPEER_NEAR_CREATOR_FEE=false \
-  NEXT_PUBLIC_ENABLE_SPONSORED_LIVEPEER_UPLOADS=true \
-  NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL=false \
-  NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2=false \
-  NEXT_PUBLIC_MULTI_ASSET_PAYMENTS_MODE=off \
-  NEXT_PUBLIC_USDC_CONTRACT_ID=3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af \
-  NEXT_PUBLIC_LIVEPEER_CREATOR_FEE_GAS_RESERVE_YOCTO=300000000000000000000000 \
-  NEXT_PUBLIC_PAYMENT_GAS_RESERVE_YOCTO=300000000000000000000000
-npx opennextjs-cloudflare build
-npx wrangler dev --env preview --local --ip 127.0.0.1 --port 3000
-```
-
-The contract IDs come from
-`workers/livepeer-bridge/scripts/public-testnet-bootstrap-policy.json`.
-Without the gas reserve, "Check payment options" fails with the generic
-"The upload could not continue" message (`creator_fee_gas_reserve_not_configured`).
-The value matches the `*_GAS_RESERVE_YOCTO` GitHub variables (0.3 NEAR).
-The flags follow the web side of the `acceptance` mode in
-`publicTestnetFlags` (`scripts/release-metadata.mjs`), with one exception.
-The derived read model stays off, because `read-public-testnet.youtick.net`
-only allows the deployed origin. Discover then reads from the chain. In
-public-testnet mode the upload fee is paid only through the sponsored path.
-With sponsored uploads off, "Pay and upload" fails with
-`sponsored_upload_unavailable` before any wallet approval.
-`sponsored_upload_wallet_unsupported` means the wallet cannot sign the
-one-step sponsored approval; use Meteor.
-With the playback authorizer off, playback falls back to the older per-video
-Play grant and asks for a wallet transaction before each new video.
-Meteor logs two CSP errors for `rsms.me/inter` and `fonts.cdnfonts.com`
-from its sandboxed `about:srcdoc` frame. They are expected: the app CSP
-blocks third-party stylesheets, and Meteor falls back to system fonts.
-Sign-in, ticket purchase and playback use your own testnet wallet and real
-testnet transactions. Treat the result as a local manual check, not as
-Preview or Production evidence.
+The application requires V2 for creator and viewer operations. Tests cover the retired
+routes, Stream-only job recovery, quote and ticket checks, and rejection of former providers.
+Use a fresh test market when you need an empty catalog. The build never erases chain data.
 
 ### Local run against the V2 testnet
 
 The V2 pages (`/tickets`, `/invite`, `/studio`) need the V2 Workers and Market V2 compiled in,
-and the shared NEAR Auth testnet client only allows `http://localhost:3000`. Like the V1 run,
-build with OpenNext and serve the Worker locally; `--local` keeps the rate limiters in
+and the shared NEAR Auth testnet client only allows `http://localhost:3000`.
+Build with OpenNext and serve the Worker locally; `--local` keeps the rate limiters in
 Miniflare. Rebuild after changing any `NEXT_PUBLIC_*` value. Account ids are the V2 testnet
 bootstrap of 2026-10-07 (`docs/v2-testnet-runbook.md`); the relayer, payment service and
 Bridge must be deployed in `acceptance` mode.
@@ -113,25 +43,19 @@ cd apps/web
 export NEXT_PUBLIC_NEAR_NETWORK=testnet \
   NEXT_PUBLIC_MARKET_CONTRACT_ID=v2-market-261007.youtick-dev-v3.testnet \
   NEXT_PUBLIC_MARKET_V2_CONTRACT_ID=v2-market-261007.youtick-dev-v3.testnet \
-  NEXT_PUBLIC_ACCESS_CONTRACT_ID=v2-market-261007.youtick-dev-v3.testnet \
   NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID=v2-ckd-gate-261007.youtick-dev-v3.testnet \
   NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2=true \
   NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID=np8paqIpMWmNbzT4xAvOOapZBjsOpptl \
   NEXT_PUBLIC_RELAYER_URL=https://relayer-v2-testnet.youtick.net \
   NEXT_PUBLIC_PAYMENT_SERVICE_URL=https://pay-v2-testnet.youtick.net \
-  NEXT_PUBLIC_LIVEPEER_BRIDGE_URL=https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev \
+  NEXT_PUBLIC_MEDIA_BRIDGE_URL=https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev \
   NEXT_PUBLIC_V2_MEDIA_PROFILE=stream \
   NEXT_PUBLIC_STREAM_CUSTOMER_CODE=7v4my51gigdqb5jn \
   NEXT_PUBLIC_APP_URL=http://localhost:3000 \
-  NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1=true \
-  NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2=false \
-  NEXT_PUBLIC_ENABLE_LIVEPEER_NEAR_CREATOR_FEE=false \
-  NEXT_PUBLIC_ENABLE_SPONSORED_LIVEPEER_UPLOADS=false \
   NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL=false \
   NEXT_PUBLIC_MULTI_ASSET_PAYMENTS_MODE=off \
   NEXT_PUBLIC_USDC_CONTRACT_ID=3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af \
   NEXT_PUBLIC_V2_CRYPTO_RAIL_DISABLED_LANGUAGES=xx
-unset NEXT_PUBLIC_VIDEO_ENVIRONMENT
 npx opennextjs-cloudflare build
 npx wrangler dev --env preview --local --ip 127.0.0.1 --port 3000
 ```
@@ -139,12 +63,8 @@ npx wrangler dev --env preview --local --ip 127.0.0.1 --port 3000
 What each value does:
 - `NEXT_PUBLIC_MARKET_CONTRACT_ID` must equal Market V2. The upload client signs its Bridge
   envelopes with it, and the V2 Bridge is bound to Market V2; `/studio` refuses to run when the
-  two differ. `NEXT_PUBLIC_ACCESS_CONTRACT_ID` is only required to be set; V2 has no
-  access-control contract, so Market V2 stands in, as in the V2 Bridge release.
-- `NEXT_PUBLIC_VIDEO_ENVIRONMENT` stays unset: the public-testnet mode would demand the
-  sponsored upload path, which the V2 Bridge keeps off.
-- `NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1=true` enables the shared upload client that
-  `/studio` reuses for preflight, intent, tus upload and heartbeat.
+  two differ. `NEXT_PUBLIC_MEDIA_BRIDGE_URL` is the V2 origin. A Stream build
+  enables the upload path without any wallet or V1 activation flag.
 - `NEXT_PUBLIC_V2_CRYPTO_RAIL_DISABLED_LANGUAGES=xx` lifts the product rule that hides the
   crypto checkout from a Turkish browser (the default list is `tr`, roadmap E7); without it a
   Turkish-language browser sees "Ticket sales are not available here yet" on `/tickets/buy`.
@@ -190,7 +110,7 @@ the passkey itself is created, and the second attempt signs in; and a fresh pass
 needs USDC from the Circle faucet (https://faucet.circle.com, NEAR Testnet) when no invite
 code is at hand.
 
-## Livepeer Bridge
+## Stream Bridge
 
 ```bash
 cd workers/livepeer-bridge
@@ -203,17 +123,10 @@ npx wrangler deploy --dry-run
 
 Provider canary tests use mocks unless explicitly run with approved external
 credentials. A dry run does not deploy.
-The local fault regressions prove bounded NEAR read fallback/circuit behavior
-and one-attempt Livepeer create degradation. They do not constitute provider,
-staging or distributed-isolate chaos evidence.
 
-The Market V2 names of gate MC (`paid-media-v1`, `finalize_publication`,
-`suspend_sales`) are covered with `MARKET_PROTOCOL=v2` next to the unchanged V1
-cases: `finalize.test.ts` (signed method names, jobs and operator records stored
-under the V1 names), `mark-watched.test.ts` (operator key method set),
-`index.test.ts` (upload intent profile id, record validity, sponsored quotes
-closed on V2) and `playback-v2.test.ts` / `playback-v3.test.ts` (stored
-publications under either profile id).
+The mock Stream suites check webhook routing, admission, upload lifecycle,
+playback and cover caching. Non-V2 deployments answer 404 on application routes.
+A retired profile must be denied before the first watch is recorded.
 
 `npm run probe:stream` (`scripts/stream-probe.mjs`, the Cloudflare Stream M0
 proof round) is owner-run only and writes to the provider: every live
@@ -258,7 +171,6 @@ ready uids. The webhook canary's upload carries no `meta.jobId`: it passes only
 if the Bridge advances `stream.lastWebhookAtMs` in `/__health` for any validly
 signed delivery, routable or not; a reachable health URL without that value
 fails the run.
-The Studio canaries above stay for V1.
 
 The V2 Bridge release tooling (`scripts/v2-testnet-bridge-release.mjs`, Stream
 constants and secrets in [Configuration](getting-started/configuration.md)) is
@@ -302,37 +214,6 @@ and a fake chain. The Cleeng adapter tests (E8.1) feed it Cleeng's documented we
 shapes through a fake `fetch`; they show the mapping matches the documentation, not that Cleeng
 sends it (EXTERNAL_NOT_RUN until the sandbox). No RPC, signer secret or provider is used.
 
-## Contracts
-
-Use Rust 1.86.0 and cargo-near 0.17.0:
-
-```bash
-cd contracts/nft-ticket
-cargo +1.86.0 test --lib
-cargo +1.86.0 test --test paid_media_livepeer_v1
-cargo +1.86.0 test --test sandbox
-cargo +1.86.0 fmt --all --check
-cargo +1.86.0 clippy --all-targets -- -D warnings
-cargo +1.86.0 near build non-reproducible-wasm
-
-cd ../access-control
-cargo +1.86.0 test
-cargo +1.86.0 fmt --all --check
-cargo +1.86.0 clippy --all-targets
-cargo +1.86.0 near build non-reproducible-wasm
-
-cd ../..
-node scripts/check-paid-media-livepeer-v1-abi.mjs
-node scripts/check-paid-media-livepeer-v1.mjs
-```
-
-In CI the `Contracts (tests)` job restores the contract `target` directories
-from a cache keyed on the Rust version and every `contracts/**/Cargo.lock`;
-cargo still rebuilds the workspace crates. `Contracts (quality)` builds from a
-clean target because it packages the runtime artifacts. A pull request that
-only changes `.claude/`, `.agents/`, `claudedocs/`, `AGENTS.md` or the root
-prose files runs no component jobs; `CI Gate` still runs.
-
 ## Market v2 protocol
 
 The V2 byte formats live in `protocol/youtick-market-v2`. The checker rebuilds every golden
@@ -347,22 +228,18 @@ node scripts/check-youtick-market-v2.mjs --write
 After `--write`, rerun the consumers that reproduce the vectors byte for byte: the Market v2
 contract tests below, `workers/relayer` (`npm test -- --run`) and `apps/web`
 (`npm test -- --run`, `__tests__/unit/v2-upload.test.ts`). The upload profile id is
-`paid-media-v1` (gate MC, 2026-10-22); V1 keeps `paid-media-livepeer-v1`.
+`paid-media-v1`. The profile hash must match the Stream descriptor.
 
 ## V2 media descriptors
 
-`protocol/paid-media-v1/stream-profile.json` holds the Cloudflare Stream profile (owner decision
-OD19): provider, container, codec, signed-URL policy, duration cap and the five-rung ladder. Its
-`hash` is the SHA-256 of the entry without `hash`, keys sorted recursively, no whitespace (the
-`sortedJson` rule of the V1 checker). `protocol/paid-media-livepeer-v1` stays frozen.
+The Stream descriptor in `protocol/paid-media-v1/stream-profile.json` fixes the
+delivery policy, duration cap and ladder. The descriptor check also compares
+the hash with the Market V2 contract and the upload schema.
 
 ```bash
 node scripts/check-paid-media-v1.mjs
 node --test scripts/check-paid-media-v1.test.mjs
 ```
-
-The CI `Livepeer Protocol` job runs both next to the V1 checker whenever
-`protocol/paid-media-v1/**` or the checker changes; that path also runs the Bridge and web jobs.
 
 ## Market v2 contract
 
@@ -551,12 +428,12 @@ dev database is preserved.
 | Report scenario | Executable local evidence |
 |---|---|
 | NEAR primary timeout/429/invalid response | `near-rpc-route.test.ts` |
-| Livepeer 429/5xx/timeout | `index.test.ts` provider admission tests |
-| Duplicate/out-of-order webhook | `finalize.test.ts` terminal/processing tests |
-| Queue redelivery | `finalize.test.ts` ACK/retry/duplicate tests |
+| Stream outages | `cloudflare-stream-playback.test.ts` provider policy tests |
+| Duplicate/out-of-order webhook | `cloudflare-stream-flow.test.ts` |
+| Queue redelivery | `cloudflare-stream-lifecycle.test.ts` |
 | Ambiguous transaction broadcast | `finalize.test.ts` persisted signed-transaction test |
 | Mixed Worker versions | `release-smoke.test.mjs` exact-version rejection |
-| Delayed/early DO alarm | `finalize.test.ts` persisted retry timestamp test |
+| Delayed/early DO alarm | `cloudflare-stream-lifecycle.test.ts` |
 | Temporary D1/read-model outage | `market-read-api.test.mjs`, `apply-market-read-model-d1.test.mjs` and `useAllVideos.test.ts` |
 
 This matrix is deterministic `LOCAL_TEST` evidence. It proves bounded source
@@ -600,20 +477,20 @@ run both. Draft pull requests run no CI jobs; marking one ready for review does.
 does not prove an analysis run; report it as `UNPROVEN` until GitHub executes
 the exact revision. CI downloads checksum-pinned cargo-audit 0.22.2 and fails
 on a reachable RustSec vulnerability in the normal WASM dependencies of
-`nft-ticket`, `market-v2`, `ckd-gate` or `access-control`, subject to the exact
+`market-v2` or `ckd-gate`, subject to the exact
 exception in `scripts/check-rust-wasm-advisories.mjs`. That exception covers
 [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html)
 only for `crypto-bigint@0.7.0-pre.4` in the testnet `ckd-gate` verifier.
 The upgrade remains a mainnet prerequisite.
 
 The same exact normal-WASM package lists are joined with full Cargo metadata to
-produce deterministic SPDX 2.3 documents. CI retains the four contract SBOMs as
+produce deterministic SPDX 2.3 documents. CI retains the two contract SBOMs as
 an exact-SHA artifact for 30 days; test/dev-only packages and local source paths
 must be absent. This CI artifact is not a release attestation and a local
 generation does not prove that GitHub produced or retained it.
 The remaining `time` vulnerability is test/dev-only and stays visible because
 its fix requires Rust 1.88 while NEAR contract builds are pinned to Rust 1.86.
-The three contracts on NEAR SDK 5.5.0 disable the default `wee_alloc` feature.
+Market V2 on NEAR SDK 5.5.0 disables the default `wee_alloc` feature.
 The standalone `ckd-gate` on NEAR SDK 5.18.1 still includes `wee_alloc@0.4.5`
 in its normal WASM dependencies. Its [maintenance warning](https://rustsec.org/advisories/RUSTSEC-2022-0054.html)
 remains visible in the audit output.
@@ -636,17 +513,12 @@ testnet, staging, deployment and production evidence.
 
 ## Protected release tooling
 
-Existing local tests for Market code-update policy and release modes (no live writes):
+Local checks for the public site and the separate V2 deployment workflow:
 
 ```bash
-node --test workers/livepeer-bridge/scripts/market-code-update.test.mjs
 node --test scripts/release-metadata.test.mjs scripts/cloudflare-release.test.mjs scripts/release-smoke.test.mjs
+node --test scripts/v2-testnet-release.test.mjs scripts/v2-testnet-bridge-release.test.mjs
 ```
-
-A refreshed policy keeps both Market maintenance guards true. A live snapshot
-while maintenance is off must reject; local test success does not authorize
-workflow dispatch, maintenance calls or profile activation.
-
 
 ## Current-state catalogue (local, closed by default)
 
@@ -670,7 +542,7 @@ npx tsc --noEmit
 node --test scripts/history-targeted-scan.test.mjs
 # Read-only against the live index and neardata; never writes D1:
 node scripts/history-targeted-scan.mjs --dry-run --network=testnet \
-  --contract=video-market-v1-260907.youtick-dev-v3.testnet --from=<D1 watermark>
+  --contract=v2-market-261007.youtick-dev-v3.testnet --from=<D1 watermark>
 ```
 
 Tests use mocked FastNEAR and neardata responses: index paging and the receipt
@@ -679,21 +551,10 @@ beyond the target, fail-closed incomplete or foreign index data, and a dry run
 that reads only candidate blocks. The live dry run is evidence of the index and
 event counts only; it does not prove the writer or reconciliation.
 
-### Pilot alerts
+### Historical pilot alerts
+
+The V1 schedule has been removed. Local policy tests use synthetic telemetry and no webhook.
 
 ```bash
 node --test scripts/pilot-alerts.test.mjs scripts/slo-policy.test.mjs scripts/ci-security.test.mjs
 ```
-
-The evaluator is tested with mocked Cloudflare and Google Chat responses only.
-It checks thresholds, one threaded envelope per breach, fail-closed alerts for
-query errors, unknown response shapes and missing read-model telemetry, and that
-every log needle is a substring of a line the source emits. The telemetry
-response shape, token permissions and Chat delivery are not proven locally.
-
-Migration `0008_current_catalog.sql` is additive. Neither local tests nor a
-successful packet build applies it remotely. The optional public-testnet
-`catalog_mode` is `off` by default; `shadow` selects only snapshot generation,
-`current` also selects the v2 Web reader. Both are rejected in `closed` mode.
-The migration must be verified before an enabled release; these tests do not
-claim hosted freshness or permit stopping the historical scanner.

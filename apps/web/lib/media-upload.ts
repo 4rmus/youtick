@@ -292,7 +292,7 @@ type UploadIntentInput = {
     expectedSourceBytes: number;
     sourceFingerprintSha256: string;
     sourceType: MediaSourceType;
-    recovery?: 'reconcile' | 'resume';
+    recovery?: 'reconcile';
     signal?: AbortSignal;
     profileId: string;
     profileConfigSha256: string;
@@ -301,7 +301,6 @@ type UploadIntentInput = {
 export type MediaUploadStatus = { job_id: string; generation: number; state: string };
 
 export function requestMediaUploadIntent(input: UploadIntentInput & { recovery: 'reconcile' }): Promise<MediaUploadStatus>;
-export function requestMediaUploadIntent(input: UploadIntentInput & { recovery: 'resume' }): Promise<MediaUploadIntent | MediaUploadStatus>;
 export function requestMediaUploadIntent(input: UploadIntentInput & { recovery?: never }): Promise<MediaUploadIntent>;
 export async function requestMediaUploadIntent(input: UploadIntentInput): Promise<MediaUploadIntent | MediaUploadStatus> {
     requireFeature();
@@ -365,7 +364,7 @@ export async function requestMediaUploadIntent(input: UploadIntentInput): Promis
     if (!response.ok) {
         throw new Error(typeof value.error === 'string' ? value.error : `livepeer_control_http_${response.status}`);
     }
-    if (input.recovery === 'reconcile' || (input.recovery === 'resume' && value.schema !== 'youtick.livepeer-upload-intent.v2')) {
+    if (input.recovery === 'reconcile') {
         if (value.job_id !== input.jobId || value.generation !== input.generation
             || typeof value.state !== 'string'
             || !['UPLOAD_READY', 'UPLOADING', 'PROCESSING', 'READY_VERIFIED', 'FINALIZE_QUEUED',
@@ -376,7 +375,6 @@ export async function requestMediaUploadIntent(input: UploadIntentInput): Promis
         return { job_id: input.jobId, generation: input.generation, state: value.state };
     }
     const intent = parseIntent(value, input);
-    if (input.recovery === 'resume' && intent.created) throw new Error('invalid_livepeer_upload_intent');
     return intent;
 }
 

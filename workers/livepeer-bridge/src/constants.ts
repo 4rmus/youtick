@@ -1,4 +1,4 @@
-import type { MediaProfileId, OutboxMethod } from './types';
+import type { OutboxMethod } from './types';
 
 export const MAX_CONTROL_BODY_BYTES = 64 * 1024;
 export const MAX_SOURCE_BYTES = 20_000_000_000n;
@@ -36,4 +36,3 @@ export const V1_OUTBOX_METHODS = new Set<OutboxMethod>([
 export const NEUTRAL_OUTBOX_METHODS = new Set<OutboxMethod>(['finalize_publication', 'suspend_sales']);
 // Env-less record validity: records of either generation stay valid in storage and status reads.
 export const OUTBOX_METHODS = new Set<OutboxMethod>([...V1_OUTBOX_METHODS, ...NEUTRAL_OUTBOX_METHODS]);
-export const LEGACY_PROFILE_ID = 'paid-media-livepeer-v1' satisfies MediaProfileId;

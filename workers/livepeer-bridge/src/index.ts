@@ -94,7 +94,8 @@ const bridgeWorker = {
             return withHealthCors(json({
                 status: 'ok',
                 service: 'livepeer-bridge',
-                compactUpload: { version: 1, network: env.NEAR_NETWORK, market: env.MARKET_CONTRACT_ID },
+                mediaRuntime: isMarketV2(env) ? 'market-v2' : 'retired',
+                marketBinding: { network: env.NEAR_NETWORK, market: env.MARKET_CONTRACT_ID },
                 versionId: env.CF_VERSION_METADATA.id,
                 stage: isMarketV2(env) && env.LIVEPEER_BRIDGE_ENABLED === 'true' ? 'ENABLED' : 'DISABLED',
                 publicControlImplemented: PUBLIC_CONTROL_REQUESTS_IMPLEMENTED,

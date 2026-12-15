@@ -9,7 +9,7 @@ import {
     BASE_SECRETS, BRIDGE, CREATOR_ALLOWLIST, DEFAULT_OPERATOR_KEY_SET, FIXED_VARS, FLAGS, NEAR_AUTH_CREATOR_ALLOWLIST, OPERATOR_KEY_METHOD_SETS,
     OPERATOR_METHODS, OPTIONAL_STREAM_SECRETS, RATE_LIMIT_NAMESPACE, READ_MODEL_D1_NAME, RELEASE_CRON, RETIRED_SECRETS, SECRETS, STREAM,
     STREAM_SECRETS, STREAM_SENTINELS, WALLET_CREATOR_ALLOWLIST,
-    bridgeHost, bridgeVars, deployRelease, preflightStreamWebhook, webhookSecretPreflight, quotePublicKey, releaseSecrets, releaseStream, releaseVars, rsaKeyMatches,
+    bridgeHost, bridgeVars, deployRelease, preflightStreamWebhook, webhookSecretPreflight, releaseSecrets, releaseStream, releaseVars, rsaKeyMatches,
     sanitizeBridgeConfig, setStreamOverride, streamFlag, streamSigningKeyFormat, streamWebhookUrl, wranglerArgs,
 } from './v2-testnet-bridge-release.mjs';
 import { ACCEPTANCE_ORIGIN, MARKET_V2, MEDIA_ACCOUNT, base58Encode, setMediaAccountOverride } from './v2-testnet-release.mjs';
@@ -41,18 +41,9 @@ function streamSigningKey(modulusLength = 2048) {
     };
 }
 
-function quoteKey() {
-    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-    return {
-        private: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
-        public: publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64'),
-    };
-}
-
 const operator = nearKeyPair();
-const quote = quoteKey();
 const signing = streamSigningKey();
-const expected = { operator: operator.public, quote: quote.public };
+const expected = { operator: operator.public };
 const CUSTOMER_CODE = 'f33zs165nr7gyfy4';
 const KEY_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const STREAM_TOKEN = 'S'.repeat(40);
@@ -75,7 +66,7 @@ function env(overrides = {}) {
         CLOUDFLARE_ACCOUNT_ID: MEDIA_ACCOUNT.accountId, CLOUDFLARE_API_TOKEN: 'cf-token',
         NEAR_RPC_URL: 'https://rpc.testnet.example-provider.net/key',
         LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: 'T'.repeat(64),
-        NEAR_OPERATOR_PRIVATE_KEY: operator.secret, CREATOR_FEE_QUOTE_PRIVATE_KEY: quote.private,
+        NEAR_OPERATOR_PRIVATE_KEY: operator.secret,
         STREAM_API_TOKEN: STREAM_TOKEN, STREAM_WEBHOOK_SECRET: WEBHOOK_SECRET, STREAM_SIGNING_KEY_PEM: signing.pkcs8,
         ...overrides,
     };
@@ -86,7 +77,7 @@ function jsonResponse(status, body, headers = {}) {
 }
 
 const HEALTHY = {
-    status: 'ok', compactUpload: { version: 1, network: 'testnet', market: MARKET_V2 }, stage: 'ENABLED',
+    status: 'ok', marketBinding: { network: 'testnet', market: MARKET_V2 }, stage: 'ENABLED',
     newUploadReady: true, controlPlaneReady: true, playbackReady: true, operatorMutationEnabled: true,
     playbackV2Ready: false, webhookQueueReady: false, sponsoredUploadQuoteReady: false,
     uploadJobArchiveReady: false, operatorOutboxArchiveReady: false,
@@ -327,7 +318,7 @@ test('closed turns every Bridge flag off and acceptance turns them on; only flag
     assert.ok(!args.some((arg) => SECRETS.some((name) => arg.startsWith(`${name}:`))));
 });
 
-test('key checks: the Stream RS256 key (PKCS8 or JWK, never PKCS1) and the quote key', () => {
+test('key checks: the Stream RS256 key (PKCS8 or JWK, never PKCS1)', () => {
     assert.ok(rsaKeyMatches(signing.pkcs8, signing.public));
     assert.ok(rsaKeyMatches(signing.pkcs8Text, signing.public));
     // JWK fallback: the JWK POST /stream/keys returns, base64 or plain.
@@ -344,8 +335,6 @@ test('key checks: the Stream RS256 key (PKCS8 or JWK, never PKCS1) and the quote
     assert.ok(!rsaKeyMatches(publicJwk, signing.public));
     assert.ok(!rsaKeyMatches('not-a-key', signing.public));
     assert.ok(!rsaKeyMatches(signing.pkcs8, STREAM_SENTINELS.signingKey));
-    assert.equal(quotePublicKey(quote.private), quote.public);
-    assert.throws(() => quotePublicKey(signing.pkcs8), /quote_key_invalid/);
 });
 
 test('secrets with the Stream flag off: the base set only, Stream values ignored', () => {
@@ -362,7 +351,6 @@ test('secrets with the Stream flag off: the base set only, Stream values ignored
         [{ NEAR_RPC_URL: 'https://rpc.testnet.near.org' }, /near_rpc_url_invalid/],
         [{ LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: 'short' }, /operator_token_invalid/],
         [{ NEAR_OPERATOR_PRIVATE_KEY: nearKeyPair().secret }, /operator_key_mismatch/],
-        [{ CREATOR_FEE_QUOTE_PRIVATE_KEY: quoteKey().private }, /quote_key_mismatch/],
     ]) {
         assert.throws(() => releaseSecrets(env(overrides), expected), error, JSON.stringify(Object.keys(overrides)));
     }
@@ -472,7 +460,7 @@ test('acceptance deploy on Stream: preflight, webhook check, one deploy with the
     assert.equal(receipt.version_id, 'v-1');
     assert.equal(receipt.host, BRIDGE_HOST);
     assert.equal(receipt.operatorKeySet, 'neutral');
-    assert.equal(receipt.operatorKeySetPolicy, 'any');
+    assert.equal(receipt.operatorKeySetPolicy, 'neutral');
     assert.equal(receipt.streamEnabled, true);
     assert.deepEqual(receipt.streamWebhook, { binding: 'matched', secret: 'not_returned', proof: 'post-deploy webhook canary (stream-canary webhook)' });
     const saved = JSON.parse(await readFile(receiptPath, 'utf8'));
@@ -486,7 +474,7 @@ test('acceptance deploy on Stream: preflight, webhook check, one deploy with the
     // No Livepeer Studio endpoint is called by a V2 release any more.
     assert.ok(!calls.some((call) => call.url.includes('livepeer.studio')));
     const written = await readFile(receiptPath, 'utf8');
-    for (const secret of [operator.secret, quote.private, 'T'.repeat(64), WEBHOOK_SECRET, STREAM_TOKEN, signing.pkcs8, 'cf-token', 'example-provider']) {
+    for (const secret of [operator.secret, 'T'.repeat(64), WEBHOOK_SECRET, STREAM_TOKEN, signing.pkcs8, 'cf-token', 'example-provider']) {
         assert.ok(!written.includes(secret));
     }
     await assert.rejects(readdir(record[0].tempRoot), /ENOENT/);
@@ -585,7 +573,7 @@ test('a smoke that sees an old version, a wrong market, an open off-switch, no S
     const dir = await mkdtemp(join(tmpdir(), 'v2-bridge-release-test-'));
     for (const [options, error] of [
         [{ bridge: { versionId: 'v-old' } }, /smoke_version_200/],
-        [{ bridge: { compactUpload: { network: 'testnet', market: 'v1.testnet' } } }, /smoke_market/],
+        [{ bridge: { marketBinding: { network: 'testnet', market: 'v1.testnet' } } }, /smoke_market/],
         [{ bridge: { webhookQueueReady: true } }, /smoke_health_webhookQueueReady/],
         [{ bridge: { operatorMutationEnabled: false } }, /smoke_health_operatorMutationEnabled/],
         [{ bridge: { streamConfigured: false } }, /smoke_health_streamConfigured/],
@@ -600,18 +588,17 @@ test('a smoke that sees an old version, a wrong market, an open off-switch, no S
     }
 });
 
-test('operator key sets: neutral and legacy during the transition, each pinnable, nothing else', async () => {
-    assert.equal(DEFAULT_OPERATOR_KEY_SET, 'any');
-    assert.deepEqual([...OPERATOR_KEY_METHOD_SETS.neutral], ['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired']);
-    assert.deepEqual([...OPERATOR_KEY_METHOD_SETS.legacy], ['finalize_livepeer_publication', 'suspend_livepeer_sales', 'mark_watched', 'release_expired']);
-    const neutral = [...OPERATOR_KEY_METHOD_SETS.neutral];
-    const legacy = [...OPERATOR_KEY_METHOD_SETS.legacy];
+test('the V2 operator only accepts the exact neutral method set', async () => {
+    assert.equal(DEFAULT_OPERATOR_KEY_SET, 'neutral');
+    const neutral = ['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired'];
+    assert.deepEqual([...OPERATOR_KEY_METHOD_SETS.neutral], neutral);
+    const legacy = ['finalize_livepeer_publication', 'suspend_livepeer_sales', 'mark_watched', 'release_expired'];
     const cases = [
-        // [methods on chain, policy, expected key set or error]
-        [legacy, 'any', 'legacy'], [legacy, 'legacy', 'legacy'], [legacy, 'neutral', /operator_key_set_mismatch_legacy/],
-        [neutral, 'any', 'neutral'], [neutral, 'neutral', 'neutral'], [neutral, 'legacy', /operator_key_set_mismatch_neutral/],
-        // Order on chain does not matter.
-        [[...legacy].reverse(), 'any', 'legacy'],
+        [neutral, 'neutral', 'neutral'],
+        [[...neutral].reverse(), 'neutral', 'neutral'],
+        [legacy, 'neutral', /operator_key_not_on_chain/],
+        [legacy, 'legacy', /operator_key_set_invalid/],
+        [neutral, 'any', /operator_key_set_invalid/],
     ];
     // Mixed, partial or widened sets are refused under every policy.
     for (const methods of [
@@ -619,7 +606,7 @@ test('operator key sets: neutral and legacy during the transition, each pinnable
         ['finalize_livepeer_publication', 'suspend_sales', 'mark_watched', 'release_expired'],
         legacy.slice(1), neutral.slice(0, 3), [...neutral, ...legacy.slice(0, 2)], [...legacy, 'withdraw_creator_balance'], [],
     ]) {
-        for (const policy of ['any', 'neutral', 'legacy']) cases.push([methods, policy, /operator_key_not_on_chain/]);
+        cases.push([methods, 'neutral', /operator_key_not_on_chain/]);
     }
     for (const [methods, policy, outcome] of cases) {
         const dir = await mkdtemp(join(tmpdir(), 'v2-bridge-keyset-'));

@@ -495,6 +495,7 @@ export async function runReleaseSmoke({
             || (expectedReadModel.enabled !== null && health.stage !== (expectedReadModel.enabled ? 'ENABLED' : 'DISABLED'))) throw new Error('release_smoke_read_model_mismatch');
     }
 
+    const retired = healthJson.mediaRuntime === 'retired';
     const mutationStatuses = {};
     const mutationRetryDelays = overrideVersion
         && expectedBridgeEnabled === false
@@ -513,7 +514,7 @@ export async function runReleaseSmoke({
                 headers: { 'Content-Type': 'application/json', Origin: allowedOrigin },
                 body: '{}',
             }, headers, fetchImpl);
-            if (result.response.status === 503) break;
+            if (result.response.status === (retired ? 404 : 503)) break;
             if (result.response.status !== 403 || mutationRetry >= mutationRetryDelays.length) {
                 throw new Error(
                     `release_smoke_bridge_mutation_status_${result.response.status} path=${mutation.path}`,
@@ -524,11 +525,11 @@ export async function runReleaseSmoke({
         }
         const resultJson = expectJson(result.response, result.body, 'bridge_mutation');
         const corsOrigin = result.response.headers.get('access-control-allow-origin');
-        if (resultJson.error !== 'control_plane_disabled'
-            || corsOrigin !== (mutation.cors ? allowedOrigin : null)) {
+        if (resultJson.error !== (retired ? 'not_found' : 'control_plane_disabled')
+            || corsOrigin !== (!retired && mutation.cors ? allowedOrigin : null)) {
             throw new Error('release_smoke_bridge_mutation_contract_invalid');
         }
-        mutationStatuses[mutation.path] = 503;
+        mutationStatuses[mutation.path] = result.response.status;
     }
 
     const preflightHeaders = {
@@ -539,14 +540,14 @@ export async function runReleaseSmoke({
     const allowed = await request(bridgeUrl, '/v1/upload-intents', {
         method: 'OPTIONS', headers: preflightHeaders,
     }, headers, fetchImpl);
-    expectStatus(allowed.response, 204, 'bridge_allowed_preflight');
-    if (allowed.response.headers.get('access-control-allow-origin') !== allowedOrigin) {
+    expectStatus(allowed.response, retired ? 404 : 204, 'bridge_allowed_preflight');
+    if (allowed.response.headers.get('access-control-allow-origin') !== (retired ? null : allowedOrigin)) {
         throw new Error('release_smoke_bridge_allowed_origin_invalid');
     }
     const denied = await request(bridgeUrl, '/v1/upload-intents', {
         method: 'OPTIONS', headers: { ...preflightHeaders, Origin: deniedOrigin },
     }, headers, fetchImpl);
-    expectStatus(denied.response, 403, 'bridge_denied_preflight');
+    expectStatus(denied.response, retired ? 404 : 403, 'bridge_denied_preflight');
     if (denied.response.headers.has('access-control-allow-origin')) {
         throw new Error('release_smoke_bridge_denied_origin_reflected');
     }
@@ -559,8 +560,8 @@ export async function runReleaseSmoke({
             stage: healthJson.stage,
             version_id: healthJson.versionId,
             mutation_statuses: mutationStatuses,
-            allowed_preflight_status: 204,
-            denied_preflight_status: 403,
+            allowed_preflight_status: allowed.response.status,
+            denied_preflight_status: denied.response.status,
         },
     };
 }

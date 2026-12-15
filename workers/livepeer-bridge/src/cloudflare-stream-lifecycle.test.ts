@@ -474,7 +474,7 @@ describe('Stream review fixes: expiry exits, Queue envelope, limits', () => {
     it('carries the adapter and the signed time through the Queue so a Stream body is never parsed as Studio', async () => {
         const sent: unknown[] = [];
         const jobRequests: Request[] = [];
-        const jobs = new Map([[`job:testnet:${'paid-media-livepeer-v1.testnet'}:job-001:1`, {
+        const jobs = new Map([[`job:testnet:market-v2.testnet:job-001:1`, {
             fetch: async (request: Request) => {
                 jobRequests.push(request.clone());
                 // No job record yet: the job object must still parse the body with the Stream adapter.

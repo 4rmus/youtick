@@ -2,13 +2,12 @@
 // Stream-only env, signed control requests, and a mock Stream backend (REST, tus, delivery)
 // that replays the redacted fixtures and enforces the spike's per-surface status matrix.
 import { KeyPair } from 'near-api-js';
-import vectors from '../../../protocol/paid-media-livepeer-v1/golden-vectors.json';
 import { STREAM_PROFILE_HASH } from './media-provider';
 import type { Env } from './index';
 import { STREAM_TEST_VALUES as V, streamJson, streamText } from './stream-test-fixtures';
 
 export const RPC_URL = 'https://rpc.testnet.near.org';
-export const CONTRACT_ID = 'paid-media-livepeer-v1.testnet';
+export const CONTRACT_ID = 'market-v2.testnet';
 export const CREATOR = 'creator.testnet';
 export const ORIGIN = 'https://app.youtick.net';
 export const API = `https://api.cloudflare.com/client/v4/accounts/${V.ACCOUNT_ID}/stream`;
@@ -140,9 +139,14 @@ export function controlNamespace(objects: {
     return { namespace, operatorCalls };
 }
 
+export const streamEnvelope = {
+    domain: 'youtick.paid-media-livepeer-v1.control', version: '3', method: 'POST', route: '/v1/upload-intents',
+    network: 'testnet', contract_id: CONTRACT_ID, account_id: CREATOR, resource: 'job:job-001:1', origin: ORIGIN,
+};
+
 export function streamIntentBody(overrides: Record<string, unknown> = {}) {
     return {
-        ...vectors.upload_intent.body,
+        job_id: 'job-001', generation: 1, source_type: 'mp4', source_fingerprint_sha256: 'a'.repeat(64),
         expected_source_bytes: V.LENGTH,
         profile_id: 'paid-media-v1',
         profile_config_sha256: STREAM_PROFILE_HASH,
@@ -155,7 +159,7 @@ let nonce = 0;
 export async function streamIntentRequest(keys: StreamKeys, body = streamIntentBody()): Promise<Request> {
     nonce += 1;
     const envelope: Record<string, unknown> = {
-        ...vectors.upload_intent.envelope,
+        ...streamEnvelope,
         session_public_key: keys.requestPublicKey,
         device_nonce: base64Url(new Uint8Array(32).fill(nonce % 250 + 1)).slice(0, 43),
         expires_at_ms: String(Date.now() + 5 * 60 * 1000),
@@ -176,7 +180,7 @@ export async function streamCancellationRequest(keys: StreamKeys, body = streamI
     nonce += 1;
     const cancellation = { job_id: body.job_id, generation: body.generation };
     const envelope: Record<string, unknown> = {
-        ...vectors.upload_intent.envelope,
+        ...streamEnvelope,
         version: '2',
         route: '/v1/upload-cancellations',
         session_public_key: keys.requestPublicKey,

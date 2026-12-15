@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 import descriptor from '../../../protocol/paid-media-v1/stream-profile.json';
-import studioProfiles from '../../../protocol/paid-media-livepeer-v1/profiles.json';
 import {
     STREAM_PROFILE_HASH,
     describeMediaProfile,
@@ -10,7 +9,6 @@ import {
 } from './media-provider';
 import { rawStreamFixture, streamFixtureNames, streamJson, streamText } from './stream-test-fixtures';
 
-// The sortedJson rule of scripts/check-paid-media-livepeer-v1.mjs.
 const sortedJson = (value: unknown) => JSON.stringify(value, (_key, entry) => (
     entry && typeof entry === 'object' && !Array.isArray(entry)
         ? Object.fromEntries(Object.entries(entry).sort(([left], [right]) => left.localeCompare(right)))
@@ -45,7 +43,11 @@ it('pins the Stream descriptor hash to the sortedJson of the entry without its h
 });
 
 it('accepts only the Stream catalog and rejects all retired profile hashes', () => {
-    for (const { hash } of Object.values(studioProfiles)) {
+    for (const hash of [
+        '96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77',
+        'a6751ecd819f080430d3bea4cab0d7b906cd729993c925ae16c676433fe65752',
+        '28ba12452dd2cc55e64baf73a3dbf665784eeb8fd87892163818513165bbd3b2',
+    ]) {
         expect(mediaProfileFamily(hash)).toBeNull();
         expect(supportsMediaProfile(hash)).toBe(false);
         expect(() => describeMediaProfile(hash)).toThrow('unsupported_profile');

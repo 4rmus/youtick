@@ -5,17 +5,9 @@ a video; a viewer buys a ticket and watches it. Everything in this repository
 runs on NEAR testnet. There is no mainnet deployment and no real-money launch:
 test USDC and test NEAR have no value.
 
-The repository holds two generations of the product:
-
-- **V2** is the current line. Viewers and creators sign in with Google or a
-  passkey through NEAR Auth, a ticket is bound to a key derived in the browser
-  instead of to an account, and video is stored and delivered by Cloudflare
-  Stream. It runs in its own testnet environment
-  ([V2 testnet runbook](docs/v2-testnet-runbook.md)).
-- **V1** is the earlier wallet-only testnet pilot on Livepeer Studio. The pilot
-  was closed on 1 November 2026. Its contracts and code paths are frozen and
-  stay in the tree until they are removed in a separate milestone. See
-  [V1 scope and open responsibilities](docs/architecture/youtick-v1-product-scope.md).
+The application uses Market V2, NEAR Auth and Cloudflare Stream. The wallet-only pilot,
+its media provider and its deployment workflows are retired. Git history contains the old code.
+See the [V2 testnet runbook](docs/v2-testnet-runbook.md) for the currently supported environment.
 
 ## Boundaries
 
@@ -34,9 +26,8 @@ The repository holds two generations of the product:
 Application and Workers:
 
 - `apps/web` — Next.js application, deployed to Cloudflare Workers with OpenNext
-- `workers/livepeer-bridge` — the Bridge. The directory keeps its V1 name; it
-  holds both the Cloudflare Stream adapter (V2) and the Livepeer adapter (V1)
-  behind one `MediaProvider` boundary
+- `workers/livepeer-bridge` — the Stream control plane. Its deployment name is retained
+  for the existing Cloudflare bindings.
 - `workers/relayer` — V2 relayer: sponsors account creation, the key
   derivation request, purchases, upload fees and device links for NEAR Auth
   users
@@ -44,14 +35,12 @@ Application and Workers:
   card path (disabled)
 - `read-model` — D1 schema and the Worker that rebuilds it from final events
 
-Contracts (Rust, `cargo +1.86.0`, `near-sdk =5.5.0`):
+Contracts (Rust, `cargo +1.86.0`):
 
 - `contracts/market-v2` — V2 Market: jobs, publications, tickets, escrow,
   refunds
 - `contracts/ckd-gate` — V2 proxy for the NEAR MPC key derivation request; not
   audited
-- `contracts/nft-ticket` — V1 Market (frozen)
-- `contracts/access-control` — V1 Play grants (frozen)
 
 Protocol definitions and golden vectors:
 
@@ -59,7 +48,6 @@ Protocol definitions and golden vectors:
   attestation
 - `protocol/paid-media-v1` — provider-neutral media profile descriptor for
   Cloudflare Stream
-- `protocol/paid-media-livepeer-v1` — V1 schemas and vectors
 
 Everything else:
 
@@ -71,9 +59,9 @@ Everything else:
 
 ```bash
 cd apps/web
+export NEXT_PUBLIC_MARKET_CONTRACT_ID=market.testnet NEXT_PUBLIC_NEAR_NETWORK=testnet
 npm ci
 npm test -- --run
-npm run test:livepeer-canary
 npm run lint
 npm run build
 
