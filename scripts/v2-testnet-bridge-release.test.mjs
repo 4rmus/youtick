@@ -10,7 +10,7 @@ import {
     OPERATOR_METHODS, OPTIONAL_STREAM_SECRETS, RATE_LIMIT_NAMESPACE, READ_MODEL_D1_NAME, RELEASE_CRON, RETIRED_SECRETS, SECRETS, STREAM,
     STREAM_SECRETS, STREAM_SENTINELS, WALLET_CREATOR_ALLOWLIST,
     bridgeHost, bridgeVars, deployRelease, preflightStreamWebhook, webhookSecretPreflight, releaseSecrets, releaseStream, releaseVars, rsaKeyMatches,
-    sanitizeBridgeConfig, setStreamOverride, streamFlag, streamSigningKeyFormat, streamWebhookUrl, wranglerArgs,
+    sanitizeBridgeConfig, setStreamOverride, smoke, streamFlag, streamSigningKeyFormat, streamWebhookUrl, wranglerArgs,
 } from './v2-testnet-bridge-release.mjs';
 import { ACCEPTANCE_ORIGIN, MARKET_V2, MEDIA_ACCOUNT, base58Encode, setMediaAccountOverride } from './v2-testnet-release.mjs';
 
@@ -87,7 +87,7 @@ const STREAM_WEBHOOK_API = `https://api.cloudflare.com/client/v4/accounts/${MEDI
 
 /** A chain, the media account's Stream API and the deployed Bridge; `bridge` overrides /__health. */
 function fakeFetch({
-    methods = OPERATOR_METHODS, receiver = MARKET_V2, quoteVersion = 1, chainId = 'testnet', bridge = {}, v3Status = 400,
+    methods = OPERATOR_METHODS, receiver = MARKET_V2, quoteVersion = 1, chainId = 'testnet', bridge = {}, v3Status = 400, preview = false,
     webhook = {}, webhookStatus = 200, webhookSuccess = true,
 } = {}) {
     const calls = [];
@@ -116,7 +116,7 @@ function fakeFetch({
         if (hostname !== BRIDGE_HOST) throw new TypeError(`fetch failed: unknown host ${hostname}`);
         if (pathname === '/__health') return jsonResponse(200, { versionId: 'v-1', ...HEALTHY, ...bridge });
         const origin = init.headers?.Origin;
-        if (origin !== ACCEPTANCE_ORIGIN) return jsonResponse(403, { error: 'origin_denied' });
+        if (origin !== ACCEPTANCE_ORIGIN && !(preview && origin === 'https://preview.youtick.net')) return jsonResponse(403, { error: 'origin_denied' });
         if (init.method === 'OPTIONS') return jsonResponse(204, undefined, { 'Access-Control-Allow-Origin': origin });
         return jsonResponse(v3Status, { error: 'invalid_request' }, { 'Access-Control-Allow-Origin': origin });
     };
@@ -630,4 +630,15 @@ test('the V2 operator only accepts the exact neutral method set', async () => {
         receiptPath: join(await mkdtemp(join(tmpdir(), 'v2-bridge-keyset-')), 'r.json'), mode: 'closed', operatorKeySet: 'both',
         fetchImpl: fakeFetch().impl, makeRunner: fakeRunner([]),
     }), /operator_key_set_invalid/);
+});
+
+test('Preview authorizes the exact Preview host alongside localhost and still requires Stream', async () => {
+    assert.throws(() => releaseStream('preview', false), /requires_stream/);
+    assert.deepEqual(releaseVars('preview'), releaseVars('acceptance'));
+    const source = await readFile(new URL('../workers/livepeer-bridge/wrangler.toml', import.meta.url), 'utf8');
+    const config = sanitizeBridgeConfig(source, { mode: 'preview', streamEnabled: true, d1Id: D1_ID });
+    assert.ok(config.includes('ALLOWED_ORIGINS = "http://localhost:3000,https://preview.youtick.net"'));
+    assert.equal(bridgeVars({ mode: 'acceptance', streamEnabled: true }).ALLOWED_ORIGINS, ACCEPTANCE_ORIGIN);
+    await assert.rejects(smoke('preview', 'v-1', fakeFetch().impl, { streamEnabled: true }), /preview_cors/);
+    await smoke('preview', 'v-1', fakeFetch({ preview: true }).impl, { streamEnabled: true });
 });

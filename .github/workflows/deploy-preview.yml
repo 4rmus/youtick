@@ -14,6 +14,10 @@ on:
         description: Successful CI run for this commit
         required: true
         type: string
+      v2_stream:
+        description: Connect Preview to the approved V2 testnet and Cloudflare Stream
+        type: boolean
+        default: false
       confirmation:
         description: Type DEPLOY_PREVIEW
         required: true
@@ -29,6 +33,7 @@ permissions:
   contents: read
 
 env:
+  PREVIEW_V2_STREAM: ${{ inputs.v2_stream }}
   PREVIEW_NEXT_PUBLIC_NEAR_NETWORK: ${{ vars.PREVIEW_NEXT_PUBLIC_NEAR_NETWORK }}
   PREVIEW_NEXT_PUBLIC_MARKET_CONTRACT_ID: ${{ vars.PREVIEW_NEXT_PUBLIC_MARKET_CONTRACT_ID }}
   PREVIEW_NEXT_PUBLIC_ACCESS_CONTRACT_ID: ${{ vars.PREVIEW_NEXT_PUBLIC_ACCESS_CONTRACT_ID }}
@@ -308,6 +313,9 @@ jobs:
       - name: Generate Web runtime SBOM
         working-directory: apps/web
         run: npm sbom --omit=dev --sbom-format=spdx > "${RUNNER_TEMP}/web.spdx.json"
+      - name: Verify V2 testnet services and NEAR Auth before building Preview
+        if: matrix.target == 'preview' && inputs.v2_stream
+        run: node scripts/preview-v2.mjs
       - name: Validate and export canonical Web config
         run: |
           config="${RUNNER_TEMP}/${{ matrix.target }}-config.json"

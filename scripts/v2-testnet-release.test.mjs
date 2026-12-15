@@ -8,7 +8,7 @@ import test from 'node:test';
 import {
     ACCEPTANCE_ORIGIN, CLEENG_SANDBOX_PUBLISHER_ID, COMPONENTS, MEDIA_ACCOUNT, PAYMENT_OPERATOR, READ_MODEL_D1_NAME, READ_MODEL_START_BLOCK_HEIGHT,
     base58Decode, base58Encode, componentHost, deployRelease, mediaAccount, nearPublicKey, paymentsD1Id, readModelD1Id, releaseSecrets,
-    releaseVars, sanitizeWranglerConfig, setMediaAccountOverride, uploadProfileHashAllowlist, validateRpcUrl, workersDevHost, wranglerArgs,
+    releaseVars, sanitizeWranglerConfig, smoke, setMediaAccountOverride, uploadProfileHashAllowlist, validateRpcUrl, workersDevHost, wranglerArgs,
 } from './v2-testnet-release.mjs';
 
 const SHA = 'a'.repeat(40);
@@ -85,7 +85,7 @@ function fakeFetch({
             return card === 'sandbox' ? jsonResponse(401, { error: 'invalid_webhook' }) : jsonResponse(503, { error: 'card_path_disabled' });
         }
         const origin = init.headers?.Origin;
-        if (origin !== ACCEPTANCE_ORIGIN) return jsonResponse(403, { error: 'origin_denied' });
+        if (origin !== ACCEPTANCE_ORIGIN && !(workers === 'preview' && origin === 'https://preview.youtick.net')) return jsonResponse(403, { error: 'origin_denied' });
         if (init.method === 'OPTIONS') return jsonResponse(204, undefined, { 'Access-Control-Allow-Origin': origin });
         if (component === 'relayer' && new URL(url).pathname === '/v1/devices/status') {
             return devices === 'on' ? jsonResponse(404, { error: 'device_request_not_found' }) : jsonResponse(503, { error: 'devices_disabled' });
@@ -451,4 +451,18 @@ test('relayer profile hash allowlist (M2-G7, filled in M3): exactly the committe
     assert.ok(existsSync(descriptor));
     assert.equal(value, JSON.parse(readFileSync(descriptor, 'utf8')).stream.hash);
     assert.equal(value, '1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64');
+});
+
+test('Preview adds only its own origin to the two browser services, keeping cards off', async () => {
+    for (const component of ['relayer', 'payment-service']) {
+        const vars = releaseVars(component, 'preview');
+        assert.equal(vars.ALLOWED_ORIGINS, 'http://localhost:3000,https://preview.youtick.net');
+        assert.equal(vars[COMPONENTS[component].flags[0]], 'true');
+        assert.equal(releaseVars(component, 'acceptance').ALLOWED_ORIGINS, ACCEPTANCE_ORIGIN);
+        await assert.rejects(smoke(component, 'preview', fakeFetch().impl), /preview_cors/);
+        await smoke(component, 'preview', fakeFetch({ workers: 'preview' }).impl);
+    }
+    assert.equal(releaseVars('payment-service', 'preview').CARD_PATH_ENABLED, 'false');
+    assert.throws(() => releaseVars('payment-service', 'preview', 'sandbox'), /card_path_requires_acceptance/);
+    assert.deepEqual(releaseVars('read-model', 'preview'), releaseVars('read-model', 'acceptance'));
 });

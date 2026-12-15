@@ -243,6 +243,10 @@ test("workflows keep cumulative Preview release provenance", () => {
   assert.match(preview, /git merge-base --is-ancestor "\$\{candidate_sha\}" "\$\{SHA\}"/);
   assert.match(preview, /git diff --name-only -z "\$\{baseline\}" "\$\{SHA\}"/);
   assert.match(preview, /PREVIEW_LIVEPEER_BRIDGE_ENABLED: "false"/);
+  assert.match(preview, /v2_stream:\n +description: .*\n +type: boolean\n +default: false/);
+  assert.ok(preview.includes("if: matrix.target == 'preview' && inputs.v2_stream\n        run: node scripts/preview-v2.mjs"));
+  assert.ok(preview.includes("PREVIEW_V2_STREAM: ${{ inputs.v2_stream }}"));
+  assert.doesNotMatch(promote, /PREVIEW_V2_STREAM|inputs.v2_stream/);
   assert.match(
     preview,
     /if \[\[ "\$\{baseline\}" == "\$\{SHA\}" \]\] \\\s+&& \[\[ "\$\{PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED\}" == "false" \]\]; then\s+deploy=true\s+echo "Explicit closed Preview redeploy requested for current main \$\{SHA\}\."\s+elif \[\[ -z "\$\{baseline\}" \]\]; then/,
@@ -1140,5 +1144,71 @@ test('current catalogue release modes require explicit choice and cannot enable 
     assert.equal(config.web.NEXT_PUBLIC_ENABLE_CURRENT_CATALOG, web);
     const closed = [...args]; closed[closed.indexOf('acceptance')] = 'closed';
     assert.equal(run(closed).status === 0, mode === 'off');
+  }
+});
+
+test("V2 Preview pins the new testnet and Stream without enabling the retired Bridge or Production", () => {
+  const release = makeRelease();
+  const output = join(release.artifactDir, "preview-config.json");
+  const args = ["config", "--environment", "preview", "--output", output];
+  const env = { ...publicEnv("preview"), PREVIEW_V2_STREAM: "true" };
+  assert.equal(JSON.parse(readFileSync(output)).web.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2, undefined);
+  assertSuccess(run(args, env));
+  const { web, bridge } = JSON.parse(readFileSync(output));
+  assert.equal(web.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2, "true");
+  assert.equal(web.NEXT_PUBLIC_MARKET_CONTRACT_ID, "v2-market-261215.youtick-dev-v3.testnet");
+  assert.equal(web.NEXT_PUBLIC_MARKET_V2_CONTRACT_ID, web.NEXT_PUBLIC_MARKET_CONTRACT_ID);
+  assert.equal(web.NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID, "v2-ckd-gate-261215.youtick-dev-v3.testnet");
+  assert.equal(web.NEXT_PUBLIC_RELAYER_URL, "https://relayer-v2-testnet.youtick.net");
+  assert.equal(web.NEXT_PUBLIC_PAYMENT_SERVICE_URL, "https://pay-v2-testnet.youtick.net");
+  assert.equal(web.NEXT_PUBLIC_MEDIA_BRIDGE_URL, "https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev");
+  assert.equal(web.NEXT_PUBLIC_V2_MEDIA_PROFILE, "stream");
+  assert.equal(web.NEXT_PUBLIC_STREAM_CUSTOMER_CODE, "7v4my51gigdqb5jn");
+  assert.equal(web.NEXT_PUBLIC_USDC_CONTRACT_ID, "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af");
+  assert.equal(bridge.LIVEPEER_BRIDGE_ENABLED, "false");
+  assert.equal(bridge.MARKET_CONTRACT_ID, "lp-arch-market-v2-260809.youtick-dev-v3.testnet");
+  assertSuccess(run(release.manifestArgs));
+  assertSuccess(run(["verify", "--artifact-dir", release.artifactDir, "--sha", SHA,
+    "--web-lock", release.webLock, "--bridge-lock", release.bridgeLock]));
+  const packet = JSON.parse(readFileSync(output));
+  packet.web.NEXT_PUBLIC_MEDIA_BRIDGE_URL = "https://other.workers.dev";
+  writeFileSync(output, JSON.stringify(packet, null, 2) + "\n");
+  assert.notEqual(run(release.manifestArgs).status, 0);
+  assert.notEqual(run(args, { ...env, PREVIEW_NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL: "true",
+    PREVIEW_NEXT_PUBLIC_MARKET_READ_MODEL_URL: "https://read-preview.youtick.net" }).status, 0);
+  assert.notEqual(run(args, { ...env, PREVIEW_NEXT_PUBLIC_NEAR_NETWORK: "mainnet", PREVIEW_NEAR_NETWORK: "mainnet" }).status, 0);
+  assertSuccess(run(["config", "--environment", "production", "--output", output], { ...publicEnv("production"), PREVIEW_V2_STREAM: "true" }));
+  assert.equal(JSON.parse(readFileSync(output)).web.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2, undefined);
+});
+
+test("V2 Preview requires a silent NEAR Auth response for the exact origin and the live Stream services", async () => {
+  const { checkPreviewV2, PREVIEW_V2_WEB: web } = await import("./preview-v2.mjs");
+  const origin = "https://preview.youtick.net";
+  const seen = [];
+  const fake = async (value, init) => {
+    const url = new URL(value);
+    seen.push(url.hostname);
+    if (url.pathname === "/authorize") {
+      assert.equal(init.credentials, "omit");
+      assert.equal(url.searchParams.get("prompt"), "none");
+      assert.equal(url.searchParams.get("redirect_uri"), origin);
+      return new Response(`targetOrigin = "${origin}"; login_required ${url.searchParams.get("state")}`);
+    }
+    assert.equal(init.headers.Origin, origin);
+    const headers = { "Access-Control-Allow-Origin": origin };
+    if (init.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    return Response.json({ stage: "ENABLED", streamConfigured: true, newUploadReady: true, playbackReady: true,
+      marketBinding: { network: "testnet", market: web.NEXT_PUBLIC_MARKET_V2_CONTRACT_ID } }, { headers });
+  };
+  await assert.rejects(checkPreviewV2(async () => new Response("Callback URL mismatch", { status: 403 })), /near_auth_callback/);
+  await assert.rejects(checkPreviewV2(async (url) => new Response(
+    `targetOrigin = "${origin}.invalid"; login_required ${url.searchParams.get("state")}`)), /near_auth_callback/);
+  await checkPreviewV2(fake, true);
+  assert.deepEqual(seen, ["login.testnet.fast-auth.com"]);
+  await assert.rejects(checkPreviewV2(async (url, init) => init.method === "GET" && init.headers?.Origin
+    ? Response.json({ stage: "ENABLED", streamConfigured: true }) : fake(url, init)), /stream_bridge/);
+  await checkPreviewV2(fake);
+  for (const endpoint of [web.NEXT_PUBLIC_MEDIA_BRIDGE_URL, web.NEXT_PUBLIC_RELAYER_URL, web.NEXT_PUBLIC_PAYMENT_SERVICE_URL]) {
+    assert.ok(seen.includes(new URL(endpoint).hostname));
   }
 });
