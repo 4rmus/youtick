@@ -11,7 +11,7 @@ enabled = true
 head_sampling_rate = 1
 
 [vars]
-READ_MODEL_ENABLED = "true"
+READ_MODEL_ENABLED = "false"
 READ_MODEL_INGESTION_ENABLED = "false"
 READ_MODEL_BACKFILL_ENABLED = "false"
 READ_MODEL_BACKFILL_CONTINUE_ENABLED = "false"

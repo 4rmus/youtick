@@ -16,6 +16,7 @@ const workflows = [
     'ci.yml',
     'codeql.yml',
     'deploy-preview.yml',
+    'retire-v1-reader.yml',
     'deploy-public-testnet.yml',
     'deploy-v2-testnet.yml',
     'deploy-v2-testnet-bridge.yml',
@@ -497,7 +498,7 @@ test('testnet read model binding stays dark with only the finality probe cron', 
     assert.doesNotMatch(source, /\bqueues\b|READ_MODEL_NEAR_RPC_URL/);
 });
 
-test('Preview publication API is read-only and bound to the exact Web origin', async () => {
+test('the retired V1 Preview reader keeps its original binding with every access path disabled', async () => {
     const [config, deploy, promote] = await Promise.all([
         readFile(new URL('../read-model/wrangler.preview.toml', import.meta.url), 'utf8'),
         readFile(new URL('../.github/workflows/deploy-preview.yml', import.meta.url), 'utf8'),
@@ -508,13 +509,23 @@ test('Preview publication API is read-only and bound to the exact Web origin', a
     assert.match(config, /workers_dev = false/);
     assert.match(config, /preview_urls = false/);
     assert.match(config, /routes = \[\{ pattern = "read-preview\.youtick\.net", custom_domain = true \}\]/);
-    assert.match(config, /READ_MODEL_ENABLED = "true"/);
+    assert.match(config, /READ_MODEL_ENABLED = "false"/);
     assert.match(config, /READ_MODEL_INGESTION_ENABLED = "false"/);
     assert.match(config, /READ_MODEL_BACKFILL_ENABLED = "false"/);
     assert.match(config, /READ_MODEL_BACKFILL_CONTINUE_ENABLED = "false"/);
     assert.match(config, /READ_MODEL_WEB_ORIGIN = "https:\/\/preview\.youtick\.net"/);
     assert.match(config, /database_id = "50b1e14f-2b06-444b-98cf-b828f11277ef"/);
     assert.doesNotMatch(config, /\[triggers\]|\bqueues\b|READ_MODEL_NEAR_RPC_URL/);
+    const retire = await readFile(new URL('../.github/workflows/retire-v1-reader.yml', import.meta.url), 'utf8');
+    assert.match(retire, /if: github.ref == 'refs\/heads\/main'/);
+    assert.match(retire, /inputs.confirmation == 'RETIRE_V1_PREVIEW_CATALOG'/);
+    assert.match(retire, /required_reviewers/);
+    assert.match(retire, /head_sha=\$GITHUB_SHA&status=success/);
+    assert.match(retire, /read_model_disabled/);
+    assert.deepEqual([...retire.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['CLOUDFLARE_API_TOKEN']);
+    assert.match(retire, /environment:\n      name: Preview/);
+    assert.match(retire, /--config read-model\/wrangler.preview.toml/);
+    assert.doesNotMatch(retire, /\b(?:push|pull_request|schedule):|wrangler deploy|\bd1 (execute|migrations)|V2_MEDIA_/);
     for (const workflow of [deploy, promote]) {
         assert.match(workflow, /PREVIEW_NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL: \$\{\{ vars\.PREVIEW_NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL \}\}/);
         assert.match(workflow, /PREVIEW_NEXT_PUBLIC_MARKET_READ_MODEL_URL: \$\{\{ vars\.PREVIEW_NEXT_PUBLIC_MARKET_READ_MODEL_URL \}\}/);
