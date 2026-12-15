@@ -20,17 +20,17 @@ on:
         required: true
         type: string
       mode:
-        description: closed reports DISABLED; acceptance opens uploads for the named creators and V3 playback to http://localhost:3000
+        description: Keep closed, allow localhost for acceptance or add preview.youtick.net in preview mode
         type: choice
         default: closed
-        options: [closed, acceptance]
+        options: [closed, acceptance, preview]
       operator_key_set:
         description: Operator key method set the preflight accepts; Market V2 only
         type: choice
         default: neutral
         options: [neutral]
       stream_enabled:
-        description: MEDIA_PROVIDER_STREAM_ENABLED; true needs every Stream constant and V2_STREAM_* secret, and acceptance requires true
+        description: MEDIA_PROVIDER_STREAM_ENABLED; true needs every Stream constant and V2_STREAM_* secret, and both active modes require true
         type: choice
         default: 'false'
         options: ['false', 'true']
@@ -40,7 +40,7 @@ on:
         default: compare
         options: [compare, skip]
       confirmation:
-        description: Type DEPLOY_V2_TESTNET_BRIDGE_closed or DEPLOY_V2_TESTNET_BRIDGE_acceptance
+        description: Type DEPLOY_V2_TESTNET_BRIDGE_ followed by the selected mode
         required: true
         type: string
 
@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
           [[ "$REQUESTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$RELEASE_MODE" =~ ^(closed|acceptance)$ ]]
+          [[ "$RELEASE_MODE" =~ ^(closed|acceptance|preview)$ ]]
           [[ "$OPERATOR_KEY_SET" =~ ^neutral$ ]]
           [[ "$STREAM_ENABLED" =~ ^(true|false)$ ]]
           [[ "$SECRET_PREFLIGHT" =~ ^(compare|skip)$ ]]
@@ -148,7 +148,7 @@ jobs:
             worker: BRIDGE.worker, account: 'media', host: bridgeHost(), operator_key_set: process.env.OPERATOR_KEY_SET,
             stream_enabled: streamEnabled, stream_webhook_url: streamWebhookUrl(),
             stream_webhook_secret_preflight: webhookSecretPreflight(process.env.STREAM_WEBHOOK_SECRET_PREFLIGHT),
-            flags: releaseVars(process.env.RELEASE_MODE), vars: bridgeVars({ streamEnabled }),
+            flags: releaseVars(process.env.RELEASE_MODE), vars: bridgeVars({ streamEnabled, mode: process.env.RELEASE_MODE }),
           };
           appendFileSync(process.env.GITHUB_OUTPUT, `health_url=https://${bridgeHost()}/__health\n`);
           const sums = readFileSync(`${process.env.RUNNER_TEMP}/release/SHA256SUMS`, 'utf8');

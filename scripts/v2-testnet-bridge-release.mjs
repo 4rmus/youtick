@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import {
-    ACCEPTANCE_ORIGIN, COMPONENTS, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, SMOKE_DELAYS_MS,
+    ACCEPTANCE_ORIGIN, COMPONENTS, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, PREVIEW_ORIGINS, SMOKE_DELAYS_MS, checkPreviewOrigin,
     MEDIA_ACCOUNT, mediaAccount, mediaAccountId, nearPublicKey, request, retry, runProcess, validateRpcUrl, workersDevHost, wranglerRunner,
 } from './v2-testnet-release.mjs';
 
@@ -217,7 +217,7 @@ export function streamFlag(value = 'false') {
 /** Acceptance opens uploads and playback, which a Stream-only V2 Bridge cannot serve without Stream. */
 export function releaseStream(mode, streamEnabled) {
     if (!MODES.includes(mode)) fail('mode_invalid');
-    if (mode === 'acceptance' && !streamEnabled) fail('acceptance_requires_stream');
+    if (mode !== 'closed' && !streamEnabled) fail('acceptance_requires_stream');
     return streamEnabled;
 }
 
@@ -231,7 +231,7 @@ function positiveInteger(value, max, code) {
  * still a sentinel is written as empty with the flag off and refused with it on; a filled-in constant must
  * be well-formed either way.
  */
-export function bridgeVars({ streamEnabled = false } = {}) {
+export function bridgeVars({ streamEnabled = false, mode } = {}) {
     const stream = streamConstants();
     const constant = (value, sentinel, valid, name) => {
         if (value === sentinel) {
@@ -253,6 +253,7 @@ export function bridgeVars({ streamEnabled = false } = {}) {
     if (Number(budget) < Number(maxDuration) || Number(capacity) * 60 < Number(maxDuration)) fail('stream_limits_inconsistent');
     return Object.freeze({
         ...FIXED_VARS,
+        ...(mode === 'preview' ? { ALLOWED_ORIGINS: PREVIEW_ORIGINS } : {}),
         MEDIA_PROVIDER_STREAM_ENABLED: streamEnabled ? 'true' : 'false',
         STREAM_ACCOUNT_ID: mediaAccountId(),
         STREAM_CUSTOMER_CODE: customerCode,
@@ -271,8 +272,8 @@ export function bridgeVars({ streamEnabled = false } = {}) {
  * release cron in place of the V1 ones, its own rate-limit namespace, NEAR_RPC_URL moved to secrets and
  * every FIXED_VARS value written into [vars]. Any placeholder left after that is refused.
  */
-export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false } = {}) {
-    const vars = bridgeVars({ streamEnabled });
+export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode } = {}) {
+    const vars = bridgeVars({ streamEnabled, mode });
     let section = '';
     let mainSeen = false;
     let namespaceSeen = false;
@@ -328,7 +329,7 @@ export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false } = {
 
 export function releaseVars(mode) {
     if (!MODES.includes(mode)) fail('mode_invalid');
-    return Object.fromEntries(FLAGS.map((flag) => [flag, mode === 'acceptance' ? 'true' : 'false']));
+    return Object.fromEntries(FLAGS.map((flag) => [flag, mode === 'closed' ? 'false' : 'true']));
 }
 
 function pemBody(value, label) {
@@ -582,6 +583,7 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false 
     const url = `${base}/v3/playback-tokens`;
     const allowed = await request(fetchImpl, url, { method: 'OPTIONS', headers: { Origin: ACCEPTANCE_ORIGIN } });
     if (allowed.status !== 204 || allowed.origin !== ACCEPTANCE_ORIGIN) fail(`smoke_cors_${allowed.status}`);
+    if (mode === 'preview') await checkPreviewOrigin(fetchImpl, url);
     const denied = await request(fetchImpl, url, { method: 'OPTIONS', headers: { Origin: DENIED_ORIGIN } });
     if (denied.status !== 403 || denied.body?.error !== 'origin_denied') fail(`smoke_denied_${denied.status}`);
     const v3 = await request(fetchImpl, url, {
@@ -613,7 +615,7 @@ export async function deployRelease({
         streamEnabled, streamWebhookSecretPreflight: secretPreflight, streamWebhook,
     };
     // Visible in the receipt and the step summary: acceptance opens uploads without a secret comparison.
-    if (streamEnabled && secretPreflight === 'skip' && mode === 'acceptance') {
+    if (streamEnabled && secretPreflight === 'skip' && mode !== 'closed') {
         receipt.warnings = ['stream_webhook_secret_not_compared: acceptance ran with stream_webhook_secret_preflight=skip; '
             + 'run the stream-canary webhook check before any upload'];
     }
@@ -659,7 +661,7 @@ async function main(argv) {
         await stat(join(outdir, 'index.js'));
         const source = await readFile(join(BRIDGE.dir, 'wrangler.toml'), 'utf8');
         const streamEnabled = streamFlag(process.env.MEDIA_PROVIDER_STREAM_ENABLED || 'false');
-        await writeFile(join(outdir, 'wrangler.toml'), sanitizeBridgeConfig(source, { d1Id: process.env.READ_MODEL_D1_ID, streamEnabled }), { flag: 'wx', mode: 0o644 });
+        await writeFile(join(outdir, 'wrangler.toml'), sanitizeBridgeConfig(source, { d1Id: process.env.READ_MODEL_D1_ID, streamEnabled, mode: process.env.RELEASE_MODE }), { flag: 'wx', mode: 0o644 });
         return;
     }
     if (command === 'check' && args.length === 3) {
