@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: Type RETIRE_TWO_LEGACY_STUDIO_JOBS to erase only the two retired Studio objects
+        description: Type INSPECT_LEGACY_V2_OUTBOX for read-only diagnosis or RETIRE_TWO_LEGACY_STUDIO_JOBS to erase the two jobs
         required: true
         type: string
 
@@ -18,13 +18,14 @@ concurrency:
 
 jobs:
   retire:
-    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS'
+    if: github.ref == 'refs/heads/main' && (inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' || inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment:
       name: v2-testnet
       url: https://bridge-v2-testnet.youtick.net
     env:
+      ACTION: ${{ inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' && 'inspect' || 'clean' }}
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - name: Verify protected environment and successful main CI for this exact revision
@@ -49,20 +50,20 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - name: Build the pinned pre-Stream Bridge with the temporary alarm guard
+      - name: Build the pinned pre-Stream Bridge for the confirmed operation
         working-directory: legacy
         run: |
           npm ci --prefix workers/livepeer-bridge --ignore-scripts --no-audit --no-fund
-          node ../scripts/legacy-studio/prepare.mjs
+          node ../scripts/legacy-studio/prepare.mjs "$ACTION"
           workers/livepeer-bridge/node_modules/.bin/wrangler deploy --dry-run --cwd workers/livepeer-bridge --outdir "$PWD/bundle"
-      - name: Run the two job alarms in the default account
+      - name: Run the selected maintenance operation in the default account
         working-directory: legacy
         timeout-minutes: 27
         env:
           OPERATOR_TOKEN: ${{ secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
-        run: node ../scripts/legacy-studio/maintenance.mjs clean
+        run: node ../scripts/legacy-studio/maintenance.mjs "$ACTION"
       - name: Restore the original legacy version even if verification failed
         if: always() && hashFiles('legacy/candidate-id') != ''
         working-directory: legacy

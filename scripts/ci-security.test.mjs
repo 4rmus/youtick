@@ -30,7 +30,10 @@ const workflows = [
 
 test('Studio cleanup only runs manually in the default testnet account and restores the original version', async () => {
     const source = await readFile(new URL('../.github/workflows/retire-legacy-studio-jobs.yml', import.meta.url), 'utf8');
-    assert.match(source, /if: github.ref == 'refs\/heads\/main' && inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS'/);
+    assert.match(source, /if: github.ref == 'refs\/heads\/main' && \(inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' \|\| inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX'\)/);
+    assert.match(source, /inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' && 'inspect' \|\| 'clean'/);
+    assert.match(source, /prepare.mjs "\$ACTION"/);
+    assert.match(source, /maintenance.mjs "\$ACTION"/);
     assert.match(source, /environment:\n      name: v2-testnet/);
     assert.match(source, /required_reviewers/);
     assert.match(source, /ref: f0a73bf3de969e0524c1d98fb0c30c3312b6f4ce/);
