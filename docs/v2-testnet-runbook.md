@@ -1,19 +1,27 @@
 # V2 testnet runbook
 
-Status: part 1 `PASS` on 2026-10-08 (run 37832347847); Workers, Bridge, read model and the MC and
-Stream cutover have run since (see the dated records below, the latest under
-[MC and Stream cutover record](#mc-and-stream-cutover-record-2026-10-22-provider-testnet)). This creates the separate V2 testnet environment (roadmap: E5
-acceptance, decision D9). Nothing here touches the V1 public testnet pilot or mainnet.
+## Stream acceptance bootstrap (261215)
 
-The setup has three parts:
+The single-use policy targets six new accounts under `youtick-dev-v3.testnet`. The
+October bootstrap (run 37832347847, suffix `261007`) already ran. Never replay it or
+treat its receipt as proof of this setup. The dated records below describe that environment.
 
-1. **NEAR accounts and contracts** (`.github/workflows/bootstrap-v2-testnet.yml`). Done: run
-   37832347847, receipt `PASS`. The policy is single-use; do not run it again.
-2. **Workers.** The relayer and payment service (`.github/workflows/deploy-v2-testnet.yml`, see
-   [Workers](#workers)). A separate Bridge V2 environment (`MARKET_PROTOCOL=v2`) is a later
-   milestone.
-3. **Web configuration.** The ckd-gate is pinned in `CKD_TRUST_ROOTS` (#304). Setting the V2
-   variables for a local run comes after the Workers.
+1. Use the protected NEAR workflow with the reviewed policy and its own attested
+   main build. The new accounts retain the existing testnet role public keys. The
+   operator's function-call permission targets only the new Market. The CKD gate
+   has no keys. The six transfers total 10 test NEAR and three USDC registrations
+   cost 0.00375. The fee budget is 0.65 and the parent debit limit is 10.7 test NEAR.
+2. Require a successful receipt with seven verified transactions. The Market
+   postcheck requires zero publications and zero escrow. Reconcile a partial run
+   using the recorded transaction hashes before considering any further action.
+3. Verify the gate code, configuration and absence of access keys against the
+   attested WASM, then check the MPC domain key on testnet. Only then pin the
+   new gate in the web client and update the Worker account IDs, operator epoch,
+   read-model start block and refund tool in the cutover PR.
+4. Deploy the Workers and Stream Bridge through their protected testnet workflows.
+   Use the localhost acceptance origin, Stream enabled, the neutral operator
+   permission and the card path off. Use funded NEAR Auth test accounts for
+   upload and purchase. USDC registration alone does not fund invite credits.
 
 ## What the bootstrap creates
 
@@ -24,8 +32,8 @@ All accounts are direct children of the parent (`youtick-dev-v3.testnet`, the V1
 | `market_v2` | owner full-access key | Market V2, `new` (purchases open, Bridge active) |
 | `ckd_gate` | **none, ever** | ckd-gate, initialized for the shared NEAR Auth testnet client |
 | `relayer` | full-access key (becomes `RELAYER_PRIVATE_KEY`) | — |
-| `bridge_operator` | management full-access key, and a function-call key for Market V2 `finalize_livepeer_publication`, `suspend_livepeer_sales`, `mark_watched`, `release_expired` (becomes the Bridge V2 `NEAR_OPERATOR_PRIVATE_KEY`; the first two become `finalize_publication`, `suspend_sales` at the [MC cutover](#mc-cutover-provider-neutral-market-v2-names)) | — |
-| `payment_operator` | full-access key (bootstrap; signs `refund_ticket` from the owner's machine), and a function-call key for Market V2 `issue_card_ticket`, `void_card_ticket` (`ed25519:CcjcZpiL…`, added 2026-10-15 after gate E8.0; becomes the payment service `PAYMENT_OPERATOR_PRIVATE_KEY`) | — |
+| `bridge_operator` | management full-access key and a function-call key limited to `finalize_publication`, `suspend_sales`, `mark_watched`, `release_expired` on the new Market | — |
+| `payment_operator` | full-access key for the owner-operated refund tool. The October card permission does not carry over. | — |
 | `tax` | full-access key | — |
 
 A last transaction registers `market_v2`, `relayer` and `tax` with Circle's testnet USDC
@@ -39,8 +47,9 @@ keys:
 - **Quote key.** Used for upload quotes.
 - **VAT key.** Used by the VAT attestation service in E7. Only its public key goes on chain.
 
-## Owner steps
+## Original owner steps (October 2026)
 
+The following steps document the original setup. For the new accounts use the policy and budget above.
 These steps need the owner. They involve keys, secrets and on-chain writes.
 
 1. **Wait for the code.** #275 (ckd-gate) and this PR must be on `main`.
