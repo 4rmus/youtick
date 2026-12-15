@@ -59,9 +59,16 @@ function parseStatus(value: Record<string, unknown>): RefundStatus {
 export async function readRefundStatus(url: string, binding: MarketBinding, ticket: TicketKey, fetcher: typeof fetch = fetch) {
     const expires = String(Date.now() + 120_000);
     const signature = ticket.sign(refundStatusMessage(binding.network, binding.contractId, ticket.ticketId, expires));
-    return parseStatus(await post(`${url}/v1/refund-requests/status`, {
+    const read = () => post(`${url}/v1/refund-requests/status`, {
         ticket_id: ticket.ticketId, expires_at_ms: expires, signature,
-    }, fetcher, 200));
+    }, fetcher, 200);
+    // A delayed receipt must not prompt a second refund request. Only retry the status lookup.
+    const value = await read().catch(async (error: unknown) => {
+        if (!(error instanceof Error) || !['rpc_unavailable', 'refund_service_unreachable'].includes(error.message)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        return read();
+    });
+    return parseStatus(value);
 }
 
 export async function submitRefundRequest(paymentServiceUrl: string, args: RefundArgs, reason: string,
