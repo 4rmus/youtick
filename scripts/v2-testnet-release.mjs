@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 
-export const WRANGLER_VERSION = '4.147.0';
+export const WRANGLER_VERSION = '4.173.1';
 export const MODES = Object.freeze(['closed', 'acceptance']);
 /** The payment service's card path (roadmap E8.3): `off`, or on with the Cleeng sandbox (acceptance only). */
 export const CARD_PATHS = Object.freeze(['off', 'sandbox']);
