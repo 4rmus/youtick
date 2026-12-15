@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { verifyRetirement } from './inspect.mjs';
+import { legacyBridgeStatus } from '../v2-legacy-bridge-status.mjs';
 import { JOBS } from './retire.mjs';
 
 const account = '06b7f27620c16d08f6fdff3748712a59';
@@ -23,20 +25,23 @@ function active() {
     return versions[0].version_id;
 }
 
-async function healthy(version) {
+async function healthy(version, closed = false) {
     const response = await fetch('https://bridge-v2-testnet.youtick.net/__health', {
         redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
     const data = await response.json();
-    return response.ok && data.versionId === version && data.stage === 'ENABLED'
+    return response.ok && data.versionId === version && data.stage === (closed ? 'DISABLED' : 'ENABLED')
         && data.compactUpload?.network === 'testnet' && data.compactUpload.market === 'v2-market-261007.youtick-dev-v3.testnet'
-        && data.controlPlaneReady === true && data.playbackReady === true && data.newUploadReady === true;
+        && data.controlPlaneReady === !closed && data.playbackReady === !closed && data.newUploadReady === !closed
+        && (!closed || (data.operatorMutationEnabled === false && data.providerMutationEnabled === false));
 }
 
-async function switchTo(version) {
-    wrangler('versions', 'deploy', version + '@100', '--yes', '--message', 'Legacy Studio job retirement');
+async function switchTo(version, expected, closed = false) {
+    const current = active();
+    if (current !== expected && current !== version) throw Error('concurrent_deployment');
+    if (current !== version) wrangler('versions', 'deploy', version + '@100', '--yes', '--message', 'Legacy Studio job retirement');
     for (let i = 0; i < 12; i++) {
-        if (await healthy(version).catch(() => false) && active() === version) return;
+        if (await healthy(version, closed).catch(() => false) && active() === version) return;
         await delay(5000);
     }
     throw Error('version_not_verified');
@@ -71,12 +76,26 @@ async function inspect(candidate) {
         || ![undefined, 'purchased', 'watched', 'watched_in_escrow', 'released', 'voided', 'refunded', 'unverified'].includes(ticket)) {
         throw Error('unexpected_label');
     }
-    console.log(JSON.stringify({ totalRecords, confirmedRecords, invalidRecords, scanActive, kind, state, ticket }));
+    const report = { totalRecords, confirmedRecords, invalidRecords, scanActive, kind, state, ticket };
+    console.log(JSON.stringify(report));
+    return report;
 }
 
-if (['clean', 'inspect'].includes(process.argv[2])) {
+const closing = process.argv[2] === 'close';
+if (closing || ['clean', 'inspect'].includes(process.argv[2])) {
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(operator ?? '')) throw Error('missing_operator_authorization');
     if (active() !== original || !await healthy(original)) throw Error('legacy_target_changed');
+    if (closing) {
+        const status = await legacyBridgeStatus(operator);
+        if (status.reservations || status.scanActive || status.totalRecords !== 5
+            || status.confirmedRecords !== 4 || status.invalidRecords !== 1) throw Error('legacy_not_idle');
+        const media = await fetch('https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev/__health',
+            { redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        const live = await media.json();
+        if (!media.ok || live.stage !== 'ENABLED' || live.mediaProvider?.kind !== 'stream'
+            || live.newUploadReady !== true || live.playbackReady !== true || live.streamConfigured !== true
+            || live.compactUpload?.market !== 'v2-market-261007.youtick-dev-v3.testnet') throw Error('stream_not_ready');
+    }
     process.env.WRANGLER_OUTPUT_FILE_PATH = process.cwd() + '/upload.ndjson';
     wrangler('versions', 'upload', 'bundle/index.js', '--no-bundle');
     delete process.env.WRANGLER_OUTPUT_FILE_PATH;
@@ -86,8 +105,17 @@ if (['clean', 'inspect'].includes(process.argv[2])) {
     if (uploads.length !== 1 || !/^[0-9a-f-]{36}$/.test(candidate) || candidate === original
         || active() !== original) throw Error('unexpected_version');
     writeFileSync('candidate-id', candidate, { flag: 'wx' });
-    await switchTo(candidate);
-    if (process.argv[2] === 'inspect') await inspect(candidate);
+    await switchTo(candidate, original, closing);
+    if (closing) {
+        const admission = await fetch('https://bridge-v2-testnet.youtick.net/v1/operations/admission-status', {
+            headers: { Authorization: 'Bearer ' + operator }, redirect: 'error', signal: AbortSignal.timeout(15_000),
+        });
+        if (!admission.ok) throw Error('admission_unavailable');
+        verifyRetirement(await inspect(candidate), await admission.json());
+        if (active() !== candidate || !await healthy(candidate, true)) throw Error('closure_unverified');
+        writeFileSync('closed-id', candidate, { flag: 'wx' });
+        console.log('Legacy Bridge disabled. Refunded watch record preserved.');
+    } else if (process.argv[2] === 'inspect') await inspect(candidate);
     else for (let i = 0; i <= 20; i++) {
         if (i > 0) await delay(60_000);
         const count = await remaining(candidate);
@@ -96,9 +124,6 @@ if (['clean', 'inspect'].includes(process.argv[2])) {
         if (i === 20) throw Error('retirement_unconfirmed');
     }
 } else if (process.argv[2] === 'restore') {
-    const version = active();
-    if (version === readFileSync('candidate-id', 'utf8')) await switchTo(original);
-    else if (version !== original) throw Error('concurrent_deployment');
-    if (!await healthy(original)) throw Error('original_not_healthy');
+    await switchTo(original, readFileSync('candidate-id', 'utf8'));
     console.log('Original Worker restored.');
 } else throw Error('invalid_action');

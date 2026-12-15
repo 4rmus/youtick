@@ -1,10 +1,10 @@
-name: Retire two legacy Studio jobs
+name: Legacy V2 testnet retirement
 
 on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: Type INSPECT_LEGACY_V2_OUTBOX for read-only diagnosis or RETIRE_TWO_LEGACY_STUDIO_JOBS to erase the two jobs
+        description: Type INSPECT_LEGACY_V2_OUTBOX, RETIRE_TWO_LEGACY_STUDIO_JOBS or CLOSE_RETIRED_V2_SERVICES
         required: true
         type: string
 
@@ -18,14 +18,14 @@ concurrency:
 
 jobs:
   retire:
-    if: github.ref == 'refs/heads/main' && (inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' || inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX')
+    if: github.ref == 'refs/heads/main' && (inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' || inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' || inputs.confirmation == 'CLOSE_RETIRED_V2_SERVICES')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment:
       name: v2-testnet
       url: https://bridge-v2-testnet.youtick.net
     env:
-      ACTION: ${{ inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' && 'inspect' || 'clean' }}
+      ACTION: ${{ inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' && 'clean' || inputs.confirmation == 'CLOSE_RETIRED_V2_SERVICES' && 'close' || 'inspect' }}
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - name: Verify protected environment and successful main CI for this exact revision
@@ -65,9 +65,36 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
         run: node ../scripts/legacy-studio/maintenance.mjs "$ACTION"
       - name: Restore the original legacy version even if verification failed
-        if: always() && hashFiles('legacy/candidate-id') != ''
+        if: always() && hashFiles('legacy/candidate-id') != '' && hashFiles('legacy/closed-id') == ''
         working-directory: legacy
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
         run: node ../scripts/legacy-studio/maintenance.mjs restore
+
+      - name: Disable only the old catalog after the legacy Bridge is verified closed
+        if: success() && inputs.confirmation == 'CLOSE_RETIRED_V2_SERVICES' && hashFiles('legacy/closed-id') != ''
+        working-directory: legacy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$CLOUDFLARE_ACCOUNT_ID" = 06b7f27620c16d08f6fdff3748712a59
+          curl -fsS --max-time 15 https://youtick-market-read-model-v2-testnet.kocoinci.workers.dev/__health |
+            jq -e '.stage == "ENABLED" and .ingestionEnabled == true and .contractId == "v2-market-261007.youtick-dev-v3.testnet"' > /dev/null
+          wrangler=workers/livepeer-bridge/node_modules/.bin/wrangler
+          "$wrangler" deployments status --config reader.toml --json |
+            jq -e '.versions | length == 1 and .[0].percentage == 100' > /dev/null
+          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/reader.ndjson" "$wrangler" versions upload --config reader.toml
+          version=$(jq -ers '[.[] | select(.type == "version-upload" and .worker_name == "youtick-market-read-model-v2-testnet")] |
+            select(length == 1) | .[0].version_id | select(test("^[0-9a-f-]{36}$"))' "$RUNNER_TEMP/reader.ndjson")
+          "$wrangler" versions deploy "$version@100" --config reader.toml --yes
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 https://read-v2-testnet.youtick.net/__health |
+              jq -e --arg version "$version" '.versionId == $version and .stage == "DISABLED" and .ingestionEnabled == false' > /dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
