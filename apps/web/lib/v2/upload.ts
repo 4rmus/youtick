@@ -93,7 +93,7 @@ async function requireStreamConfigured(fetcher: typeof fetch, bridgeUrl: string)
     } catch {
         // Unreachable counts as not configured.
     }
-    if (value.streamConfigured !== true) throw new UploadError('media_provider_not_ready');
+    if (value.streamConfigured !== true || value.newUploadReady !== true) throw new UploadError('media_provider_not_ready');
 }
 
 export interface UploadArgs {

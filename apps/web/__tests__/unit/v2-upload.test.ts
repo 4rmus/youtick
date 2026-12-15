@@ -124,7 +124,7 @@ function harness(options: {
         if (String(url).endsWith('/__health')) {
             health.push(init?.method);
             if (options.health instanceof Error) throw options.health;
-            return Response.json(options.health ?? { streamConfigured: true }, { status: options.healthStatus ?? 200 });
+            return Response.json(options.health ?? { streamConfigured: true, newUploadReady: true }, { status: options.healthStatus ?? 200 });
         }
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         requests.push({ url: String(url), body });
@@ -275,7 +275,7 @@ describe('media profile selector', () => {
 
     it('pays a stream job under the Stream descriptor hash after /__health reports Stream configured', async () => {
         const state = { key: '' };
-        const h = harness({ job: (reads) => confirmedJob(state)(reads), health: { status: 'ok', streamConfigured: true } });
+        const h = harness({ job: (reads) => confirmedJob(state)(reads), health: { status: 'ok', streamConfigured: true, newUploadReady: true } });
         const run = pay(h, state);
         const { msg } = await run;
         expect(JSON.parse(msg)).toMatchObject({ profile_id: 'paid-media-v1', profile_config_sha256: STREAM_HASH });
@@ -285,9 +285,10 @@ describe('media profile selector', () => {
     });
 
     it.each([
-        ['flag absent', { status: 'ok' }, 200],
-        ['flag false', { status: 'ok', streamConfigured: false }, 200],
-        ['flag truthy but not true', { status: 'ok', streamConfigured: 'true' }, 200],
+        ['flag absent', { status: 'ok', newUploadReady: true }, 200],
+        ['flag false', { status: 'ok', streamConfigured: false, newUploadReady: true }, 200],
+        ['flag truthy but not true', { status: 'ok', streamConfigured: 'true', newUploadReady: true }, 200],
+        ['new uploads disabled', { status: 'ok', streamConfigured: true, newUploadReady: false }, 200],
         ['health refused', { status: 'error', streamConfigured: true }, 503],
         ['health unreachable', new TypeError('Failed to fetch'), 200],
     ])('stops a stream upload before any approval or fee when %s', async (_name, health, healthStatus) => {
