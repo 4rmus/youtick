@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PlaybackEvent } from '@livepeer/react';
-import { measureVideoOperation, observeVideoState, recordVideoPlaybackEvents, redactPlaybackUrl, startVideoMeasurement } from '@/lib/video-measurements';
+import { measureVideoOperation, observeVideoState, redactPlaybackUrl, startVideoMeasurement } from '@/lib/video-measurements';
 
 describe('local video measurements', () => {
     afterEach(() => vi.restoreAllMocks());
@@ -165,21 +164,6 @@ describe('local video measurements', () => {
         const entry = JSON.parse(String(log.mock.calls[0][0]));
         expect(entry.chainPublishedAtMs).toBe(1_785_000_000_000);
         expect(entry).not.toHaveProperty('durationMs');
-    });
-
-    it('uses SDK TTFF rather than batch arrival or module-load time and drops raw errors', () => {
-        const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
-        recordVideoPlaybackEvents([
-            { type: 'heartbeat', timestamp: 100, play_to_first_frame_ms: 25,
-                mount_to_first_frame_ms: 9000, time_waiting_ms: 8, time_stalled_ms: -1 },
-            { type: 'first-frame', timestamp: 75 },
-            { type: 'error', timestamp: 101, message: 'https://private.example/?jwt=secret' },
-        ] as PlaybackEvent[]);
-        const entries = log.mock.calls.map(([value]) => JSON.parse(String(value)));
-        expect(entries[0].metrics).toEqual({ play_to_first_frame_ms: 25, time_waiting_ms: 8 });
-        expect(entries[1]).toMatchObject({ playerEvent: 'first-frame', playerTimestampMs: 75 });
-        expect(entries[1]).not.toHaveProperty('durationMs');
-        expect(JSON.stringify(entries)).not.toMatch(/jwt|secret|mount_to_first_frame/);
     });
 
     it('redacts JWT-shaped path segments of Stream playback URLs and never logs one', async () => {

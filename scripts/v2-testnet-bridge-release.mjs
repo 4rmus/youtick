@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// V2 testnet release for the Livepeer Bridge on Market V2 (docs/v2-testnet-runbook.md, Bridge).
+// V2 testnet release for the Stream Bridge on Market V2 (docs/v2-testnet-runbook.md, Bridge).
 // Run only by .github/workflows/deploy-v2-testnet-bridge.yml:
 //   write-config <dry-run-outdir>                   prepare job, no secrets
 //   check <release-dir> <sha> <mode>                 prepare job, wrangler dry run, no secrets
@@ -10,7 +10,7 @@
 // M1.5: the Bridge deploys to the media Cloudflare account and serves from its workers.dev host
 // (docs/v2-testnet-runbook.md, Media account).
 // OD19 (M2-G6): the V2 Bridge is Stream-only. Cloudflare Stream lives in the same media account; no
-// Livepeer Studio secret, webhook or signing key is deployed or checked (Studio stays for V1 only).
+// Livepeer Studio secret, webhook or signing key is deployed or checked.
 // The Stream adapter is switched per release (MEDIA_PROVIDER_STREAM_ENABLED, docs/v2-testnet-runbook.md,
 // Stream cutover inputs).
 import { createPrivateKey, createPublicKey, timingSafeEqual } from 'node:crypto';
@@ -35,18 +35,13 @@ export function bridgeHost() {
 const BRIDGE_ACCOUNT = `v2-bridge-261007.${PARENT}`;
 // Function-call key of the Bridge account from v2-testnet-bootstrap-policy.json (bridge_operator.keys[1]).
 const OPERATOR_PUBLIC_KEY = 'ed25519:BDyHUFs1wbkaQJQ2Tq4AcyJWHanaC8j4spLQRwAKiYed';
-// The function-call key's method list. `neutral` is the post-MC set; `legacy` is the set the testnet key
-// carries until the on-chain MC cutover (docs/v2-testnet-runbook.md, MC cutover). The owner moves the
-// Bridge to the media account (M1.5-G3) before that cutover, so the release accepts either set.
+// The operator must be scoped to exactly the Market V2 methods.
 export const OPERATOR_KEY_METHOD_SETS = Object.freeze({
     neutral: Object.freeze(['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired']),
-    legacy: Object.freeze(['finalize_livepeer_publication', 'suspend_livepeer_sales', 'mark_watched', 'release_expired']),
 });
 export const OPERATOR_METHODS = OPERATOR_KEY_METHOD_SETS.neutral;
-// Which set a release accepts: OPERATOR_KEY_SET in the deploy job. `any` is the transition default; the
-// cutover run pins `neutral`. After the cutover the default goes back to `neutral` (one-line follow-up).
-export const OPERATOR_KEY_SETS = Object.freeze(['any', 'neutral', 'legacy']);
-export const DEFAULT_OPERATOR_KEY_SET = 'any';
+export const OPERATOR_KEY_SETS = Object.freeze(['neutral']);
+export const DEFAULT_OPERATOR_KEY_SET = 'neutral';
 
 export function operatorKeySetPolicy(value = DEFAULT_OPERATOR_KEY_SET) {
     if (!OPERATOR_KEY_SETS.includes(value)) fail('operator_key_set_invalid');
@@ -59,10 +54,9 @@ export function operatorKeySetOf(methodNames) {
     return Object.keys(OPERATOR_KEY_METHOD_SETS).find((name) => [...OPERATOR_KEY_METHOD_SETS[name]].sort().join() === sorted) ?? null;
 }
 // Market V2 quote key as bootstrapped (v2-testnet-bootstrap-policy.json market.quote_public_key_base64).
-const QUOTE_PUBLIC_KEY_BASE64 = 'YYvahur/L80hl0moUnEBLkHjv1jNjzIgXQFMs/jkSf4=';
 const QUOTE_KEY_VERSION = '1';
-/** The public halves every deploy secret must match; tests pass their own. The Stream key is in STREAM. */
-export const EXPECTED_KEYS = Object.freeze({ operator: OPERATOR_PUBLIC_KEY, quote: QUOTE_PUBLIC_KEY_BASE64 });
+/** The public operator key is pinned. Tests pass their own. The Stream key is in STREAM. */
+export const EXPECTED_KEYS = Object.freeze({ operator: OPERATOR_PUBLIC_KEY });
 
 // Cloudflare Stream in the media account (OD19). Public values only; the API token, the webhook secret and
 // the signing key's private half are GitHub `v2-testnet` secrets. Each sentinel is replaced by a one-line
@@ -142,7 +136,7 @@ export const FIXED_VARS = Object.freeze({
     MARKET_PROTOCOL: 'v2',
     NEAR_NETWORK: 'testnet',
     MARKET_CONTRACT_ID: MARKET_V2,
-    // Only the V1 /v1/playback-tokens path reads it; Market V2 has no session grants, so that path fails closed.
+    // The shared deployment template still reserves this field. Market V2 uses ticket devices.
     ACCESS_CONTRACT_ID: MARKET_V2,
     ALLOWED_ORIGINS: ACCEPTANCE_ORIGIN,
     NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID,
@@ -186,7 +180,7 @@ export const FIXED_VARS = Object.freeze({
 
 /** Always deployed. */
 export const BASE_SECRETS = Object.freeze([
-    'NEAR_RPC_URL', 'LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN', 'NEAR_OPERATOR_PRIVATE_KEY', 'CREATOR_FEE_QUOTE_PRIVATE_KEY',
+    'NEAR_RPC_URL', 'LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN', 'NEAR_OPERATOR_PRIVATE_KEY',
 ]);
 /** Deployed and checked only when the release turns the Stream adapter on. */
 export const STREAM_SECRETS = Object.freeze(['STREAM_API_TOKEN', 'STREAM_WEBHOOK_SECRET', 'STREAM_SIGNING_KEY_PEM']);
@@ -194,7 +188,7 @@ export const STREAM_SECRETS = Object.freeze(['STREAM_API_TOKEN', 'STREAM_WEBHOOK
 export const OPTIONAL_STREAM_SECRETS = Object.freeze(['STREAM_WEBHOOK_SECRET_PREVIOUS']);
 export const SECRETS = Object.freeze([...BASE_SECRETS, ...STREAM_SECRETS, ...OPTIONAL_STREAM_SECRETS]);
 /** Studio secrets the V2 release no longer deploys (OD19); still refused as [vars] entries. */
-export const RETIRED_SECRETS = Object.freeze(['LIVEPEER_API_KEY', 'LIVEPEER_WEBHOOK_SECRET', 'LIVEPEER_JWT_PRIVATE_KEY']);
+export const RETIRED_SECRETS = Object.freeze(['LIVEPEER_API_KEY', 'LIVEPEER_WEBHOOK_SECRET', 'LIVEPEER_JWT_PRIVATE_KEY', 'CREATOR_FEE_QUOTE_PRIVATE_KEY']);
 // Bindings the V2 Bridge must not carry: the V1 testnet Queue/DLQ and the V1 read-model database.
 const DROPPED_SECTIONS = new Set(['queues.producers', 'queues.consumers', 'd1_databases']);
 // W3: the V2 read-model database (created by the owner; id in the repository variable V2_READ_MODEL_D1_ID)
@@ -405,17 +399,6 @@ function sameSecret(left, right) {
     return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Base64 PKCS8 Ed25519 (the Bridge's CREATOR_FEE_QUOTE_PRIVATE_KEY) -> base64 raw public key. */
-export function quotePublicKey(value) {
-    try {
-        const key = createPrivateKey({ key: Buffer.from(value, 'base64'), format: 'der', type: 'pkcs8' });
-        if (key.asymmetricKeyType !== 'ed25519') fail('quote_key_invalid');
-        return createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
-    } catch {
-        fail('quote_key_invalid');
-    }
-}
-
 // Printable ASCII without spaces; the exact formats of Cloudflare's token and webhook secret are not documented.
 const OPAQUE_SECRET = /^[\x21-\x7e]+$/;
 
@@ -436,7 +419,6 @@ export function releaseSecrets(env, expected = EXPECTED_KEYS, { streamEnabled = 
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN ?? '')) fail('operator_token_invalid');
     const operatorPublicKey = nearPublicKey(env.NEAR_OPERATOR_PRIVATE_KEY);
     if (operatorPublicKey !== expected.operator) fail('operator_key_mismatch');
-    if (quotePublicKey(env.CREATOR_FEE_QUOTE_PRIVATE_KEY ?? '') !== expected.quote) fail('quote_key_mismatch');
     const names = [...BASE_SECRETS];
     let stream = null;
     if (streamEnabled) {
@@ -486,8 +468,6 @@ export async function preflight(secrets, fetchImpl, policy = DEFAULT_OPERATOR_KE
     const call = key.result?.permission?.FunctionCall;
     const keySet = call?.receiver_id === MARKET_V2 ? operatorKeySetOf(call.method_names) : null;
     if (!keySet) fail('operator_key_not_on_chain');
-    // A known set that this release does not allow, e.g. the legacy key on the cutover run pinned to neutral.
-    if (policy !== 'any' && keySet !== policy) fail(`operator_key_set_mismatch_${keySet}`);
     const version = await rpcCall(fetchImpl, secrets.rpc, 'query', {
         finality: 'final', request_type: 'call_function', account_id: MARKET_V2, method_name: 'get_quote_key_version',
         args_base64: Buffer.from('{}').toString('base64'),
@@ -580,7 +560,7 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false 
     const base = `https://${bridgeHost()}`;
     const health = await request(fetchImpl, `${base}/__health`, { method: 'GET' });
     if (health.status !== 200 || health.body?.versionId !== versionId) fail(`smoke_version_${health.status}`);
-    if (health.body?.compactUpload?.market !== MARKET_V2 || health.body?.compactUpload?.network !== 'testnet') fail('smoke_market');
+    if (health.body?.marketBinding?.market !== MARKET_V2 || health.body?.marketBinding?.network !== 'testnet') fail('smoke_market');
     // A configured Stream adapter on a release that turned it off means the flag did not land.
     if (!streamEnabled && health.body.streamConfigured === true) fail('smoke_stream_flag');
     if (streamEnabled) {

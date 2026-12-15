@@ -212,16 +212,9 @@ Done on 2026-10-12:
   `youtick-v2-testnet-bridge`, and a webhook to
   `https://bridge-v2-testnet.youtick.net/v1/livepeer-webhooks` for `asset.ready`, `asset.failed`,
   `asset.updated` and `asset.deleted`. The Preview and public-testnet webhooks are unchanged.
-- Environment `v2-testnet` secrets: `V2_LIVEPEER_API_KEY`, `V2_LIVEPEER_JWT_PRIVATE_KEY`,
-  `V2_LIVEPEER_WEBHOOK_SECRET`, `V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN`,
-  `V2_BRIDGE_NEAR_OPERATOR_PRIVATE_KEY` (`bridge_operator.json`) and
-  `V2_CREATOR_FEE_QUOTE_PRIVATE_KEY`. The last one is converted from `quote.json` by
-  `workers/livepeer-bridge/scripts/v2-testnet-quote-key.mjs`, which refuses a key that does not
-  match the Market V2 quote key.
-
-> Superseded (2026-10-22, OD19): the V2 Bridge workflow no longer maps `V2_LIVEPEER_API_KEY`,
-`V2_LIVEPEER_JWT_PRIVATE_KEY` or `V2_LIVEPEER_WEBHOOK_SECRET`; it maps `V2_STREAM_*` instead.
-`V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN` stays (it is the Bridge operator token).
+- Environment `v2-testnet` supplies the operator token, NEAR operator key and the
+  Stream secrets listed in [Configuration](getting-started/configuration.md). The Bridge
+  does not sign upload quotes. No Studio or creator quote secret is passed to this job.
 
 To deploy, start *V2 Testnet Bridge* on `main` with the current commit, its CI run, a mode and
 `confirmation` `DEPLOY_V2_TESTNET_BRIDGE_<mode>`, then approve the environment. To change the
@@ -809,41 +802,17 @@ webhook, and only then deploy into the media account.
       and the 30-day `release_expired` scan reads the read model's `market_v2_tickets`. The first
       release is possible on 2026-11-12. What the scan does against an incomplete read model is
       UNPROVEN.
-   4. Set `NEXT_PUBLIC_LIVEPEER_BRIDGE_URL` and `NEXT_PUBLIC_MARKET_READ_MODEL_URL` to the two
+   4. Set `NEXT_PUBLIC_MEDIA_BRIDGE_URL` and `NEXT_PUBLIC_MARKET_READ_MODEL_URL` to the two
       workers.dev URLs for the local run against the V2 testnet.
 5. **Leave the old Workers disabled** in the default account until M4 reaches `PASS`.
 
 ### Operator key set during the MC transition
 
-The owner moves the Bridge to the media account before the on-chain
-[MC cutover](#mc-cutover-provider-neutral-market-v2-names). Until that cutover, the testnet
-function-call key still lists the legacy method names. So the Bridge release preflight accepts
-either of two exact method sets on the key of `v2-bridge-261007…` for Market V2:
-
-| Set | Methods |
-|---|---|
-| `neutral` | `finalize_publication`, `suspend_sales`, `mark_watched`, `release_expired` |
-| `legacy` | `finalize_livepeer_publication`, `suspend_livepeer_sales`, `mark_watched`, `release_expired` |
-
-- **The `operator_key_set` input** of *V2 Testnet Bridge* (env `OPERATOR_KEY_SET`) chooses which
-  set a run accepts: `any` (the transition default), `neutral` or `legacy`. The input is checked
-  in the prepare job, shown in the approval summary, bound into the attested manifest, and
-  re-checked in the deploy job.
-- **Mismatches.** A known set that the input does not allow stops the run with
-  `operator_key_set_mismatch_<set>`. Any other list stops it with `operator_key_not_on_chain`:
-  a mixed or partial list, extra methods, or another receiver.
-- **Receipt.** The receipt and the deploy summary record `operatorKeySet` (the set that matched)
-  and `operatorKeySetPolicy` (the input).
-- **The cutover run pins `neutral`.** If the key swap did not happen, the run fails before
-  wrangler is called.
-- **After the cutover, switch the default back to `neutral`.** Make it a follow-up commit that
-  changes `DEFAULT_OPERATOR_KEY_SET` in `scripts/v2-testnet-bridge-release.mjs` and the
-  `operator_key_set` default in `.github/workflows/deploy-v2-testnet-bridge.yml`.
-  `scripts/ci-security.test.mjs` keeps these two values equal.
-- **Older text.** This supersedes the note in the Bridge section above, which says a post-MC
-  Bridge release stops with `operator_key_not_on_chain` until the cutover.
-- **The Bridge itself is unchanged.** It still validates its own method set at runtime; its
-  `/__health` checks are the same.
+The transition is complete. Only `operator_key_set=neutral` is supported. The deployment
+preflight checks that the operator key targets Market V2 and grants exactly
+`finalize_publication`, `suspend_sales`, `mark_watched` and `release_expired`.
+A legacy, mixed or incomplete set fails before deployment. The reviewed choice is recorded
+in the attested manifest and the release receipt.
 
 Known gaps:
 - The Bridge caches publication covers with `caches.default`. How that cache behaves on a
@@ -865,7 +834,7 @@ the Worker, so `STREAM_ACCOUNT_ID` is that account id. The release no longer rea
 webhook and deploys no `LIVEPEER_API_KEY`, `LIVEPEER_WEBHOOK_SECRET` or `LIVEPEER_JWT_PRIVATE_KEY`;
 `V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN` stays (it is the Bridge operator token, not a Studio
 secret). This supersedes the Studio steps of "Webhook secret and tokens" and of "Cutover order
-(M1.5-G3)" step 3 for the V2 Bridge; V1 keeps them.
+(M1.5-G3)" step 3 for the V2 Bridge; the V1 pilot is retired.
 
 Every step below is an owner action (provider write, GitHub secret write, commit or deploy). Run
 the M0 proof round before step 3: its webhook proof (`stream-probe webhooks`) takes the account's
@@ -953,7 +922,7 @@ only webhook slot and deletes it at cleanup, which would remove the Bridge's web
    deploy job that passes them **deploys a Worker version** (in `closed` mode a `DISABLED` one):
    it is not a dry check. Run it as MC cutover step 7 below, after steps 2–5 (outbox drained,
    Bridge frozen, contract upgraded, operator key swapped to the `neutral` set): before step 5 a
-   run pinned to `operator_key_set=neutral` stops with `operator_key_set_mismatch_legacy`. When
+   run pinned to `operator_key_set=neutral` stops with `operator_key_not_on_chain`. When
    Stream's `GET /stream/webhook` does not return the secret (M0-P4), the receipt says
    `secret: not_returned` and the webhook canary below is the only proof. If it returns a value that
    differs (`stream_webhook_secret_mismatch_or_masked`; a masked readback is possible, M0-P4),
@@ -976,7 +945,7 @@ The MC cutover table above stays, with these changes:
   block in `/__health`). `acceptance` with `stream_enabled=false` is refused
   (`acceptance_requires_stream`).
 - After step 8 (unfreeze), the M4-G2 Stream canaries with `STREAM_CANARY_MUTATIONS=true`
-  (`docs/testing.md`, Livepeer Bridge): `canary:stream:webhook` with
+  (`docs/testing.md`, Stream Bridge): `canary:stream:webhook` with
   `--bridge-health-url https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev/__health`
   first, then provider, reservation, playback, ladder and keys. The webhook canary's video
   carries no `meta.jobId`, so it passes only if the Bridge advances `stream.lastWebhookAtMs` for
@@ -989,17 +958,6 @@ a second creator who starts an upload while another is open is refused with `res
 That is the routine denial until the owner raises the budget (a commit to
 `STREAM.reservationSecondsBudget`, at most what the 1,000-minute storage allows) and redeploys.
 `STREAM_MAX_DURATION_SECONDS` accepts 1..7200 only, the descriptor cap the Bridge enforces.
-Publications made through Studio before the cutover no longer play through
-the new Bridge (it has no Studio configuration); the old Bridge keeps serving them until it is
-switched off (OD13). With `stream_enabled=false` the Bridge writes the Stream constants as empty
-and deploys no Stream secret.
-
-Merge note: CI's Protocol job runs `node scripts/check-paid-media-v1.mjs`, which fails with
-`stream descriptor missing: protocol/paid-media-v1/stream-profile.json` until the Bridge gate's
-descriptor commit is on the same branch; both M2 branches land in one push.
-
-The Studio-era canaries (`network-endpoint-canary`, `browser-canary-server`/`-client`,
-`provider-canary`, `playback-canary`, `tus-resume-canary`) stay for V1 and are not deleted.
-
-Evidence today: LOCAL_TEST only (release-script, workflow-shape and canary tests with mocks). No
-step above has run.
+Old Studio videos and uploads are retired. With `stream_enabled=false` the release
+passes no Stream credentials and application media operations remain closed.
+The Stream canaries are documented in [Testing](testing.md#stream-bridge).

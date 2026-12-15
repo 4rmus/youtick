@@ -2,7 +2,6 @@ import type { CreateUploadResult, NormalizedWebhookEvent } from './media-provide
 import {
     MEDIA_PROVIDER_HEADER,
     MEDIA_WEBHOOK_TIME_HEADER,
-    mediaProfileFamily,
     mediaProviderKind,
 } from './media-provider';
 import {
@@ -22,43 +21,30 @@ import type { Env } from './env';
 import type { JobRecord, ReconcileRecord, OutboxRecord, AdmissionRecord, AdmissionLease } from './types';
 import {
     MAX_CONTROL_BODY_BYTES,
-    PLAYBACK_MAX_TTL_SECONDS,
-    PLAYBACK_V2_TTL_SECONDS,
     STREAM_DEFAULT_STUCK_TIMEOUT_MS,
     JOB_KEY,
     RECONCILE_KEY,
     RECONCILE_HEALTHY_INTERVAL_MS,
-    RECONCILE_CONFIRMATION_MS,
     ADMISSION_KEY,
     ADMISSION_LEASE_HEARTBEAT_MS,
-    JOB_ID_PATTERN,
-    PROVIDER_ID_PATTERN,
 } from './constants';
 import {
     formatLog,
     readJsonObject,
-    requireExactKeys,
     sha256Hex,
     errorStatus,
     safeErrorCode,
-    sponsoredRelayRejectionReason,
     json,
 } from './helpers';
-import { isPublicTestnetEnvironment, isPublicBetaPacket, streamStuckTimeoutMs } from './config';
+import { isMarketV2, streamStuckTimeoutMs } from './config';
 import {
     readFinalMediaJob,
-    readFinalPublicTestnetBetaJob,
-    readFinalPublicTestnetBetaState,
-    readFinalPublicationById,
 } from './near-rpc';
 import {
-    requirePublicUploadPolicy,
-    publicUploadJobDeadline,
-    enforcePublicBetaAccountRateLimit,
-    publicBetaDeadlineExpired,
-    requirePublicTestnetBetaJob,
-} from './public-testnet-beta';
-import { mediaProvider, jobProviderKind, providerIdentity } from './provider-registry';
+    enforceAccountRateLimit,
+    uploadDeadlineExpired,
+} from './request-limits';
+import { mediaProvider, jobProviderKind } from './provider-registry';
 import { ensureReconcileScheduled, scheduleReconcile, scheduleAlarmNoLaterThan } from './alarm-schedule';
 import {
     parseUploadIntentRequest,
@@ -70,12 +56,10 @@ import {
     recordStreamSignal,
     readStreamAdmissionStatus,
     requestAdmission,
-    closeAdmissionAfterAmbiguousDelete,
     heartbeatAdmissionLease,
     updateAdmission,
     preflightAdmission,
     reserveAdmission,
-    resumeAdmission,
     markAdmission,
     heartbeatAdmission,
     maintainAdmissionLifecycle,
@@ -101,7 +85,6 @@ import {
 } from './operator-archive-scan';
 import {
     reconcilePublishedJob,
-    persistUnknownReconcile,
     persistUploadVerificationResult,
     verifyReadyProviderAsset,
 } from './reconcile';
@@ -125,18 +108,7 @@ import {
     scheduleTerminalArchive,
     advanceTerminalArchive,
     advanceFinalization,
-    isLegacyProfileJobOnMarketV2,
-    expireLegacyProfileJob,
-    settleLegacyProfileJob,
 } from './upload-job-lifecycle';
-import { recordCreatorPendingUpload, readCreatorPendingUpload } from './creator-pending-upload';
-import { issueCreatorFeeQuote, expireCreatorFeeQuoteRateLimit } from './creator-fee-quotes';
-import { parsePlaybackTokenRequest, readPlaybackAuthorization } from './playback-v1';
-import {
-    issueSponsoredUploadQuote,
-    relaySponsoredUpload,
-    advanceSponsorRelayAlarm,
-} from './sponsored-upload';
 
 // Bounded Stream poll: every 5 minutes while the creator uploads, every minute while processing.
 const STREAM_UPLOAD_POLL_MS = 5 * 60 * 1000;
@@ -157,10 +129,8 @@ export class LivepeerControl {
     }
 
     private async advanceAlarm(): Promise<void> {
-        if (isPublicTestnetEnvironment(this.env)) await requirePublicUploadPolicy(this.env);
+        if (!isMarketV2(this.env)) return;
         if (await expirePaymentRateLimit(this.state)) return;
-        if (await expireCreatorFeeQuoteRateLimit(this.state)) return;
-        if (await advanceSponsorRelayAlarm(this.state, this.env)) return;
         if (await this.state.storage.get<AdmissionRecord>(ADMISSION_KEY)) {
             await maintainAdmissionLifecycle(this.state);
             return;
@@ -169,6 +139,7 @@ export class LivepeerControl {
         await purgeExpiredWebhookDedup(this.state);
         if (await advanceOperatorArchiveScan(this.state, this.env)) return;
         const job = await this.state.storage.get<JobRecord>(JOB_KEY);
+        if (job && job.provider !== 'stream') return;
         if (job?.terminalArchive
             && job.terminalArchive.status !== 'COMMITTED'
             && this.env.UPLOAD_JOB_ARCHIVE_ENABLED === 'true') {
@@ -184,7 +155,6 @@ export class LivepeerControl {
             await scheduleReconcile(this.state, Date.now() + RECONCILE_HEALTHY_INTERVAL_MS);
             return;
         }
-        if (await expireLegacyProfileJob(this.state, this.env, job)) return;
         if (!job.publication) {
             if (job.providerVerification && ['UPLOAD_READY', 'UPLOADING', 'PROCESSING'].includes(job.state)) {
                 const event = await synthesizedProviderEvent({
@@ -194,7 +164,7 @@ export class LivepeerControl {
                 await this.handleProviderEvent(event, await this.state.storage.get<JobRecord>(JOB_KEY));
                 return;
             }
-            await this.reconcileUpload(job);
+            await this.pollStreamUpload(job);
             return;
         }
         if (job.state === 'FINALIZE_RETRY'
@@ -214,21 +184,11 @@ export class LivepeerControl {
     async fetch(request: Request): Promise<Response> {
         const url = new URL(request.url);
         try {
-            if (isPublicTestnetEnvironment(this.env)) {
-                await requirePublicUploadPolicy(this.env, { fresh: url.pathname === '/internal/sponsored-upload-relay' });
-            }
+            if (!isMarketV2(this.env)) return json({ error: 'not_found' }, 404);
             if (request.method === 'POST' && url.pathname === '/v1/upload-intents') {
-                if (!isPublicBetaPacket(this.env) && !isPublicTestnetEnvironment(this.env)) return await this.reserveUploadIntent(request);
-                const run = this.operatorTail.then(() => this.reserveUploadIntent(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                return await this.reserveUploadIntent(request);
             }
             if (request.method === 'POST' && url.pathname === '/v1/upload-heartbeats') {
-                if (isPublicBetaPacket(this.env) || isPublicTestnetEnvironment(this.env)) {
-                    const run = this.operatorTail.then(() => this.heartbeatUploadLease(request));
-                    this.operatorTail = run.then(() => undefined, () => undefined);
-                    return await run;
-                }
                 return await this.heartbeatUploadLease(request);
             }
             if (request.method === 'POST' && url.pathname === '/v1/upload-cancellations') {
@@ -236,17 +196,11 @@ export class LivepeerControl {
                 this.operatorTail = run.then(() => undefined, () => undefined);
                 return await run;
             }
-            if (request.method === 'POST' && url.pathname === '/v1/playback-tokens') {
-                return await this.issuePlaybackToken(request);
-            }
             if (request.method === 'POST' && url.pathname === '/internal/outbox') {
                 return await this.enqueueOutbox(request);
             }
             if (request.method === 'POST' && url.pathname === '/internal/livepeer-webhook') {
-                if (!isPublicBetaPacket(this.env) && !isPublicTestnetEnvironment(this.env)) return await this.handleLivepeerWebhook(request);
-                const run = this.operatorTail.then(() => this.handleLivepeerWebhook(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                return await this.handleLivepeerWebhook(request);
             }
             if (request.method === 'POST' && url.pathname === '/internal/finalize') {
                 const run = this.operatorTail.then(() => this.finalizePublication(request));
@@ -268,14 +222,8 @@ export class LivepeerControl {
                 this.operatorTail = run.then(() => undefined, () => undefined);
                 return await run;
             }
-            if (request.method === 'POST' && url.pathname === '/internal/provider-asset-delete') {
-                return await this.deletePublicBetaAsset(request);
-            }
             if (request.method === 'POST' && url.pathname === '/internal/admission/reserve') {
                 return await reserveAdmission(this.state, this.env, await readJsonObject(request));
-            }
-            if (request.method === 'POST' && url.pathname === '/internal/admission/resume') {
-                return await resumeAdmission(this.state, this.env, await readJsonObject(request));
             }
             if (request.method === 'POST' && url.pathname === '/internal/admission/preflight') {
                 return await preflightAdmission(this.state, this.env, await readJsonObject(request));
@@ -291,21 +239,6 @@ export class LivepeerControl {
             }
             if (request.method === 'POST' && url.pathname === '/internal/admission/heartbeat') {
                 return await heartbeatAdmission(this.state, await readJsonObject(request));
-            }
-            if (request.method === 'POST' && url.pathname === '/internal/creator-fee-quote') {
-                return await issueCreatorFeeQuote(this.state, this.env, request);
-            }
-            if (request.method === 'POST' && url.pathname === '/internal/sponsored-upload-quote') {
-                return await issueSponsoredUploadQuote(this.state, this.env, request);
-            }
-            if (request.method === 'POST' && url.pathname === '/internal/sponsored-upload-relay') {
-                const run = this.operatorTail.then(() => relaySponsoredUpload(this.state, this.env, request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
-            }
-            if (url.pathname === '/internal/creator-pending-upload') {
-                if (request.method === 'POST') return await recordCreatorPendingUpload(this.state, request);
-                if (request.method === 'GET') return await readCreatorPendingUpload(this.state, url);
             }
             if (request.method === 'POST' && url.pathname === '/internal/payment-rate-limit') {
                 return await paymentRateLimit(this.state, request);
@@ -325,12 +258,10 @@ export class LivepeerControl {
             }
             return json({ error: 'not_found' }, 404);
         } catch (error) {
-            const reason = sponsoredRelayRejectionReason(error);
             const code = safeErrorCode(error);
             console.error(formatLog('livepeer_control_request_failed', { code }));
             return json({
                 error: code,
-                ...(reason ? { reason } : {}),
             }, errorStatus(code));
         }
     }
@@ -342,19 +273,8 @@ export class LivepeerControl {
         const { job: chainJob } = await readFinalMediaJob(this.env, input.body.job_id);
         requireExactChainJob(input, chainJob);
         // Only a signature by the job's registered upload key may consume the creator's bucket.
-        await enforcePublicBetaAccountRateLimit(this.env, '/v1/upload-intents', input.envelope.account_id);
-        const [publicBetaJob, publicBetaState] = isPublicBetaPacket(this.env)
-            ? await Promise.all([
-                readFinalPublicTestnetBetaJob(this.env, input.body.job_id),
-                readFinalPublicTestnetBetaState(this.env),
-            ])
-            : [null, null];
-        if (isPublicBetaPacket(this.env)) {
-            await requirePublicTestnetBetaJob(input, chainJob, publicBetaJob, publicBetaState);
-        }
-
-        const candidate = jobRecord(input, this.env, isPublicTestnetEnvironment(this.env)
-            ? String(publicUploadJobDeadline(chainJob)) : publicBetaJob?.deadline_at_ms);
+        await enforceAccountRateLimit(this.env, '/v1/upload-intents', input.envelope.account_id);
+        const candidate = jobRecord(input);
         const result = await this.state.storage.transaction(async (transaction) => {
             const nonceKey = `nonce:${input.envelope.device_nonce}`;
             if (await transaction.get(nonceKey)) throw new Error('device_nonce_replayed');
@@ -384,7 +304,7 @@ export class LivepeerControl {
 
         let record = result.record;
         if (input.body.recovery === 'reconcile') {
-            await this.reconcileUpload(record);
+            await this.pollStreamUpload(record);
             record = await this.state.storage.get<JobRecord>(JOB_KEY) || record;
             if (!['UPLOAD_READY', 'UPLOADING', 'PROCESSING'].includes(record.state)) {
                 await persistUploadVerificationResult(this.state);
@@ -393,29 +313,6 @@ export class LivepeerControl {
             const observation = await this.state.storage.get<ReconcileRecord>(RECONCILE_KEY);
             if (observation?.uploadReadFailed) throw new Error(observation.uploadErrorCode || 'provider_unavailable');
             return json({ job_id: record.jobId, generation: record.generation, state: record.state });
-        }
-        if (input.body.recovery === 'resume') {
-            if (!isPublicTestnetEnvironment(this.env) || !record.assetId) throw new Error('provider_recovery_not_ready');
-            if (['PROCESSING', 'READY_VERIFIED', 'FINALIZE_QUEUED', 'FINALIZE_RETRY', 'ONCHAIN_PUBLISHED',
-                'PROVIDER_FAILED', 'UPLOAD_EXPIRED'].includes(record.state)) {
-                return json({ job_id: record.jobId, generation: record.generation, state: record.state });
-            }
-            if (!['UPLOAD_READY', 'UPLOADING'].includes(record.state) || !record.tusEndpoint) {
-                throw new Error('provider_recovery_not_ready');
-            }
-            if (jobProviderKind(record) === 'stream'
-                && Date.now() >= (record.providerCreate?.completedAtMs ?? record.createdAtMs) + STREAM_TUS_URL_LIFETIME_MS) {
-                const ended = await terminateStreamJob(this.state, this.env, record, 'UPLOAD_EXPIRED', 'provider_tus_url_expired');
-                return json({ job_id: ended.jobId, generation: ended.generation, state: ended.state });
-            }
-            const source = await mediaProvider(this.env, record).readTusOffset(record.tusEndpoint).catch(async (error) => {
-                if (error instanceof Error && error.message === 'provider_tus_state_invalid') throw new Error('provider_recovery_not_ready');
-                if (error instanceof Error && error.message === 'provider_tus_url_expired' && jobProviderKind(record) === 'stream') {
-                    await terminateStreamJob(this.state, this.env, record, 'UPLOAD_EXPIRED', 'provider_tus_url_expired');
-                }
-                throw error;
-            });
-            if (source.lengthBytes !== record.expectedSourceBytes) throw new Error('provider_identity_mismatch');
         }
         if (['UPLOAD_READY', 'UPLOADING'].includes(record.state)) {
             if (!record.leaseExpiresAtMs || record.leaseExpiresAtMs <= Date.now()) {
@@ -442,7 +339,7 @@ export class LivepeerControl {
                 ? 'provider_create_pending'
                 : 'provider_create_ambiguous');
         }
-        if (publicBetaDeadlineExpired(record)) throw new Error('admission_denied');
+        if (uploadDeadlineExpired(record)) throw new Error('admission_denied');
         if (this.env.LIVEPEER_PROVIDER_MUTATIONS_ENABLED !== 'true') {
             throw new Error('provider_mutations_disabled');
         }
@@ -539,12 +436,12 @@ export class LivepeerControl {
                 completedAtMs: Date.now(),
             },
         };
-        if (publicBetaDeadlineExpired(ready) && jobProviderKind(ready) === 'stream') {
+        if (uploadDeadlineExpired(ready) && jobProviderKind(ready) === 'stream') {
             await this.state.storage.put(JOB_KEY, ready);
             await terminateStreamJob(this.state, this.env, ready, 'UPLOAD_EXPIRED', 'job_expired');
             throw new Error('admission_denied');
         }
-        if (publicBetaDeadlineExpired(ready)) {
+        if (uploadDeadlineExpired(ready)) {
             const expired = transitionJob(ready, 'UPLOAD_EXPIRED');
             await this.state.storage.put(JOB_KEY, expired);
             await updateAdmission(this.env, expired, 'UPLOAD_EXPIRED');
@@ -555,67 +452,6 @@ export class LivepeerControl {
         await updateAdmission(this.env, ready, 'UPLOAD_READY');
         if (jobProviderKind(ready) === 'stream') await scheduleAlarmNoLaterThan(this.state, Date.now() + STREAM_UPLOAD_POLL_MS);
         return uploadIntentResponse(ready, true);
-    }
-
-    private async reconcileUpload(record: JobRecord): Promise<void> {
-        if (jobProviderKind(record) === 'stream') {
-            await this.pollStreamUpload(record);
-            return;
-        }
-        if ((!isPublicBetaPacket(this.env) && !isPublicTestnetEnvironment(this.env))
-            || !record.absoluteDeadlineAtMs
-            || !record.assetId
-            || !['UPLOAD_READY', 'UPLOADING', 'PROCESSING'].includes(record.state)) return;
-        if (publicBetaDeadlineExpired(record)) {
-            const expired = transitionJob(record, 'UPLOAD_EXPIRED');
-            await this.state.storage.put(JOB_KEY, expired);
-            await persistUploadVerificationResult(this.state);
-            await updateAdmission(this.env, expired, 'UPLOAD_EXPIRED');
-            return;
-        }
-        const previous = await this.state.storage.get<ReconcileRecord>(RECONCILE_KEY);
-        if (previous && previous.nextReconcileAtMs > Date.now()) {
-            await scheduleReconcile(this.state, Math.min(previous.nextReconcileAtMs, record.absoluteDeadlineAtMs));
-            return;
-        }
-        const nextReadAtMs = Math.min(Date.now() + RECONCILE_CONFIRMATION_MS, record.absoluteDeadlineAtMs);
-        // Reserve the next read before I/O, without treating normal processing as an error.
-        await this.state.storage.put(RECONCILE_KEY, {
-            ...previous, schema: 'youtick.livepeer-reconcile.v1', status: 'PROVIDER_UNKNOWN',
-            consecutiveErrors: previous?.consecutiveErrors || 0,
-            nextReconcileAtMs: nextReadAtMs, uploadReadFailed: true,
-            uploadErrorCode: previous?.uploadErrorCode || 'provider_unavailable',
-        } satisfies ReconcileRecord);
-        await scheduleReconcile(this.state, nextReadAtMs);
-        try {
-            const provider = mediaProvider(this.env, record);
-            const asset = await provider.readAsset(record.assetId);
-            if (!provider.identityMatches(asset, providerIdentity(record, record.assetId, record.apiTokenName))
-                || asset.policy !== 'jwt') throw new Error('provider_identity_mismatch');
-            if (!['waiting', 'processing', 'ready', 'failed'].includes(asset.phase)) {
-                throw new Error('provider_state_invalid');
-            }
-            const response = await this.handleProviderEvent(await synthesizedProviderEvent({
-                provider: provider.id,
-                event: asset.phase === 'failed' ? 'failed' : 'processing',
-                assetId: asset.id,
-                phase: asset.phase,
-                nowMs: Date.now(),
-            }, sha256Hex), await this.state.storage.get<JobRecord>(JOB_KEY));
-            if (!response.ok) throw new Error('provider_unavailable');
-            const current = (await this.state.storage.get<ReconcileRecord>(RECONCILE_KEY))!;
-            const pending = (await this.state.storage.get<JobRecord>(JOB_KEY))?.providerVerification;
-            await this.state.storage.put(RECONCILE_KEY, { ...current, consecutiveErrors: 0,
-                nextReconcileAtMs: pending ? current.nextReconcileAtMs : nextReadAtMs,
-                uploadReadFailed: false, uploadErrorCode: undefined });
-        } catch (error) {
-            if (['provider_unavailable', 'near_finalize_pending', 'near_job_query_failed'].includes(safeErrorCode(error))) {
-                await persistUnknownReconcile(this.state, 'PROVIDER_UNKNOWN');
-                await scheduleReconcile(this.state, record.absoluteDeadlineAtMs);
-            }
-            await persistUploadVerificationResult(this.state, safeErrorCode(error));
-            throw error;
-        }
     }
 
     /**
@@ -728,17 +564,7 @@ export class LivepeerControl {
         await verifyControlSignature(request, input.envelope);
         const { job: chainJob } = await readFinalMediaJob(this.env, input.body.job_id);
         requireHeartbeatChainJob(input, chainJob);
-        await enforcePublicBetaAccountRateLimit(this.env, '/v1/upload-heartbeats', input.envelope.account_id);
-        if (isPublicTestnetEnvironment(this.env)) publicUploadJobDeadline(chainJob);
-        const [publicBetaJob, publicBetaState] = isPublicBetaPacket(this.env)
-            ? await Promise.all([
-                readFinalPublicTestnetBetaJob(this.env, input.body.job_id),
-                readFinalPublicTestnetBetaState(this.env),
-            ])
-            : [null, null];
-        if (isPublicBetaPacket(this.env)) {
-            await requirePublicTestnetBetaJob(input, chainJob, publicBetaJob, publicBetaState);
-        }
+        await enforceAccountRateLimit(this.env, '/v1/upload-heartbeats', input.envelope.account_id);
         const record = await this.state.storage.transaction(async (transaction) => {
             const nonceKey = `nonce:${input.envelope.device_nonce}`;
             if (await transaction.get(nonceKey)) throw new Error('device_nonce_replayed');
@@ -852,61 +678,6 @@ export class LivepeerControl {
         return json({ cancelled: true, duplicate: result.duplicate, refundable: false });
     }
 
-    private async issuePlaybackToken(request: Request): Promise<Response> {
-        const input = await parsePlaybackTokenRequest(request, this.env);
-        await verifyControlSignature(request, input.envelope);
-        const [job, reconcile] = await Promise.all([
-            this.state.storage.get<JobRecord>(JOB_KEY),
-            this.state.storage.get<ReconcileRecord>(RECONCILE_KEY),
-        ]);
-        if (!job
-            || job.state !== 'ONCHAIN_PUBLISHED'
-            || job.jobId !== input.body.job_id
-            || job.generation !== input.body.generation
-            || job.playbackId !== input.body.playback_id
-            || reconcile?.status !== 'HEALTHY') {
-            throw new Error('playback_denied');
-        }
-        await this.state.storage.transaction(async (transaction) => {
-            const nonceKey = `nonce:${input.envelope.device_nonce}`;
-            if (await transaction.get(nonceKey)) throw new Error('device_nonce_replayed');
-            await assertDurableObjectRecordCapacity(
-                transaction,
-                [nonceKey, RECONCILE_KEY],
-                'upload_job',
-            );
-            await transaction.put(nonceKey, { expiresAtMs: Number(input.envelope.expires_at_ms) });
-        });
-        await scheduleAlarmNoLaterThan(this.state, Number(input.envelope.expires_at_ms));
-
-        const authorization = await readPlaybackAuthorization(this.env, input);
-        // The V1 session-grant path is Studio-only: a Stream publication never gets a /v1 token.
-        if (mediaProfileFamily(authorization.profileConfigSha256) === 'stream' || jobProviderKind(job) === 'stream') {
-            throw new Error('playback_denied');
-        }
-        const nowMs = Date.now();
-        const remainingSeconds = Math.floor((authorization.grantExpiresAtMs - nowMs) / 1000);
-        if (remainingSeconds < 1) throw new Error('playback_denied');
-        const ttlSeconds = Math.min(
-            input.body.requested_ttl_seconds,
-            remainingSeconds,
-            isPublicBetaPacket(this.env) || isPublicTestnetEnvironment(this.env) ? PLAYBACK_V2_TTL_SECONDS : PLAYBACK_MAX_TTL_SECONDS,
-        );
-        const issuedAtSeconds = Math.floor(nowMs / 1000);
-        const signed = await mediaProvider(this.env, authorization.profileConfigSha256).signPlayback(
-            input.body.playback_id,
-            ttlSeconds,
-            issuedAtSeconds,
-        );
-        return json({
-            schema: 'youtick.livepeer-playback-token.v1',
-            playback_id: input.body.playback_id,
-            token: signed.token,
-            expires_at_ms: String(signed.expiresAtSeconds * 1000),
-            hls_url: signed.hlsUrl,
-        });
-    }
-
     private async enqueueOutbox(request: Request): Promise<Response> {
         const input = parseOutboxInput(await readJsonObject(request));
         const key = `outbox:${input.idempotencyKey}`;
@@ -939,8 +710,8 @@ export class LivepeerControl {
         const rawBody = new Uint8Array(await request.arrayBuffer());
         if (rawBody.byteLength > MAX_CONTROL_BODY_BYTES) throw new Error('control_body_too_large');
         const existing = await this.state.storage.get<JobRecord>(JOB_KEY);
-        const kind = mediaProviderKind(request.headers.get(MEDIA_PROVIDER_HEADER))
-            ?? (existing ? jobProviderKind(existing) : 'studio');
+        const kind = mediaProviderKind(request.headers.get(MEDIA_PROVIDER_HEADER));
+        if (kind !== 'stream') throw new Error('invalid_webhook');
         const signedTime = request.headers.get(MEDIA_WEBHOOK_TIME_HEADER);
         const event = await mediaProvider(this.env, { provider: kind }).parseWebhook(
             rawBody,
@@ -959,9 +730,7 @@ export class LivepeerControl {
         if (!existing || event.assetId !== existing.assetId || event.provider !== jobProviderKind(existing)) {
             return json({ accepted: true, ignored: true }, 202);
         }
-        const legacyExpired = await expireLegacyProfileJob(this.state, this.env, existing);
-        if (legacyExpired) return legacyExpired;
-        if (publicBetaDeadlineExpired(existing)
+        if (uploadDeadlineExpired(existing)
             && !['UPLOAD_EXPIRED', 'PROVIDER_FAILED', 'CANCELLED', 'ONCHAIN_PUBLISHED']
                 .includes(existing.state)) {
             if (jobProviderKind(existing) === 'stream') {
@@ -1021,12 +790,6 @@ export class LivepeerControl {
             if (tracked !== existing) await this.state.storage.put(JOB_KEY, tracked);
             return json({ accepted: true, ignored: true }, 202);
         }
-        if (isLegacyProfileJobOnMarketV2(this.env, existing) && existing.publication
-            && ['READY_VERIFIED', 'FINALIZE_QUEUED', 'FINALIZE_RETRY'].includes(existing.state)) {
-            // Settled from final chain state only: no provider re-verification, no finalization.
-            return settleLegacyProfileJob(this.state, this.env, existing);
-        }
-
         if (jobProviderKind(existing) === 'stream' && existing.publication
             && ['READY_VERIFIED', 'FINALIZE_QUEUED', 'FINALIZE_RETRY'].includes(existing.state)) {
             // The byte proof is stored and the upload URL is gone: never re-verify; the alarm finalizes.
@@ -1125,84 +888,5 @@ export class LivepeerControl {
     private async markWatched(request: Request): Promise<Response> {
         const input = await parseMarkWatchedInput(await readJsonObject(request));
         return processMarkWatchedOutbox(this.state, this.env, input);
-    }
-
-    private async deletePublicBetaAsset(request: Request): Promise<Response> {
-        const input = await readJsonObject(request);
-        requireExactKeys(input, ['jobId', 'generation', 'assetId'], 'invalid_outbox');
-        if (typeof input.jobId !== 'string'
-            || !JOB_ID_PATTERN.test(input.jobId)
-            || input.generation !== 1
-            || typeof input.assetId !== 'string'
-            || !PROVIDER_ID_PATTERN.test(input.assetId)) {
-            throw new Error('invalid_outbox');
-        }
-        const record = await this.state.storage.get<JobRecord>(JOB_KEY);
-        if (!record
-            || record.jobId !== input.jobId
-            || record.generation !== input.generation
-            || record.assetId !== input.assetId
-            || !record.projectId
-            || !record.playbackId) {
-            throw new Error('provider_identity_mismatch');
-        }
-        const assetIdSha256 = await sha256Hex(input.assetId);
-        if (record.providerDelete) {
-            if (record.providerDelete.assetIdSha256 !== assetIdSha256) {
-                throw new Error('provider_identity_mismatch');
-            }
-            if (record.providerDelete.outcome === 'AMBIGUOUS') {
-                throw new Error('provider_delete_ambiguous');
-            }
-            return json({ deleted: true, duplicate: true, outcome: record.providerDelete.outcome });
-        }
-        const [chainJob, marker, publication] = await Promise.all([
-            readFinalMediaJob(this.env, input.jobId),
-            isPublicTestnetEnvironment(this.env) ? null : readFinalPublicTestnetBetaJob(this.env, input.jobId),
-            readFinalPublicationById(this.env, input.jobId),
-        ]);
-        if (isPublicTestnetEnvironment(this.env)) {
-            if (chainJob.job.job_id !== input.jobId || chainJob.job.creator_id !== record.creator
-                || chainJob.job.generation !== record.generation) throw new Error('provider_identity_mismatch');
-            publicUploadJobDeadline(chainJob.job, false);
-        } else if (!marker
-            || marker.creator_id !== record.creator
-            || marker.generation !== 1
-            || chainJob.job.fee_quote_hash !== marker.sponsor_quote_id) {
-            throw new Error('provider_identity_mismatch');
-        }
-        const takedown = publication?.availability === 'TAKEDOWN'
-            && publication.asset_id_hash === assetIdSha256;
-        const expired = publication === null
-            && record.state === 'UPLOAD_EXPIRED'
-            && (isPublicTestnetEnvironment(this.env)
-                ? publicUploadJobDeadline(chainJob.job, false) : Number(marker!.deadline_at_ms)) <= Date.now();
-        if (!takedown && !expired) throw new Error('provider_identity_mismatch');
-
-        const provider = mediaProvider(this.env, record);
-        const asset = await provider.readAsset(input.assetId);
-        // The creating token is not bound here: takedown and expiry deletes may run after a key rotation.
-        if (!provider.identityMatches(asset, providerIdentity(record, input.assetId, null))
-            || (publication !== null
-                && (publication.playback_id !== asset.playbackId
-                    || publication.project_id_hash !== await sha256Hex(asset.projectId ?? '')))) {
-            throw new Error('provider_identity_mismatch');
-        }
-        try {
-            const outcome = await provider.deleteAsset(input.assetId);
-            const storedOutcome = outcome === 'deleted' ? 'DELETED' : 'MISSING';
-            await this.state.storage.put(JOB_KEY, {
-                ...record,
-                providerDelete: { assetIdSha256, outcome: storedOutcome, attemptedAtMs: Date.now() },
-            } satisfies JobRecord);
-            return json({ deleted: true, duplicate: false, outcome: storedOutcome });
-        } catch {
-            await this.state.storage.put(JOB_KEY, {
-                ...record,
-                providerDelete: { assetIdSha256, outcome: 'AMBIGUOUS', attemptedAtMs: Date.now() },
-            } satisfies JobRecord);
-            await closeAdmissionAfterAmbiguousDelete(this.env, record);
-            throw new Error('provider_delete_ambiguous');
-        }
     }
 }

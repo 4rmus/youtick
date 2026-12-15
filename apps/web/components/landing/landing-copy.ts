@@ -76,7 +76,7 @@ export type LandingCopy = {
  * artist, each beside a photo. The photos and video are licensed stock that illustrate (components/landing/
  * media/SOURCES.md); no caption presents them as works on youtick. Every fact comes from the FAQ, the terms or
  * an owner decision; nothing is invented. Public copy never names the card payment provider, a rehearsal,
- * beta, test or invitation phase, USDC or crypto, Livepeer or NEAR. The Turkish layer is the interim version:
+ * beta, test or invitation phase, USDC or crypto, video providers or NEAR. The Turkish layer is the interim version:
  * no payment, price, refund, card or chain wording and no purchase call until the Turkish counsel opinion
  * (K6, X4); what cannot be said is left out, not paraphrased. `shared` is the copy every launch stage renders;
  * the stage overrides stay available but empty.

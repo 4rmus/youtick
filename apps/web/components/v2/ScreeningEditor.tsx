@@ -8,7 +8,7 @@ import { publicPage } from '@/components/PageShell';
 import { Button } from '@/components/ui/button';
 import type { CreatorReport } from '@/lib/v2/creator-dashboard';
 import { CreatorDashboard } from './CreatorDashboard';
-import { readLivepeerPublication, type LivepeerPublication } from '@/lib/livepeer-publication';
+import { readMediaPublication, type MediaPublication } from '@/lib/media-publication';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import {
     copyLimits, maxCoverBytes, parseTrailer, publishDetails, useScreeningDetails, validCopy, type CoverEdit, type PublishedScreening,
@@ -44,7 +44,7 @@ type Selection = Pick<Props, 'creator' | 'tr'> & {
 
 export function useStudioWork(id: string) {
     const { config } = useNearAuthV2();
-    return useQuery({ queryKey: ['studioWork', config.marketContractId, id], queryFn: () => readLivepeerPublication(id),
+    return useQuery({ queryKey: ['studioWork', config.marketContractId, id], queryFn: () => readMediaPublication(id),
         retry: false, refetchOnWindowFocus: false });
 }
 
@@ -59,7 +59,7 @@ function SelectedScreening(props: Selection) {
     return <LoadDetails {...props} item={work.data} />;
 }
 
-type WorkProps = Selection & { item: LivepeerPublication };
+type WorkProps = Selection & { item: MediaPublication };
 function LoadDetails(props: WorkProps) {
     const { config } = useNearAuthV2();
     const details = useScreeningDetails(config, props.item);

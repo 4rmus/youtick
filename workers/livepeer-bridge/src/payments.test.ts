@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const verifyQuoteSignature = vi.hoisted(() => vi.fn(() => true));
@@ -6,11 +7,9 @@ vi.mock('@defuse-protocol/one-click-sdk-typescript', async (importOriginal) => (
     verifyQuoteSignature,
 }));
 
-import handler, { type Env, resetPublicUploadPolicyCache } from './index';
+import handler, { type Env } from './index';
 import { expirePaymentRateLimit, paymentRateLimit } from './payments';
 
-// The public upload policy cache is per isolate; each test starts from a fresh read.
-beforeEach(() => resetPublicUploadPolicyCache());
 
 const ORIGIN = 'https://app.youtick.net';
 const RPC_URL = 'https://rpc.mainnet.near.org';
@@ -65,6 +64,7 @@ function createEnv(overrides?: Partial<Env>): Env {
             timestamp: '2026-08-08T00:00:00.000Z',
         },
         ALLOWED_ORIGINS: ORIGIN,
+        MARKET_PROTOCOL: 'v2',
         NEAR_NETWORK: 'mainnet',
         NEAR_RPC_URL: RPC_URL,
         MARKET_CONTRACT_ID: CONTRACT_ID,
@@ -159,6 +159,7 @@ function installQuoteFetch(options?: Parameters<typeof signedQuote>[1]): ReturnT
             if (rpc.params.method_name === 'get_usdc_contract_id') return rpcResult(USDC_CONTRACT);
             if (rpc.params.method_name === 'get_publication') {
                 return rpcResult({
+                    ...STREAM_PROFILE,
                     publication_id: 'publication-1',
                     price_usdc: '2500000',
                     availability: 'ACTIVE',

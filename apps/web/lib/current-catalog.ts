@@ -1,8 +1,8 @@
 import { APP_CONFIG, FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
-import { parseLivepeerPublication, type LivepeerPublication } from '@/lib/livepeer-publication';
+import { parseMediaPublication, type MediaPublication } from '@/lib/media-publication';
 
 export type CurrentCatalogPage = {
-    items: LivepeerPublication[];
+    items: MediaPublication[];
     nextCursor: string | null;
     revision: string;
     staleAt: number;
@@ -44,7 +44,7 @@ export async function readCurrentCatalogPage(cursor: string | null, limit: numbe
     const ids = new Set<string>();
     const items = value.items.map((item: Record<string, unknown>) => {
         if (typeof item?.publication_id !== 'string') throw new Error('invalid_current_catalog');
-        const publication = parseLivepeerPublication(item, item.publication_id);
+        const publication = parseMediaPublication(item, item.publication_id);
         if (ids.has(publication.publication_id) || (creator ? publication.creator_id !== creator : publication.availability !== 'ACTIVE')) {
             throw new Error('invalid_current_catalog');
         }

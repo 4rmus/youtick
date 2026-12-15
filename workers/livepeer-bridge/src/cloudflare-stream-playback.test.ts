@@ -162,9 +162,10 @@ describe('/v3/playback-tokens on a Stream publication', () => {
     });
 
     it('fails closed for a Studio publication on a Stream-only Market V2', async () => {
-        const run = await v3({ hash: STUDIO_HASH });
-        const response = await run.call();
-        expect(response.status).toBeGreaterThanOrEqual(400);
+        const run = await v3({ status: 'purchased', hash: STUDIO_HASH });
+        expect((await run.call()).status).toBe(403);
+        expect(run.markWatched).not.toHaveBeenCalled();
+        expect(run.backend.calls.some(call => call.url.startsWith(API))).toBe(false);
     });
 });
 
@@ -175,7 +176,6 @@ describe('/__health with the Stream adapter', () => {
         const { namespace } = controlNamespace({ admission: { fetch: (request) => admission.fetch(request) } });
         const env = streamEnv(keys, {
             LIVEPEER_CONTROL: namespace,
-            LIVEPEER_PROJECT_ID: '', LIVEPEER_API_TOKEN_NAME: '', LIVEPEER_JWT_PUBLIC_KEY: '', LIVEPEER_JWT_ISSUER: '',
         });
         admission = new LivepeerControl(admissionState.state, env);
         const backend = await streamBackend(keys);
@@ -264,4 +264,31 @@ describe('/__health with the Stream adapter', () => {
         expect(health.streamConfigured).toBe(false);
         expect(health.newUploadReady).toBe(false);
     });
+});
+
+it('closes retired media routes before parsing a body, regardless of old switches', async () => {
+    const env = streamEnv(keys);
+    for (const path of ['/v1/playback-tokens', '/v2/playback-tokens', '/v1/livepeer-webhooks',
+        '/v1/creator-fee-quotes/near', '/v1/sponsored-upload-quotes', '/v1/sponsored-upload-relays']) {
+        for (const method of ['POST', 'OPTIONS']) {
+            const response = await handler.fetch(new Request('https://bridge.test' + path, { method, headers: { Origin: ORIGIN } }), env);
+            expect(response.status, path).toBe(404);
+        }
+    }
+});
+
+it('cannot activate the retired deployment with its old flags', async () => {
+    const env = streamEnv(keys, { MARKET_PROTOCOL: undefined });
+    const health = await handler.fetch(new Request('https://bridge.test/__health'), env);
+    expect(await health.json()).toMatchObject({
+        stage: 'DISABLED', mediaRuntime: 'retired', providerMutationEnabled: false,
+        operatorMutationEnabled: false, newUploadReady: false, playbackReady: false, streamConfigured: false,
+    });
+    for (const path of ['/v1/upload-intents', '/v1/stream-webhooks', '/v3/playback-tokens']) {
+        for (const method of ['POST', 'OPTIONS']) {
+            const response = await handler.fetch(new Request('https://bridge.test' + path, { method, headers: { Origin: ORIGIN } }), env);
+            expect(response.status).toBe(404);
+            expect(response.headers.has('Access-Control-Allow-Origin')).toBe(false);
+        }
+    }
 });

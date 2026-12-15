@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-    STREAM_LADDER, STREAM_PROFILE_PATH, checkStreamProfile, sortedJson, streamProfileHash, v1ProfileHashes,
+    STREAM_LADDER, STREAM_PROFILE_PATH, checkStreamProfile, sortedJson, streamProfileHash,
 } from './check-paid-media-v1.mjs';
 
 const CHECKER = fileURLToPath(new URL('./check-paid-media-v1.mjs', import.meta.url));
@@ -26,9 +26,9 @@ function fixture(overrides = {}) {
     return { stream: { hash: streamProfileHash(entry), ...entry } };
 }
 
-test('a descriptor of the OD19 shape passes and its hash follows the V1 sortedJson rule', () => {
+test('a descriptor of the OD19 shape passes and its hash follows the canonical sortedJson rule', () => {
     const document = fixture();
-    const hash = checkStreamProfile(document, { v1Hashes: v1ProfileHashes() });
+    const hash = checkStreamProfile(document);
     assert.match(hash, /^[0-9a-f]{64}$/);
     // Key order in the file does not matter: the hash covers the recursively sorted JSON.
     const { hash: _hash, ...entry } = document.stream;
@@ -66,8 +66,6 @@ test('every drift from the descriptor shape is refused', () => {
         [withHash({ ...base.stream, hash: 'a'.repeat(64) }), /hash drift/],
     ];
     for (const [document, pattern] of cases) assert.throws(() => checkStreamProfile(document), pattern, JSON.stringify(document).slice(0, 120));
-    // A Stream hash may never collide with a V1 Studio profile hash.
-    assert.throws(() => checkStreamProfile(base, { v1Hashes: [base.stream.hash] }), /differ from every V1/);
 });
 
 test('the CLI checks a path argument and fails with a message on drift', async () => {

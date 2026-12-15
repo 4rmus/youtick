@@ -16,10 +16,7 @@
     "transport": "google_chat_webhook",
     "selection_owner": "USER",
     "dispatcher": "scripts/pilot-alerts.mjs",
-    "schedule": ".github/workflows/pilot-alerts.yml",
-    "enable_variable": "PILOT_ALERTS_ENABLED",
-    "webhook_secret": "OPS_ALERT_CHAT_WEBHOOK_URL",
-    "monitor_token_secret": "PUBLIC_TESTNET_CLOUDFLARE_MONITOR_TOKEN",
+    "schedule": null,
     "evaluation_window_minutes": 10,
     "fail_closed_alerts": ["read_model_telemetry_missing", "pilot_alerts_query_failed", "pilot_alerts_query_invalid", "pilot_alerts_not_configured"],
     "envelope_schema": "youtick.pilot-alert.v1",
@@ -71,18 +68,9 @@
   ],
   "acceptance_gates": [
     {
-      "id": "legacy_v2_shadow_mismatch_ratio",
-      "source_status": "SOURCE_READY",
-      "source_event": "playback_shadow_authorization_compared",
-      "numerator_filter": { "decisionMatch": false },
-      "operator": "=",
-      "threshold": 0,
-      "unit": "ratio"
-    },
-    {
       "id": "upload_resume_success_ratio",
-      "source_status": "SOURCE_PARTIAL",
-      "source_receipt": "youtick.livepeer-tus-resume-canary.v1",
+      "source_status": "EXTERNAL_EVIDENCE_REQUIRED",
+      "source_receipt": "pilot_evidence_packet",
       "operator": ">=",
       "threshold": 0.99,
       "unit": "ratio",
@@ -119,8 +107,8 @@
   "objectives": [
     {
       "id": "playback_cache_hit_p95_ms",
-      "source_event": "stateless_playback_authorization_completed",
-      "filter": { "cacheResult": "HIT" },
+      "source_event": "ticket_playback_authorization_completed",
+      "filter": { "providerCacheHit": true },
       "field": "latencyMs",
       "percentile": 95,
       "operator": "<",
@@ -129,11 +117,11 @@
     },
     {
       "id": "playback_internal_error_ratio",
-      "source_event": "stateless_playback_request_failed",
+      "source_event": "ticket_playback_request_failed",
       "filter": { "httpCodeMin": 500 },
       "denominator_events": [
-        "stateless_playback_authorization_completed",
-        "stateless_playback_request_failed"
+        "ticket_playback_authorization_completed",
+        "ticket_playback_request_failed"
       ],
       "operator": "<",
       "threshold": 0.005,

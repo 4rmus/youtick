@@ -43,7 +43,7 @@ describe('Stream intents: provider selection', () => {
         ['flag absent refuses the Stream hash', { MEDIA_PROVIDER_STREAM_ENABLED: undefined }, STREAM_PROFILE_HASH, false],
         ['flag on accepts the Stream hash', {}, STREAM_PROFILE_HASH, true],
         ['flag on makes Market V2 Stream-only', {}, STUDIO_HASH, false],
-        ['flag off keeps Studio hashes on Market V2', { MEDIA_PROVIDER_STREAM_ENABLED: 'false' }, STUDIO_HASH, true],
+        ['flag off cannot restore Studio hashes on Market V2', { MEDIA_PROVIDER_STREAM_ENABLED: 'false' }, STUDIO_HASH, false],
         ['an unknown hash stays refused', {}, '0'.repeat(64), false],
     ] as const)('%s', async (_case, overrides, hash, accepted) => {
         const { env, forwarded } = forwardingEnv(overrides as Partial<Env>);
@@ -138,8 +138,8 @@ describe('Stream webhook ingress', () => {
         expect((await handler.fetch(await signedStreamWebhook(body), disabled.env)).status).toBe(503);
     });
 
-    it('never lets a Studio-signed body through the Stream route or a Stream body through the Studio route', async () => {
-        const { env, jobFetch } = ingress({ LIVEPEER_WEBHOOK_SECRET: 'test-livepeer-webhook-secret' });
+    it('rejects a Stream body on the retired Studio route', async () => {
+        const { env, jobFetch } = ingress({});
         const body = await streamVideo('webhook-ready.json');
         const studioRoute = await handler.fetch(await signedStreamWebhook(body, {
             url: 'https://bridge.youtick.net/v1/livepeer-webhooks',

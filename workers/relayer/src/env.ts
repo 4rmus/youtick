@@ -34,7 +34,7 @@ export interface Env {
     TICKET_DAILY_DEVICE_LIMIT?: string;
     /**
      * Comma-separated SHA-256 hex digests (lowercase) of the media profiles an upload may name in
-     * `profile_config_sha256` (gate M2-G7). Unset or empty: any 64-hex digest, as before. A set but
+     * `profile_config_sha256` (gate M2-G7). Unset or empty allows only the Stream descriptor. A set but
      * malformed list refuses every upload (`uploads_misconfigured`) rather than allowing every digest;
      * the other routes keep working.
      */
@@ -75,7 +75,7 @@ export interface RelayerConfig {
     /** Null unless both device limits are set and well-formed: the device routes are then off. */
     devices: { dailyLimit: string; ticketDailyLimit: string } | null;
     /**
-     * Null when `UPLOAD_PROFILE_HASH_ALLOWLIST` is unset or empty (no profile hash restriction);
+     * Null when `UPLOAD_PROFILE_HASH_ALLOWLIST` is unset or empty (Stream only);
      * `'invalid'` when it is set but malformed (uploads refused).
      */
     uploadProfileHashAllowlist: string[] | null | 'invalid';

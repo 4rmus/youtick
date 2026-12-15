@@ -23,9 +23,7 @@ function CurrentWorks(props: Props) {
 }
 
 function RecentWorks(props: Props) {
-    // Only the public-testnet read model verifies its network and market. Elsewhere
-    // request one recent Market page, shared across artists, without polling Discover.
-    const creator = FEATURE_FLAGS.enableDerivedReadModel && FEATURE_FLAGS.publicTestnetVideoV1 ? props.item.creator_id : null;
+    const creator = FEATURE_FLAGS.enableDerivedReadModel ? props.item.creator_id : null;
     const { data } = useQuery({
         queryKey: ['screeningSuggestions', NEAR_NETWORK, NEAR_CONFIG.marketContractId, creator],
         queryFn: async () => creator

@@ -1,8 +1,8 @@
 import { APP_CONFIG, FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 import {
-    parseLivepeerPublication,
-    type LivepeerPublication,
-} from '@/lib/livepeer-publication';
+    parseMediaPublication,
+    type MediaPublication,
+} from '@/lib/media-publication';
 
 const ACCOUNT_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$/;
 const HASH_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -11,7 +11,7 @@ const CURSOR_PATTERN = /^[A-Za-z0-9_-]{1,512}$/;
 type Watermark = { block_height: number; block_hash: string };
 
 export type MarketPublicationPage = {
-    items: LivepeerPublication[];
+    items: MediaPublication[];
     nextCursor: string | null;
     watermark: Watermark;
 };
@@ -53,7 +53,7 @@ async function readPublicationPage(
     if (cursor) query.searchParams.set('cursor', cursor);
     const page = await requestJson(query);
     const watermark = parseWatermark(page.watermark);
-    if ((FEATURE_FLAGS.publicTestnetVideoV1 && (page.network !== NEAR_NETWORK || page.contract_id !== NEAR_CONFIG.marketContractId))
+    if (page.network !== NEAR_NETWORK || page.contract_id !== NEAR_CONFIG.marketContractId
         || page.schema !== schema
         || (creatorId !== null && page.creator_id !== creatorId)
         || !Array.isArray(page.items) || page.items.length > limit
@@ -70,7 +70,7 @@ async function readPublicationPage(
         }
         const id = (item as Record<string, unknown>).publication_id;
         if (typeof id !== 'string') throw new Error('invalid_market_read_model_page');
-        const publication = parseLivepeerPublication(item, id);
+        const publication = parseMediaPublication(item, id);
         if ((activeOnly && publication.availability !== 'ACTIVE')
             || (creatorId !== null && publication.creator_id !== creatorId)) {
             throw new Error('invalid_market_read_model_page');

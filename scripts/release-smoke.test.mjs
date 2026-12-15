@@ -355,6 +355,23 @@ test('release smoke can exclude candidate-only mutations and still identifies th
         browserRunner: async () => ({ channel: 'fixture', routes: ['/', '/tr'] }),
     };
 
+    const retired = await runReleaseSmoke({
+        ...input,
+        expectedBridgeEnabled: false,
+        fetchImpl: async (value, init) => {
+            const url = new URL(value);
+            if (url.hostname === 'web.test') return fetchImpl(value, init);
+            if (url.pathname === '/__health') {
+                const health = await (await fetchImpl(value, init)).json();
+                return Response.json({ ...health, mediaRuntime: 'retired' });
+            }
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        },
+    });
+    assert.equal(retired.bridge.mutation_statuses['/v1/livepeer-webhooks'], 404);
+    assert.equal(retired.bridge.allowed_preflight_status, 404);
+    assert.equal(retired.bridge.denied_preflight_status, 404);
+
     const previous = await runReleaseSmoke({
         ...input,
         includePlaybackV2: false,

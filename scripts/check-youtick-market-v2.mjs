@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const protocolDir = resolve(root, "protocol/youtick-market-v2");
+const streamHash = readJson(resolve(root, "protocol/paid-media-v1/stream-profile.json")).stream.hash;
 const vectorsPath = resolve(protocolDir, "golden-vectors.json");
 const schema = readJson(resolve(protocolDir, "schema.json"));
 
@@ -156,7 +157,7 @@ export function uploadMessage({ job_id, title, price_usdc, expected_source_bytes
     && !/[\p{Cc}]/u.test(title), `title must be 1-${MAX_TITLE_BYTES} bytes without control characters`);
   assert(BigInt(decimal(price_usdc, U128_MAX)) >= MIN_TICKET_PRICE_USDC_MICRO, "price_usdc must be at least 5.000000");
   assert(BigInt(decimal(expected_source_bytes, MAX_SOURCE_BYTES)) >= 1n, "expected_source_bytes must be at least 1");
-  assert(/^[0-9a-f]{64}$/.test(profile_config_sha256), "profile_config_sha256 must be lower-case hex");
+  assert(profile_config_sha256 === streamHash, "expected the Stream profile hash");
   publicKeyRaw(upload_public_key);
   return {
     action: UPLOAD_ACTION,
@@ -222,7 +223,7 @@ const FIXTURE = {
   upload_title: "Stüdyo kaydı: açılış gecesi",
   upload_price_usdc_micro: "5000000",
   upload_source_bytes: "734003200",
-  profile_config_sha256: "96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77",
+  profile_config_sha256: streamHash,
   delegate_nonce: "187000000000001",
   delegate_max_block_height: "187001200",
 };

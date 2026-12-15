@@ -22,8 +22,7 @@ features:
     details: Playback requires a current ticket, a listed device and an active publication in final state before a short-lived token is issued.
 ---
 
-Everything here runs on NEAR testnet. V2 (NEAR Auth, tickets, Cloudflare Stream)
-is the current line; V1 (wallet, Livepeer Studio) is a closed pilot. See the
+Market V2 on NEAR testnet uses NEAR Auth for sign-in and Cloudflare Stream for video. See the
 [architecture](architecture/README.md) and the
 [V2 testnet runbook](v2-testnet-runbook.md).
 

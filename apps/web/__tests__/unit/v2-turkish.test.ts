@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UploadForm, uploadErrorMessage } from '@/components/v2/UploadForm';
 import { MyTickets } from '@/components/v2/MyTickets';
 import { InviteAccept } from '@/components/v2/InviteAccept';
-import { LivepeerAdmissionDeniedError } from '@/lib/livepeer-upload';
+import { MediaAdmissionDeniedError } from '@/lib/media-upload';
 
 const ui = vi.hoisted(() => ({
     tr: true, market: 'market.testnet', uploads: true, status: 'signed_out', invite: null as null | { error: string } | { amountMicro: string },
@@ -13,7 +13,7 @@ vi.mock('next/image', () => ({ default: () => null }));
 vi.mock('@/hooks/useBrowserLanguages', () => ({ useBrowserLanguages: () => ({ turkish: ui.tr, languages: [ui.tr ? 'tr-TR' : 'en-GB'] }) }));
 vi.mock('@/lib/constants', async original => {
     const constants = await original<typeof import('@/lib/constants')>();
-    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, get enablePaidMediaLivepeerV1() { return ui.uploads; } } };
+    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, get enableStream() { return ui.uploads; } } };
 });
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
     useNearAuthV2: () => ({
@@ -48,8 +48,8 @@ describe('Turkish creator screens', () => {
     it('distinguishes a refused upload from an already paid one without leaking unknown errors', () => {
         expect(uploadErrorMessage(new Error('provider_admission_closed'), false, true)).toContain('Ücret alınmadı');
         expect(uploadErrorMessage(new Error('provider_admission_closed'), true, true)).toContain('Ücret ödendi');
-        expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('daily_limit', null), false, true)).toContain('UTC');
-        expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('source_too_large', null), false, true)).toContain('boyutu');
+        expect(uploadErrorMessage(new MediaAdmissionDeniedError('daily_limit', null), false, true)).toContain('UTC');
+        expect(uploadErrorMessage(new MediaAdmissionDeniedError('source_too_large', null), false, true)).toContain('boyutu');
         expect(uploadErrorMessage(new Error('near_auth_login_cancelled'), true, true)).toContain('Önceki ödemen geçerli');
         expect(uploadErrorMessage(new Error('near_auth_login_cancelled'), true)).not.toContain('payment was not approved');
         expect(uploadErrorMessage(new Error('internal-marker'), true, true)).not.toMatch(/internal-marker|Resume/);

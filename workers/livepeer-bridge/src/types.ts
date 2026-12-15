@@ -7,8 +7,7 @@ import type {
 
 export type JsonObject = Record<string, unknown>;
 export type LivepeerSourceType = MediaSourceType;
-// V1 deployments keep the Livepeer-named profile; Market V2 (gate MC) uses the provider-neutral id.
-export type MediaProfileId = 'paid-media-livepeer-v1' | 'paid-media-v1';
+export type MediaProfileId = 'paid-media-v1';
 export type UploadIntentBody = {
     job_id: string;
     generation: number;
@@ -17,14 +16,14 @@ export type UploadIntentBody = {
     source_type: LivepeerSourceType;
     profile_id: MediaProfileId;
     profile_config_sha256: string;
-    recovery?: 'reconcile' | 'resume';
+    recovery?: 'reconcile';
 };
 export type ControlEnvelope = {
     domain: 'youtick.paid-media-livepeer-v1.control';
     version: '2' | '3';
     method: 'POST';
     route: '/v1/upload-intents' | '/v1/upload-heartbeats'
-        | '/v1/upload-cancellations' | '/v1/playback-tokens';
+        | '/v1/upload-cancellations';
     network: 'testnet' | 'mainnet';
     contract_id: string;
     account_id: string;
@@ -74,22 +73,6 @@ export type OnChainJob = {
     fee_usd_micro?: unknown;
     fee_quote_hash?: unknown;
 };
-export type PublicTestnetBetaJob = {
-    creator_id: string;
-    generation: number;
-    request_sha256: string;
-    sponsor_quote_id: string;
-    admitted_at_ms: string;
-    deadline_at_ms: string;
-};
-export type PublicTestnetBetaState = {
-    version: number;
-    started_at_ms: string;
-    upload_closes_at_ms: string;
-    ends_at_ms: string;
-    closed_at_ms: string | null;
-    total_job_count: number;
-};
 export type JobState = 'AUTHORIZED' | 'LEASED' | 'PROVIDER_CREATE_PENDING'
     | 'CREATE_PENDING' | 'CREATE_AMBIGUOUS' | 'UPLOAD_READY'
     | 'UPLOADING' | 'PROCESSING' | 'READY_VERIFIED' | 'FINALIZE_QUEUED'
@@ -111,9 +94,7 @@ export type JobRecord = {
     createdAtMs: number;
     stateChangedAtMs?: number;
     terminalAtMs?: number;
-    // Absent on every record written before the provider boundary: absent means 'studio'.
     provider?: MediaProviderKind;
-    // Studio jobs always record the creating API token name; other adapters do not have one.
     apiTokenName?: string;
     leaseId?: string;
     leaseExpiresAtMs?: number;

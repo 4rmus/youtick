@@ -1286,26 +1286,6 @@ function domainTargets(target) {
     return target === 'public-testnet' ? { ...TARGETS[target], readModel: PUBLIC_TESTNET_READ_MODEL } : TARGETS[target];
 }
 
-async function requirePublicQueue(api, accountId, config) {
-    const names = [config.bridge.LIVEPEER_QUEUE_NAME, config.bridge.LIVEPEER_DLQ_NAME];
-    const queues = [];
-    for (const name of names) {
-        const records = await api(`/accounts/${accountId}/queues?name=${encodeURIComponent(name)}`);
-        const matches = Array.isArray(records) ? records.filter((entry) => entry.queue_name === name) : [];
-        if (matches.length !== 1 || !/^[a-f0-9]{32}$/.test(matches[0].queue_id)) fail('public_queue_binding_unproven');
-        queues.push(matches[0]);
-    }
-    if (queues[0].queue_id === queues[1].queue_id) fail('public_queue_binding_unproven');
-    const consumers = await api(`/accounts/${accountId}/queues/${queues[0].queue_id}/consumers`);
-    const consumer = consumers?.[0];
-    const workerNames = [consumer?.script_name, consumer?.script].filter((name) => name !== undefined);
-    if (!Array.isArray(consumers) || consumers.length !== 1 || consumer.type !== 'worker'
-        || workerNames.length === 0 || workerNames.some((name) => name !== PUBLIC_TESTNET_TARGET.bridge.worker)
-        || consumer.dead_letter_queue !== names[1]
-        || consumer.settings?.batch_size !== 10 || consumer.settings?.max_concurrency !== 1
-        || consumer.settings?.max_retries !== 3 || consumer.settings?.max_wait_time_ms !== 5000) fail('public_queue_consumer_unproven');
-}
-
 function validDomainRecord(record) {
     return record && typeof record.id === 'string' && VERSION_RE.test(record.id)
         && typeof record.hostname === 'string'
@@ -1620,15 +1600,9 @@ export async function deployRelease({
     nearRpcUrl: nearRpcUrlValue = process.env.NEAR_RPC_URL,
     oneClickApiKey: oneClickApiKeyValue = process.env.ONECLICK_API_KEY,
     formsTurnstileSecret: formsTurnstileSecretValue = process.env.FORMS_TURNSTILE_SECRET,
-    livepeerApiKey: livepeerApiKeyValue = process.env.LIVEPEER_API_KEY,
-    livepeerWebhookSecret: livepeerWebhookSecretValue = process.env.LIVEPEER_WEBHOOK_SECRET,
-    livepeerJwtPrivateKey: livepeerJwtPrivateKeyValue = process.env.LIVEPEER_JWT_PRIVATE_KEY,
-    paidMediaOperatorToken: paidMediaOperatorTokenValue = process.env.LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN,
-    nearOperatorPrivateKey: nearOperatorPrivateKeyValue = process.env.NEAR_OPERATOR_PRIVATE_KEY,
-    creatorFeeQuotePrivateKey: creatorFeeQuotePrivateKeyValue = process.env.CREATOR_FEE_QUOTE_PRIVATE_KEY,
-    nearSponsorRelayerPrivateKey: nearSponsorRelayerPrivateKeyValue = process.env.NEAR_SPONSOR_RELAYER_PRIVATE_KEY,
     sleepFn = (milliseconds) => new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds)),
 } = {}) {
+    if (target === 'public-testnet') fail('retired_media_target');
     if (!Object.hasOwn(TARGETS, target)) fail('target_invalid');
     if (!GIT_SHA_RE.test(sha || '')) fail('sha_invalid');
     if (rollbackTest && !['true', 'false'].includes(rollbackTest)) fail('rollback_test_flag_invalid');
@@ -1637,49 +1611,14 @@ export async function deployRelease({
     const receiptOutput = resolve(receiptValue || '');
     const repoRoot = await realpath(resolve(repoValue));
     const release = await readRelease(artifactDir, target, sha);
-    const oneClickApiKey = target === 'public-testnet' ? null : validateOneClickApiKey(oneClickApiKeyValue, true);
-    const publicMode = target === 'public-testnet' ? publicTestnetMode(release.config) : null;
-    // The public-testnet web Worker has no mail bindings: it gets no forms secret and shows no form.
-    const shownForms = target === 'public-testnet' ? [] : FORMS.filter(({ siteKey }) => release.config.web?.[siteKey]);
-    const formsTurnstileSecret = target === 'public-testnet' ? null : validateFormsTurnstileSecret(
+    if (release.config.bridge.LIVEPEER_BRIDGE_ENABLED !== 'false') fail('retired_media_target');
+    const oneClickApiKey = validateOneClickApiKey(oneClickApiKeyValue, true);
+    const shownForms = FORMS.filter(({ siteKey }) => release.config.web?.[siteKey]);
+    const formsTurnstileSecret = validateFormsTurnstileSecret(
         formsTurnstileSecretValue,
         FORMS.map(({ siteKey }) => release.config.web?.[siteKey]).filter(Boolean),
     );
     if (shownForms.length && !formsTurnstileSecret) fail('forms_turnstile_secret_missing');
-    const sponsorCanary = release.config.bridge.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true';
-    const previewSecrets = target !== 'production' ? {
-        LIVEPEER_API_KEY: validatePreviewSecret(livepeerApiKeyValue, 'livepeer_api_key'),
-        LIVEPEER_WEBHOOK_SECRET: validatePreviewSecret(
-            livepeerWebhookSecretValue,
-            'livepeer_webhook_secret',
-        ),
-        LIVEPEER_JWT_PRIVATE_KEY: validatePreviewSecret(
-            livepeerJwtPrivateKeyValue,
-            'livepeer_jwt_private_key',
-        ),
-        LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: validatePreviewSecret(
-            paidMediaOperatorTokenValue,
-            'paid_media_operator_token',
-            /^.{32,4096}$/u,
-        ),
-        NEAR_OPERATOR_PRIVATE_KEY: validatePreviewSecret(
-            nearOperatorPrivateKeyValue,
-            'near_operator_private_key',
-            /^ed25519:[1-9A-HJ-NP-Za-km-z]{80,100}$/,
-        ),
-        ...((sponsorCanary || publicMode === 'drain') ? {
-            CREATOR_FEE_QUOTE_PRIVATE_KEY: validatePreviewSecret(
-                creatorFeeQuotePrivateKeyValue,
-                'creator_fee_quote_private_key',
-                /^(?=.{64,}$)[A-Za-z0-9+/]+={0,2}$/,
-            ),
-            NEAR_SPONSOR_RELAYER_PRIVATE_KEY: validatePreviewSecret(
-                nearSponsorRelayerPrivateKeyValue,
-                'near_sponsor_relayer_private_key',
-                /^ed25519:[1-9A-HJ-NP-Za-km-z]{80,100}$/,
-            ),
-        } : {}),
-    } : {};
 
     const tempRoot = await mkdtemp(join(tmpdir(), 'youtick-cloudflare-release-'));
     try {
@@ -1689,7 +1628,6 @@ export async function deployRelease({
             canonicalJson({
                 NEAR_RPC_URL: nearRpcUrl,
                 ...(oneClickApiKey ? { ONECLICK_API_KEY: oneClickApiKey } : {}),
-                ...previewSecrets,
             }),
             { flag: 'wx', mode: 0o600 },
         );
@@ -1723,7 +1661,6 @@ export async function deployRelease({
         const sanitized = await writeSanitizedConfigs(extracted, target, release.config);
         if (!/^[a-f0-9]{32}$/.test(cloudflareZoneId || '')) fail('cloudflare_zone_id_invalid');
         const api = createCloudflareApi(cloudflareFetch, cloudflareAccountId, cloudflareApiToken);
-        if (publicMode === 'acceptance') await requirePublicQueue(api, cloudflareAccountId, release.config);
         const beforeDomains = await inspectDomainBindings(
             api,
             cloudflareAccountId,
@@ -1731,7 +1668,6 @@ export async function deployRelease({
             target,
             'before',
         );
-        if (publicMode && publicMode !== 'closed' && Object.values(beforeDomains.states).some((state) => state !== 'attached')) fail('public_testnet_closed_bootstrap_required');
         await verifyClassicRoutes(
             api, [cloudflareZoneId], target, target === 'production' ? beforeDomains.rootHosts : [],
         );
@@ -1746,7 +1682,7 @@ export async function deployRelease({
         const runByComponent = {
             web: await makeWranglerRunner(binaries.web, tempRoot, { echo: echoWrangler, label: 'web' }),
             bridge: await makeWranglerRunner(binaries.bridge, tempRoot, { echo: echoWrangler, label: 'bridge' }),
-            ...(['preview', 'public-testnet'].includes(target) ? {
+            ...(target === 'preview' ? {
                 readModel: await makeWranglerRunner(
                     binaries.readModel ?? binaries.bridge,
                     tempRoot,
@@ -1761,7 +1697,7 @@ export async function deployRelease({
             bridge: componentArgs(
                 'bridge', target, extracted.bridge, release.config, sanitized, bridgeSecretsFile,
             ),
-            ...(['preview', 'public-testnet'].includes(target) ? {
+            ...(target === 'preview' ? {
                 readModel: componentArgs(
                     'readModel', target, extracted.readModel, release.config, sanitized, bridgeSecretsFile,
                 ),
@@ -1776,7 +1712,7 @@ export async function deployRelease({
                 component: 'bridge', target, sha, run: runByComponent.bridge, args: argsByComponent.bridge,
                 bootstrapAllowed: beforeDomains.states.bridge === 'missing',
             }),
-            ...(['preview', 'public-testnet'].includes(target) ? {
+            ...(target === 'preview' ? {
                 readModel: await prepareComponent({
                     component: 'readModel', target, sha,
                     run: runByComponent.readModel,
@@ -1831,42 +1767,29 @@ export async function deployRelease({
                 `YouTick ${target} candidate ${sha}`,
             );
 
-            // Closing must still apply when the old backend is unhealthy; never reopen on failed verification.
-            if (!publicMode || publicMode === 'acceptance') {
-                await smokeFn(smokeInput(target, candidateWebUrl, {
-                    bridgeUrl: candidateBridgeUrl,
-                    expectedBridgeVersion: prepared.bridge.previous,
-                    expectedBridgeEnabled: null,
-                    ...(publicMode ? { publicTestnetMode: 'observe',
-                        ...(beforeDomains.states.readModel === 'attached' ? { expectedReadModel: {
-                            url: `https://${PUBLIC_TESTNET_READ_MODEL.domain}`, versionId: prepared.readModel.previous,
-                            contractId: release.config.bridge.MARKET_CONTRACT_ID, startBlockHeight: release.config.bridge.READ_MODEL_START_BLOCK_HEIGHT, enabled: null,
-                        } } : {}),
-                    } : {}),
-                    expectedSponsoredUploadReady: null,
-                    bridgeBootstrap: prepared.bridge.bootstrap,
-                    includePlaybackV2: false,
-                    includeProviderAssetDelete: false,
-                }));
-                await smokeFn(smokeInput(target, candidateWebUrl, {
-                    bridgeUrl: candidateBridgeUrl,
-                    overrideWorker: TARGETS[target].bridge.worker,
-                    overrideVersion: prepared.bridge.candidate,
-                    expectedBridgeVersion: prepared.bridge.candidate,
-                    expectedBridgeEnabled: release.config.bridge.LIVEPEER_BRIDGE_ENABLED === 'true',
-                    expectedUploadReady:
-                        release.config.bridge.LIVEPEER_NEW_UPLOADS_ENABLED === 'true',
-                    expectedPlaybackReady:
-                        release.config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED === 'true',
-                    expectedSponsoredUploadReady:
-                        release.config.bridge.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true',
-                    expectedPublicBetaRateLimitReady:
-                        (target === 'public-testnet' || release.config.bridge.LIVEPEER_NEW_UPLOADS_ENABLED === 'true'
-                        && release.config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED === 'true'
-                        && release.config.bridge.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true'),
-                    ...(publicMode ? { publicTestnetMode: publicMode } : {}),
-                }));
-            }
+            await smokeFn(smokeInput(target, candidateWebUrl, {
+                bridgeUrl: candidateBridgeUrl,
+                expectedBridgeVersion: prepared.bridge.previous,
+                expectedBridgeEnabled: null,
+                expectedSponsoredUploadReady: null,
+                bridgeBootstrap: prepared.bridge.bootstrap,
+                includePlaybackV2: false,
+                includeProviderAssetDelete: false,
+            }));
+            await smokeFn(smokeInput(target, candidateWebUrl, {
+                bridgeUrl: candidateBridgeUrl,
+                overrideWorker: TARGETS[target].bridge.worker,
+                overrideVersion: prepared.bridge.candidate,
+                expectedBridgeVersion: prepared.bridge.candidate,
+                expectedBridgeEnabled: release.config.bridge.LIVEPEER_BRIDGE_ENABLED === 'true',
+                expectedUploadReady:
+                    release.config.bridge.LIVEPEER_NEW_UPLOADS_ENABLED === 'true',
+                expectedPlaybackReady:
+                    release.config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED === 'true',
+                expectedSponsoredUploadReady:
+                    release.config.bridge.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true',
+                expectedPublicBetaRateLimitReady: false,
+            }));
 
             promotionStarted = true;
             if (prepared.readModel) {
@@ -1927,7 +1850,6 @@ export async function deployRelease({
                     'read_model_promoted',
                 );
             }
-            if (publicMode === 'acceptance') await requirePublicQueue(api, cloudflareAccountId, release.config);
             await runPostPromotionSmoke(
                 smokeFn,
                 smokeInput(target, `https://${TARGETS[target].web.domain}`, {
@@ -1939,16 +1861,7 @@ export async function deployRelease({
                         release.config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED === 'true',
                     expectedSponsoredUploadReady:
                         release.config.bridge.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true',
-                    expectedPublicBetaRateLimitReady:
-                        target === 'public-testnet' || release.config.bridge.LIVEPEER_NEW_UPLOADS_ENABLED === 'true'
-                        && release.config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED === 'true'
-                        && release.config.bridge.LIVEPEER_SPONSORED_UPLOADS_ENABLED === 'true',
-                    ...(publicMode ? { publicTestnetMode: publicMode, expectedReadModel: {
-                        url: `https://${PUBLIC_TESTNET_READ_MODEL.domain}`, versionId: prepared.readModel.candidate,
-                        contractId: release.config.bridge.MARKET_CONTRACT_ID,
-                        startBlockHeight: release.config.bridge.READ_MODEL_START_BLOCK_HEIGHT, enabled: publicMode !== 'closed',
-                        ingestionEnabled: publicReadModelIngestionEnabled(release.config),
-                    } } : {}),
+                    expectedPublicBetaRateLimitReady: false,
                 }),
                 sleepFn,
                 createdDomains,
@@ -1996,7 +1909,7 @@ export async function deployRelease({
                     recoveryErrors.push(cleanupError);
                 }
             }
-            if (promotionStarted && (!publicMode || publicMode === 'acceptance')) {
+            if (promotionStarted) {
                 try {
                     await restorePrevious(runByComponent, argsByComponent, prepared, sha);
                 } catch (rollbackError) {
@@ -2013,7 +1926,6 @@ export async function deployRelease({
             schemaVersion: 1,
             sha,
             environment: target,
-            ...(publicMode ? { mode: publicMode } : {}),
             manifestSha256: release.manifestHash,
             web: {
                 worker: TARGETS[target].web.worker,
@@ -2032,9 +1944,6 @@ export async function deployRelease({
             ...(prepared.readModel ? {
                 readModel: {
                     worker: argsByComponent.readModel.expected.worker,
-                    ...(publicMode ? { domain: PUBLIC_TESTNET_READ_MODEL.domain,
-                        contractId: release.config.bridge.MARKET_CONTRACT_ID,
-                        startBlockHeight: release.config.bridge.READ_MODEL_START_BLOCK_HEIGHT } : {}),
                     previousVersionId: prepared.readModel.previous,
                     versionId: prepared.readModel.candidate,
                     bootstrap: prepared.readModel.bootstrap,
@@ -2069,7 +1978,7 @@ async function main(args = process.argv.slice(2)) {
         return;
     }
     if (args.length !== 5 || args[0] !== 'deploy') {
-        throw new Error('usage: cloudflare-release.mjs <write-bridge-wrangler <output>|write-read-model-wrangler <output>|deploy <preview|production|public-testnet> <sha> <artifact-dir> <receipt-output>>');
+        throw new Error('usage: cloudflare-release.mjs <write-bridge-wrangler <output>|write-read-model-wrangler <output>|deploy <preview|production> <sha> <artifact-dir> <receipt-output>>');
     }
     await deployRelease({
         target: args[1],

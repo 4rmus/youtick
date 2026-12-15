@@ -1,3 +1,4 @@
+import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readPublicScreening, screeningCard } from '@/lib/v2/screening-card';
 import { GET } from '@/app/(site)/(viewer)/(v2)/tickets/cover/route';
@@ -5,12 +6,12 @@ import type { V2Config } from '@/lib/v2/config';
 
 vi.mock('@/lib/constants', async original => ({
     ...await original<typeof import('@/lib/constants')>(),
-    APP_CONFIG: { publicAppUrl: 'https://app.example', livepeerBridgeUrl: 'https://bridge.example' },
+    APP_CONFIG: { publicAppUrl: 'https://app.example', mediaBridgeUrl: 'https://bridge.example' },
 }));
 
 const config = { marketContractId: 'v2.testnet', relayerUrl: 'https://relay.example', bridgeUrl: 'https://bridge.example' } as V2Config;
 vi.mock('@/lib/v2/config', () => ({ v2Config: () => config }));
-const item = { publication_id: 'film:1', title: 'Gece Konseri', generation: 3, availability: 'ACTIVE',
+const item = { ...STREAM_PROFILE, publication_id: 'film:1', title: 'Gece Konseri', generation: 3, availability: 'ACTIVE',
     creator_id: 'a'.repeat(64), playback_id: 'private-stream', price_usdc: '7500000', published_at_ms: 123456789 };
 const rpc = (value: unknown) => Response.json({ result: { result: [...new TextEncoder().encode(JSON.stringify(value))] } });
 const requestHeaders = new Headers({ 'cf-connecting-ip': '192.0.2.1', 'x-forwarded-host': 'other.example' });

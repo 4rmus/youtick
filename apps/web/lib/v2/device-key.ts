@@ -1,6 +1,6 @@
 // The V2 playback device key: a non-extractable Ed25519 WebCrypto key per network, Market and
 // origin, kept in IndexedDB. Tickets list it in `devices`; the Bridge checks playback requests
-// against that list. It is separate from the V1 wallet device session.
+// against that list.
 import { baseEncode } from 'near-api-js';
 import { base64Encode, hexEncode } from '../crypto/codec';
 

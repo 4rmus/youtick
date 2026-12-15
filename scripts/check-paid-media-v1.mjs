@@ -2,8 +2,7 @@
 //
 // stream-profile.json holds one entry, `stream`: the Cloudflare Stream profile a Market V2 upload names
 // in `profile_config_sha256`. Its `hash` is the SHA-256 of the UTF-8 JSON of the entry without `hash`,
-// keys sorted recursively, no whitespace: the `sortedJson` rule of check-paid-media-livepeer-v1.mjs.
-// The V1 directory protocol/paid-media-livepeer-v1 stays frozen; its profiles never move here.
+// keys sorted recursively, no whitespace.
 //
 //   node scripts/check-paid-media-v1.mjs [path-to-stream-profile.json]
 import { createHash } from "node:crypto";
@@ -13,7 +12,6 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const STREAM_PROFILE_PATH = resolve(root, "protocol/paid-media-v1/stream-profile.json");
-const V1_PROFILES_PATH = resolve(root, "protocol/paid-media-livepeer-v1/profiles.json");
 
 const ENTRY_KEYS = ["codec", "container", "hash", "maxDurationSecondsCap", "policy", "profiles", "provider"];
 // The ladder recorded on Cloudflare Stream (sandbox spike 2026-10-21, 1920x1080 source): five H.264
@@ -29,7 +27,7 @@ export const STREAM_LADDER = Object.freeze([
 // owner decision that changes the descriptor hash and the release constant STREAM_MAX_DURATION_SECONDS.
 export const MAX_DURATION_SECONDS_CAP = 7200;
 
-/** The canonical JSON the hash covers; identical to `sortedJson` in check-paid-media-livepeer-v1.mjs. */
+/** The canonical JSON the hash covers. */
 export const sortedJson = (value) => JSON.stringify(value, (_key, entry) =>
   entry && typeof entry === "object" && !Array.isArray(entry)
     ? Object.fromEntries(Object.entries(entry).sort(([left], [right]) => left.localeCompare(right))) : entry);
@@ -48,11 +46,7 @@ function sameKeys(value, keys) {
   return isObject(value) && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
 }
 
-/**
- * Throws on the first problem; returns the descriptor hash. `v1Hashes` are the frozen V1 profile hashes,
- * which a Stream hash must never equal (the Bridge selects the adapter by hash).
- */
-export function checkStreamProfile(document, { v1Hashes = [] } = {}) {
+export function checkStreamProfile(document) {
   assert(sameKeys(document, ["stream"]), "stream-profile.json must hold exactly one entry, `stream`");
   const entry = document.stream;
   assert(sameKeys(entry, ENTRY_KEYS), `stream must have exactly the keys ${ENTRY_KEYS.join(", ")}`);
@@ -78,12 +72,7 @@ export function checkStreamProfile(document, { v1Hashes = [] } = {}) {
   });
   assert(typeof entry.hash === "string" && /^[0-9a-f]{64}$/.test(entry.hash), "stream.hash must be 64 lowercase hex characters");
   assert(entry.hash === streamProfileHash(entry), "stream.hash drift: it must equal SHA-256 of the sorted-key JSON of the entry without hash");
-  assert(!v1Hashes.includes(entry.hash), "stream.hash must differ from every V1 profile hash");
   return entry.hash;
-}
-
-export function v1ProfileHashes(path = V1_PROFILES_PATH) {
-  return Object.values(JSON.parse(readFileSync(path, "utf8"))).map((profile) => profile.hash);
 }
 
 function assert(condition, message) {
@@ -104,12 +93,17 @@ if (isMain()) {
   try {
     text = readFileSync(path, "utf8");
   } catch {
-    // The descriptor is committed by the Bridge gate of M2 in the same push as this checker's CI step.
     console.error(`stream descriptor missing: ${relative(root, path) || path}`);
     process.exit(1);
   }
   try {
-    const hash = checkStreamProfile(JSON.parse(text), { v1Hashes: v1ProfileHashes() });
+    const hash = checkStreamProfile(JSON.parse(text));
+    if (path === STREAM_PROFILE_PATH) {
+      const contract = readFileSync(resolve(root, "contracts/market-v2/src/lib.rs"), "utf8");
+      const schema = JSON.parse(readFileSync(resolve(root, "protocol/youtick-market-v2/schema.json"), "utf8"));
+      assert(contract.match(/const STREAM_PROFILE_HASH: &str =\s*"([0-9a-f]{64})"/)?.[1] === hash, "Market V2 descriptor mismatch");
+      assert(Object.values(schema.$defs).some(def => def.properties?.profile_config_sha256?.const === hash), "Upload schema descriptor mismatch");
+    }
     console.log(`paid-media-v1 stream profile OK (${hash})`);
   } catch (error) {
     console.error(`paid-media-v1 stream profile: ${error.message}`);

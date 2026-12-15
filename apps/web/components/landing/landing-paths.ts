@@ -8,7 +8,5 @@ export const LANDING_NAV_PATHS: readonly string[] = ['/', '/tr', '/apply', '/tr/
 
 /** Closed viewer pages use the public navigation and the browser language. */
 export function isClosedViewerPage(pathname: string) {
-    if (FEATURE_FLAGS.enablePaidMediaLivepeerV1) return false;
-    return pathname === '/watch' || pathname === '/upload'
-        || (!FEATURE_FLAGS.enableDerivedReadModel && (pathname === '/profile' || pathname === '/discover'));
+    return pathname === '/discover' && !FEATURE_FLAGS.enableStream && !FEATURE_FLAGS.enableDerivedReadModel;
 }

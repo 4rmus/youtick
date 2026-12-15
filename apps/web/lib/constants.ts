@@ -4,7 +4,7 @@ export const NEAR_NETWORK: NetworkId =
     process.env.NEXT_PUBLIC_NEAR_NETWORK === 'testnet' ? 'testnet' : 'mainnet';
 
 function requiredPublicEnv(
-    name: 'NEXT_PUBLIC_MARKET_CONTRACT_ID' | 'NEXT_PUBLIC_ACCESS_CONTRACT_ID',
+    name: 'NEXT_PUBLIC_MARKET_CONTRACT_ID',
     rawValue: string | undefined,
 ): string {
     const value = rawValue?.trim();
@@ -22,36 +22,16 @@ export const NEAR_CONFIG = {
         'NEXT_PUBLIC_MARKET_CONTRACT_ID',
         process.env.NEXT_PUBLIC_MARKET_CONTRACT_ID,
     ),
-    accessContractId: requiredPublicEnv(
-        'NEXT_PUBLIC_ACCESS_CONTRACT_ID',
-        process.env.NEXT_PUBLIC_ACCESS_CONTRACT_ID,
-    ),
     usdcContractId: process.env.NEXT_PUBLIC_USDC_CONTRACT_ID?.trim() || USDC_CONTRACT_IDS[NEAR_NETWORK],
 } as const;
 
 const enableDerivedReadModel = process.env.NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL === 'true';
-const publicTestnetVideoV1 = process.env.NEXT_PUBLIC_VIDEO_ENVIRONMENT === 'public-testnet';
-if (publicTestnetVideoV1 && NEAR_NETWORK !== 'testnet') throw new Error('public_testnet_network_mismatch');
-const enablePaidMediaLivepeerV1 = process.env.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 === 'true';
-const enablePlaybackAuthorizerV2 = process.env.NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2 === 'true';
-const enableSponsoredLivepeerUploads =
-    process.env.NEXT_PUBLIC_ENABLE_SPONSORED_LIVEPEER_UPLOADS === 'true';
+const enableStream = process.env.NEXT_PUBLIC_V2_MEDIA_PROFILE?.trim() === 'stream';
 
 export const FEATURE_FLAGS = {
-    publicTestnetVideoV1,
-    enablePaidMediaLivepeerV1,
-    enablePlaybackAuthorizerV2,
-    enablePlaybackShadowV2: process.env.NEXT_PUBLIC_ENABLE_PLAYBACK_SHADOW_V2 === 'true',
-    enableLivepeerNearCreatorFee:
-        process.env.NEXT_PUBLIC_ENABLE_LIVEPEER_NEAR_CREATOR_FEE === 'true',
-    enableSponsoredLivepeerUploads,
-    publicTestnetBeta: NEAR_NETWORK === 'testnet'
-        && !publicTestnetVideoV1
-        && enablePaidMediaLivepeerV1
-        && enablePlaybackAuthorizerV2
-        && enableSponsoredLivepeerUploads,
+    enableStream,
     enableDerivedReadModel,
-    enableCurrentCatalog: enableDerivedReadModel && publicTestnetVideoV1 && enablePaidMediaLivepeerV1
+    enableCurrentCatalog: enableDerivedReadModel && enableStream
         && process.env.NEXT_PUBLIC_ENABLE_CURRENT_CATALOG === 'true',
 } as const;
 
@@ -96,15 +76,7 @@ export const LAUNCH_STAGE: LaunchStage = resolveLaunchStage({
     nodeEnv: process.env.NODE_ENV,
 });
 
-/**
- * Media profile a V2 upload is created under (Livepeer Studio to Cloudflare Stream migration, M3).
- * `legacy` (the default) disables new V2 upload fees. `stream` sends the Stream
- * descriptor hash (protocol/paid-media-v1/stream-profile.json) and accepts only the Stream upload
- * origin. V1 paths never read it. The customer code is the public delivery subdomain
- * (`customer-<code>.cloudflarestream.com`) that V2 Stream playback URLs must use; a `stream`
- * build requires it.
- */
-export type V2MediaProfile = 'legacy' | 'stream';
+export type V2MediaProfile = 'off' | 'stream';
 
 export const STREAM_CUSTOMER_CODE_PATTERN = /^[a-z0-9]{8,64}$/;
 
@@ -112,9 +84,9 @@ export function resolveV2MediaConfig(env: {
     profile: string | undefined;
     customerCode: string | undefined;
 }): { profile: V2MediaProfile; streamCustomerCode: string } {
-    const profile = env.profile?.trim() || 'legacy';
-    if (profile !== 'legacy' && profile !== 'stream') {
-        throw new Error('NEXT_PUBLIC_V2_MEDIA_PROFILE must be legacy or stream');
+    const profile = env.profile?.trim() || 'off';
+    if (profile !== 'off' && profile !== 'stream') {
+        throw new Error('NEXT_PUBLIC_V2_MEDIA_PROFILE must be off or stream');
     }
     const streamCustomerCode = env.customerCode?.trim() ?? '';
     if (streamCustomerCode && !STREAM_CUSTOMER_CODE_PATTERN.test(streamCustomerCode)) {
@@ -132,8 +104,8 @@ export const V2_MEDIA_CONFIG = resolveV2MediaConfig({
 });
 
 export const MEDIA_UPLOAD_POLICY = {
-    paidSourceMaxBytes: publicTestnetVideoV1 ? 5_000_000_000 : 20_000_000_000,
-    livepeerTusChunkBytes: 32 * 1024 * 1024,
+    paidSourceMaxBytes: 20_000_000_000,
+    mediaTusChunkBytes: 32 * 1024 * 1024,
 } as const;
 
 export const APP_CONFIG = {
@@ -142,7 +114,7 @@ export const APP_CONFIG = {
         || (typeof window !== 'undefined' && window.location?.origin
             ? window.location.origin
             : 'https://youtick.net'),
-    livepeerBridgeUrl: process.env.NEXT_PUBLIC_LIVEPEER_BRIDGE_URL || '',
+    mediaBridgeUrl: process.env.NEXT_PUBLIC_MEDIA_BRIDGE_URL || '',
     marketReadModelUrl: readModelOrigin(
         process.env.NEXT_PUBLIC_MARKET_READ_MODEL_URL,
         enableDerivedReadModel,
@@ -166,8 +138,3 @@ function readModelOrigin(rawValue: string | undefined, required: boolean): strin
         throw new Error('NEXT_PUBLIC_MARKET_READ_MODEL_URL must be an HTTPS origin');
     }
 }
-
-export const GAS_CONSTANTS = {
-    mediumGas: 100_000_000_000_000n,
-    sessionKeyAllowance: 0.25,
-} as const;

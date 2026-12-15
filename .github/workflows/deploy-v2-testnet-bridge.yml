@@ -25,10 +25,10 @@ on:
         default: closed
         options: [closed, acceptance]
       operator_key_set:
-        description: Operator key method set the preflight accepts; any during the MC transition, neutral on the cutover run
+        description: Operator key method set the preflight accepts; Market V2 only
         type: choice
-        default: any
-        options: [any, neutral, legacy]
+        default: neutral
+        options: [neutral]
       stream_enabled:
         description: MEDIA_PROVIDER_STREAM_ENABLED; true needs every Stream constant and V2_STREAM_* secret, and acceptance requires true
         type: choice
@@ -90,7 +90,7 @@ jobs:
           [[ "$REQUESTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$RELEASE_MODE" =~ ^(closed|acceptance)$ ]]
-          [[ "$OPERATOR_KEY_SET" =~ ^(any|neutral|legacy)$ ]]
+          [[ "$OPERATOR_KEY_SET" =~ ^neutral$ ]]
           [[ "$STREAM_ENABLED" =~ ^(true|false)$ ]]
           [[ "$SECRET_PREFLIGHT" =~ ^(compare|skip)$ ]]
           [[ "$CONFIRMATION" == "DEPLOY_V2_TESTNET_BRIDGE_${RELEASE_MODE}" ]]
@@ -219,7 +219,6 @@ jobs:
           NEAR_RPC_URL: ${{ secrets.V2_NEAR_RPC_URL }}
           LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: ${{ secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN }}
           NEAR_OPERATOR_PRIVATE_KEY: ${{ secrets.V2_BRIDGE_NEAR_OPERATOR_PRIVATE_KEY }}
-          CREATOR_FEE_QUOTE_PRIVATE_KEY: ${{ secrets.V2_CREATOR_FEE_QUOTE_PRIVATE_KEY }}
           # Read only when stream_enabled is true (OD19); the Studio trio is no longer mapped.
           STREAM_API_TOKEN: ${{ secrets.V2_STREAM_API_TOKEN }}
           STREAM_WEBHOOK_SECRET: ${{ secrets.V2_STREAM_WEBHOOK_SECRET }}

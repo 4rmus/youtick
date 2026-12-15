@@ -5,11 +5,10 @@ import { base58Decode } from './base58';
 import handler, { type Env } from './index';
 import { canonicalPlaybackV3Message, decideTicketPlayback, parsePlaybackV3Body } from './playback-v3';
 
-const ORIGIN = 'https://preview.youtick.net';
-const RPC_URL = 'https://rpc.testnet.near.org';
-const MARKET_ID = 'market-v2.youtick.testnet';
-const BLOCK_HASH = '11111111111111111111111111111111';
-const PLAYBACK_ID = 'playback_001';
+import { createStreamKeys, rpcValue, streamBackend, streamEnv, CONTRACT_ID as MARKET_ID, ORIGIN } from './stream-test-harness';
+import { STREAM_TEST_VALUES } from './stream-test-fixtures';
+import { STREAM_PROFILE_HASH } from './media-provider';
+const PLAYBACK_ID = STREAM_TEST_VALUES.UID;
 const TICKET_ID = 'a'.repeat(64);
 
 function base64(value: Uint8Array): string {
@@ -79,16 +78,6 @@ describe('playback v3 protocol', () => {
     });
 });
 
-async function jwtKeys(): Promise<{ privatePem: string; publicKey: string }> {
-    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
-    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey) as ArrayBuffer);
-    const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey) as ArrayBuffer);
-    return {
-        privatePem: base64(new TextEncoder().encode(`-----BEGIN PRIVATE KEY-----\n${base64(pkcs8)}\n-----END PRIVATE KEY-----`)),
-        publicKey: base64(new TextEncoder().encode(`-----BEGIN PUBLIC KEY-----\n${base64(spki)}\n-----END PUBLIC KEY-----`)),
-    };
-}
-
 let version = 0;
 
 async function setup(input: {
@@ -98,44 +87,23 @@ async function setup(input: {
     flags?: Partial<Env>;
     profileId?: string;
 }) {
-    const keys = await jwtKeys();
+    const keys = await createStreamKeys();
     const device = KeyPair.fromRandom('ed25519');
-    const operator = KeyPair.fromRandom('ed25519');
     const session = device.getPublicKey().toString();
     const markWatched = vi.fn(async (_request: Request) => input.markWatched ?? Response.json({ accepted: true, watched: true }));
     version += 1;
-    const env: Env = {
+    const env = streamEnv(keys, {
         CF_VERSION_METADATA: { id: `worker-version-v3-${version}`, tag: 'test', timestamp: '2026-10-07T00:00:00.000Z' },
-        LIVEPEER_BRIDGE_ENABLED: 'true',
-        LIVEPEER_PLAYBACK_ISSUANCE_ENABLED: 'true',
-        LIVEPEER_PLAYBACK_V3_ENABLED: 'true',
-        MARKET_PROTOCOL: 'v2',
-        // Market V2 enforces the native limiter; the release config always carries the binding.
-        PUBLIC_BETA_RATE_LIMITER: { limit: async () => ({ success: true }) } as RateLimit,
-        ALLOWED_ORIGINS: ORIGIN,
-        NEAR_NETWORK: 'testnet',
-        NEAR_RPC_URL: RPC_URL,
-        MARKET_CONTRACT_ID: MARKET_ID,
-        NEAR_OPERATOR_ACCOUNT_ID: 'bridge.testnet',
-        NEAR_OPERATOR_PRIVATE_KEY: operator.toString(),
-        NEAR_OPERATOR_KEY_EPOCH: '1',
-        LIVEPEER_API_KEY: 'test-livepeer-api-key',
-        LIVEPEER_JWT_PRIVATE_KEY: keys.privatePem,
-        LIVEPEER_JWT_PUBLIC_KEY: keys.publicKey,
-        LIVEPEER_JWT_ISSUER: ORIGIN,
         LIVEPEER_CONTROL: {
             idFromName: () => 'operator-id',
             get: () => ({ fetch: markWatched }),
         } as unknown as DurableObjectNamespace,
         ...input.flags,
-    };
+    });
     const views: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (String(url).startsWith('https://livepeer.studio/api/playback/')) {
-            return Response.json({ type: 'vod', meta: { playbackPolicy: { type: 'jwt' }, source: [] } });
-        }
-        const rpc = JSON.parse(String(init?.body)) as { params: { method_name?: string } };
-        views.push(rpc.params.method_name ?? '');
+    const backend = await streamBackend(keys);
+    backend.state.rpc = rpc => {
+        views.push(String(rpc.params.method_name ?? ''));
         const value = rpc.params.method_name === 'get_ticket'
             ? {
                 ticket_id: TICKET_ID, publication_id: 'job-001', status: input.status,
@@ -143,10 +111,11 @@ async function setup(input: {
             }
             : {
                 publication_id: 'job-001', availability: input.availability ?? 'ACTIVE', playback_id: PLAYBACK_ID,
-                ...(input.profileId === undefined ? {} : { profile_id: input.profileId }),
+                profile_id: input.profileId ?? 'paid-media-v1', profile_config_sha256: STREAM_PROFILE_HASH,
             };
-        return Response.json({ result: { block_hash: BLOCK_HASH, result: Array.from(new TextEncoder().encode(JSON.stringify(value))) } });
-    }));
+        return rpcValue(value);
+    };
+    vi.stubGlobal('fetch', backend.fetch);
     const request = {
         network: 'testnet',
         contract_id: MARKET_ID,
@@ -225,49 +194,19 @@ describe('/v3/playback-tokens', () => {
         expect(forged.markWatched).not.toHaveBeenCalled();
     });
 
-    it('keeps the v3 token response byte-identical across the provider boundary', async () => {
-        vi.spyOn(Date, 'now').mockReturnValue(1_785_600_000_000);
-        const watched = await setup({ status: 'watched' });
 
-        const response = await watched.call();
-
-        expect(response.status).toBe(200);
-        const raw = await response.text();
-        const body = JSON.parse(raw) as Record<string, unknown>;
-        const [header, payload, signature] = String(body.token).split('.');
-        const decode = (part: string) => JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))) as Record<string, unknown>;
-        expect({
-            body: raw.replace(String(body.token), '<token>'),
-            header: JSON.stringify(decode(header)),
-            claims: JSON.stringify({ ...decode(payload), pub: '<LIVEPEER_JWT_PUBLIC_KEY>' }),
-            signatureLength: signature.length,
-        }).toMatchInlineSnapshot(`
-          {
-            "body": "{"schema":"youtick.livepeer-playback-token.v3","playback_id":"playback_001","token":"<token>","expires_at_ms":"1785600180000","hls_url":"https://playback.livepeer.studio/asset/hls/playback_001/index.m3u8"}",
-            "claims": "{"action":"pull","iss":"https://preview.youtick.net","pub":"<LIVEPEER_JWT_PUBLIC_KEY>","sub":"playback_001","video":"none","exp":1785600180,"iat":1785600000}",
-            "header": "{"alg":"ES256","typ":"JWT"}",
-            "signatureLength": 86,
-          }
-        `);
-        vi.restoreAllMocks();
-    });
-
-    it.each(['paid-media-livepeer-v1', 'paid-media-v1'])('plays a publication with profile id %s', async (profileId) => {
-        // Ticket playback is decided by ticket, device and availability; the profile id never gates it.
-        for (const status of ['purchased', 'watched']) {
-            const ticket = await setup({ status, profileId });
-            const response = await ticket.call();
-            expect(response.status).toBe(200);
-            expect((await response.json() as Record<string, unknown>).playback_id).toBe(PLAYBACK_ID);
-        }
+    it('does not settle a ticket for a retired publication id', async () => {
+        const run = await setup({ status: 'purchased', profileId: 'paid-media-livepeer-v1' });
+        expect((await run.call()).status).toBe(403);
+        expect(run.markWatched).not.toHaveBeenCalled();
     });
 
     it('stays disabled without the V2 protocol and the v3 flag', async () => {
         for (const flags of [{ MARKET_PROTOCOL: undefined }, { LIVEPEER_PLAYBACK_V3_ENABLED: 'false' }]) {
             const disabled = await setup({ status: 'purchased', flags });
             const response = await disabled.call();
-            expect(response.status).toBe(503);
-            expect(await response.json()).toEqual({ error: 'control_plane_disabled' });
+            expect(response.status).toBe('MARKET_PROTOCOL' in flags ? 404 : 503);
+            expect(disabled.markWatched).not.toHaveBeenCalled();
         }
     });
 });

@@ -6,7 +6,7 @@ import { createJwtVerifier, type VerifiedIdentity } from '../../relayer/src/jwt'
 import type { Env } from './env';
 import { allowedOrigins, isHttpsUrl, json, readJsonObject, requireExactKeys, requireObject, withCors } from './helpers';
 import { nearPlaybackView, nearRpcRaw } from './near-rpc';
-import { publicBetaRateLimitResponse } from './public-testnet-beta';
+import { rateLimitResponse } from './request-limits';
 
 let verifier: { clientId: string; verify: ReturnType<typeof createJwtVerifier> } | undefined;
 
@@ -22,7 +22,7 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
         || !isHttpsUrl(env.NEAR_RPC_URL) || !env.MARKET_READ_MODEL) return fail(503);
     if (request.method === 'OPTIONS') return withCors(new Response(null, { status: 204 }), origin);
     if (request.method !== 'POST') return fail(405);
-    const limited = await publicBetaRateLimitResponse(request, env, '/v2/creator-report');
+    const limited = await rateLimitResponse(request, env, '/v2/creator-report');
     if (limited) return withCors(limited, origin);
 
     let body;

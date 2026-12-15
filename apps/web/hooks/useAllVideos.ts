@@ -1,16 +1,16 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { FEATURE_FLAGS, NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 import {
-    readLivepeerPublications,
-    readLivepeerPublicationsCount,
-    type LivepeerPublication,
-} from '@/lib/livepeer-publication';
+    readMediaPublications,
+    readMediaPublicationsCount,
+    type MediaPublication,
+} from '@/lib/media-publication';
 import { readMarketPublicationPage } from '@/lib/market-read-model';
 
 const PAGE_SIZE = 24;
 
 type Page = {
-    publications: LivepeerPublication[];
+    publications: MediaPublication[];
     nextPageParam: PageParam | null;
 };
 
@@ -20,9 +20,9 @@ export type PageParam =
     | { source: 'near'; cursor: number | null };
 
 async function fetchNearPage(cursor: number | null): Promise<Page> {
-    const total = cursor ?? await readLivepeerPublicationsCount();
+    const total = cursor ?? await readMediaPublicationsCount();
     const fromIndex = Math.max(0, total - PAGE_SIZE);
-    const publications = await readLivepeerPublications(fromIndex, total - fromIndex || PAGE_SIZE);
+    const publications = await readMediaPublications(fromIndex, total - fromIndex || PAGE_SIZE);
     return {
         publications: publications
             .filter((publication) => publication.availability === 'ACTIVE')
@@ -53,7 +53,7 @@ export async function fetchDiscoverPage(page: PageParam): Promise<Page> {
 
 export function useAllVideos() {
     const query = useInfiniteQuery({
-        queryKey: ['livepeerPublications', NEAR_NETWORK, NEAR_CONFIG.marketContractId, FEATURE_FLAGS.enableDerivedReadModel ? 'derived' : 'near'],
+        queryKey: ['mediaPublications', NEAR_NETWORK, NEAR_CONFIG.marketContractId, FEATURE_FLAGS.enableDerivedReadModel ? 'derived' : 'near'],
         initialPageParam: { source: 'auto' } as PageParam,
         queryFn: ({ pageParam }) => fetchDiscoverPage(pageParam),
         getNextPageParam: (page) => page.nextPageParam,

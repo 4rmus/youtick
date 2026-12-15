@@ -1,3 +1,4 @@
+import { isStreamPublication, STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 // Checks a `buy_ticket_v2` message the way Market V2 does (contracts/market-v2 `buy_ticket_v2`),
 // before the relayer pays for a fast-auth signature and a relay. The Market refunds a message it
 // refuses, so without these checks anyone could spend the relayer's gas and the shared daily
@@ -132,7 +133,7 @@ export async function checkPurchaseMessage(near: NearClient, input: {
     const ticketId = await sha256Hex(ticketKey);
 
     const [publication, ticket, vatKey, governance, beta] = await Promise.all([
-        near.view<{ publication_id?: unknown; price_usdc?: unknown; availability?: unknown } | null>(
+        near.view<{ publication_id?: unknown; price_usdc?: unknown; availability?: unknown; profile_id?: unknown; profile_config_sha256?: unknown } | null>(
             input.marketContractId, 'get_publication', { publication_id: purchase.publication_id }),
         near.view<unknown>(input.marketContractId, 'get_ticket', { ticket_id: ticketId }),
         near.view<unknown>(input.marketContractId, 'get_vat_public_key', { key_version: Number(purchase.vat.key_version) }),
@@ -143,7 +144,8 @@ export async function checkPurchaseMessage(near: NearClient, input: {
     const betaOpen = beta === null || (beta.closed_at_ms === null && typeof beta.ends_at_ms === 'string'
         && /^[0-9]{1,20}$/.test(beta.ends_at_ms) && input.nowMs < Number(beta.ends_at_ms));
     if (governance?.new_purchases_paused !== false || !betaOpen) throw new Error('purchases_paused');
-    if (!publication || publication.publication_id !== purchase.publication_id || publication.availability !== 'ACTIVE') {
+    if (!publication || publication.publication_id !== purchase.publication_id
+        || !isStreamPublication(publication) || publication.availability !== 'ACTIVE') {
         throw new Error('publication_unavailable');
     }
     if (publication.price_usdc !== input.amount) throw new Error('price_mismatch');
@@ -249,10 +251,8 @@ export function uploadExpiresAtMs(msg: string): number {
 
 /**
  * Throws a client error code unless Market V2 would create this paid job now: well-formed fields,
- * the exact fee, purchases not paused, no public beta or public upload policy (those need the
- * quoted V1 path), and no existing job under this id other than this creator's identical one.
- * With `profileHashAllowlist` (gate M2-G7) the profile hash must also be listed: the contract
- * accepts any 64-hex hash, so without it a fee could be paid for a profile no Bridge serves.
+ * the exact fee, purchases not paused, no beta requiring quotes and no conflicting job.
+ * Only Stream may be funded. A configured allowlist can further restrict uploads.
  */
 export async function checkUploadMessage(near: NearClient, input: {
     marketContractId: string; accountId: string; amount: string; msg: string; nowMs: number;
@@ -268,22 +268,22 @@ export async function checkUploadMessage(near: NearClient, input: {
         || !HEX64.test(upload.profile_config_sha256)) {
         throw new Error('upload_invalid');
     }
-    if (Array.isArray(input.profileHashAllowlist) && !input.profileHashAllowlist.includes(upload.profile_config_sha256)) {
+    if (upload.profile_config_sha256 !== STREAM_PROFILE.profile_config_sha256
+        || (Array.isArray(input.profileHashAllowlist) && !input.profileHashAllowlist.includes(upload.profile_config_sha256))) {
         throw new Error('profile_not_allowed');
     }
     ed25519Key(upload.upload_public_key, 'upload_invalid');
     futureMs(upload.upload_key_expires_at_ms, input.nowMs, 'upload_key_expired');
     if (input.amount !== uploadFeeUsdcMicro(upload.expected_source_bytes)) throw new Error('fee_mismatch');
 
-    const [governance, beta, policy, job] = await Promise.all([
+    const [governance, beta, job] = await Promise.all([
         near.view<{ new_purchases_paused?: unknown } | null>(input.marketContractId, 'get_governance_state', {}),
         near.view<unknown>(input.marketContractId, 'get_public_testnet_beta_state', {}),
-        near.view<unknown>(input.marketContractId, 'get_public_upload_policy', {}),
         near.view<MediaJobView | null>(input.marketContractId, 'get_media_job', { job_id: upload.job_id }),
     ]);
     if (governance?.new_purchases_paused !== false) throw new Error('uploads_paused');
-    // Either mode refunds a message without a sponsor quote; the relayer path carries none.
-    if (beta !== null || policy !== null) throw new Error('quote_required');
+    // A beta market requires a quote and cannot accept a plain V2 upload fee.
+    if (beta !== null) throw new Error('quote_required');
     if (job !== null) {
         const identical = job.creator_id === input.accountId && job.title === upload.title && job.price_usdc === upload.price_usdc
             && job.expected_source_bytes === upload.expected_source_bytes && job.profile_id === upload.profile_id
@@ -298,22 +298,18 @@ export async function checkUploadMessage(near: NearClient, input: {
 
 /**
  * Throws a client error code unless Market V2 would replace the upload key now: the job exists,
- * belongs to this creator, is still authorized (not published), the new expiry is in the future
- * and no public upload policy adds a deadline the relayer path does not know.
+ * belongs to this creator, is authorized for Stream and the new expiry is in the future.
  */
 export async function checkUploadKeyArgs(near: NearClient, input: {
     marketContractId: string; accountId: string; args: { job_id: string; new_public_key: string; expires_at_ms: string }; nowMs: number;
 }): Promise<void> {
     ed25519Key(input.args.new_public_key, 'upload_invalid');
     futureMs(input.args.expires_at_ms, input.nowMs, 'upload_key_expired');
-    const [job, policy] = await Promise.all([
-        near.view<MediaJobView | null>(input.marketContractId, 'get_media_job', { job_id: input.args.job_id }),
-        near.view<unknown>(input.marketContractId, 'get_public_upload_policy', {}),
-    ]);
+    const job = await near.view<MediaJobView | null>(input.marketContractId, 'get_media_job', { job_id: input.args.job_id });
     if (job === null) throw new Error('job_not_found');
     if (job.creator_id !== input.accountId) throw new Error('job_conflict');
     if (job.status !== 'Authorized') throw new Error('job_published');
-    if (policy !== null) throw new Error('quote_required');
+    if (!isStreamPublication(job)) throw new Error('profile_not_allowed');
 }
 
 // --- Device links (add_device) -----------------------------------------------------------------

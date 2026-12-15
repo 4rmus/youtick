@@ -12,7 +12,7 @@ describe('derived Market read client', () => {
         process.env.NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL = 'true';
         process.env.NEXT_PUBLIC_MARKET_READ_MODEL_URL = 'https://read.test';
         const fetchMock = vi.fn().mockResolvedValue(Response.json({
-            schema: 'youtick.publications.v1',
+            network: 'testnet', contract_id: 'market.testnet', schema: 'youtick.publications.v1',
             watermark: { block_height: 103, block_hash: 'block_hash_000000000000000000000103' },
             items: [{
                 publication_id: 'pub-c', creator_id: 'creator.testnet', title: 'Release C',
@@ -39,7 +39,7 @@ describe('derived Market read client', () => {
         process.env.NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL = 'true';
         process.env.NEXT_PUBLIC_MARKET_READ_MODEL_URL = 'https://read.test';
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
-            schema: 'youtick.publications.v2',
+            network: 'testnet', contract_id: 'market.testnet', schema: 'youtick.publications.v2',
             watermark: { block_height: 103, block_hash: 'block_hash_000000000000000000000103' },
             items: [],
             next_cursor: null,
@@ -56,7 +56,7 @@ describe('derived Market read client', () => {
         process.env.NEXT_PUBLIC_MARKET_READ_MODEL_URL = 'https://read.test';
         const fetchMock = vi.fn()
             .mockResolvedValueOnce(Response.json({
-                schema: 'youtick.creator-publications.v1',
+                network: 'testnet', contract_id: 'market.testnet', schema: 'youtick.creator-publications.v1',
                 watermark: { block_height: 103, block_hash: 'block_hash_000000000000000000000103' },
                 creator_id: 'creator.testnet',
                 items: [{

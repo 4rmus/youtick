@@ -65,9 +65,9 @@ function setValues(source, name) {
         .map((value) => value[1]));
 }
 
-test('Market producer, consumers and testnet evidence share the EVENT-001 catalog', async () => {
+test('Market V2 governance and historical read-model events retain their respective catalogs', async () => {
     const [contract, neardata, rebuild, evidenceText] = await Promise.all([
-        readFile(new URL('../contracts/nft-ticket/src/lib.rs', import.meta.url), 'utf8'),
+        readFile(new URL('../contracts/market-v2/src/lib.rs', import.meta.url), 'utf8'),
         readFile(new URL('./fetch-neardata-market-block.mjs', import.meta.url), 'utf8'),
         readFile(new URL('./rebuild-market-read-model.mjs', import.meta.url), 'utf8'),
         readFile(new URL('../docs/architecture/event-catalog-testnet-evidence.json',
@@ -86,7 +86,10 @@ test('Market producer, consumers and testnet evidence share the EVENT-001 catalo
         ...NOT_APPLICABLE_TO_FRESH_ID,
     ]);
 
-    assert.deepEqual(emittedEvents(contract), expectedEmitted);
+    const marketEvents = expectedEmitted.filter(name => name !== 'entitlement_purchased');
+    assert.deepEqual(emittedEvents(contract), sorted([...marketEvents, 'vat_key_revoked']));
+    assert.ok(setValues(neardata, 'MARKET_V2_V1_ENVELOPE_EVENTS').includes('vat_key_revoked'));
+    assert.ok(setValues(rebuild, 'MARKET_V2_V1_ENVELOPE_EVENTS').includes('vat_key_revoked'));
     assert.deepEqual(setValues(neardata, 'EVENT_CATALOG'), expectedAccepted);
     assert.deepEqual(setValues(rebuild, 'CATALOG'), expectedAccepted);
 

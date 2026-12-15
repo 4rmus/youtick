@@ -7,27 +7,17 @@ export interface Env {
     LIVEPEER_PROVIDER_MUTATIONS_ENABLED?: string;
     LIVEPEER_OPERATOR_MUTATIONS_ENABLED?: string;
     LIVEPEER_OPERATOR_JOB_ID?: string;
-    LIVEPEER_PLAYBACK_V2_ENABLED?: string;
-    // 'v2' points this deployment at contracts/market-v2 (tickets); anything else keeps V1.
+    // 'v2' points this deployment at contracts/market-v2 (tickets); any other value disables the application routes.
     MARKET_PROTOCOL?: string;
     LIVEPEER_PLAYBACK_V3_ENABLED?: string;
     // Scheduled release_expired for V2 tickets older than 30 days (reads MARKET_READ_MODEL).
     MARKET_V2_RELEASE_ENABLED?: string;
-    LIVEPEER_PLAYBACK_SHADOW_V2_ENABLED?: string;
-    LIVEPEER_NEAR_CREATOR_FEE_ENABLED?: string;
-    LIVEPEER_SPONSORED_UPLOADS_ENABLED?: string;
-    LIVEPEER_SPONSOR_RELAYER_MUTATIONS_ENABLED?: string;
-    LIVEPEER_API_KEY?: string;
-    LIVEPEER_PROJECT_ID?: string;
-    LIVEPEER_API_TOKEN_NAME?: string;
     LIVEPEER_CREATOR_ALLOWLIST?: string;
     LIVEPEER_MONTHLY_OPERATION_BUDGET_USD_MICROS?: string;
     LIVEPEER_JOB_OPERATION_RESERVATION_USD_MICROS?: string;
     LIVEPEER_PAID_MEDIA_OPERATOR_ID?: string;
     LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN?: string;
     LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN_PREVIOUS?: string;
-    LIVEPEER_WEBHOOK_SECRET?: string;
-    LIVEPEER_WEBHOOK_SECRET_PREVIOUS?: string;
     LIVEPEER_WEBHOOK_QUEUE_ENABLED?: string;
     LIVEPEER_WEBHOOK_QUEUE_BATCH_SIZE?: string;
     LIVEPEER_WEBHOOK_QUEUE_BATCH_TIMEOUT_SECONDS?: string;
@@ -41,18 +31,9 @@ export interface Env {
     NEAR_AUTH_CLIENT_ID?: string;
     NEAR_RPC_URL?: string;
     MARKET_CONTRACT_ID?: string;
-    ACCESS_CONTRACT_ID?: string;
-    LIVEPEER_JWT_PRIVATE_KEY?: string;
-    LIVEPEER_JWT_PUBLIC_KEY?: string;
-    LIVEPEER_JWT_ISSUER?: string;
     NEAR_OPERATOR_ACCOUNT_ID?: string;
     NEAR_OPERATOR_PRIVATE_KEY?: string;
     NEAR_OPERATOR_KEY_EPOCH?: string;
-    NEAR_SPONSOR_RELAYER_ACCOUNT_ID?: string;
-    NEAR_SPONSOR_RELAYER_PRIVATE_KEY?: string;
-    NEAR_SPONSOR_RELAYER_KEY_EPOCH?: string;
-    CREATOR_FEE_QUOTE_PRIVATE_KEY?: string;
-    CREATOR_FEE_QUOTE_KEY_VERSION?: string;
     MULTI_ASSET_PAYMENTS_MODE?: string;
     MULTI_ASSET_PAYMENT_ASSET_IDS?: string;
     ONECLICK_API_KEY?: string;

@@ -663,7 +663,7 @@
           "const": "paid-media-v1"
         },
         "profile_config_sha256": {
-          "$ref": "#/$defs/sha256"
+          "const": "1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64"
         },
         "upload_public_key": {
           "$ref": "#/$defs/ed25519_public_key"

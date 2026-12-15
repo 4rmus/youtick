@@ -6,14 +6,14 @@ import { InfiniteQueryObserver, QueryClient, QueryClientProvider } from '@tansta
 beforeEach(() => {
     process.env.NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL = 'true';
     process.env.NEXT_PUBLIC_ENABLE_CURRENT_CATALOG = 'true';
-    process.env.NEXT_PUBLIC_VIDEO_ENVIRONMENT = 'public-testnet';
-    process.env.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
+    process.env.NEXT_PUBLIC_V2_MEDIA_PROFILE = 'stream';
+    process.env.NEXT_PUBLIC_STREAM_CUSTOMER_CODE = 'fixture1';
     process.env.NEXT_PUBLIC_MARKET_READ_MODEL_URL = 'https://read.test';
     vi.useFakeTimers(); vi.setSystemTime(1790690400000); vi.resetModules();
 });
 afterEach(() => {
     for (const key of ['NEXT_PUBLIC_ENABLE_DERIVED_READ_MODEL', 'NEXT_PUBLIC_ENABLE_CURRENT_CATALOG',
-        'NEXT_PUBLIC_VIDEO_ENVIRONMENT', 'NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1', 'NEXT_PUBLIC_MARKET_READ_MODEL_URL']) delete process.env[key];
+        'NEXT_PUBLIC_V2_MEDIA_PROFILE', 'NEXT_PUBLIC_STREAM_CUSTOMER_CODE', 'NEXT_PUBLIC_MARKET_READ_MODEL_URL']) delete process.env[key];
     vi.unstubAllGlobals(); vi.useRealTimers();
 });
 const publication = { publication_id: 'pub-a', creator_id: 'creator.testnet', title: 'Current release',

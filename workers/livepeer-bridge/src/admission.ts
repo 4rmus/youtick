@@ -27,7 +27,6 @@ import {
 import { formatLog, requireExactKeys, safeErrorCode, json } from './helpers';
 import {
     creatorAllowed,
-    isPublicTestnetEnvironment,
     operationReservation,
     monthlyBudget,
     streamEnabled,
@@ -35,8 +34,6 @@ import {
     streamMaxDurationSeconds,
 } from './config';
 import { admissionObjectName } from './object-names';
-import { readFinalMediaJob } from './near-rpc';
-import { publicUploadJobDeadline } from './public-testnet-beta';
 import { jobProviderKind } from './provider-registry';
 
 type AdmissionCandidate = {
@@ -196,8 +193,7 @@ export async function requestAdmission(
     const object = env.LIVEPEER_CONTROL.get(env.LIVEPEER_CONTROL.idFromName(
         admissionObjectName(job.network, job.contractId),
     ));
-    const route = isPublicTestnetEnvironment(env) && job.assetId && job.tusEndpoint ? 'resume' : 'reserve';
-    const response = await object.fetch(new Request(`https://object/internal/admission/${route}`, {
+    const response = await object.fetch(new Request(`https://object/internal/admission/reserve`, {
         method: 'POST',
         body: JSON.stringify({
             jobId: job.jobId,
@@ -316,7 +312,7 @@ export async function preflightAdmission(
     const monthlyBudgetUsdMicros = monthlyBudget(env);
     if (!creatorAllowed(env, candidate.creator)
         || jobReservationUsdMicros === null
-        || (!isPublicTestnetEnvironment(env) && monthlyBudgetUsdMicros === null)) {
+        || monthlyBudgetUsdMicros === null) {
         throw new Error('admission_closed');
     }
     const now = Date.now();
@@ -361,7 +357,7 @@ export async function reserveAdmission(
     const jobReservationUsdMicros = operationReservation(env);
     const monthlyBudgetUsdMicros = monthlyBudget(env);
     if (jobReservationUsdMicros === null
-        || (!isPublicTestnetEnvironment(env) && monthlyBudgetUsdMicros === null)) throw new Error('admission_closed');
+        || monthlyBudgetUsdMicros === null) throw new Error('admission_closed');
     const now = Date.now();
     const result = await state.storage.transaction(async (transaction) => {
         const stored = await transaction.get<AdmissionRecord>(ADMISSION_KEY);
@@ -437,44 +433,6 @@ export async function reserveAdmission(
         expires_at_ms: String(lease.expiresAtMs),
         heartbeat_interval_ms: ADMISSION_LEASE_HEARTBEAT_MS,
     });
-}
-
-export async function resumeAdmission(state: DurableObjectState, env: Env, input: JsonObject): Promise<Response> {
-    if (!isPublicTestnetEnvironment(env)) throw new Error('admission_denied');
-    const candidate = parseAdmissionCandidate(input, 'invalid_outbox');
-    const { job } = await readFinalMediaJob(env, candidate.jobId);
-    const deadline = publicUploadJobDeadline(job);
-    if (job.status !== 'Authorized' || job.job_id !== candidate.jobId || job.creator_id !== candidate.creator
-        || job.generation !== candidate.generation || job.expected_source_bytes !== candidate.expectedSourceBytes) {
-        throw new Error('admission_denied');
-    }
-    const now = Date.now();
-    const reservationKey = `${candidate.jobId}:${candidate.generation}`;
-    const lease = await state.storage.transaction(async (transaction) => {
-        const stored = await transaction.get<AdmissionRecord>(ADMISSION_KEY);
-        if (!stored) throw new Error('admission_denied');
-        const record = normalizeAdmissionLeases(stored, now);
-        const existing = record.reservations[reservationKey];
-        if (existing && (existing.creator !== candidate.creator || existing.expectedSourceBytes !== candidate.expectedSourceBytes
-            || existing.state === 'CREATE_AMBIGUOUS')) throw new Error('admission_denied');
-        if (!existing && (Object.keys(record.reservations).length >= 10
-            || Object.values(record.reservations).some((entry) => entry.creator === candidate.creator))) {
-            throw new Error('admission_denied');
-        }
-        const renewed: AdmissionReservation = {
-            creator: candidate.creator, expectedSourceBytes: candidate.expectedSourceBytes,
-            estimatedProviderCostUsdMicros: existing?.estimatedProviderCostUsdMicros || '0',
-            state: 'UPLOADING', createdAtMs: existing?.createdAtMs ?? now,
-            leaseId: existing?.leaseId || crypto.randomUUID(), expiresAtMs: Math.min(now + ADMISSION_LEASE_TTL_MS, deadline),
-            lastHeartbeatAtMs: now,
-        };
-        // Reacquire a slot for the same existing asset; do not charge another job attempt or budget reservation.
-        await transaction.put(ADMISSION_KEY, { ...record, reservations: { ...record.reservations, [reservationKey]: renewed } });
-        return renewed;
-    });
-    await maintainAdmissionLifecycle(state);
-    return json({ accepted: true, created: false, lease_id: lease.leaseId,
-        expires_at_ms: String(lease.expiresAtMs), heartbeat_interval_ms: ADMISSION_LEASE_HEARTBEAT_MS });
 }
 
 function parseAdmissionCandidate(input: JsonObject, code: string): AdmissionCandidate {
@@ -559,9 +517,6 @@ function planAdmission(
     daily: AdmissionRecord['daily'];
     monthly: AdmissionRecord['monthly'];
 } {
-    if (isPublicTestnetEnvironment(env) && BigInt(candidate.expectedSourceBytes) > 5_000_000_000n) {
-        throw new AdmissionDeniedError('source_too_large');
-    }
     const utcDay = new Date(now).toISOString().slice(0, 10);
     const utcMonth = utcDay.slice(0, 7);
     let record = stored
@@ -620,7 +575,7 @@ function planAdmission(
     if ((daily.creatorAttempts[candidate.creator] || 0) >= ADMISSION_CREATOR_DAILY_ATTEMPTS) {
         throw new AdmissionDeniedError('daily_limit', nextUtcDayMs(now));
     }
-    if (active.length >= (isPublicTestnetEnvironment(env) ? 10 : ADMISSION_GLOBAL_CONCURRENCY)) {
+    if (active.length >= ADMISSION_GLOBAL_CONCURRENCY) {
         throw new AdmissionDeniedError('capacity');
     }
     if (candidate.reservedSeconds !== undefined) {
@@ -970,7 +925,7 @@ export async function readAdmissionStatus(state: DurableObjectState, env: Env): 
         schema: 'youtick.livepeer-admission-status.v1',
         status: record?.status || 'UNINITIALIZED',
         limits: {
-            globalConcurrency: isPublicTestnetEnvironment(env) ? 10 : ADMISSION_GLOBAL_CONCURRENCY,
+            globalConcurrency: ADMISSION_GLOBAL_CONCURRENCY,
             creatorConcurrency: 1,
             creatorDailyAttempts: ADMISSION_CREATOR_DAILY_ATTEMPTS,
             ambiguousTimeoutMs: ADMISSION_AMBIGUOUS_TIMEOUT_MS,
@@ -988,8 +943,7 @@ export async function readAdmissionStatus(state: DurableObjectState, env: Env): 
             configuredBudgetUsdMicros: monthlyBudgetUsdMicros === null
                 ? null
                 : String(monthlyBudgetUsdMicros),
-            configuredJobReservationUsdMicros: isPublicTestnetEnvironment(env)
-                ? null : String(jobReservationUsdMicros || ''),
+            configuredJobReservationUsdMicros: String(jobReservationUsdMicros || ''),
         },
     });
 }

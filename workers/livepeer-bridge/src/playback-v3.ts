@@ -1,6 +1,6 @@
 // Ticket playback for the V2 Market (protocol/youtick-market-v2, "Playback request").
 // Pure parsing and decision logic; index.ts wires it to NEAR views, the operator outbox
-// (mark_watched) and the Livepeer JWT.
+// (mark_watched) and the Stream token.
 
 export const PLAYBACK_V3_DOMAIN = 'youtick.market-v2.playback.v1';
 const TICKET_ID_PATTERN = /^[0-9a-f]{64}$/;

@@ -11,34 +11,34 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { field } from '@/components/ui/styles';
 import { NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
-import { formatUsdc } from '@/lib/livepeer-publication';
+import { formatUsdc } from '@/lib/media-publication';
 import {
-    LIVEPEER_SOURCE_ACCEPT,
-    LivepeerAdmissionDeniedError,
-    advanceLivepeerUploadDraftStage,
-    cancelLivepeerUpload,
-    createLivepeerJobId,
-    fingerprintLivepeerSource,
-    heartbeatLivepeerUploadLease,
-    livepeerSourceMaxBytes,
-    livepeerUploadFeeUsdc,
-    parseLivepeerPriceUsdc,
-    preflightLivepeerUpload,
+    MEDIA_SOURCE_ACCEPT,
+    MediaAdmissionDeniedError,
+    advanceMediaUploadDraftStage,
+    cancelMediaUpload,
+    createMediaJobId,
+    fingerprintMediaSource,
+    heartbeatMediaUploadLease,
+    mediaSourceMaxBytes,
+    mediaUploadFeeUsdc,
+    parseMediaPriceUsdc,
+    preflightMediaUpload,
     readStoredUploadDraft,
-    requestLivepeerUploadIntent,
+    requestMediaUploadIntent,
     setUploadDraftFlag,
     STREAM_PROFILE_HASH,
-    uploadLivepeerSource,
-    validateLivepeerSourceFile,
-    writeLivepeerUploadDraft,
-    type LivepeerAdmissionReason,
-    type LivepeerUploadIntent,
-} from '@/lib/livepeer-upload';
+    uploadMediaSource,
+    validateMediaSourceFile,
+    writeMediaUploadDraft,
+    type MediaAdmissionReason,
+    type MediaUploadIntent,
+} from '@/lib/media-upload';
 import { studioEnabled } from '@/lib/v2/config';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
-    authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
-    MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, v2ProfileOf, type ProcessingProbe,
+    authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, STREAM_PROCESSING_WAIT_MS, PROFILE_ID,
+    MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, type ProcessingProbe,
 } from '@/lib/v2/upload';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
@@ -47,12 +47,12 @@ import { ScreeningEditor, useStudioWork } from './ScreeningEditor';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
-const FORMATS = LIVEPEER_SOURCE_ACCEPT.replaceAll('.', '').toUpperCase().replace('WEBM', 'WebM').split(',').join(', ');
+const FORMATS = MEDIA_SOURCE_ACCEPT.replaceAll('.', '').toUpperCase().replace('WEBM', 'WebM').split(',').join(', ');
 const MIN_PRICE = formatUsdc(String(MIN_TICKET_PRICE_USDC));
 
 export function studioPrice(price: string): string | null {
     try {
-        const amount = parseLivepeerPriceUsdc(price);
+        const amount = parseMediaPriceUsdc(price);
         return BigInt(amount) >= MIN_TICKET_PRICE_USDC ? amount : null;
     } catch {
         return null;
@@ -146,7 +146,7 @@ const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
 };
 
 /** Preflight refusals with a Bridge reason; any other reason keeps the `admission_denied` copy. */
-const ADMISSION_ERRORS: Partial<Record<LivepeerAdmissionReason, string>> = {
+const ADMISSION_ERRORS: Partial<Record<MediaAdmissionReason, string>> = {
     source_too_large: ERRORS.source_limit_exceeded,
     reservation_budget: 'Another upload is in progress on the platform. Please try again in a few minutes. No fee was taken.',
     active_upload: 'You already have an upload in progress. Finish it, or wait about 30 minutes after leaving it, before starting another. No fee was taken.',
@@ -154,7 +154,7 @@ const ADMISSION_ERRORS: Partial<Record<LivepeerAdmissionReason, string>> = {
     capacity: 'Uploads are at capacity right now. Please try again in a few minutes. No fee was taken.',
 };
 
-const ADMISSION_ERRORS_TR: Partial<Record<LivepeerAdmissionReason, string>> = {
+const ADMISSION_ERRORS_TR: Partial<Record<MediaAdmissionReason, string>> = {
     source_too_large: ERRORS_TR.source_limit_exceeded,
     reservation_budget: 'Platformda başka bir yükleme devam ediyor. Birkaç dakika sonra tekrar dene. Ücret alınmadı.',
     active_upload: 'Devam eden bir yüklemen var. Önce onu tamamla veya kapattıktan sonra yaklaşık 30 dakika bekle. Ücret alınmadı.',
@@ -176,7 +176,7 @@ type Step = 'idle' | 'checking' | 'paying' | 'confirming' | 'resuming' | 'upload
 
 export function uploadErrorMessage(error: unknown, feePaid = false, tr = false): string {
     const refusals = tr ? ADMISSION_ERRORS_TR : ADMISSION_ERRORS;
-    if (error instanceof LivepeerAdmissionDeniedError && error.reason && refusals[error.reason]) {
+    if (error instanceof MediaAdmissionDeniedError && error.reason && refusals[error.reason]) {
         return refusals[error.reason]!;
     }
     const code = error instanceof Error ? error.message : '';
@@ -263,8 +263,8 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         queryKey: ['v2UsdcBalance', session.accountId],
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: session.accountId }),
     });
-    const source = file && validateLivepeerSourceFile(file);
-    const fee = file && source?.ok ? livepeerUploadFeeUsdc(file.size) : null;
+    const source = file && validateMediaSourceFile(file);
+    const fee = file && source?.ok ? mediaUploadFeeUsdc(file.size) : null;
     const availableBalance = balance.isError ? undefined : balance.data;
     const enough = fee !== null && availableBalance !== undefined && BigInt(availableBalance) >= BigInt(fee);
     const usdc = (micro: string) => tr ? formatUsdc(micro).replace('.', ',') : formatUsdc(micro);
@@ -283,7 +283,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         setFile(selected);
         setError('');
         setStep('idle');
-        if (!selected || !validateLivepeerSourceFile(selected).ok) return;
+        if (!selected || !validateMediaSourceFile(selected).ok) return;
 
         const controller = new AbortController();
         operation.current = controller;
@@ -320,10 +320,10 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     /** The Bridge state probe of the processing wait, for the file this tab holds. */
     const probeFor = useCallback(async (accountId: string, activeJobId: string, profileConfigSha256: string): Promise<ProcessingProbe> => {
         if (!file) throw new UploadError('empty_file');
-        const source = validateLivepeerSourceFile(file);
+        const source = validateMediaSourceFile(file);
         if (!source.ok) throw new UploadError(source.error);
         return bridgeStatusProbe({
-            accountId, jobId: activeJobId, expectedSourceBytes: file.size, sourceFingerprintSha256: await fingerprintLivepeerSource(file),
+            accountId, jobId: activeJobId, expectedSourceBytes: file.size, sourceFingerprintSha256: await fingerprintMediaSource(file),
             sourceType: source.sourceType, profileConfigSha256,
         });
     }, [file]);
@@ -354,18 +354,18 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     }, []);
 
     const transfer = useCallback(async (
-        accountId: string, activeJobId: string, intent: LivepeerUploadIntent, controller: AbortController, waitMs: number, probe: ProcessingProbe,
+        accountId: string, activeJobId: string, intent: MediaUploadIntent, controller: AbortController, waitMs: number, probe: ProcessingProbe,
     ) => {
         if (!file) throw new UploadError('empty_file');
         setStep('uploading');
-        advanceLivepeerUploadDraftStage(accountId, activeJobId, 'uploading');
-        await uploadLivepeerSource(file, intent, {
+        advanceMediaUploadDraftStage(accountId, activeJobId, 'uploading');
+        await uploadMediaSource(file, intent, {
             signal: controller.signal,
             onProgress: (sent, total) => { if (!controller.signal.aborted) setProgress(total > 0 ? Math.min(99, Math.floor(sent / total * 100)) : 0); },
-            heartbeat: () => heartbeatLivepeerUploadLease({ accountId, intent, signal: controller.signal }),
+            heartbeat: () => heartbeatMediaUploadLease({ accountId, intent, signal: controller.signal }),
         });
         controller.signal.throwIfAborted();
-        advanceLivepeerUploadDraftStage(accountId, activeJobId, 'provider_processing');
+        advanceMediaUploadDraftStage(accountId, activeJobId, 'provider_processing');
         await awaitPublication(accountId, activeJobId, controller, waitMs, probe);
     }, [file, awaitPublication]);
 
@@ -383,8 +383,8 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         let feePaid = false;
         try {
             setStep('checking');
-            const activeJobId = jobId ?? createLivepeerJobId();
-            const fingerprint = await fingerprintLivepeerSource(file);
+            const activeJobId = jobId ?? createMediaJobId();
+            const fingerprint = await fingerprintMediaSource(file);
             controller.signal.throwIfAborted();
             const previous = readStoredUploadDraft(accountId);
             if (previous && previous.jobId !== activeJobId && (previous.paymentAttempted || previous.stage !== 'payment_pending')) {
@@ -393,12 +393,12 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 throw new UploadError('livepeer_pending_upload_exists');
             }
             setJobId(activeJobId);
-            writeLivepeerUploadDraft(accountId, {
-                schema: 'youtick.livepeer-ui-draft.v2', stage: 'payment_pending', jobId: activeJobId, title: title.trim(), price,
+            writeMediaUploadDraft(accountId, {
+                schema: 'youtick.stream-ui-draft.v2', stage: 'payment_pending', jobId: activeJobId, title: title.trim(), price,
                 sourceBytes: file.size, sourceName: file.name, sourceLastModified: file.lastModified,
                 sourceFingerprintSha256: fingerprint,
             });
-            await preflightLivepeerUpload({ accountId, jobId: activeJobId, generation: 1, expectedSourceBytes: file.size });
+            await preflightMediaUpload({ accountId, jobId: activeJobId, generation: 1, expectedSourceBytes: file.size });
             setStep('paying');
             const paid = await authorizeV2PaidJob({
                 config, usdcContractId: NEAR_CONFIG.usdcContractId, session: { accountId, publicKey: session.publicKey },
@@ -416,15 +416,15 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             });
             feePaid = true;
             setRecovery('paid');
-            advanceLivepeerUploadDraftStage(accountId, activeJobId, 'authorized');
+            advanceMediaUploadDraftStage(accountId, activeJobId, 'authorized');
             void balance.refetch();
-            const intent = await requestLivepeerUploadIntent({
+            const intent = await requestMediaUploadIntent({
                 accountId, jobId: activeJobId, generation: 1, expectedSourceBytes: file.size,
                 sourceFingerprintSha256: fingerprint, sourceType: source.sourceType, signal: controller.signal,
                 // The hash the chain job carries (a reused job keeps its own).
                 profileId: PROFILE_ID, profileConfigSha256: paid.profileConfigSha256,
             });
-            await transfer(accountId, activeJobId, intent, controller, processingWaitMs(v2ProfileOf(paid.profileConfigSha256)),
+            await transfer(accountId, activeJobId, intent, controller, STREAM_PROCESSING_WAIT_MS,
                 await probeFor(accountId, activeJobId, paid.profileConfigSha256));
         } catch (reason) {
             if (!popup.closed) popup.close();
@@ -462,7 +462,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         setError('');
         setStep('discarding');
         try {
-            await cancelLivepeerUpload({ accountId, jobId: activeJobId, generation: 1, signal: controller.signal });
+            await cancelMediaUpload({ accountId, jobId: activeJobId, generation: 1, signal: controller.signal });
         } catch (reason) {
             // The job stays resumable; the message says what Resume would show.
             if (!controller.signal.aborted) fail(reason, true);
@@ -493,7 +493,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             });
             // The resume path does not surface the job's hash, so the wait follows this build's profile;
             // the probe takes the hash from the chain job it reads.
-            const waitMs = processingWaitMs();
+            const waitMs = STREAM_PROCESSING_WAIT_MS;
             const probe = await probeFor(session.accountId, jobId, STREAM_PROFILE_HASH);
             if ('state' in result) {
                 if (TERMINAL_UPLOAD_STATES.includes(result.state)) {
@@ -544,7 +544,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             <div className="min-w-0 space-y-4 sm:space-y-5">
                 <div>
                     <label className="relative flex min-h-28 flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-indigo-300/60 bg-indigo-400/[0.06] p-4 text-center focus-within:ring-2 focus-within:ring-indigo-300 hover:border-indigo-200 sm:min-h-48 sm:gap-2 sm:p-5">
-                        <input type="file" aria-label={tr ? 'Video dosyası' : 'Video file'} aria-describedby="studio-formats" accept={LIVEPEER_SOURCE_ACCEPT} disabled={locked}
+                        <input type="file" aria-label={tr ? 'Video dosyası' : 'Video file'} aria-describedby="studio-formats" accept={MEDIA_SOURCE_ACCEPT} disabled={locked}
                             className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
                             onChange={(event) => {
                                 void selectFile(event.target.files?.[0] ?? null);
@@ -553,7 +553,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                         {file ? <FileVideo className="size-7 text-indigo-300" aria-hidden="true" /> : <CloudUpload className="size-8 text-indigo-300" aria-hidden="true" />}
                         <span className="max-w-full text-lg font-semibold [overflow-wrap:anywhere]">{file ? file.name : tr ? 'Video seç' : 'Choose a video'}</span>
                         {file && <span className="text-sm text-zinc-300">{fileSize(file.size, tr)}{!locked && <span className="ml-3 underline underline-offset-4">{tr ? 'Dosyayı değiştir' : 'Change file'}</span>}</span>}
-                        <span id="studio-formats" className={source?.ok ? 'sr-only sm:not-sr-only sm:text-sm sm:text-zinc-400' : 'text-sm text-zinc-400'}>{FORMATS} · {tr ? 'En fazla' : 'Up to'} {fileSize(livepeerSourceMaxBytes(), tr)}</span>
+                        <span id="studio-formats" className={source?.ok ? 'sr-only sm:not-sr-only sm:text-sm sm:text-zinc-400' : 'text-sm text-zinc-400'}>{FORMATS} · {tr ? 'En fazla' : 'Up to'} {fileSize(mediaSourceMaxBytes(), tr)}</span>
                     </label>
                     {savedName && !file && <p className="mt-2 text-sm text-indigo-200 [overflow-wrap:anywhere]">{tr ? `Önceki yüklemeyi kontrol etmek için ${savedName} dosyasını seç.` : `To check your previous upload, choose ${savedName}.`}</p>}
                     {source && !source.ok && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS)[source.error]}</p>}

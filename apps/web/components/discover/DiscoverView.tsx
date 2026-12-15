@@ -13,10 +13,10 @@ import { v2Config } from '@/lib/v2/config';
 import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
 
 export function DiscoverView() {
-    return FEATURE_FLAGS.enableCurrentCatalog ? <CurrentDiscover /> : <LegacyDiscover />;
+    return FEATURE_FLAGS.enableCurrentCatalog ? <CurrentDiscover /> : <MarketDiscover />;
 }
 
-function LegacyDiscover() { return <DiscoverResults query={useAllVideos()} />; }
+function MarketDiscover() { return <DiscoverResults query={useAllVideos()} />; }
 function CurrentDiscover() { return <DiscoverResults query={useCurrentCatalog()} />; }
 
 function DiscoverCard(props: ComponentProps<typeof VideoCard>) {
@@ -27,14 +27,12 @@ function DiscoverCard(props: ComponentProps<typeof VideoCard>) {
 
 function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | ReturnType<typeof useCurrentCatalog>) & { warning?: string } }) {
     const { languages, turkish } = useBrowserLanguages();
-    const tickets = v2Config();
-    const tr = tickets && turkish;
+    const tr = turkish;
     return (
         <div lang={tr ? 'tr' : 'en'} className={`${frame} min-h-[calc(100svh-4rem)] py-7 sm:py-10 lg:py-12`}>
-            <div className={tickets ? 'mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2 sm:mb-8' : 'mb-8'}>
-                {!tickets && <p className="text-sm uppercase tracking-[0.24em] text-emerald-300">Ticketed releases</p>}
-                <h1 className={tickets ? 'page-heading' : 'mt-3 text-3xl font-bold'}>{tr ? 'Keşfet' : 'Discover'}</h1>
-                <p className={tickets ? 'text-pretty text-muted-foreground sm:text-lg' : 'mt-3 text-sm text-zinc-400'}>{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
+            <div className="mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2 sm:mb-8">
+                <h1 className="page-heading">{tr ? 'Keşfet' : 'Discover'}</h1>
+                <p className="text-pretty text-muted-foreground sm:text-lg">{tr ? 'Bağımsız filmler, belgeseller ve konser kayıtları.' : 'Films and concert recordings, available directly from their creators.'}</p>
             </div>
 
             {query.warning && !query.error && <p role="status" className="mb-6 text-amber-300">{tr ? 'Katalog güncelleniyor. Son doğrulanan gösterimler listeleniyor.' : query.warning}</p>}
@@ -55,7 +53,7 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
                         : (tr ? 'Henüz gösterim yok.' : 'No releases are available yet.')}
                 </p>
             ) : (
-                <div className={tickets ? 'grid gap-x-5 gap-y-7 sm:grid-cols-2 sm:gap-y-9 lg:grid-cols-3 lg:gap-x-6' : 'grid gap-6 md:grid-cols-2 lg:grid-cols-3'}>
+                <div className="grid gap-x-5 gap-y-7 sm:grid-cols-2 sm:gap-y-9 lg:grid-cols-3 lg:gap-x-6">
                     {query.publications.map((publication, index) => <DiscoverCard key={publication.publication_id} publication={publication} languages={languages} lead={index === 0} />)}
                 </div>
             )}

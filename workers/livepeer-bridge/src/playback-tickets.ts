@@ -1,9 +1,12 @@
 import { canonicalPlaybackV3Message, decideTicketPlayback, parsePlaybackV3Body } from './playback-v3';
-import { mediaProfileFamily } from './media-provider';
+import { streamSupportsProfile, type ProviderPlayback } from './media-provider';
+import { base58Decode } from './base58';
 import type { Env } from './env';
 import { PLAYBACK_V2_TTL_SECONDS, PROVIDER_POLICY_CACHE_MS } from './constants';
 import {
     formatLog,
+    base64Decode,
+    sha256Hex,
     readJsonObject,
     requireObject,
     allowedOrigins,
@@ -14,14 +17,6 @@ import {
 import { nearPlaybackView } from './near-rpc';
 import { mediaProvider, publicationProfileHash } from './provider-registry';
 import { forwardMarkWatched } from './operator-outbox';
-import {
-    verifyEd25519Signature,
-    verifyStatelessProviderPolicy,
-    playbackCacheKey,
-    playbackCacheGet,
-    playbackCachePut,
-} from './playback-v2';
-
 // V2 Market playback: the device session key signs the protocol request; the final ticket view
 // authorizes; the first play finalizes mark_watched (escrow settlement) before any token.
 export async function issueTicketPlaybackToken(request: Request, env: Env): Promise<Response> {
@@ -49,7 +44,15 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
             { publication_id: ticketValue.publication_id },
             ticket.blockHash,
         );
+        if ((publication.value as { availability?: unknown } | null)?.availability === 'TAKEDOWN') {
+            console.warn(formatLog('takedown_playback_token_attempted', { protocol: 'MARKET_V2' }));
+        }
         const decision = decideTicketPlayback(ticketValue, publication.value, input.request, Date.now());
+        const profileConfigSha256 = publicationProfileHash(publication.value);
+        if (!streamSupportsProfile(profileConfigSha256)
+            || (publication.value as Record<string, unknown>).profile_id !== 'paid-media-v1') {
+            throw new Error('playback_denied');
+        }
         let markWatchedRequired = false;
         if (decision.kind === 'watch') {
             markWatchedRequired = true;
@@ -60,18 +63,15 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
                 throw new Error(failure.error === 'playback_denied' ? 'playback_denied' : 'playback_pending');
             }
         }
-        // The publication read above carries the profile hash that selects the media adapter.
-        const profileConfigSha256 = publicationProfileHash(publication.value);
-        // Same 30-second provider-policy cache as /v2 (Studio keys are shared with /v2; Stream keys are namespaced).
         const providerCacheKey = await playbackCacheKey(
             env,
             'provider-policy',
-            mediaProfileFamily(profileConfigSha256) === 'stream' ? `stream:${decision.playbackId}` : decision.playbackId,
+            `stream:${decision.playbackId}`,
         );
-        let provider = playbackCacheGet<{ previewVttUrl?: string }>(providerCacheKey);
-        if (!provider) {
-            provider = await verifyStatelessProviderPolicy(env, decision.playbackId, profileConfigSha256);
-            playbackCachePut(providerCacheKey, provider, Date.now() + PROVIDER_POLICY_CACHE_MS);
+        const providerCacheHit = Boolean(playbackCacheGet(providerCacheKey));
+        if (!providerCacheHit) {
+            await verifyStatelessProviderPolicy(env, decision.playbackId, profileConfigSha256);
+            playbackCachePut(providerCacheKey, true, Date.now() + PROVIDER_POLICY_CACHE_MS);
         }
         const nowMs = Date.now();
         const deviceRemainingSeconds = Math.floor((decision.deviceExpiresAtMs - nowMs) / 1000);
@@ -82,18 +82,16 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
         const signed = await adapter.signPlayback(decision.playbackId, ttlSeconds, issuedAtSeconds);
         console.info(formatLog('ticket_playback_authorization_completed', {
             markWatched: markWatchedRequired,
+            providerCacheHit,
             latencyMs: Math.max(0, performance.now() - startedAtMs),
         }));
-        // Studio responses stay byte-identical; Stream adds `provider` and never a preview VTT.
         return json({
             schema: 'youtick.livepeer-playback-token.v3',
             playback_id: decision.playbackId,
             token: signed.token,
             expires_at_ms: String(signed.expiresAtSeconds * 1000),
             hls_url: signed.hlsUrl,
-            ...(adapter.id === 'stream'
-                ? { provider: 'cloudflare-stream' }
-                : provider.previewVttUrl ? { preview_vtt_url: provider.previewVttUrl } : {}),
+            provider: 'cloudflare-stream',
         });
     } catch (error) {
         const code = safeErrorCode(error);
@@ -103,4 +101,79 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
         }));
         return json({ error: code }, httpCode);
     }
+}
+
+const PLAYBACK_CACHE_MAX_RECORDS = 1024;
+const playbackAuthorizationCache = new Map<string, { value: unknown; expiresAtMs: number }>();
+
+async function verifyEd25519Signature(
+    publicKey: string,
+    encodedSignature: string,
+    message: string,
+): Promise<void> {
+    let signature: Uint8Array;
+    let publicKeyBytes: Uint8Array;
+    try {
+        signature = base64Decode(encodedSignature);
+        publicKeyBytes = base58Decode(publicKey);
+    } catch {
+        throw new Error('playback_denied');
+    }
+    if (signature.length !== 64 || publicKeyBytes.length !== 32) throw new Error('playback_denied');
+    const key = await crypto.subtle.importKey('raw', publicKeyBytes, 'Ed25519', false, ['verify']);
+    if (!await crypto.subtle.verify(
+        'Ed25519',
+        key,
+        signature,
+        new TextEncoder().encode(message),
+    )) {
+        throw new Error('playback_denied');
+    }
+}
+
+async function verifyStatelessProviderPolicy(
+    env: Env,
+    playbackId: string,
+    profileConfigSha256: string | undefined,
+): Promise<void> {
+    const provider = mediaProvider(env, profileConfigSha256);
+    let playback: ProviderPlayback | undefined;
+    // One more read after an outage answer: a cold isolate has no policy cache, and a single slow
+    // provider read (M4, 2026-10-28: Stream API timed out at 5 s) would otherwise stop a renewal.
+    for (let attempt = 0; !playback; attempt += 1) {
+        try {
+            playback = await provider.readPlayback(playbackId);
+        } catch (error) {
+            if (safeErrorCode(error) !== 'provider_unavailable') throw new Error('playback_denied');
+            if (attempt >= 1) throw error;
+        }
+    }
+    if (playback.kind !== 'vod' || playback.policy !== 'jwt') throw new Error('playback_denied');
+}
+
+async function playbackCacheKey(env: Env, kind: string, value: string): Promise<string> {
+    return `${env.CF_VERSION_METADATA.id}:${kind}:${await sha256Hex(value)}`;
+}
+
+function playbackCacheGet<T>(key: string): T | undefined {
+    const entry = playbackAuthorizationCache.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAtMs <= Date.now()) {
+        playbackAuthorizationCache.delete(key);
+        return undefined;
+    }
+    playbackAuthorizationCache.delete(key);
+    playbackAuthorizationCache.set(key, entry);
+    return entry.value as T;
+}
+
+function playbackCachePut(key: string, value: unknown, expiresAtMs: number): void {
+    if (expiresAtMs <= Date.now()) return;
+    playbackAuthorizationCache.delete(key);
+    while (playbackAuthorizationCache.size >= PLAYBACK_CACHE_MAX_RECORDS) {
+        const oldest = playbackAuthorizationCache.keys().next().value as string | undefined;
+        if (!oldest) break;
+        playbackAuthorizationCache.delete(oldest);
+    }
+    playbackAuthorizationCache.set(key, { value, expiresAtMs });
 }

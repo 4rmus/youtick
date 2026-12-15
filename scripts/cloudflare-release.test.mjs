@@ -441,39 +441,14 @@ if (secretsIndex >= 0 && secretsWorker.startsWith('youtick-web')) {
     'youtick-release-test-v1',
     32,
   ).toString('hex');
-  const previewKeys = process.env.FAKE_PREVIEW_CREDENTIALS === 'true'
-    ? [
-      'LIVEPEER_API_KEY',
-      'LIVEPEER_WEBHOOK_SECRET',
-      'LIVEPEER_JWT_PRIVATE_KEY',
-      'LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN',
-      'NEAR_OPERATOR_PRIVATE_KEY',
-    ]
-    : [];
-  if (process.env.FAKE_PREVIEW_SPONSOR_CREDENTIALS === 'true') {
-    previewKeys.push('CREATOR_FEE_QUOTE_PRIVATE_KEY', 'NEAR_SPONSOR_RELAYER_PRIVATE_KEY');
-  }
   const expectedKeys = [
     'NEAR_RPC_URL',
     ...(process.env.FAKE_ONECLICK_API_KEY_SCRYPT ? ['ONECLICK_API_KEY'] : []),
-    ...previewKeys,
   ];
   if (mode !== 0o600 || JSON.stringify(keys) !== JSON.stringify(expectedKeys)
       || hash !== process.env.FAKE_NEAR_RPC_SHA256
       || (process.env.FAKE_ONECLICK_API_KEY_SCRYPT
         && oneClickHash !== process.env.FAKE_ONECLICK_API_KEY_SCRYPT)
-      || (process.env.FAKE_PREVIEW_CREDENTIALS === 'true'
-        && (parsed.LIVEPEER_API_KEY !== process.env.FAKE_LIVEPEER_API_KEY
-          || parsed.LIVEPEER_WEBHOOK_SECRET !== process.env.FAKE_LIVEPEER_WEBHOOK_SECRET
-          || parsed.LIVEPEER_JWT_PRIVATE_KEY !== process.env.FAKE_LIVEPEER_JWT_PRIVATE_KEY
-          || parsed.LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN
-            !== process.env.FAKE_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN
-          || parsed.NEAR_OPERATOR_PRIVATE_KEY !== process.env.FAKE_NEAR_OPERATOR_PRIVATE_KEY))
-      || (process.env.FAKE_PREVIEW_SPONSOR_CREDENTIALS === 'true'
-        && (parsed.CREATOR_FEE_QUOTE_PRIVATE_KEY
-          !== process.env.FAKE_CREATOR_FEE_QUOTE_PRIVATE_KEY
-          || parsed.NEAR_SPONSOR_RELAYER_PRIVATE_KEY
-            !== process.env.FAKE_NEAR_SPONSOR_RELAYER_PRIVATE_KEY))
       || process.env.NEAR_RPC_URL || process.env.ONECLICK_API_KEY
       || process.env.LIVEPEER_API_KEY || process.env.LIVEPEER_WEBHOOK_SECRET
       || process.env.LIVEPEER_JWT_PRIVATE_KEY
@@ -1022,28 +997,6 @@ test('read-model artifact writer emits one route-free finality-probe-only config
     await assert.rejects(writeReadModelArtifactWrangler(output), /EEXIST/);
 });
 
-test('public-testnet uses isolated closed Workers and never touches beta read-model resources', async (t) => {
-    const target = 'public-testnet';
-    const release = makeRelease(t, target);
-    const fake = makeFakeWrangler(release, {
-        workers: {
-            [TARGETS[target].web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
-            [TARGETS[target].bridge.worker]: { traffic: [{ version_id: 'bridge-old', percentage: 100 }] },
-        },
-        uploadFailures: {},
-    });
-    const receipt = await deployFixture(release, fake, async () => ({ ok: true }), { target });
-    assert.equal(receipt.environment, target);
-    assert.equal(receipt.web.worker, TARGETS[target].web.worker);
-    assert.equal(receipt.bridge.worker, TARGETS[target].bridge.worker);
-    assert.equal(receipt.readModel.worker, 'youtick-market-read-model-public-testnet');
-    assert.equal(calls(fake).some((args) => args.includes(READ_MODEL_WORKER)), false);
-    assert.equal(calls(fake).some((args) => args.includes('--env')), false);
-    assert.ok(calls(fake).some((args) => args.includes('VIDEO_ENVIRONMENT:public-testnet')));
-    assert.ok(calls(fake).some((args) => args.includes('LIVEPEER_BRIDGE_ENABLED:false')));
-    assert.equal(JSON.stringify(secretCalls(fake)).includes('ONECLICK_API_KEY'), false);
-});
-
 test('Preview release keeps the Queue consumer detached and bootstraps the dark read model', async (t) => {
     const release = makeRelease(t);
     const fake = makeFakeWrangler(release, {
@@ -1391,11 +1344,6 @@ test('a Worker the status call proves missing bootstraps on workers.dev before s
         keys: [
             'NEAR_RPC_URL',
             'ONECLICK_API_KEY',
-            'LIVEPEER_API_KEY',
-            'LIVEPEER_WEBHOOK_SECRET',
-            'LIVEPEER_JWT_PRIVATE_KEY',
-            'LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN',
-            'NEAR_OPERATOR_PRIVATE_KEY',
         ],
     })));
     const secretPaths = secretCommands.map((args) => args[args.indexOf('--secrets-file') + 1]);
@@ -1499,11 +1447,6 @@ test('1Click secret is required for quote-disabled status recovery', async (t) =
             JSON.stringify(call.keys) === JSON.stringify([
                 'NEAR_RPC_URL',
                 'ONECLICK_API_KEY',
-                'LIVEPEER_API_KEY',
-                'LIVEPEER_WEBHOOK_SECRET',
-                'LIVEPEER_JWT_PRIVATE_KEY',
-                'LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN',
-                'NEAR_OPERATOR_PRIVATE_KEY',
             ])
         )));
         for (const path of [fake.logPath, fake.secretLogPath, release.receipt]) {
@@ -1545,32 +1488,6 @@ test('1Click secret is required for quote-disabled status recovery', async (t) =
     });
 });
 
-test('Preview JWT private key is required before mutation', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-
-    await assert.rejects(
-        deployFixture(release, fake, undefined, { livepeerJwtPrivateKey: null }),
-        /cloudflare_release_livepeer_jwt_private_key_invalid/,
-    );
-    assert.deepEqual(fake.apiCalls, []);
-    assert.deepEqual(calls(fake), []);
-    assert.deepEqual(secretCalls(fake), []);
-});
-
-test('Preview paid-media operator token is required before mutation', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-
-    await assert.rejects(
-        deployFixture(release, fake, undefined, { paidMediaOperatorToken: null }),
-        /cloudflare_release_paid_media_operator_token_invalid/,
-    );
-    assert.deepEqual(fake.apiCalls, []);
-    assert.deepEqual(calls(fake), []);
-    assert.deepEqual(secretCalls(fake), []);
-});
-
 test('target allowlist and guarded release flags are fail closed', async (t) => {
     await t.test('rejects a forbidden manifest target', async (subtest) => {
         const release = makeRelease(subtest);
@@ -1608,7 +1525,7 @@ test('target allowlist and guarded release flags are fail closed', async (t) => 
         }), /preview_sponsor_canary_flags_invalid/);
     });
 
-    await t.test('accepts the complete Preview multi-creator upload canary packet', async (subtest) => {
+    await t.test('rejects the retired Preview multi-creator upload canary packet', async (subtest) => {
         const release = makeRelease(subtest);
         const config = JSON.parse(readFileSync(release.configPath, 'utf8'));
         config.web.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
@@ -1622,36 +1539,11 @@ test('target allowlist and guarded release flags are fail closed', async (t) => 
         release.manifest.configs.preview = record(release.configPath);
         writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
         const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-        const smokeInputs = [];
-
-        await deployFixture(release, fake, async (input) => {
-            smokeInputs.push(input);
-            return { ok: true };
-        });
-
-        assert.deepEqual(smokeInputs.map((input) => ({
-            bridge: input.expectedBridgeEnabled,
-            sponsored: input.expectedSponsoredUploadReady,
-        })), [
-            { bridge: null, sponsored: null },
-            { bridge: true, sponsored: false },
-            { bridge: true, sponsored: false },
-        ]);
-
-        const bridgeCommands = calls(fake).filter((args) => (
-            args.includes(TARGETS.preview.bridge.worker)
-            && (args[0] === 'deploy' || (args[0] === 'versions' && args[1] === 'upload'))
-        ));
-        assert.equal(bridgeCommands.length, 2);
-        assert.ok(bridgeCommands.every((args) => (
-            args.includes('LIVEPEER_BRIDGE_ENABLED:true')
-            && args.includes('LIVEPEER_NEW_UPLOADS_ENABLED:true')
-            && args.includes('LIVEPEER_PROVIDER_MUTATIONS_ENABLED:true')
-            && args.includes('LIVEPEER_OPERATOR_MUTATIONS_ENABLED:false')
-        )));
+        await assert.rejects(deployFixture(release, fake), /retired_media_target/);
+        assert.deepEqual(calls(fake), []);
     });
 
-    await t.test('accepts the complete Preview playback-only canary packet', async (subtest) => {
+    await t.test('rejects the retired Preview playback-only canary packet', async (subtest) => {
         const release = makeRelease(subtest);
         const config = JSON.parse(readFileSync(release.configPath, 'utf8'));
         config.web.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
@@ -1663,54 +1555,11 @@ test('target allowlist and guarded release flags are fail closed', async (t) => 
         release.manifest.configs.preview = record(release.configPath);
         writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
         const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-        const smokeInputs = [];
-
-        await deployFixture(release, fake, async (input) => {
-            smokeInputs.push(input);
-            return { ok: true };
-        });
-
-        assert.deepEqual(smokeInputs.map((input) => ({
-            bridge: input.expectedBridgeEnabled,
-            upload: input.expectedUploadReady,
-            playback: input.expectedPlaybackReady,
-        })), [
-            { bridge: null, upload: undefined, playback: undefined },
-            { bridge: true, upload: false, playback: true },
-            { bridge: true, upload: false, playback: true },
-        ]);
-        const bridgeCommands = calls(fake).filter((args) => (
-            args.includes(TARGETS.preview.bridge.worker)
-            && (args[0] === 'deploy' || (args[0] === 'versions' && args[1] === 'upload'))
-        ));
-        assert.equal(bridgeCommands.length, 2);
-        assert.ok(bridgeCommands.every((args) => (
-            args.includes('LIVEPEER_BRIDGE_ENABLED:true')
-            && args.includes('LIVEPEER_NEW_UPLOADS_ENABLED:false')
-            && args.includes('LIVEPEER_PROVIDER_MUTATIONS_ENABLED:false')
-            && args.includes('LIVEPEER_PLAYBACK_ISSUANCE_ENABLED:true')
-            && args.includes('LIVEPEER_PLAYBACK_V2_ENABLED:true')
-        )));
+        await assert.rejects(deployFixture(release, fake), /retired_media_target/);
+        assert.deepEqual(calls(fake), []);
     });
 
-    await t.test('rejects a Production playback canary packet', async (subtest) => {
-        const release = makeRelease(subtest, 'production');
-        const config = JSON.parse(readFileSync(release.configPath, 'utf8'));
-        config.web.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
-        config.web.NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2 = 'true';
-        config.bridge.LIVEPEER_BRIDGE_ENABLED = 'true';
-        config.bridge.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED = 'true';
-        config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED = 'true';
-        writeFileSync(release.configPath, canonicalJson(config));
-        release.manifest.configs.production = record(release.configPath);
-        writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
-        await assert.rejects(deployRelease({
-            target: 'production', sha: SHA, artifactDir: release.artifactDir,
-            receiptOutput: release.receipt, nearRpcUrl: NEAR_RPC_URL,
-        }), /production_livepeer_canary_flags_not_false/);
-    });
-
-    await t.test('accepts the complete Preview sponsored upload canary packet', async (subtest) => {
+    await t.test('rejects the retired Preview sponsored upload canary packet', async (subtest) => {
         const release = makeRelease(subtest);
         const config = JSON.parse(readFileSync(release.configPath, 'utf8'));
         config.web.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
@@ -1740,48 +1589,12 @@ test('target allowlist and guarded release flags are fail closed', async (t) => 
         writeFileSync(release.configPath, canonicalJson(config));
         release.manifest.configs.preview = record(release.configPath);
         writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
-        for (const [overrides, error] of [
-            [{ creatorFeeQuotePrivateKey: null }, /creator_fee_quote_private_key_invalid/],
-            [{ creatorFeeQuotePrivateKey: 'd'.repeat(16) }, /creator_fee_quote_private_key_invalid/],
-            [{ nearSponsorRelayerPrivateKey: null }, /near_sponsor_relayer_private_key_invalid/],
-        ]) {
-            const denied = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-            await assert.rejects(deployFixture(release, denied, undefined, overrides), error);
-            assert.deepEqual(denied.apiCalls, []);
-            assert.deepEqual(calls(denied), []);
-        }
         const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-        const smokeInputs = [];
-
-        await deployFixture(release, fake, async (input) => {
-            smokeInputs.push(input);
-            return { ok: true };
-        });
-
-        assert.deepEqual(smokeInputs.map((input) => input.expectedSponsoredUploadReady), [
-            null,
-            true,
-            true,
-        ]);
-
-        const bridgeCommands = calls(fake).filter((args) => (
-            args.includes(TARGETS.preview.bridge.worker)
-            && (args[0] === 'deploy' || (args[0] === 'versions' && args[1] === 'upload'))
-        ));
-        assert.ok(bridgeCommands.every((args) => (
-            args.includes('LIVEPEER_SPONSORED_UPLOADS_ENABLED:true')
-            && args.includes('LIVEPEER_SPONSOR_RELAYER_MUTATIONS_ENABLED:true')
-            && args.includes('LIVEPEER_OPERATOR_MUTATIONS_ENABLED:true')
-            && args.includes('LIVEPEER_OPERATOR_JOB_ID:job-recovery')
-            && args.includes('NEAR_SPONSOR_RELAYER_ACCOUNT_ID:sponsor-relayer.testnet')
-            && args.includes('NEAR_SPONSOR_RELAYER_KEY_EPOCH:1')
-        )));
-        assert.ok(secretCalls(fake).filter(({ worker }) => worker === TARGETS.preview.bridge.worker)
-            .every(({ keys }) => keys.includes('CREATOR_FEE_QUOTE_PRIVATE_KEY')
-                && keys.includes('NEAR_SPONSOR_RELAYER_PRIVATE_KEY')));
+        await assert.rejects(deployFixture(release, fake), /retired_media_target/);
+        assert.deepEqual(calls(fake), []);
     });
 
-    await t.test('accepts the combined Preview public-beta packet', async (subtest) => {
+    await t.test('rejects the retired combined Preview public-beta packet', async (subtest) => {
         const release = makeRelease(subtest);
         const config = JSON.parse(readFileSync(release.configPath, 'utf8'));
         config.web.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
@@ -1804,31 +1617,25 @@ test('target allowlist and guarded release flags are fail closed', async (t) => 
         release.manifest.configs.preview = record(release.configPath);
         writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
         const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-        const smokeInputs = [];
+        await assert.rejects(deployFixture(release, fake), /retired_media_target/);
+        assert.deepEqual(calls(fake), []);
+    });
 
-        await deployFixture(release, fake, async (input) => {
-            smokeInputs.push(input);
-            return { ok: true };
-        });
-
-        assert.deepEqual(smokeInputs.slice(1).map((input) => ({
-            upload: input.expectedUploadReady,
-            playback: input.expectedPlaybackReady,
-            sponsored: input.expectedSponsoredUploadReady,
-        })), [
-            { upload: true, playback: true, sponsored: true },
-            { upload: true, playback: true, sponsored: true },
-        ]);
-        const bridgeCommands = calls(fake).filter((args) => (
-            args.includes(TARGETS.preview.bridge.worker)
-            && (args[0] === 'deploy' || (args[0] === 'versions' && args[1] === 'upload'))
-        ));
-        assert.ok(bridgeCommands.every((args) => (
-            args.includes('LIVEPEER_CREATOR_ALLOWLIST:*')
-            && args.includes('LIVEPEER_OPERATOR_JOB_ID:')
-            && args.includes('LIVEPEER_PLAYBACK_V2_ENABLED:true')
-            && args.includes('LIVEPEER_SPONSORED_UPLOADS_ENABLED:true')
-        )));
+    await t.test('rejects a Production playback canary packet', async (subtest) => {
+        const release = makeRelease(subtest, 'production');
+        const config = JSON.parse(readFileSync(release.configPath, 'utf8'));
+        config.web.NEXT_PUBLIC_ENABLE_PAID_MEDIA_LIVEPEER_V1 = 'true';
+        config.web.NEXT_PUBLIC_ENABLE_PLAYBACK_AUTHORIZER_V2 = 'true';
+        config.bridge.LIVEPEER_BRIDGE_ENABLED = 'true';
+        config.bridge.LIVEPEER_PLAYBACK_ISSUANCE_ENABLED = 'true';
+        config.bridge.LIVEPEER_PLAYBACK_V2_ENABLED = 'true';
+        writeFileSync(release.configPath, canonicalJson(config));
+        release.manifest.configs.production = record(release.configPath);
+        writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
+        await assert.rejects(deployRelease({
+            target: 'production', sha: SHA, artifactDir: release.artifactDir,
+            receiptOutput: release.receipt, nearRpcUrl: NEAR_RPC_URL,
+        }), /production_livepeer_canary_flags_not_false/);
     });
 
     await t.test('accepts the Preview publication read origin', async (subtest) => {
@@ -2407,219 +2214,11 @@ test('Cloudflare governance preflight fails before any Wrangler mutation', async
 });
 
 
-function publicModeRelease(t, mode) {
+test('the retired public testnet cannot be deployed, including from old artifacts', async (t) => {
     const release = makeRelease(t, 'public-testnet');
-    const config = JSON.parse(readFileSync(release.configPath));
-    const flags = publicTestnetFlags(mode);
-    for (const section of [config.web, config.bridge]) {
-        for (const key of Object.keys(section)) if (key in flags) section[key] = flags[key];
-    }
-    config.web.NEXT_PUBLIC_MARKET_READ_MODEL_URL = `https://${PUBLIC_TESTNET_READ_MODEL.domain}`;
-    Object.assign(config.bridge, { LIVEPEER_MONTHLY_OPERATION_BUDGET_USD_MICROS: '5000000',
-        LIVEPEER_JOB_OPERATION_RESERVATION_USD_MICROS: '1000000',
-        NEAR_SPONSOR_RELAYER_ACCOUNT_ID: 'public-relayer.testnet', NEAR_SPONSOR_RELAYER_KEY_EPOCH: '1' });
-    writeFileSync(release.configPath, canonicalJson(config));
-    release.manifest.targets = { 'public-testnet': TARGETS['public-testnet'] };
-    release.manifest.configs = { 'public-testnet': record(release.configPath) };
-    delete release.manifest.bundles.webPreview;
-    delete release.manifest.bundles.webProduction;
-    writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
-    return release;
-}
-
-for (const mode of ['acceptance', 'drain', 'closed']) test(`public ${mode} keeps the three workers isolated and verifies the exact packet`, async (t) => {
-    const release = publicModeRelease(t, mode);
-    const fake = makeFakeWrangler(release, { publicMode: mode, workers: {
-        [TARGETS['public-testnet'].web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
-        [TARGETS['public-testnet'].bridge.worker]: { traffic: [{ version_id: 'bridge-old', percentage: 100 }] },
-        [PUBLIC_TESTNET_READ_MODEL.worker]: { traffic: [{ version_id: 'read-model-old', percentage: 100 }] },
-    } });
-    const smokeInputs = [];
-    const receipt = await deployFixture(release, fake, async (input) => { smokeInputs.push(input); return { ok: true }; }, { target: 'public-testnet' });
-    assert.equal(receipt.mode, mode);
-    assert.equal(receipt.readModel.worker, PUBLIC_TESTNET_READ_MODEL.worker);
-    assert.equal(smokeInputs.at(-1).publicTestnetMode, mode);
-    assert.equal(smokeInputs.at(-1).expectedReadModel.enabled, mode !== 'closed');
-    assert.equal(smokeInputs.at(-1).expectedReadModel.ingestionEnabled, mode !== 'closed');
-    assert.equal(smokeInputs.at(-1).expectedPublicBetaRateLimitReady, true);
-    assert.equal(smokeInputs.at(-1).expectedUploadReady, mode === 'acceptance');
-    assert.ok(calls(fake).every((args) => !args.includes(READ_MODEL_WORKER)));
-    assert.ok(fake.apiCalls.filter((call) => call.path.includes('/queues')).every((call) => call.method === 'GET'));
-});
-
-test('public lab origin reaches only the intended Bridge configuration in a mocked release', async (t) => {
-    const release = publicModeRelease(t, 'acceptance');
-    const config = JSON.parse(readFileSync(release.configPath));
-    const origins = 'http://localhost:3000,https://public-testnet.youtick.net';
-    config.bridge.ALLOWED_ORIGINS = origins;
-    writeFileSync(release.configPath, canonicalJson(config));
-    release.manifest.configs['public-testnet'] = record(release.configPath);
-    writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
-    const fake = makeFakeWrangler(release, { publicMode: 'acceptance', workers: {
-        [TARGETS['public-testnet'].web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
-        [TARGETS['public-testnet'].bridge.worker]: { traffic: [{ version_id: 'bridge-old', percentage: 100 }] },
-        [PUBLIC_TESTNET_READ_MODEL.worker]: { traffic: [{ version_id: 'read-model-old', percentage: 100 }] },
-    } });
-    await deployFixture(release, fake, async () => ({ ok: true }), { target: 'public-testnet' });
-    const withOrigins = calls(fake).filter((args) => args.includes(`ALLOWED_ORIGINS:${origins}`));
-    assert.ok(withOrigins.length > 0);
-    assert.ok(withOrigins.every((args) => args.includes(TARGETS['public-testnet'].bridge.worker)));
-
-    config.bridge.ALLOWED_ORIGINS += ',http://localhost:3001';
-    writeFileSync(release.configPath, canonicalJson(config));
-    release.manifest.configs['public-testnet'] = record(release.configPath);
-    writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
-    const before = calls(fake).length;
-    await assert.rejects(() => deployFixture(release, fake, async () => ({}), { target: 'public-testnet' }), /public_testnet_origins_invalid/);
-    assert.equal(calls(fake).length, before);
-});
-
-test('public activation requires an already closed deployment and provisioned queue consumer', async (t) => {
-    const release = publicModeRelease(t, 'acceptance');
-    for (const queueMissing of [true, false]) {
-        const fake = makeFakeWrangler(release, { publicMode: 'acceptance', queueMissing, workers: {} });
-        await assert.rejects(() => deployFixture(release, fake, async () => ({}), { target: 'public-testnet' }),
-            queueMissing ? /public_queue_consumer_unproven/ : /public_testnet_closed_bootstrap_required/);
-        assert.equal(calls(fake).some((args) => ['deploy', 'versions'].includes(args[0])), false);
-    }
-});
-
-for (const mode of ['closed', 'drain']) test(`failed public ${mode} does not silently restore an accepting version`, async (t) => {
-    const release = publicModeRelease(t, mode);
-    const fake = makeFakeWrangler(release, { publicMode: mode, workers: {
-        [TARGETS['public-testnet'].web.worker]: { traffic: [{ version_id: 'web-open', percentage: 100 }] },
-        [TARGETS['public-testnet'].bridge.worker]: { traffic: [{ version_id: 'bridge-open', percentage: 100 }] },
-        [PUBLIC_TESTNET_READ_MODEL.worker]: { traffic: [{ version_id: 'read-model-open', percentage: 100 }] },
-    } });
-    let probes = 0;
-    await assert.rejects(() => deployFixture(release, fake, async () => {
-        if (++probes === 1) throw new Error('closing_smoke_failed');
-        return {};
-    }, { target: 'public-testnet' }), /closing_smoke_failed/);
-    const state = JSON.parse(readFileSync(fake.statePath));
-    assert.equal(state.workers[TARGETS['public-testnet'].bridge.worker].traffic[0].version_id, 'bridge-new');
-    assert.equal(existsSync(release.receipt), false);
-});
-
-
-for (const staleReads of [1, 5]) test(`public drain bounds stale traffic reads (${staleReads}) without repeating deployment`, async (t) => {
-    const release = publicModeRelease(t, 'drain');
-    const bridge = TARGETS['public-testnet'].bridge.worker;
-    const workers = Object.fromEntries([
-        TARGETS['public-testnet'].web.worker, bridge, PUBLIC_TESTNET_READ_MODEL.worker,
-    ].map((worker) => [worker, { traffic: [{ version_id: 'previous', percentage: 100 }] }]));
-    const fake = makeFakeWrangler(release, { publicMode: 'drain', workers, staleAfterDeploy: { [bridge]: staleReads } });
-    const deploy = () => deployFixture(release, fake, async () => ({}), { target: 'public-testnet' });
-    if (staleReads === 1) {
-        assert.equal((await deploy()).mode, 'drain');
-    } else {
-        await assert.rejects(deploy, /youtick-livepeer-bridge-public-testnet_traffic_invalid/);
-        assert.equal(existsSync(release.receipt), false);
-    }
-    assert.equal(JSON.parse(readFileSync(fake.statePath, 'utf8')).staleTraffic[bridge].remaining, 0);
-    const promotions = calls(fake).filter(args => args[0] === 'versions' && args[1] === 'deploy'
-        && args[args.indexOf('--name') + 1] === bridge && args.includes('bridge-new@100'));
-    assert.equal(promotions.length, 1);
-});
-
-test('new public domains wait for DNS propagation without repeating deployment', async (t) => {
-    const release = publicModeRelease(t, 'closed');
-    const workers = Object.fromEntries([
-        TARGETS['public-testnet'].web.worker, TARGETS['public-testnet'].bridge.worker,
-        PUBLIC_TESTNET_READ_MODEL.worker,
-    ].map((worker) => [worker, { traffic: [{ version_id: 'previous', percentage: 100 }] }]));
-    const fake = makeFakeWrangler(release, { publicMode: 'closed', workers, domains: {} });
-    const hosts = [TARGETS['public-testnet'].web.domain, TARGETS['public-testnet'].bridge.domain, PUBLIC_TESTNET_READ_MODEL.domain];
-    const delays = [];
-    let probes = 0;
-    const receipt = await deployFixture(release, fake, async () => {
-        const hostname = hosts[probes++];
-        if (hostname) throw new TypeError('fetch failed', { cause: Object.assign(new Error('DNS pending'), { code: 'ENOTFOUND', hostname }) });
-        return {};
-    }, { target: 'public-testnet', sleepFn: async (delay) => delays.push(delay) });
-    assert.equal(receipt.mode, 'closed');
-    assert.equal(probes, 4);
-    assert.deepEqual(delays, [1_000, 2_000, 4_000]);
-    assert.equal(fake.apiCalls.filter((call) => call.method === 'PUT' && call.path.endsWith('/workers/domains')).length, 3);
-    assert.equal(fake.apiCalls.filter((call) => call.method === 'DELETE').length, 0);
-});
-
-for (const scenario of ['unrelated host', 'existing domain', 'TLS failure', 'persistent DNS']) {
-    test(`new public domain DNS retry stops for ${scenario}`, async (t) => {
-        const release = publicModeRelease(t, 'closed');
-        const workers = Object.fromEntries([
-            TARGETS['public-testnet'].web.worker, TARGETS['public-testnet'].bridge.worker,
-            PUBLIC_TESTNET_READ_MODEL.worker,
-        ].map((worker) => [worker, { traffic: [{ version_id: 'previous', percentage: 100 }] }]));
-        const fake = makeFakeWrangler(release, { publicMode: 'closed', workers,
-            ...(scenario === 'existing domain' ? {} : { domains: {} }) });
-        const delays = [];
-        let probes = 0;
-        const error = new TypeError('fetch failed', { cause: Object.assign(new Error('network failure'), {
-            code: scenario === 'TLS failure' ? 'CERT_HAS_EXPIRED' : 'ENOTFOUND',
-            hostname: scenario === 'unrelated host' ? 'unrelated.invalid' : TARGETS['public-testnet'].web.domain,
-        }) });
-        await assert.rejects(deployFixture(release, fake, async () => { probes += 1; throw error; },
-            { target: 'public-testnet', sleepFn: async (delay) => delays.push(delay) }), /fetch failed/);
-        assert.equal(probes, scenario === 'persistent DNS' ? 7 : 1);
-        assert.deepEqual(delays, scenario === 'persistent DNS' ? [1_000, 2_000, 4_000, 8_000, 15_000, 30_000] : []);
-        assert.equal(existsSync(release.receipt), false);
-        const state = JSON.parse(readFileSync(fake.statePath));
-        if (scenario !== 'existing domain') assert.deepEqual(state.domains, {});
-        assert.equal(state.workers[TARGETS['public-testnet'].bridge.worker].traffic[0].version_id, 'bridge-new');
-    });
-}
-
-
-for (const [name, fields, accepted] of [
-    ['live script field', { script: TARGETS['public-testnet'].bridge.worker }, true],
-    ['documented script_name', { script_name: TARGETS['public-testnet'].bridge.worker }, true],
-    ['matching fields', { script: TARGETS['public-testnet'].bridge.worker, script_name: TARGETS['public-testnet'].bridge.worker }, true],
-    ['conflicting fields', { script: 'wrong-worker', script_name: TARGETS['public-testnet'].bridge.worker }, false],
-    ['wrong worker', { script: 'wrong-worker' }, false],
-    ['missing fields', {}, false],
-    ['null field', { script: TARGETS['public-testnet'].bridge.worker, script_name: null }, false],
-]) test(`public queue consumer identity handles ${name}`, async (t) => {
-    const release = publicModeRelease(t, 'acceptance');
-    const workers = Object.fromEntries([
-        TARGETS['public-testnet'].web.worker, TARGETS['public-testnet'].bridge.worker,
-        PUBLIC_TESTNET_READ_MODEL.worker,
-    ].map((worker) => [worker, { traffic: [{ version_id: 'previous', percentage: 100 }] }]));
-    const fake = makeFakeWrangler(release, { publicMode: 'acceptance', workers, queueConsumers: [{
-        type: 'worker', ...fields, dead_letter_queue: 'youtick-livepeer-events-dlq-public-testnet',
-        settings: { batch_size: 10, max_concurrency: 1, max_retries: 3, max_wait_time_ms: 5000 },
-    }] });
-    const deploy = () => deployFixture(release, fake, async () => ({}), { target: 'public-testnet' });
-    if (accepted) {
-        assert.equal((await deploy()).mode, 'acceptance');
-    } else {
-        await assert.rejects(deploy, /public_queue_consumer_unproven/);
-        assert.deepEqual(calls(fake), []);
-    }
-});
-
-
-for (const catalogMode of ['shadow', 'current']) test(`public ${catalogMode} catalogue reaches only the reviewed read-model configuration`, async t => {
-    const release = publicModeRelease(t, 'acceptance');
-    const config = JSON.parse(readFileSync(release.configPath));
-    config.bridge.READ_MODEL_CURRENT_CATALOG_ENABLED = 'true';
-    config.web.NEXT_PUBLIC_ENABLE_CURRENT_CATALOG = String(catalogMode === 'current');
-    writeFileSync(release.configPath, canonicalJson(config));
-    release.manifest.configs['public-testnet'] = record(release.configPath);
-    writeFileSync(join(release.artifactDir, 'manifest.json'), canonicalJson(release.manifest));
-    // Serving the current catalogue pauses the v1 history scanner; shadow still feeds the v1 reader.
-    const fake = makeFakeWrangler(release, { publicMode: 'acceptance', expectedCurrentCatalog: 'true',
-        expectedIngestion: String(catalogMode !== 'current'), workers: {
-        [TARGETS['public-testnet'].web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
-        [TARGETS['public-testnet'].bridge.worker]: { traffic: [{ version_id: 'bridge-old', percentage: 100 }] },
-        [PUBLIC_TESTNET_READ_MODEL.worker]: { traffic: [{ version_id: 'read-model-old', percentage: 100 }] },
-    } });
-    const smokeInputs = [];
-    await deployFixture(release, fake, async (input) => { smokeInputs.push(input); return { ok: true }; }, { target: 'public-testnet' });
-    assert.ok(calls(fake).some(args => args.includes(PUBLIC_TESTNET_READ_MODEL.worker)));
-    // The post-deploy smoke must expect the same scanner state as the deployed packet.
-    assert.equal(smokeInputs.at(-1).expectedReadModel.enabled, true);
-    assert.equal(smokeInputs.at(-1).expectedReadModel.ingestionEnabled, catalogMode !== 'current');
+    const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
+    await assert.rejects(deployFixture(release, fake, undefined, { target: 'public-testnet' }), /retired_media_target/);
+    assert.deepEqual(calls(fake), []);
 });
 
 function productionRootFake(release, { rootServices = {}, routes, target = 'production', zoneId = ZONE_ID } = {}) {
@@ -3039,12 +2638,4 @@ test('a failed forms smoke restores the previous versions', async (t) => {
         { version_id: 'bridge-old', percentage: 100 },
     ]);
     assert.equal(existsSync(release.receipt), false);
-});
-
-test('the public-testnet web Worker never gets the forms secret', async (t) => {
-    const release = makeRelease(t, 'public-testnet');
-    const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {} });
-    await deployFixture(release, fake, undefined, { target: 'public-testnet', formsTurnstileSecret: FORMS_TURNSTILE_SECRET })
-        .catch(() => {});
-    assert.deepEqual(secretCalls(fake).filter((call) => call.worker.startsWith('youtick-web')), []);
 });

@@ -20,9 +20,8 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
     const sources = await Promise.all([
         ...bridgeSources,
         'read-model/api.mjs',
-        'contracts/nft-ticket/src/lib.rs',
+        'contracts/market-v2/src/lib.rs',
         'workers/livepeer-bridge/scripts/near-finality-canary.mjs',
-        'workers/livepeer-bridge/scripts/tus-resume-canary.mjs',
         'workers/livepeer-bridge/wrangler.toml',
         'apps/web/app/api/near-rpc/proxy.ts',
     ].map((path) => readFile(new URL(path, root), 'utf8')));
@@ -80,15 +79,12 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
             id, source_status: sourceStatus, operator, threshold, unit,
         }) => [id, sourceStatus, operator, threshold, unit]),
         [
-            ['legacy_v2_shadow_mismatch_ratio', 'SOURCE_READY', '=', 0, 'ratio'],
-            ['upload_resume_success_ratio', 'SOURCE_PARTIAL', '>=', 0.99, 'ratio'],
+            ['upload_resume_success_ratio', 'EXTERNAL_EVIDENCE_REQUIRED', '>=', 0.99, 'ratio'],
             ['upload_recovery_duplicate_payment_count', 'EXTERNAL_EVIDENCE_REQUIRED', '=', 0, 'count'],
             ['upload_recovery_duplicate_provider_asset_count', 'SOURCE_PARTIAL', '=', 0, 'count'],
             ['durable_object_max_persistent_records', 'SOURCE_READY', '<=', 256, 'records_per_object'],
         ],
     );
-    assert.ok(source.includes(`'${policy.acceptance_gates[0].source_event}'`));
-    assert.ok(source.includes(policy.acceptance_gates[1].source_receipt));
     const durableObjectGate = policy.acceptance_gates.find(
         ({ id }) => id === 'durable_object_max_persistent_records',
     );
@@ -216,10 +212,7 @@ async function assertCriticalAlertsBoundToOneChannel(policy) {
         transport: 'google_chat_webhook',
         selection_owner: 'USER',
         dispatcher: 'scripts/pilot-alerts.mjs',
-        schedule: '.github/workflows/pilot-alerts.yml',
-        enable_variable: 'PILOT_ALERTS_ENABLED',
-        webhook_secret: 'OPS_ALERT_CHAT_WEBHOOK_URL',
-        monitor_token_secret: 'PUBLIC_TESTNET_CLOUDFLARE_MONITOR_TOKEN',
+        schedule: null,
         evaluation_window_minutes: 10,
         fail_closed_alerts: ['read_model_telemetry_missing', 'pilot_alerts_query_failed', 'pilot_alerts_query_invalid',
             'pilot_alerts_not_configured'],
@@ -264,7 +257,5 @@ async function assertCriticalAlertsBoundToOneChannel(policy) {
     assert.equal(sample.schema, policy.alert_channel.envelope_schema);
     assert.equal(sample.channel, policy.alert_channel.id);
     for (const code of policy.alert_channel.fail_closed_alerts) assert.ok(dispatcher.includes(`'${code}'`), code);
-    const schedule = await readFile(new URL(policy.alert_channel.schedule, root), 'utf8');
-    for (const name of [policy.alert_channel.enable_variable, policy.alert_channel.webhook_secret,
-        policy.alert_channel.monitor_token_secret]) assert.ok(schedule.includes(name), name);
+    await assert.rejects(readFile(new URL('.github/workflows/pilot-alerts.yml', root)), { code: 'ENOENT' });
 }

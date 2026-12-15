@@ -201,8 +201,8 @@ describe('mark_watched operator outbox (V2 Market)', () => {
 
         vi.stubGlobal('fetch', rpc({ statusAfterSend: 'watched' }));
         const v1 = await new LivepeerControl(createState().state, createEnv({ MARKET_PROTOCOL: undefined })).fetch(await markWatchedRequest());
-        expect(v1.status).toBe(403);
-        expect(await v1.json()).toEqual({ error: 'operator_unauthorized' });
+        expect(v1.status).toBe(404);
+        expect(await v1.json()).toEqual({ error: 'not_found' });
     });
 
     it('rejects malformed outbox input before any RPC', async () => {

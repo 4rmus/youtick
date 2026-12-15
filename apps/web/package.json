@@ -11,14 +11,9 @@
     "build:cloudflare": "opennextjs-cloudflare build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest",
-    "test:livepeer-canary": "node --test scripts/livepeer-hls-browser-canary.test.mjs",
-    "test:multi-creator-upload-canary": "vitest run --config vitest.canary.config.mts",
-    "test:wallet-provenance": "node scripts/verify-pinned-wallet-executors.mjs"
+    "test": "vitest"
   },
   "dependencies": {
-    "@hot-labs/near-connect": "0.11.4",
-    "@livepeer/react": "4.3.6",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@radix-ui/react-slot": "^1.5.3",

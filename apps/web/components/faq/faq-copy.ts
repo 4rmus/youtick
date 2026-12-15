@@ -86,7 +86,7 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 details: {
                     title: 'How video and ticket checks work',
                     paragraphs: [
-                        'Livepeer processes, stores and delivers the video. Screen recording cannot be blocked.',
+                        'Cloudflare Stream processes, stores and delivers the video. Screen recording cannot be blocked.',
                         'Screenings and tickets are recorded on the NEAR blockchain so we can check each ticket. The record contains no name or email. You can’t trade the ticket.',
                     ],
                 },
@@ -170,7 +170,7 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 details: {
                     title: 'Video nasıl iletilir ve bilet nasıl doğrulanır?',
                     paragraphs: [
-                        'Videoyu Livepeer işler, saklar ve ekranına ulaştırır. Ekran kaydı engellenemez.',
+                        'Videoyu Cloudflare Stream işler, saklar ve ekranına ulaştırır. Ekran kaydı engellenemez.',
                         'Biletini doğrulayabilmek için kaydını tutarız. Kayıtta adın veya e-posta adresin yer almaz.',
                     ],
                 },
