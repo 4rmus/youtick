@@ -119,7 +119,9 @@ describe('bilingual landing', () => {
         for (const locale of LOCALES) {
             const copy = getLandingCopy(locale);
             expect(copy.hero.title.match(/[.!?]/g)).toHaveLength(1);
-            expect(copy.hero.lead.match(/[.!?]/g)).toHaveLength(2);
+            expect(copy.hero.lead).toContain(locale === 'tr' ? 'Her eser için tek bilet. Abonelik yok.' : 'One ticket per title. No subscription.');
+            expect(copy.viewers.lead).toContain(locale === 'tr' ? 'istediğin kadar' : 'as often as you like');
+            expect(copy.artists.title).toContain(locale === 'tr' ? 'Nereden izleyebiliriz?' : 'Where can we watch it?');
             expect(copy.works.items.map((item) => item.kind)).toEqual(['film', 'documentary', 'concert']);
             expect(copy.viewers.facts).toHaveLength(4);
             expect(copy.artists.facts).toHaveLength(4);
@@ -192,7 +194,9 @@ describe('bilingual landing', () => {
         expect(english).toContain('Pay by credit or debit card on the work’s screening page.');
         expect(english).toContain('a 5% youtick fee on the pre-VAT price');
         expect(english).toContain('Your share is paid monthly.');
-        expect(english).toContain('Cancel within 14 days if you have not pressed play.');
+        expect(english).toContain('cancel within 14 days of purchase if playback hasn’t started');
+        expect(english).toContain('ticket code to request a refund');
+        expect(english).not.toMatch(/pressed play|Technical problems are refunded/);
         expect(english).not.toMatch(/card payment provider/);
         expect(renderLandingText('tr', 'prova')).not.toMatch(/%|VAT|KDV/);
     });

@@ -7,6 +7,7 @@ export type FaqEntry = {
     question: string;
     /** One paragraph per string. */
     answers: readonly string[];
+    details?: { title: string; paragraphs: readonly string[] };
     /** An optional link under the answer. */
     link?: { href: string; label: string };
 };
@@ -55,14 +56,14 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'buying',
                 question: 'How do I buy a ticket?',
                 answers: [
-                    'Open the screening page, sign in, and pay by credit or debit card. You see the ticket price before you pay; it includes VAT where it applies. Then press play.',
+                    'Open the screening page, sign in and pay by credit or debit card. Check the total, including any VAT, before you pay. Once your ticket is ready, open My tickets and choose Watch.',
                 ],
             },
             {
                 id: 'ticket',
                 question: 'What does a ticket let me do?',
                 answers: [
-                    'Watch the work as often as you like for as long as it is on youtick. The ticket does not expire. One ticket works on up to three devices at a time; your tickets stay with your account and appear on any device you sign in on.',
+                    'Watch as often as you like while the title is on youtick. Your ticket appears on every device you sign in on. You can watch on up to three devices at a time.',
                     'The ticket is for you alone. It cannot be resold, lent or transferred, and it gives no right to copy, download or show the work in public.',
                 ],
                 link: { href: '/terms', label: 'Terms' },
@@ -71,8 +72,8 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'refunds',
                 question: 'Can I cancel or get a refund?',
                 answers: [
-                    'Until you start playback, you can cancel within 14 days of purchase. After playback starts, refunds cover technical problems, such as a video that does not play. There is no refund for a change of mind; your statutory rights are not affected.',
-                    'If a work is taken down, tickets that were never played are refunded. Refunds go back to the card you paid with. Write to contact@youtick.net with your ticket code.',
+                    'You can cancel within 14 days of purchase if playback hasn’t started. After playback starts, you can’t cancel because you changed your mind. Technical problems are still covered and your statutory rights are not affected.',
+                    'If the video won’t play, email contact@youtick.net with your ticket code and describe the problem to request a refund. If a work is taken down, tickets that were never played are refunded. Refunds go back to the card you paid with.',
                 ],
                 link: { href: '/refund-policy', label: 'Refund policy' },
             },
@@ -80,10 +81,15 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'playback',
                 question: 'What happens when I press play?',
                 answers: [
-                    'youtick checks that the signed-in account holds a ticket, then gives short-lived access to the video. Cloudflare Stream processes, stores and delivers the video to your screen.',
-                    'Screenings and tickets are recorded on the NEAR blockchain, so a ticket’s status can be checked. The record holds no name or email, and it does not make the ticket something you can trade.',
-                    'A short ticket code is shown on screen while the video plays. Screen recording cannot be blocked.',
+                    'We check your ticket. A short ticket code appears on screen while the video plays. If your viewing session ends, you can start again with the same ticket.',
                 ],
+                details: {
+                    title: 'How video and ticket checks work',
+                    paragraphs: [
+                        'Cloudflare Stream processes, stores and delivers the video. Screen recording cannot be blocked.',
+                        'Screenings and tickets are recorded on the NEAR blockchain so we can check each ticket. The record contains no name or email. You can’t trade the ticket.',
+                    ],
+                },
             },
             {
                 id: 'artist-share',
@@ -104,8 +110,8 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'applying',
                 question: 'How do I apply as an artist?',
                 answers: [
-                    'The form asks for your name, country and a link to your work: a channel, portfolio, trailer or press page. A person reads every application and replies by email within a few working days.',
-                    'If we decide to work together, we open your account for uploads; you upload the work, set the price and share your screening page. Applying does not open an account or commit you to anything.',
+                    'Enter your name, country, email and type of work. Add a link to a trailer, portfolio, channel or press page. Our team reads every application and replies by email within a few working days.',
+                    'Applying doesn’t create an account or commit you to anything. If we decide to work together, you can upload your work, set the price and share your screening page.',
                 ],
                 link: { href: '/apply', label: 'Apply as an artist' },
             },
@@ -144,14 +150,14 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'watching',
                 question: 'Nasıl izlerim?',
                 answers: [
-                    'Gösterim sayfasını aç ve giriş yap. youtick hesabındaki bileti doğrular; sonra Oynat’a basarsın.',
+                    'Biletinin bağlı olduğu hesapla giriş yap. Biletlerim’de eseri bul ve İzle’yi seç. Ardından Oynat’a bas.',
                 ],
             },
             {
                 id: 'ticket',
                 question: 'Biletimle neler yapabilirim?',
                 answers: [
-                    'Eser youtick’te kaldıkça istediğin kadar izlersin; biletin süresi dolmaz. Bir bilet aynı anda en fazla üç cihazda kullanılabilir; biletlerin hesabında durur ve giriş yaptığın her cihazda görünür.',
+                    'Eser youtick’te kaldığı sürece aynı biletle istediğin kadar izleyebilirsin. Biletin, giriş yaptığın her cihazda görünür. Aynı anda en fazla üç cihazda izleyebilirsin.',
                     'Bilet yalnız senindir. Başkasına devredilemez; eseri kopyalama, indirme ya da herkese açık gösterme hakkı vermez.',
                 ],
             },
@@ -159,10 +165,15 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'playback',
                 question: 'Oynat’a bastığımda ne olur?',
                 answers: [
-                    'youtick, giriş yapan hesabın biletini doğrular ve videoya kısa süreli erişim verir. Videoyu Cloudflare Stream işler, saklar ve ekranına ulaştırır.',
-                    'Her bilet kayıt altındadır; böylece durumu doğrulanabilir. Kayıtta ad ya da e-posta yer almaz.',
-                    'Video oynarken ekranda kısa bir bilet kodu görünür. Ekran kaydı engellenemez.',
+                    'Önce biletini kontrol ederiz. Video oynarken ekranda kısa bir bilet kodu görünür. İzleme oturumun sona ererse aynı biletle yeniden oynatabilirsin.',
                 ],
+                details: {
+                    title: 'Video nasıl iletilir ve bilet nasıl doğrulanır?',
+                    paragraphs: [
+                        'Videoyu Cloudflare Stream işler, saklar ve ekranına ulaştırır. Ekran kaydı engellenemez.',
+                        'Biletini doğrulayabilmek için kaydını tutarız. Kayıtta adın veya e-posta adresin yer almaz.',
+                    ],
+                },
             },
             {
                 id: 'rights',
@@ -175,8 +186,8 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'applying',
                 question: 'Sanatçı olarak nasıl başvururum?',
                 answers: [
-                    'Formda adını, ülkeni ve eserine bir bağlantı isteriz: kanal, portfolyo, fragman ya da basın sayfası. Her başvuruyu bir kişi okur; birkaç iş günü içinde e-postayla dönüş yaparız.',
-                    'Birlikte çalışmaya karar verirsek hesabını yüklemeye açarız; eserini yükler ve gösterim sayfanı paylaşırsın. Başvuru hesap açmaz ve seni hiçbir şeye bağlamaz.',
+                    'Adını, ülkeni, e-posta adresini ve eserin türünü yaz. Fragman, portfolyo, kanal veya basın sayfası bağlantısı ekle. Ekibimiz her başvuruyu okur ve birkaç iş günü içinde e-postayla yanıt verir.',
+                    'Başvurunca hesap açılmaz. Herhangi bir taahhütte bulunmazsın. Birlikte çalışmaya karar verirsek eserini yükleyip gösterim sayfanı paylaşabilirsin.',
                 ],
                 link: { href: '/tr/apply', label: 'Sanatçı olarak başvur' },
             },
@@ -186,7 +197,7 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 answers: [
                     'contact@youtick.net adresine yaz. Bir eserle ilgili bildirim için “İçerik bildir” sayfasını kullan.',
                 ],
-                link: { href: '/report', label: 'İçerik bildir' },
+                link: { href: '/tr/report', label: 'İçerik bildir' },
             },
         ],
         revenue: null,

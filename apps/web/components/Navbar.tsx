@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { frame } from '@/components/ui/styles';
 import { faqHref, getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
+import { isClosedViewerPage } from '@/components/landing/landing-paths';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
 import { studioEnabled, v2Config } from '@/lib/v2/config';
@@ -53,12 +54,14 @@ function TicketNavigation({ pathname, market }: { pathname: string; market: stri
 
 export function Navbar() {
     const pathname = usePathname();
-    if (Object.hasOwn(TURKISH_APP_TITLES, pathname)) {
+    const { turkish } = useBrowserLanguages();
+    const closed = isClosedViewerPage(pathname);
+    if (!closed && Object.hasOwn(TURKISH_APP_TITLES, pathname)) {
         const config = v2Config();
         if (config) return <TicketNavigation pathname={pathname} market={config.marketContractId} />;
     }
     // The public pages use the landing navigation in their own language.
-    const locale: LandingLocale = TURKISH_PATHS.includes(pathname) ? 'tr' : 'en';
+    const locale: LandingLocale = TURKISH_PATHS.includes(pathname) || (closed && turkish) ? 'tr' : 'en';
     const copy = getLandingCopy(locale, LAUNCH_STAGE);
     const ctas = getLandingCtas(locale, LAUNCH_STAGE);
     const landingHome = landingHomeHref(locale);
@@ -67,6 +70,7 @@ export function Navbar() {
     const otherLocale: LandingLocale = locale === 'tr' ? 'en' : 'tr';
     const showNotice = ![landingHome, ctas.primary.href, ctas.secondary.href].includes(pathname);
     const links = [
+        ...(closed ? [ctas.secondary] : []),
         ...sections.map(({ hash, label }) => ({ href: `${landingHome}#${hash}`, label })),
         { href: faqHref(locale), label: locale === 'tr' ? 'SSS' : 'FAQ' },
     ].map(({ href, label }) => (
@@ -80,7 +84,7 @@ export function Navbar() {
         </Link>
     ));
     return (
-        <nav className="sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
+        <nav lang={locale} className="sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
             {/* The same grid as the landing (components/landing/LandingPage.tsx), so the wordmark lines up with the page. */}
             <div className={`${frame} flex min-h-16 items-center justify-between gap-2 py-2`}>
                 <Link href={landingHome} className="inline-flex min-h-11 items-center text-[22px]"><BrandWordmark /></Link>

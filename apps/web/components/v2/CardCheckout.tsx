@@ -7,7 +7,6 @@ import {
     CLEENG_WIDGET_SCRIPT, openCardOrder, refreshCardCheckout, waitForCardTicket,
     type CardCheckoutDeps, type CardCheckoutSession, type CardOrder, type CardRail,
 } from '@/lib/v2/card-checkout';
-import { displayPrice } from '@/lib/v2/ticket-offer';
 import type { V2Config } from '@/lib/v2/config';
 import type { DeviceKey } from '@/lib/v2/device-key';
 import { CheckoutError } from '@/lib/v2/purchase';
@@ -162,6 +161,6 @@ export function CardCheckout(props: {
     return <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={phase === 'opening' || !props.device || !props.consentVersion} onClick={() => void start()}>
         {phase === 'opening' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <CreditCard className="h-4 w-4" aria-hidden="true" />}
         {phase === 'opening' ? (tr ? 'Ödeme hazırlanıyor…' : 'Preparing the payment…')
-            : tr ? `Kartla öde · ${displayPrice(props.priceLabel, true)}` : `Pay ${props.priceLabel} by card`}
+            : tr ? 'Kartla ödemeye geç' : 'Continue to card payment'}
     </Button>;
 }

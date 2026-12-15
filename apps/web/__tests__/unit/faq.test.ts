@@ -18,7 +18,7 @@ describe('FAQ', () => {
         const english = render('en');
         for (const value of [
             'up to three devices at a time', 'cannot be resold, lent or transferred',
-            'cancel within 14 days of purchase', 'refunds cover technical problems', 'your statutory rights are not affected',
+            'cancel within 14 days of purchase', 'Technical problems are still covered', 'ticket code and describe the problem to request a refund', 'your statutory rights are not affected',
             'Cloudflare Stream processes, stores and delivers', 'recorded on the NEAR blockchain', 'Screen recording cannot be blocked',
             'a 5% youtick fee on the price before VAT', 'paid out monthly', 'our card payment provider',
             'href="/terms"', 'href="/refund-policy"', 'href="/apply"', 'href="/report"', 'href="/"',
@@ -59,5 +59,18 @@ describe('FAQ', () => {
         expect(turkish).toContain('href="/tr/apply"');
         expect(turkish).toContain('href="/tr"');
         expect(turkish).not.toContain('refund-policy');
+        expect(turkish).toContain('href="/tr/report"');
+        expect(turkish).not.toContain('href="/report"');
+    });
+
+    it.each(['tr', 'en'] as const)('separates playback sessions from ticket validity and lists all application fields in %s', locale => {
+        const html = renderToStaticMarkup(React.createElement(FaqPage, { locale }));
+        expect(html).toContain(locale === 'tr' ? 'aynı biletle yeniden' : 'same ticket');
+        expect(html).not.toMatch(/short-lived access|kısa süreli erişim/);
+        expect(html).toMatch(/<details[^>]*>[\s\S]*Cloudflare Stream[\s\S]*<\/details>/);
+        const application = faqCopy[locale].entries.find(entry => entry.id === 'applying')!.answers[0];
+        for (const field of locale === 'tr' ? ['Adını', 'ülkeni', 'e-posta', 'türünü', 'bağlantı'] : ['name', 'country', 'email', 'type', 'link']) {
+            expect(application).toContain(field);
+        }
     });
 });

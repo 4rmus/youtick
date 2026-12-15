@@ -69,7 +69,7 @@ const ERRORS = {
     empty_file: 'This file is empty. Choose a video with content.',
     unsupported_video_type: 'This video format is not supported. Check the file type and extension.',
     source_limit_exceeded: 'This file is larger than the upload limit.',
-    invalid_title: `Enter a title of up to ${MAX_TITLE_BYTES} bytes without control characters.`,
+    invalid_title: 'Enter a shorter title using only visible text and spaces.',
     invalid_ticket_price: `Enter ${MIN_PRICE} or more, with up to six decimal places. Use a decimal point, for example 7.50.`,
     insufficient_balance: 'Your youtick balance does not cover the upload fee.',
     near_auth_login_cancelled: 'The payment was not approved.',
@@ -109,7 +109,7 @@ const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
     empty_file: 'Bu dosya boş. Başka bir video seç.',
     unsupported_video_type: 'Bu video biçimi desteklenmiyor. Dosya türünü ve uzantısını kontrol et.',
     source_limit_exceeded: 'Dosya boyutu yükleme sınırını aşıyor.',
-    invalid_title: `En fazla ${MAX_TITLE_BYTES} bayt uzunluğunda, kontrol karakteri içermeyen bir başlık gir.`,
+    invalid_title: 'Yalnızca görünür karakterler ve boşluk kullanarak daha kısa bir eser adı gir.',
     invalid_ticket_price: `En az ${MIN_PRICE} USDC gir. Virgülden sonra en fazla altı basamak kullanabilirsin. Örneğin 7,50.`,
     insufficient_balance: 'Bakiyen yükleme ücretini karşılamıyor.',
     near_auth_login_cancelled: 'Ödeme iptal edildi.',
@@ -559,16 +559,13 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                     {source && !source.ok && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS)[source.error]}</p>}
                 </div>
                 <div>
-                    <div className="mb-2 flex items-baseline justify-between gap-3">
-                        <label htmlFor="studio-title" className="font-medium">{tr ? 'Eser adı' : 'Screening title'}</label>
-                        <span className="text-sm tabular-nums text-zinc-400">{titleBytes} / {MAX_TITLE_BYTES} {tr ? 'bayt' : 'bytes'}</span>
-                    </div>
+                    <label htmlFor="studio-title" className="mb-2 block font-medium">{tr ? 'Eser adı' : 'Screening title'}</label>
                     <input id="studio-title" className={field} value={title} disabled={locked} required placeholder={tr ? 'Bilette görünecek ad' : 'As it will appear on the ticket'}
                         aria-invalid={!!title && !titleValid} onChange={(event) => { setTitle(event.target.value); setError(''); }} />
                     {title && !titleValid && <p role="alert" className="mt-2 text-sm text-red-300">
                         {titleBytes > MAX_TITLE_BYTES
-                            ? (tr ? 'Eser adını kısalt. Bazı harfler birden fazla bayt kullanır.' : 'Shorten the title. Some characters use more than one byte.')
-                            : (tr ? 'Görünür karakterlerden oluşan bir eser adı gir.' : 'Enter a visible title without control characters.')}
+                            ? (tr ? 'Eser adı çok uzun. Bilette görünecek adı kısalt.' : 'The title is too long. Shorten the name shown on the ticket.')
+                            : (tr ? 'Eser adını tek satırda yaz. Yalnızca boşluk kullanma.' : 'Enter a title on one line. Don’t use spaces alone.')}
                     </p>}
                 </div>
                 <div>

@@ -2,18 +2,37 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const navState = vi.hoisted(() => ({ turkish: false, v2: false, pathname: '/' }));
+const navState = vi.hoisted(() => ({ turkish: false, v2: false, closed: false, pathname: '/' }));
 vi.mock('@/hooks/useBrowserLanguages', () => ({ useBrowserLanguages: () => ({ turkish: navState.turkish }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => navState.pathname }));
 vi.mock('@/lib/v2/config', async original => ({ ...await original<typeof import('@/lib/v2/config')>(), v2Config: () => navState.v2 ? { marketContractId: 'market.testnet' } : null }));
-vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { enableStream: true } }));
+vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { get enableStream() { return !navState.closed; } } }));
+import { RuntimeClosed } from '@/components/RuntimeClosed';
 import { Navbar } from '@/components/Navbar';
 import { LegalFooter } from '@/components/legal/LegalFooter';
 
 describe('Navbar', () => {
     afterEach(() => {
-        navState.turkish = false; navState.v2 = false; navState.pathname = '/';
+        navState.closed = navState.turkish = false; navState.v2 = false; navState.pathname = '/';
         vi.clearAllMocks();
+    });
+
+    it('offers working public actions while Discover is closed', () => {
+        navState.closed = true;
+        navState.pathname = '/discover';
+        for (const tr of [true, false]) {
+            navState.turkish = tr;
+            const prefix = tr ? '/tr' : '';
+            const screen = renderToStaticMarkup(React.createElement(RuntimeClosed));
+            const menu = renderToStaticMarkup(React.createElement(Navbar));
+            const footer = renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }));
+            expect(screen).toContain(`href="${prefix}/notify"`);
+            expect(screen).toContain(`href="${prefix}/apply"`);
+            expect(menu).toContain(`href="${prefix}/apply"`);
+            expect(menu).toContain(`href="${prefix}/faq"`);
+            expect(menu).not.toMatch(/Connect|href="\/(upload|discover)"/);
+            expect(footer).toContain(`href="${prefix}/report"`);
+        }
     });
 
     it.each(['/discover', '/tickets', '/tickets/buy', '/studio', '/invite'])('links to V2 tickets without a competing wallet login on %s', (pathname) => {

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BuyTicket } from '@/components/v2/BuyTicket';
 import { signInErrorMessage } from '@/components/v2/SignInPanel';
+import * as offers from '@/lib/v2/ticket-offer';
 import * as guide from '@/lib/v2/screening-guide';
 import { MyTickets } from '@/components/v2/MyTickets';
 
@@ -46,6 +47,28 @@ afterEach(() => {
     state.publication.availability = 'ACTIVE';
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+});
+
+it.each(['tr-TR', 'en'])('explains the card subtotal and the next step in %s', locale => {
+    state.signedIn = true;
+    vi.stubGlobal('navigator', { languages: [locale] });
+    vi.spyOn(offers, 'CARD_RAIL', 'get').mockReturnValue('sandbox');
+    vi.spyOn(offers, 'ticketOffer').mockReturnValue({ cryptoRail: false, cardPrice: '$5.00', price: '$5.00' });
+    const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
+    for (const label of locale === 'en'
+        ? ['Subtotal', '$5.00', 'Continue to card payment', 'including any tax']
+        : ['Ara toplam', '5,00 USD', 'Kartla ödemeye geç', 'vergiler dahil']) expect(html).toContain(label);
+    expect(html).not.toMatch(/Pay \$5.00 by card|Kartla öde ·/);
+});
+
+it.each(['tr-TR', 'en'])('helps viewers recover from an invalid or missing screening in %s', locale => {
+    vi.stubGlobal('navigator', { languages: [locale] });
+    for (const publicationId of [null, 'wrong-id']) {
+        const html = renderToStaticMarkup(createElement(BuyTicket, { publicationId }));
+        expect(html).toContain(locale === 'en' ? 'Check the link' : 'bağlantıyı kontrol et');
+        expect(html).toContain('href="/tickets"');
+        expect(html).not.toContain('instant-access-consent');
+    }
 });
 
 it.each([false, true])('identifies the selected work before and after sign-in (%s)', (signedIn) => {
