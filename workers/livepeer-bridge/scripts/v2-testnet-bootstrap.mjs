@@ -275,12 +275,14 @@ async function postcheck(ctx, t, rpc) {
     check(same(keyView, [...a.keys].sort((x, y) => x.public_key.localeCompare(y.public_key))), 'target_keys');
     let contractState;
     if (a.role === 'market_v2') {
-        const [governance, tax, vat, operator, escrow, usdc, quoteVersion, reserve] = await Promise.all([
+        const [governance, tax, vat, operator, escrow, usdc, quoteVersion, reserve, publications] = await Promise.all([
             view(a.account_id, 'get_governance_state'), view(a.account_id, 'get_tax_account_id'),
             view(a.account_id, 'get_vat_public_key', { key_version: p.market.vat_key_version }), view(a.account_id, 'get_payment_operator_id'),
             view(a.account_id, 'get_escrow_balance'), view(a.account_id, 'get_usdc_contract_id'),
             view(a.account_id, 'get_quote_key_version'), view(a.account_id, 'get_storage_reserve_status'),
+            view(a.account_id, 'get_publications_count'),
         ]);
+        check(publications === 0, 'market_not_empty');
         check(governance.state_version === 3 && governance.bridge_rotation_proposed_at_ms === null
             && quoteVersion === p.market.quote_key_version && reserve.reserve_covered === true
             && reserve.operational_reserve_yocto === p.market.operational_reserve_yocto, 'market_versions_and_reserve');
@@ -290,7 +292,7 @@ async function postcheck(ctx, t, rpc) {
             && governance.pending_bridge_account_id === null, 'market_governance');
         check(tax === account(p, 'tax').account_id && vat === p.market.vat_public_key && operator === account(p, 'payment_operator').account_id
             && escrow === '0' && usdc === p.usdc.contract_id, 'market_state');
-        contractState = { governance, tax, vat, operator, escrow, usdc, quoteVersion, reserve };
+        contractState = { governance, tax, vat, operator, escrow, usdc, quoteVersion, reserve, publications };
     } else if (a.role === 'ckd_gate') {
         contractState = await view(a.account_id, 'config');
         check(same(contractState, p.ckd_gate), 'ckd_gate_config');

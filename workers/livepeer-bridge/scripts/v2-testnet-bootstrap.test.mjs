@@ -38,7 +38,7 @@ function fixture(mode = 'normal') {
     const ctx = { policy, policyHash: hash(JSON.stringify(policy)), sourceSha: '1'.repeat(40), runId: '123', attempt: '1', wasm };
     writeFileSync(keyFile, JSON.stringify({ private_key: parent.toString() }), { mode: 0o600 });
     const fee = { send_not_sir: 1, execution: 2 };
-    const config = { protocol_version: 87, runtime_config: {
+    const config = { protocol_version: policy.expected_protocol_version, runtime_config: {
         storage_amount_per_byte: '10000000000000000000', min_gas_purchase_price: '10',
         wasm_config: { limit_config: { max_total_prepaid_gas: '1000000000000000' } },
         transaction_costs: { pessimistic_gas_price_inflation_ratio: [1, 1], action_receipt_creation_config: fee,
@@ -114,7 +114,7 @@ function fixture(mode = 'normal') {
                 active_bridge_account_id: c.bridge_account_id, pending_bridge_account_id: null, bridge_frozen: false, new_purchases_paused: false,
                 bridge_rotation_proposed_at_ms: null },
             get_tax_account_id: c.tax_account_id, get_vat_public_key: c.vat_public_key, get_payment_operator_id: c.payment_operator_id,
-            get_escrow_balance: '0', get_usdc_contract_id: TESTNET_USDC, get_quote_key_version: c.quote_key_version,
+            get_publications_count: mode === 'nonempty' ? 1 : 0, get_escrow_balance: '0', get_usdc_contract_id: TESTNET_USDC, get_quote_key_version: c.quote_key_version,
             get_storage_reserve_status: { reserve_covered: true, operational_reserve_yocto: c.near_operational_reserve },
         } : { config: state.init };
         assert.ok(Object.hasOwn(views, params.method_name));
@@ -154,6 +154,7 @@ test('bootstrap creates a keyless ckd-gate, initializes Market V2 and registers 
             assert.deepEqual(receipt.transactions.map((x) => x.status), Array(7).fill('VERIFIED'));
             const kinds = (tx) => tx.actions.map((x) => Object.keys(x).find((k) => k !== 'enum' && x[k]));
             assert.deepEqual(kinds(f.sent[1]), ['createAccount', 'transfer', 'deployContract', 'functionCall'], 'ckd-gate gets no key');
+            assert.equal(receipt.transactions[0].postcheck.contract_state.publications, 0);
             assert.deepEqual(receipt.transactions[1].postcheck.keys, []);
             assert.deepEqual(receipt.transactions[1].postcheck.contract_state, f.ctx.policy.ckd_gate);
             const market = JSON.parse(Buffer.from(f.sent[0].actions.at(-1).functionCall.args).toString()).config;
@@ -182,6 +183,14 @@ test('bootstrap creates a keyless ckd-gate, initializes Market V2 and registers 
             f.config.runtime_config.min_gas_purchase_price = '1000000000000000000000000';
             await assert.rejects(f.execute(prepared.sha256), /fee_budget/);
             assert.equal(f.sent.length, 0);
+        } finally { f.cleanup(); }
+    });
+    await t.test('a nonempty market stops bootstrap before the next transaction', async () => {
+        const f = fixture('nonempty');
+        try {
+            const prepared = await f.prepare();
+            await assert.rejects(f.execute(prepared.sha256), /market_not_empty/);
+            assert.equal(f.sent.length, 1);
         } finally { f.cleanup(); }
     });
     await t.test('a key on ckd-gate fails the postcheck', async () => {
