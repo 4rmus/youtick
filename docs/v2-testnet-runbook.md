@@ -12,6 +12,12 @@ At final block 282283888 the Market was empty, the parent nonce still matched th
 Market transaction, the gate transaction was unknown and the remaining accounts were absent.
 The original plan SHA-256 was `c4211ed26b7dc0dca6ee44d75b3db67ad738b1e155971792fee7a6629ae34e77`.
 
+[Run 49613374549](https://github.com/4rmus/youtick/actions/runs/49613374549)
+stopped on an RPC transport error before recording any submission. At block 282287007
+the new gate hash was also unknown and the same parent nonce was still current.
+Check both gate hashes before signing. Space RPC calls, retry only transient read
+failures and resolve any ambiguous submission by hash. Neither prior plan may be replayed.
+
 1. Use the protected NEAR workflow with the reviewed continuation policy and its own attested
    main build. The new accounts retain the existing testnet role public keys. The
    operator's function-call permission targets only the new Market. The CKD gate
