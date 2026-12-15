@@ -91,7 +91,6 @@ function createChain() {
         purchasesPaused: false,
         beta: null as null | { ends_at_ms: string; closed_at_ms: string | null },
         mediaJobs: new Map<string, Record<string, unknown>>(),
-        uploadPolicy: null as unknown,
         /** Full ticket views (device links); `tickets` above only marks a ticket id as used. */
         ticketViews: new Map<string, TicketView>(),
         storageRunway: '1000000',
@@ -122,7 +121,6 @@ function createChain() {
             if (contractId === MARKET && method === 'get_public_testnet_beta_state') return chain.beta as T;
             if (contractId === MARKET && method === 'get_vat_public_key') return (args.key_version === 1 ? VAT_KEY.getPublicKey().toString() : null) as T;
             if (contractId === MARKET && method === 'get_media_job') return (chain.mediaJobs.get(String(args.job_id)) ?? null) as T;
-            if (contractId === MARKET && method === 'get_public_upload_policy') return chain.uploadPolicy as T;
             throw new Error(`unexpected view ${contractId}.${method}`);
         },
         async accountExists(accountId) { return accounts.has(accountId); },
@@ -783,9 +781,6 @@ describe('NEAR Auth uploads', () => {
         chain.beta = { ends_at_ms: String(clock + DAY), closed_at_ms: null };
         expect(await call('/v1/uploads', base.body)).toEqual({ status: 409, body: { error: 'quote_required' } });
         chain.beta = null;
-        chain.uploadPolicy = { max_source_bytes: '1' };
-        expect(await call('/v1/uploads', base.body)).toEqual({ status: 409, body: { error: 'quote_required' } });
-        chain.uploadPolicy = null;
         chain.mediaJobs.set(base.msg.job_id, authorizedJob(creator, base.msg));
         expect(await call('/v1/uploads', base.body)).toEqual({ status: 409, body: { error: 'job_exists' } });
         chain.mediaJobs.set(base.msg.job_id, { ...authorizedJob(creator, base.msg), title: 'other' });
@@ -847,6 +842,10 @@ describe('NEAR Auth uploads', () => {
         const creator = accountOfBuyer('buyer-u8');
         const request = await uploadKey('buyer-u8');
         expect(await call('/v1/upload-keys', request.body)).toEqual({ status: 404, body: { error: 'job_not_found' } });
+        const retired = authorizedJob(creator, JSON.parse(uploadMessage()) as Record<string, string>);
+        chain.mediaJobs.set(request.body.args.job_id, { ...retired, profile_config_sha256: '0'.repeat(64) });
+        expect(await call('/v1/upload-keys', request.body)).toEqual({ status: 400, body: { error: 'profile_not_allowed' } });
+        expect(chain.sent).toEqual([]);
         chain.mediaJobs.set(request.body.args.job_id, authorizedJob(accountOfBuyer('buyer-u9'), JSON.parse(uploadMessage()) as Record<string, string>));
         expect(await call('/v1/upload-keys', request.body)).toEqual({ status: 409, body: { error: 'job_conflict' } });
         chain.mediaJobs.set(request.body.args.job_id, { ...authorizedJob(creator, JSON.parse(uploadMessage()) as Record<string, string>), status: 'Published' });
