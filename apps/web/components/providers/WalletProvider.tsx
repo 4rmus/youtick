@@ -6,6 +6,7 @@ import { NearConnector, type Account, type NearWalletBase, type WalletManifest }
 import { clearSessionGrantCache } from '@/lib/access-grants';
 import { clearDeviceSession, connectDeviceSession, suspendDeviceSession } from '@/lib/device-session';
 import { FEATURE_FLAGS, NEAR_NETWORK } from '@/lib/constants';
+import { v2Config } from '@/lib/v2/config';
 import { getRpcEndpoints } from '@/lib/rpc-failover';
 import { startVideoMeasurement } from '@/lib/video-measurements';
 import {
@@ -43,6 +44,7 @@ const V1_WALLET_PAGES = ['/discover', '/upload', '/watch', '/profile'];
 
 export function loadsWalletOnVisit(pathname: string): boolean {
     const path = pathname.replace(/\/+$/, '') || '/';
+    if (path === '/discover' && v2Config()) return false;
     return V1_WALLET_PAGES.some((page) => path === page || path.startsWith(`${page}/`));
 }
 

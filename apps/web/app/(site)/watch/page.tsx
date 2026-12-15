@@ -1,13 +1,14 @@
 'use client';
 
-import { Suspense } from 'react';
+import { lazy, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Video } from 'lucide-react';
-import { LivepeerWatch } from '@/components/LivepeerWatch';
 import { PageShell } from '@/components/PageShell';
 import { RuntimeClosed } from '@/components/RuntimeClosed';
 import { ScreenState } from '@/components/ScreenState';
 import { FEATURE_FLAGS } from '@/lib/constants';
+
+const LivepeerWatch = lazy(() => import('@/components/LivepeerWatch').then(({ LivepeerWatch }) => ({ default: LivepeerWatch })));
 
 export default function WatchPage() {
     if (!FEATURE_FLAGS.enablePaidMediaLivepeerV1) return <RuntimeClosed />;
