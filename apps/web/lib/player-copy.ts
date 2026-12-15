@@ -9,7 +9,8 @@ export function playerLanguage(): PlayerLanguage {
         const value = localStorage.getItem(LANGUAGE_KEY);
         if (value === 'tr' || value === 'en') return value;
     } catch { /* Language selection still works without persistent storage. */ }
-    return typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('tr') ? 'tr' : 'en';
+    if (typeof navigator === 'undefined') return 'en';
+    return /^tr(?:-|$)/i.test(navigator.languages?.[0] || navigator.language) ? 'tr' : 'en';
 }
 export function setPlayerLanguage(language: PlayerLanguage): void {
     selectedLanguage = language;
@@ -20,9 +21,14 @@ export function subscribePlayerLanguage(notify: () => void): () => void {
     const changed = (event: StorageEvent) => {
         if (event.key === null || event.key === LANGUAGE_KEY) { selectedLanguage = undefined; notify(); }
     };
+    window.addEventListener('languagechange', notify);
     window.addEventListener(LANGUAGE_EVENT, notify);
     window.addEventListener('storage', changed);
-    return () => { window.removeEventListener(LANGUAGE_EVENT, notify); window.removeEventListener('storage', changed); };
+    return () => {
+        window.removeEventListener('languagechange', notify);
+        window.removeEventListener(LANGUAGE_EVENT, notify);
+        window.removeEventListener('storage', changed);
+    };
 }
 export const playerCopy = {
     en: {

@@ -1,7 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { playerLanguage } from '@/lib/player-copy';
 import { watermarkCode, watermarkPosition, watermarkSlot, WATERMARK_MOVE_MS } from '@/lib/v2/watermark';
 
 const TICKET = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+
+it('uses the same preferred browser language as My tickets unless the viewer chose one', () => {
+    vi.stubGlobal('navigator', { language: 'en-US', languages: ['tr-TR', 'en-US'] });
+    localStorage.removeItem('youtick:player-language');
+    try {
+        expect(playerLanguage()).toBe('tr');
+        localStorage.setItem('youtick:player-language', 'en');
+        expect(playerLanguage()).toBe('en');
+    } finally {
+        localStorage.removeItem('youtick:player-language');
+        vi.unstubAllGlobals();
+    }
+});
 
 describe('V2 ticket watermark', () => {
     it('shows a short code from the public ticket id and refuses anything else', () => {
