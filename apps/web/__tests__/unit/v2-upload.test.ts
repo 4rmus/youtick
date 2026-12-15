@@ -41,7 +41,7 @@ vi.mock('@/lib/livepeer-upload', async (importOriginal) => {
 import { fingerprintLivepeerSource, loadLivepeerJobSessionKey, persistLivepeerJobSessionKey, writeLivepeerUploadDraft } from '@/lib/livepeer-upload';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, buildUploadMessage, prepareV2UploadResume, PROCESSING_POLL_MS, PROCESSING_PROBE_EVERY,
-    PROFILE_ID, UPLOAD_GAS, UPLOAD_KEY_DEPOSIT, UploadError, uploadDelegateBytes, uploadKeyDelegateBytes, processingWaitMs, v2ProfileOf, v2UploadProfileHash,
+    PROFILE_ID, UPLOAD_GAS, UPLOAD_KEY_DEPOSIT, UploadError, uploadDelegateBytes, uploadKeyDelegateBytes, processingWaitMs, v2ProfileOf,
 } from '@/lib/v2/upload';
 import { KeyPair } from 'near-api-js';
 
@@ -124,7 +124,7 @@ function harness(options: {
         if (String(url).endsWith('/__health')) {
             health.push(init?.method);
             if (options.health instanceof Error) throw options.health;
-            return Response.json(options.health ?? {}, { status: options.healthStatus ?? 200 });
+            return Response.json(options.health ?? { streamConfigured: true, newUploadReady: true }, { status: options.healthStatus ?? 200 });
         }
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         requests.push({ url: String(url), body });
@@ -154,7 +154,7 @@ function harness(options: {
 const file = new File([new Uint8Array(1_024)], 'clip.mp4', { type: 'video/mp4', lastModified: 1 });
 const JOB = 'lp-0f8c2a4e-5b6d-4c7e-8f90-a1b2c3d4e5f6';
 
-beforeEach(() => { sessionStorage.clear(); localStorage.clear(); intent.request.mockReset(); mediaConfig.profile = 'legacy'; });
+beforeEach(() => { sessionStorage.clear(); localStorage.clear(); intent.request.mockReset(); mediaConfig.profile = 'stream'; });
 
 describe('NEAR Auth upload fee', () => {
     it('asks for approval of the exact delegate, relays it and confirms the job key on chain', async () => {
@@ -172,7 +172,7 @@ describe('NEAR Auth upload fee', () => {
         await vi.waitFor(() => { const key = loadLivepeerJobSessionKey(session.accountId, JOB); expect(key).not.toBeNull(); uploadKey = key!.keyPair.getPublicKey().toString(); });
         expect(beforeFeeRelay).not.toHaveBeenCalled();
         h.approve();
-        expect(await pending).toEqual({ publicKey: uploadKey, profileConfigSha256: LEGACY_HASH });
+        expect(await pending).toEqual({ publicKey: uploadKey, profileConfigSha256: STREAM_PROFILE_HASH });
         expect(beforeFeeRelay).toHaveBeenCalledTimes(1);
         const relay = h.requests.find((request) => request.url === 'https://relayer.test/v1/uploads')!;
         const args = relay.body.args as { receiver_id: string; amount: string; msg: string };
@@ -235,7 +235,7 @@ describe('NEAR Auth upload fee', () => {
         paid.catch(() => undefined);
         await vi.waitFor(() => { const stored = loadLivepeerJobSessionKey(session.accountId, JOB); expect(stored).not.toBeNull(); key = stored!.keyPair.getPublicKey().toString(); });
         exists.approve();
-        expect(await paid).toEqual({ publicKey: key, profileConfigSha256: LEGACY_HASH });
+        expect(await paid).toEqual({ publicKey: key, profileConfigSha256: STREAM_PROFILE_HASH });
         expect(exists.requests.filter((request) => request.url.endsWith('/v1/uploads/status'))).toEqual([]);
     });
 });
@@ -261,41 +261,37 @@ describe('media profile selector', () => {
         return (reads: number) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: h.key } : null);
     }
 
-    it('keeps the create_paid_job message byte-identical with the selector unset, and never reads /__health', async () => {
-        const state = { key: '' };
-        const h = harness({ job: (reads) => confirmedJob(state)(reads) });
-        const run = pay(h, state);
-        const { msg, uploadKey } = await run;
-        const expiresAt = loadLivepeerJobSessionKey(session.accountId, JOB)!.uploadKeyExpiresAtMs;
-        // The exact bytes produced before the selector existed: the legacy profile under paid-media-v1.
-        expect(msg).toBe(`{"action":"create_paid_job","job_id":"${JOB}","title":"Clip","price_usdc":"5000000","expected_source_bytes":"1024",`
-            + `"profile_id":"paid-media-v1","profile_config_sha256":"96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77",`
-            + `"upload_public_key":"${uploadKey}","upload_key_expires_at_ms":"${expiresAt}"}`);
-        expect(v2UploadProfileHash()).toBe('96197f502ab9777df0e1c1360803461c3f7e2809495ad575bfe338bc69f5bf77');
-        expect(h.health).toEqual([]);
+    it('refuses a new legacy upload before authorizing a fee', async () => {
+        mediaConfig.profile = 'legacy';
+        const h = harness({});
+        await expect(authorizeV2PaidJob({
+            config, usdcContractId: USDC, session, jobId: JOB, title: 'Clip', priceUsdc: '5000000', expectedSourceBytes: 1_024,
+            popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps,
+        })).rejects.toThrow('media_provider_not_ready');
+        expect(h.accessKey).not.toHaveBeenCalled();
+        expect(h.requests).toEqual([]);
+        expect(h.popup.closed).toBe(true);
     });
 
     it('pays a stream job under the Stream descriptor hash after /__health reports Stream configured', async () => {
-        mediaConfig.profile = 'stream';
         const state = { key: '' };
-        const h = harness({ job: (reads) => confirmedJob(state)(reads), health: { status: 'ok', streamConfigured: true } });
+        const h = harness({ job: (reads) => confirmedJob(state)(reads), health: { status: 'ok', streamConfigured: true, newUploadReady: true } });
         const run = pay(h, state);
         const { msg } = await run;
         expect(JSON.parse(msg)).toMatchObject({ profile_id: 'paid-media-v1', profile_config_sha256: STREAM_HASH });
         expect(Object.keys(JSON.parse(msg))).toEqual(['action', 'job_id', 'title', 'price_usdc', 'expected_source_bytes', 'profile_id',
             'profile_config_sha256', 'upload_public_key', 'upload_key_expires_at_ms']);
-        expect(v2UploadProfileHash()).toBe(STREAM_HASH);
         expect(h.health).toEqual(['GET']);
     });
 
     it.each([
-        ['flag absent', { status: 'ok' }, 200],
-        ['flag false', { status: 'ok', streamConfigured: false }, 200],
-        ['flag truthy but not true', { status: 'ok', streamConfigured: 'true' }, 200],
+        ['flag absent', { status: 'ok', newUploadReady: true }, 200],
+        ['flag false', { status: 'ok', streamConfigured: false, newUploadReady: true }, 200],
+        ['flag truthy but not true', { status: 'ok', streamConfigured: 'true', newUploadReady: true }, 200],
+        ['new uploads disabled', { status: 'ok', streamConfigured: true, newUploadReady: false }, 200],
         ['health refused', { status: 'error', streamConfigured: true }, 503],
         ['health unreachable', new TypeError('Failed to fetch'), 200],
     ])('stops a stream upload before any approval or fee when %s', async (_name, health, healthStatus) => {
-        mediaConfig.profile = 'stream';
         const h = harness({ health, healthStatus });
         await expect(authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'Clip', priceUsdc: '5000000', expectedSourceBytes: 1_024,
@@ -309,9 +305,7 @@ describe('media profile selector', () => {
 
     it('keeps the legacy processing wait at 10 minutes and gives Stream 30', () => {
         expect(processingWaitMs('legacy')).toBe(120 * 5_000);
-        expect(processingWaitMs()).toBe(120 * 5_000);
         expect(processingWaitMs('stream')).toBe(30 * 60 * 1000);
-        mediaConfig.profile = 'stream';
         expect(processingWaitMs()).toBe(30 * 60 * 1000);
         expect(v2ProfileOf(STREAM_HASH)).toBe('stream');
         expect(v2ProfileOf(LEGACY_HASH)).toBe('legacy');

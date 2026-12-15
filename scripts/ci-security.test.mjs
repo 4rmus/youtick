@@ -30,7 +30,10 @@ const workflows = [
 
 test('Studio cleanup only runs manually in the default testnet account and restores the original version', async () => {
     const source = await readFile(new URL('../.github/workflows/retire-legacy-studio-jobs.yml', import.meta.url), 'utf8');
-    assert.match(source, /if: github.ref == 'refs\/heads\/main' && inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS'/);
+    assert.match(source, /if: github.ref == 'refs\/heads\/main' && \(inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' \|\| inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX'\)/);
+    assert.match(source, /inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' && 'inspect' \|\| 'clean'/);
+    assert.match(source, /prepare.mjs "\$ACTION"/);
+    assert.match(source, /maintenance.mjs "\$ACTION"/);
     assert.match(source, /environment:\n      name: v2-testnet/);
     assert.match(source, /required_reviewers/);
     assert.match(source, /ref: f0a73bf3de969e0524c1d98fb0c30c3312b6f4ce/);
@@ -845,4 +848,32 @@ test('production promote proves the root unchanged unless the promoted web serve
     assert.match(proof, /root_attached="\$\(jq -r '\.rootHosts\.attached \| if type == "array" then index\("youtick\.net"\) != null else error\("rootHosts missing"\) end' \\\n\s+"\$\{RUNNER_TEMP\}\/production-deployment\.json"\)"/);
     assert.match(proof, /case "\$\{root_attached\}" in\n\s+false\)\n\s+node scripts\/release-smoke\.mjs compare \\\n\s+"\$\{RUNNER_TEMP\}\/root-before\.json" \\\n\s+"\$\{RUNNER_TEMP\}\/root-after\.json"\n\s+;;\n\s+true\)\n[^\n]+\n\s+;;\n\s+\*\)\n\s+exit 1\n\s+;;\n\s+esac/);
     assert.doesNotMatch(source, /stayed unchanged/);
+});
+
+test('legacy diagnosis reports only whitelisted labels and reads only a verified watch ticket', async () => {
+    const { inspectException } = await import('./legacy-studio/inspect.mjs');
+    const ticketId = 'a'.repeat(64);
+    const idempotencyKey = ticketId + ':mark-watched';
+    const record = { schema: 'youtick.livepeer-operator-outbox.v1', idempotencyKey, method: 'mark_watched',
+        state: 'BROADCAST', createdAtMs: 1, payloadSha256: 'digest', signedTxBase64: 'private' };
+    const stored = new Map([['confirmed', {}], ['outbox:' + idempotencyKey, record]]);
+    let reads = 0;
+    const probe = status => inspectException(stored, key => key === 'confirmed', async input => {
+        assert.deepEqual(input, { ticketId, idempotencyKey, payloadSha256: 'digest' });
+    }, async id => { reads++; assert.equal(id, ticketId); return status; });
+    assert.deepEqual(await probe('watched_in_escrow'), { kind: 'mark_watched', state: 'BROADCAST', ticket: 'watched_in_escrow' });
+    assert.equal((await probe('private')).ticket, 'unverified');
+    record.payloadSha256 = 'mismatch';
+    assert.deepEqual(await probe(), { kind: 'malformed' });
+    record.method = 'release_expired';
+    assert.deepEqual(await probe(), { kind: 'release_expired', state: 'BROADCAST' });
+    record.method = 'private';
+    assert.deepEqual(await probe(), { kind: 'unknown', state: 'BROADCAST' });
+    record.state = 'private';
+    assert.deepEqual(await probe(), { kind: 'malformed' });
+    stored.set('other', {});
+    assert.deepEqual(await probe(), { kind: 'multiple' });
+    stored.clear();
+    assert.deepEqual(await probe(), { kind: 'none' });
+    assert.equal(reads, 2);
 });

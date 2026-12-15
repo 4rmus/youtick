@@ -4,11 +4,10 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import { Loader2, Maximize, Minimize, Play, RotateCcw, RotateCw, Ticket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { V2_MEDIA_CONFIG } from '@/lib/constants';
-import { createLivepeerHlsConfig } from '@/lib/livepeer-playback';
 import { playerCopy, playerLanguage, playerTime, subscribePlayerLanguage } from '@/lib/player-copy';
 import type { DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED } from '@/lib/v2/devices';
-import { nativePlaybackSource, isTransientPlaybackError, requestPlaybackV3Token, type PlaybackV3Token } from '@/lib/v2/playback';
+import { isTransientPlaybackError, requestPlaybackV3Token, type PlaybackV3Token } from '@/lib/v2/playback';
 import { createStreamHlsConfig, isStreamAuthFailure, reloadStreamSource, startPlaybackRenewal } from '@/lib/v2/stream-playback';
 import { watermarkCode, watermarkPosition, watermarkSlot, WATERMARK_MOVE_MS } from '@/lib/v2/watermark';
 
@@ -152,11 +151,7 @@ export function TicketPlayer(props: {
             // The first token follows mark_watched. Refresh the library from Market, not on Watch.
             if (firstPlay) props.onFirstPlay?.();
             setStarted(true);
-            let token = access.token;
-            const stream = access.provider === 'cloudflare-stream';
-            const hls = native ? null : new Hls(stream
-                ? createStreamHlsConfig(V2_MEDIA_CONFIG.streamCustomerCode)
-                : createLivepeerHlsConfig(() => token, access.playbackId));
+            const hls = native ? null : new Hls(createStreamHlsConfig(V2_MEDIA_CONFIG.streamCustomerCode));
             const play = () => void video.play().catch((reason) => {
                 if (stale() || reason?.name === 'AbortError') return;
                 if (reason?.name === 'NotAllowedError') setBlocked(true);
@@ -166,7 +161,7 @@ export function TicketPlayer(props: {
                 if (time > 0) video.addEventListener('loadedmetadata', () => {
                     video.currentTime = time;
                 }, { once: true, signal: events.signal });
-                video.src = nativePlaybackSource(next);
+                video.src = next.hlsUrl;
                 video.load();
                 // Some mobile browsers defer metadata until play() starts the load.
                 if (playing) play();
@@ -177,9 +172,8 @@ export function TicketPlayer(props: {
                 refreshBeforeExpiryMs: REFRESH_BEFORE_EXPIRY_MS,
                 transient: isTransientPlaybackError,
                 apply: (next) => {
-                    token = next.token;
                     if (!hls) loadNative(next, video.currentTime, !video.paused);
-                    else if (stream) reloadStreamSource(hls, video, next.hlsUrl, Hls.Events.MANIFEST_PARSED);
+                    else reloadStreamSource(hls, video, next.hlsUrl, Hls.Events.MANIFEST_PARSED);
                 },
                 onFailed: () => fail(ticket.expired),
             });
@@ -197,9 +191,9 @@ export function TicketPlayer(props: {
             setState('active');
             setBuffering(true);
             if (hls) {
-                if (stream) hls.on(Hls.Events.FRAG_LOADED, () => renewal.fragmentLoaded());
+                hls.on(Hls.Events.FRAG_LOADED, () => renewal.fragmentLoaded());
                 hls.on(Hls.Events.ERROR, (_event, data) => {
-                    if (stream && isStreamAuthFailure(data)) renewal.authFailure();
+                    if (isStreamAuthFailure(data)) renewal.authFailure();
                     else if (data.fatal) fail(copy.unavailable);
                 });
                 if (retryAt > 0) hls.config.startPosition = retryAt;

@@ -98,7 +98,7 @@ export const LAUNCH_STAGE: LaunchStage = resolveLaunchStage({
 
 /**
  * Media profile a V2 upload is created under (Livepeer Studio to Cloudflare Stream migration, M3).
- * `legacy` (the default) keeps today's profile hash and upload origin; `stream` sends the Stream
+ * `legacy` (the default) disables new V2 upload fees. `stream` sends the Stream
  * descriptor hash (protocol/paid-media-v1/stream-profile.json) and accepts only the Stream upload
  * origin. V1 paths never read it. The customer code is the public delivery subdomain
  * (`customer-<code>.cloudflarestream.com`) that V2 Stream playback URLs must use; a `stream`

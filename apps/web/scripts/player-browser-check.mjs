@@ -24,6 +24,7 @@ function ffmpeg(args) {
 ffmpeg(['-f','lavfi','-i',fullHd?'testsrc2=size=1920x1080:rate=30':'testsrc2=size=1280x720:rate=24','-t',fullHd&&!extended?'30':'120','-an','-c:v','libx264','-preset','ultrafast','-crf','30','-pix_fmt','yuv420p',join(output,'source.mp4')]);
 ffmpeg(['-i',join(output,'source.mp4'),'-filter_complex',fullHd?'[0:v]split=3[a][b][c];[a]scale=640:360[lo];[b]scale=1280:720[mid]':'[0:v]split=2[a][b];[a]scale=640:360[lo]',...(fullHd?['-map','[lo]','-map','[mid]','-map','[c]']:['-map','[lo]','-map','[b]']),'-c:v','libx264','-preset','ultrafast','-crf','30','-g',fullHd?'60':'48','-sc_threshold','0','-an','-f','hls','-hls_time','2','-hls_playlist_type','vod','-var_stream_map',fullHd?'v:0 v:1 v:2':'v:0 v:1','-master_pl_name','index.m3u8','-hls_segment_filename',join(output,'%v/segment%d.ts'),join(output,'%v/index.m3u8')]);
 if(!fullHd||extended) ffmpeg(['-i',join(output,'source.mp4'),'-vf','fps=1/60,scale=128:72,tile=2x1','-frames:v','1',join(output,'sprite.png')]);
+if(!fullHd||extended) ffmpeg(['-i',join(output,'source.mp4'),'-c','copy','-f','hls','-hls_segment_type','fmp4','-hls_time','4','-hls_playlist_type','vod','-hls_segment_filename',join(output,'part%d.mp4'),join(output,'video.m3u8')]);
 const previewVtt='WEBVTT\n\n00:00:00.000 --> 00:01:00.000\nsprite.png#xywh=0,0,128,72\n\n00:01:00.000 --> 00:02:00.000\nsprite.png#xywh=128,0,128,72\n';
 const entry=`import React,{useRef,useState,useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';import * as Player from '@livepeer/react/player';import {getSrc} from '@livepeer/react/external';
@@ -47,9 +48,9 @@ if(location.search.includes('ticket')){
  createRoot(document.getElementById('root')).render(<div style={{padding:32}}><TicketPlayer bridgeUrl="https://bridge.example" network="testnet" contractId="market.testnet" device={{}} ticketId={'a'.repeat(64)} firstPlay/></div>);
 }else preparePlaybackDevice(input.accountId).then(()=>createRoot(document.getElementById('root')).render(<App/>));`;
 const bundle=await build({stdin:{contents:entry,loader:'tsx',resolveDir:web},bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{util:createRequire(import.meta.url).resolve('next/dist/compiled/util')},define:{'process.env.NODE_ENV':'"development"','process.env':'{}',global:'globalThis',__dirname:'"/"'},plugins:[{name:'local-only',setup(b){
- b.onLoad({filter:/lib\/constants\.ts$/},()=>({loader:'js',contents:`export const V2_MEDIA_CONFIG={profile:'legacy'};export const APP_CONFIG={publicAppUrl:'http://localhost'};export const NEAR_CONFIG={marketContractId:'market.testnet'};export const NEAR_NETWORK='testnet';export const FEATURE_FLAGS={};export const GAS_CONSTANTS={sessionKeyAllowance:"0.1"};`}));
- b.onLoad({filter:/lib\/v2\/playback\.ts$/},()=>({loader:'js',contents:`export const isTransientPlaybackError=()=>false;export const nativePlaybackSource=()=>'';export async function requestPlaybackV3Token(){
-   window.ticketReads++;return {playbackId:'fixture1',token:'aaa.bbb.ccc',hlsUrl:'https://playback.livepeer.studio/asset/hls/fixture1/index.m3u8',expiresAtMs:Date.now()+300000};
+ b.onLoad({filter:/lib\/constants\.ts$/},()=>({loader:'js',contents:`export const V2_MEDIA_CONFIG={profile:'stream',streamCustomerCode:'fixture1'};export const APP_CONFIG={publicAppUrl:'http://localhost'};export const NEAR_CONFIG={marketContractId:'market.testnet'};export const NEAR_NETWORK='testnet';export const FEATURE_FLAGS={};export const GAS_CONSTANTS={sessionKeyAllowance:"0.1"};`}));
+ b.onLoad({filter:/lib\/v2\/playback\.ts$/},()=>({loader:'js',contents:`export const isTransientPlaybackError=()=>false;export async function requestPlaybackV3Token(){
+   window.ticketReads++;return {provider:'cloudflare-stream',playbackId:'fixture1',token:'eyJabc.bbb.ccc',hlsUrl:'https://customer-fixture1.cloudflarestream.com/eyJabc.bbb.ccc/manifest/video.m3u8',expiresAtMs:Date.now()+300000};
  }`}));
  b.onLoad({filter:/lib\/near\.ts$/},()=>({loader:'js',contents:'export const getProvider=()=>({});export const viewContract=async()=>null;'}));
 }}]});
@@ -63,6 +64,15 @@ try {
  const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Browser exception:',e.stack)});let mediaRequests=0,telemetryRequests=0;const nativeTokens=new Set();const previewRequests=[];let denyPreviews=false;
  await context.addInitScript(()=>{window.previewBlobs=[];window.revokedPreviews=[];const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);URL.createObjectURL=value=>{const url=create(value);if(value instanceof Blob&&value.type.startsWith('image/'))window.previewBlobs.push(url);return url};URL.revokeObjectURL=url=>{if(window.previewBlobs.includes(url))window.revokedPreviews.push(url);revoke(url)}});
  await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url());if(url.hostname==='localhost')return route.continue();
+  if(url.hostname==='customer-fixture1.cloudflarestream.com'){
+   assert.equal(req.headers()['livepeer-jwt'],undefined);
+   const file=url.pathname.split('/').at(-1);
+   assert.match(file,/^(video\.m3u8|init\.mp4|part\d+\.mp4)$/);
+   const playlist=file==='video.m3u8';
+   let body=await readFile(join(output,file));
+   if(playlist)body=body.toString().replace(/(init|part\d+)\.mp4/g,'../../0123456789abcdef0123456789abcdef/video/720/$1.mp4?p=test&s=test');
+   return route.fulfill({status:200,headers:{'Access-Control-Allow-Origin':'*','Content-Type':playlist?'application/vnd.apple.mpegurl':'video/mp4'},body});
+  }
   if(url.hostname!=='playback.livepeer.studio'||!url.pathname.startsWith('/asset/hls/fixture1/')){telemetryRequests++;return route.abort()}
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'}});
   mediaRequests++;const native=url.searchParams.has('jwt');if(native)nativeTokens.add(url.searchParams.get('jwt'));else assert.ok(req.headers()['livepeer-jwt']?.startsWith('aaa.bbb.'));

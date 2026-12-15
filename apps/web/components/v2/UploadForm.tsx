@@ -27,6 +27,7 @@ import {
     readStoredUploadDraft,
     requestLivepeerUploadIntent,
     setUploadDraftFlag,
+    STREAM_PROFILE_HASH,
     uploadLivepeerSource,
     validateLivepeerSourceFile,
     writeLivepeerUploadDraft,
@@ -37,7 +38,7 @@ import { studioEnabled } from '@/lib/v2/config';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, processingWaitMs, PROFILE_ID,
-    MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, v2ProfileOf, v2UploadProfileHash, type ProcessingProbe,
+    MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, v2ProfileOf, type ProcessingProbe,
 } from '@/lib/v2/upload';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
@@ -493,7 +494,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             // The resume path does not surface the job's hash, so the wait follows this build's profile;
             // the probe takes the hash from the chain job it reads.
             const waitMs = processingWaitMs();
-            const probe = await probeFor(session.accountId, jobId, v2UploadProfileHash());
+            const probe = await probeFor(session.accountId, jobId, STREAM_PROFILE_HASH);
             if ('state' in result) {
                 if (TERMINAL_UPLOAD_STATES.includes(result.state)) {
                     // Nothing more can happen on this job; the next attempt is a new job.

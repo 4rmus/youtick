@@ -54,7 +54,27 @@ async function remaining(candidate) {
     return count;
 }
 
-if (process.argv[2] === 'clean') {
+async function inspect(candidate) {
+    const response = await fetch('https://bridge-v2-testnet.youtick.net/v1/operations/operator-outbox-status', {
+        headers: { Authorization: 'Bearer ' + operator },
+        redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw Error('inspection_unavailable');
+    const { inspection, totalRecords, confirmedRecords, invalidRecords, scanActive } = await response.json();
+    if (inspection?.version !== candidate || typeof scanActive !== 'boolean'
+        || ![totalRecords, confirmedRecords, invalidRecords].every(n => Number.isSafeInteger(n) && n >= 0)
+        || totalRecords >= 256 || confirmedRecords + invalidRecords > totalRecords) throw Error('unverified_inspection');
+    const { kind, state, ticket } = inspection;
+    if (!['none', 'multiple', 'malformed', 'unknown', 'mark_watched', 'release_expired',
+        'finalize_livepeer_publication', 'suspend_livepeer_sales'].includes(kind)
+        || ![undefined, 'PENDING', 'RESERVED', 'SIGNED', 'BROADCAST', 'CONFIRMED'].includes(state)
+        || ![undefined, 'purchased', 'watched', 'watched_in_escrow', 'released', 'voided', 'refunded', 'unverified'].includes(ticket)) {
+        throw Error('unexpected_label');
+    }
+    console.log(JSON.stringify({ totalRecords, confirmedRecords, invalidRecords, scanActive, kind, state, ticket }));
+}
+
+if (['clean', 'inspect'].includes(process.argv[2])) {
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(operator ?? '')) throw Error('missing_operator_authorization');
     if (active() !== original || !await healthy(original)) throw Error('legacy_target_changed');
     process.env.WRANGLER_OUTPUT_FILE_PATH = process.cwd() + '/upload.ndjson';
@@ -67,7 +87,8 @@ if (process.argv[2] === 'clean') {
         || active() !== original) throw Error('unexpected_version');
     writeFileSync('candidate-id', candidate, { flag: 'wx' });
     await switchTo(candidate);
-    for (let i = 0; i <= 20; i++) {
+    if (process.argv[2] === 'inspect') await inspect(candidate);
+    else for (let i = 0; i <= 20; i++) {
         if (i > 0) await delay(60_000);
         const count = await remaining(candidate);
         console.log('Target instances with stored data or an alarm:', count);

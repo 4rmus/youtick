@@ -8,28 +8,45 @@ const base = 'f0a73bf3de969e0524c1d98fb0c30c3312b6f4ce';
 if (execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== base) throw Error('wrong_source');
 const dir = 'workers/livepeer-bridge';
 const entry = dir + '/src/index.ts';
-const anchor = '    private async advanceAlarm(): Promise<void> {';
 const source = readFileSync(entry, 'utf8');
-if (source.split(anchor).length !== 2) throw Error('unexpected_alarm');
-copyFileSync(new URL('./retire.mjs', import.meta.url), dir + '/src/retire.mjs');
 const expires = Date.now() + 30 * 60_000;
-const hook = 'if (await retireStudioJob(this.state, this.env, readFinalPublicationById, ' + expires + ')) return;';
-const route = "        if (request.method === 'GET' && url.pathname === '/v1/operations/operator-outbox-status') {";
-const object = '    async fetch(request: Request): Promise<Response> {';
-if (source.split(route).length !== 2 || source.split(object).length !== 2) throw Error('unexpected_router');
-writeFileSync(entry, "import { retireStudioJob, studioStatus, studioObjectStatus } from './retire.mjs';\n" + source
-    .replace(anchor, anchor + '\n        ' + hook)
-    .replace(route, `        if (request.method === 'GET' && url.pathname === '/v1/operations/studio-status' && Date.now() < ${expires}) {
-            try {
-                await requireOperatorAuthorization(request, env);
-                return json(await studioStatus(env));
-            } catch { return json({ error: 'status_unavailable' }, 403); }
-        }
+if (process.argv[2] === 'inspect') {
+    const call = 'readOperatorOutboxStatus(this.state)';
+    const signature = 'readOperatorOutboxStatus(state: DurableObjectState)';
+    const summary = '...summarizeOperatorOutbox(stored, Boolean(scan), Date.now()),';
+    if ([call, signature, summary].some(part => source.split(part).length !== 2)) throw Error('unexpected_outbox');
+    copyFileSync(new URL('./inspect.mjs', import.meta.url), dir + '/src/inspect.mjs');
+    writeFileSync(entry, "import { inspectException } from './inspect.mjs';\n" + source
+        .replace(call, 'readOperatorOutboxStatus(this.state, this.env)')
+        .replace(signature, 'readOperatorOutboxStatus(state: DurableObjectState, env: Env)')
+        .replace(summary, `${summary}
+        inspection: Date.now() < ${expires} ? {
+            version: env.CF_VERSION_METADATA.id,
+            ...await inspectException(stored, validOperatorOutboxRecord, parseMarkWatchedInput,
+                (id: string) => finalTicketStatus(env, id)),
+        } : undefined,`));
+} else if (process.argv[2] === 'clean') {
+    const anchor = '    private async advanceAlarm(): Promise<void> {';
+    if (source.split(anchor).length !== 2) throw Error('unexpected_alarm');
+    copyFileSync(new URL('./retire.mjs', import.meta.url), dir + '/src/retire.mjs');
+    const hook = 'if (await retireStudioJob(this.state, this.env, readFinalPublicationById, ' + expires + ')) return;';
+    const route = "        if (request.method === 'GET' && url.pathname === '/v1/operations/operator-outbox-status') {";
+    const object = '    async fetch(request: Request): Promise<Response> {';
+    if (source.split(route).length !== 2 || source.split(object).length !== 2) throw Error('unexpected_router');
+    writeFileSync(entry, "import { retireStudioJob, studioStatus, studioObjectStatus } from './retire.mjs';\n" + source
+        .replace(anchor, anchor + '\n        ' + hook)
+        .replace(route, `        if (request.method === 'GET' && url.pathname === '/v1/operations/studio-status' && Date.now() < ${expires}) {
+                try {
+                    await requireOperatorAuthorization(request, env);
+                    return json(await studioStatus(env));
+                } catch { return json({ error: 'status_unavailable' }, 403); }
+            }
 ${route}`)
-    .replace(object, `${object}
-        if (request.method === 'GET' && request.url === 'https://object/internal/studio-status') {
-            return json(await studioObjectStatus(this.state));
-        }`));
+        .replace(object, `${object}
+            if (request.method === 'GET' && request.url === 'https://object/internal/studio-status') {
+                return json(await studioObjectStatus(this.state));
+            }`));
+} else throw Error('invalid_action');
 
 const { sanitizeBridgeConfig } = await import(pathToFileURL(resolve('scripts/v2-testnet-bridge-release.mjs')));
 const config = sanitizeBridgeConfig(readFileSync(dir + '/wrangler.toml', 'utf8'), {
