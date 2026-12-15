@@ -73,11 +73,11 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
     return (
         <form onSubmit={onSubmit} className="space-y-5">
             {failed && <div role="alert" className={publicPage.alert}>{fallback}</div>}
-            <div>
+            <div hidden={failed}>
                 <label htmlFor="notify-email" className={publicPage.label}>{copy.email}</label>
                 <input disabled={failed} id="notify-email" name="email" type="email" required maxLength={OPENING_NOTICE_LIMITS.email} autoComplete="email" className={publicPage.field} />
             </div>
-            <label className={publicPage.consent}>
+            <label hidden={failed} className={publicPage.consent}>
                 <input type="checkbox" disabled={failed} name="consent" required className={publicPage.checkbox} />
                 <span>{copy.consent} <Link href="/privacy#opening-notices" target="_blank" rel="noopener noreferrer" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>

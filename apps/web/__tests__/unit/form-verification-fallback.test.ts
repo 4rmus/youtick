@@ -13,7 +13,7 @@ it.each(['tr', 'en'] as const)('offers email before the unavailable form fields 
         const html = renderToStaticMarkup(React.createElement(Form, { locale, siteKey: 'test' }));
         expect(html).toContain(locale === 'tr' ? 'Doğrulama tamamlanamadı' : 'Verification failed');
         expect(html).toContain('mailto:contact@youtick.net');
-        expect(html).toMatch(/role="alert"[\s\S]*<input/);
+        expect(html).toMatch(/role="alert"[\s\S]*<(div|fieldset) hidden=""[\s\S]*<input/);
         expect(html).toMatch(/<(input|fieldset) [^>]*disabled/);
         expect(html).not.toContain('type="submit"');
     }

@@ -245,7 +245,7 @@ function Checkout({ publicationId, track }: {
                 <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-spotlight" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
                 <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{item.title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
             </div>
-            <div className="min-w-0 text-right">
+            <div className="min-w-0 sm:text-right">
                 {byCard && <span className="block text-sm text-zinc-300">{turkish ? 'Ara toplam' : 'Subtotal'}</span>}
                 <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{displayPrice(byCard ? cardPrice! : priceLabel!, turkish)}</strong>
             </div>

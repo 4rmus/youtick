@@ -85,7 +85,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
     return (
         <form onSubmit={onSubmit} className="space-y-5">
             {failed && <div role="alert" className={publicPage.alert}>{fallback}</div>}
-            <fieldset disabled={failed} className="grid min-w-0 gap-4 sm:grid-cols-2">
+            <fieldset hidden={failed} disabled={failed} className="grid min-w-0 gap-4 sm:grid-cols-2">
                 <legend className={publicPage.legend}>{copy.fields.contact}</legend>
                 <div>
                     <label htmlFor="apply-name" className={publicPage.label}>{copy.fields.name}</label>
@@ -100,7 +100,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
                     <input id="apply-email" name="email" type="email" required maxLength={CREATOR_APPLICATION_LIMITS.email} autoComplete="email" className={publicPage.field} />
                 </div>
             </fieldset>
-            <div className="border-t border-white/10 pt-5">
+            <div hidden={failed} className="border-t border-white/10 pt-5">
                 <fieldset disabled={failed} className="grid min-w-0 gap-4">
                     <legend className={publicPage.legend}>{copy.fields.work}</legend>
                     <div>
@@ -151,7 +151,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
                     </div>
                 </div>
             </details>
-            <label className={publicPage.consent}>
+            <label hidden={failed} className={publicPage.consent}>
                 <input type="checkbox" disabled={failed} name="consent" required className={publicPage.checkbox} />
                 <span>{copy.consent} <Link href="/privacy#creator-applications" target="_blank" rel="noopener noreferrer" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>

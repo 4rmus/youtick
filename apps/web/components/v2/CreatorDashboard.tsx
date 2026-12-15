@@ -95,7 +95,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                         [tr ? 'İlk oynatma izni verilen biletler' : 'Tickets approved for first playback', total.starts],
                         [tr ? 'Kesinleşen · USDC' : 'Settled · USDC', amount(total.settled)],
                         [tr ? 'Bekleyen · USDC' : 'Pending · USDC', amount(total.pending)],
-                    ].map(([label, value]) => <div key={label} className="min-w-0">
+                    ].map(([label, value]) => <div key={label} className="flex min-w-0 flex-col justify-between">
                         <dt className="text-sm text-zinc-300">{label}</dt>
                         <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-2xl">{value}</dd>
                     </div>)}
@@ -148,7 +148,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                                 [tr ? 'İlk oynatma izni' : 'First playback approvals', stats.starts],
                                 [tr ? 'Kesinleşen' : 'Settled', usdc(stats.settled)],
                                 [tr ? 'Bekleyen' : 'Pending', usdc(stats.pending)],
-                            ].map(([label, value], i) => <div key={label} className={i < 3 ? 'max-sm:col-span-2' : 'max-sm:col-span-3'}>
+                            ].map(([label, value], i) => <div key={label} className={`flex flex-col justify-between ${i < 3 ? 'max-sm:col-span-2' : 'max-sm:col-span-3'}`}>
                                 <dt className="text-xs text-zinc-400">{label}</dt>
                                 <dd className="mt-1 font-medium tabular-nums">{value}</dd>
                             </div>)}
