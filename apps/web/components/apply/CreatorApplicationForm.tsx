@@ -29,7 +29,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
     const contact = <a className={publicPage.inlineLink} href={`mailto:${CREATOR_APPLICATION_CONTACT}`}>{CREATOR_APPLICATION_CONTACT}</a>;
     const fallback = (
         <p className="text-[15.5px] leading-relaxed text-zinc-300">
-            {copy.unavailable} {contact}
+            {failed && <>{copy.verificationFailed} </>}{copy.unavailable}<br />{contact}
         </p>
     );
 
@@ -84,7 +84,8 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
     const sending = state === 'sending';
     return (
         <form onSubmit={onSubmit} className="space-y-5">
-            <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2">
+            {failed && <div role="alert" className={publicPage.alert}>{fallback}</div>}
+            <fieldset disabled={failed} className="grid min-w-0 gap-4 sm:grid-cols-2">
                 <legend className={publicPage.legend}>{copy.fields.contact}</legend>
                 <div>
                     <label htmlFor="apply-name" className={publicPage.label}>{copy.fields.name}</label>
@@ -100,7 +101,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
                 </div>
             </fieldset>
             <div className="border-t border-white/10 pt-5">
-                <fieldset className="grid min-w-0 gap-4">
+                <fieldset disabled={failed} className="grid min-w-0 gap-4">
                     <legend className={publicPage.legend}>{copy.fields.work}</legend>
                     <div>
                         <label htmlFor="apply-work-type" className={publicPage.label}>{copy.fields.workType}</label>
@@ -125,7 +126,7 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
                     </div>
                 </fieldset>
             </div>
-            <details className="group border-y border-white/10 py-1">
+            <details hidden={failed} className="group border-y border-white/10 py-1">
                 <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 text-[15px] font-medium text-zinc-100">
                     <span>{copy.fields.extras} <span className="font-normal text-zinc-400">({copy.fields.optional})</span></span>
                     <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
@@ -151,11 +152,11 @@ export function CreatorApplicationForm({ locale, siteKey }: { locale: ApplyLocal
                 </div>
             </details>
             <label className={publicPage.consent}>
-                <input type="checkbox" name="consent" required className={publicPage.checkbox} />
+                <input type="checkbox" disabled={failed} name="consent" required className={publicPage.checkbox} />
                 <span>{copy.consent} <Link href="/privacy#creator-applications" target="_blank" rel="noopener noreferrer" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>
             <div ref={widgetElement} />
-            {failed ? <div role="alert" className={publicPage.alert}>{fallback}</div> : (
+            {!failed && (
                 <>
                     {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]} {error === 'unavailable' && contact}</p>}
                     {!token && !sending && <p role="status" className={publicPage.hint}>{copy.errors.verification_pending} {contact}</p>}

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
+import { isClosedViewerPage, LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { v2Config } from '@/lib/v2/config';
 import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
@@ -36,8 +36,8 @@ export function LegalFooter({ lang }: { lang: 'en' | 'tr' }) {
     const { turkish } = useBrowserLanguages();
     const app = Object.hasOwn(TURKISH_APP_TITLES, pathname) && !!v2Config();
     const appTr = app && turkish;
-    const locale = appTr ? 'tr' : lang;
-    const links = appTr ? APP_LINKS_TR : LEGAL_LINKS[lang];
+    const locale = turkish && (app || isClosedViewerPage(pathname)) ? 'tr' : lang;
+    const links = appTr ? APP_LINKS_TR : LEGAL_LINKS[locale];
     if (pathname && PAGES_WITH_OWN_FOOTER.includes(pathname)) return null;
     // Pages with the landing navigation line the strip up with its grid; the app pages keep their container.
     const grid = pathname && LANDING_NAV_PATHS.includes(pathname) ? 'mx-auto w-full max-w-[1280px] px-4 sm:px-8 lg:px-12' : 'container mx-auto px-4';

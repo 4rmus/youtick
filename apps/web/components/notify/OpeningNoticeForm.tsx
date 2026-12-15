@@ -23,7 +23,7 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
     const contact = <a className={publicPage.inlineLink} href={`mailto:${OPENING_NOTICE_CONTACT}`}>{OPENING_NOTICE_CONTACT}</a>;
     const fallback = (
         <p className="text-[15.5px] leading-relaxed text-zinc-300">
-            {copy.unavailable} {contact}
+            {failed && <>{copy.verificationFailed} </>}{copy.unavailable}<br />{contact}
         </p>
     );
 
@@ -72,16 +72,17 @@ export function OpeningNoticeForm({ locale, siteKey }: { locale: NotifyLocale; s
     const sending = state === 'sending';
     return (
         <form onSubmit={onSubmit} className="space-y-5">
+            {failed && <div role="alert" className={publicPage.alert}>{fallback}</div>}
             <div>
                 <label htmlFor="notify-email" className={publicPage.label}>{copy.email}</label>
-                <input id="notify-email" name="email" type="email" required maxLength={OPENING_NOTICE_LIMITS.email} autoComplete="email" className={publicPage.field} />
+                <input disabled={failed} id="notify-email" name="email" type="email" required maxLength={OPENING_NOTICE_LIMITS.email} autoComplete="email" className={publicPage.field} />
             </div>
             <label className={publicPage.consent}>
-                <input type="checkbox" name="consent" required className={publicPage.checkbox} />
+                <input type="checkbox" disabled={failed} name="consent" required className={publicPage.checkbox} />
                 <span>{copy.consent} <Link href="/privacy#opening-notices" target="_blank" rel="noopener noreferrer" className={publicPage.inlineLink}>{copy.privacyLink}</Link></span>
             </label>
             <div ref={widgetElement} />
-            {failed ? <div role="alert" className={publicPage.alert}>{fallback}</div> : (
+            {!failed && (
                 <>
                     {error && <p role="alert" className={publicPage.alert}>{copy.errors[error]} {error === 'unavailable' && contact}</p>}
                     {!token && !sending && <p role="status" className={publicPage.hint}>{copy.errors.verification_pending} {contact}</p>}
