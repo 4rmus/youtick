@@ -84,12 +84,12 @@ test('list puts requests whose window closes within 72 hours first and flags the
 test('approve sends refund_ticket with the signed arguments and records the transaction', async () => {
     const { calls, deps } = harness();
     const request = await run(['approve', 'a'.repeat(32), '--key-file', '/keys/payment_operator.json'], deps);
-    assert.deepEqual(calls.keyCheck, { account: 'v2-payments-261007.youtick-dev-v3.testnet', publicKey: operatorKey.getPublicKey().toString() });
+    assert.deepEqual(calls.keyCheck, { account: 'v2-payments-261215.youtick-dev-v3.testnet', publicKey: operatorKey.getPublicKey().toString() });
     assert.equal(calls.sent.length, 1);
     assert.deepEqual(calls.sent[0].args, {
         ticket_id: 'b'.repeat(64), refund_to: 'fan.testnet', expires_at_ms: String(row().expires_at_ms), signature: row().signature,
     });
-    assert.equal(calls.sent[0].market, 'v2-market-261007.youtick-dev-v3.testnet');
+    assert.equal(calls.sent[0].market, 'v2-market-261215.youtick-dev-v3.testnet');
     const decision = calls.service.find((call) => call.url.endsWith('/decision'));
     assert.deepEqual(JSON.parse(decision.body), { decision: 'refunded', tx_hash: TX });
     assert.equal(request.status, 'refunded');

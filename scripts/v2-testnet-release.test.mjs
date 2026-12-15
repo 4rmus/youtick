@@ -34,7 +34,7 @@ const CARD_SECRETS = {
     PAYMENT_OPERATOR_PRIVATE_KEY: cardKey.secret, CARD_REFERENCE_SECRET: 'f'.repeat(64),
     CLEENG_PUBLISHER_TOKEN: 'cleeng-publisher-token-value', CLEENG_WEBHOOK_SECRET: 'whsec_PkPHH0UXY0ynbFB8jcyBjgI6VwN/y2vh+JdxD7QZtSA=',
 };
-const CARD_KEY_SCOPE = { FunctionCall: { allowance: '1000000000000000000000000', receiver_id: 'v2-market-261007.youtick-dev-v3.testnet', method_names: ['issue_card_ticket', 'void_card_ticket'] } };
+const CARD_KEY_SCOPE = { FunctionCall: { allowance: '1000000000000000000000000', receiver_id: 'v2-market-261215.youtick-dev-v3.testnet', method_names: ['issue_card_ticket', 'void_card_ticket'] } };
 
 function env(overrides = {}) {
     return {
@@ -169,7 +169,11 @@ test('closed mode turns every Worker flag off and acceptance turns it on; public
     });
     assert.equal(releaseVars('read-model', 'closed').READ_MODEL_INGESTION_ENABLED, 'false');
     assert.equal(COMPONENTS['read-model'].vars.READ_MODEL_WEB_ORIGIN, ACCEPTANCE_ORIGIN);
-    assert.equal(COMPONENTS.relayer.vars.CKD_GATE_ACCOUNT_IDS, 'v2-ckd-gate-261007.youtick-dev-v3.testnet');
+    assert.equal(MARKET_V2, 'v2-market-261215.youtick-dev-v3.testnet');
+    assert.equal(COMPONENTS.relayer.vars.RELAYER_ACCOUNT_ID, 'v2-relayer-261215.youtick-dev-v3.testnet');
+    assert.equal(COMPONENTS.relayer.vars.MARKET_V2_CONTRACT_ID, MARKET_V2);
+    assert.equal(COMPONENTS['payment-service'].vars.MARKET_V2_CONTRACT_ID, MARKET_V2);
+    assert.equal(COMPONENTS.relayer.vars.CKD_GATE_ACCOUNT_IDS, 'v2-ckd-gate-261215.youtick-dev-v3.testnet');
     // Device links (O12) are on in both modes' config; `closed` still turns the whole relayer off.
     assert.deepEqual([COMPONENTS.relayer.vars.DAILY_DEVICE_LIMIT, COMPONENTS.relayer.vars.TICKET_DAILY_DEVICE_LIMIT], ['1000', '6']);
     assert.throws(() => releaseVars('relayer', 'open'), /mode_invalid/);
@@ -374,7 +378,7 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
     assert.equal(releaseVars('payment-service', 'closed').CARD_PATH_ENABLED, 'false');
     assert.deepEqual(releaseVars('payment-service', 'acceptance', 'sandbox'), {
         ...COMPONENTS['payment-service'].vars, PAYMENT_SERVICE_ENABLED: 'true', CARD_PATH_ENABLED: 'true',
-        PAYMENT_OPERATOR_ID: 'v2-payments-261007.youtick-dev-v3.testnet', CLEENG_ENVIRONMENT: 'sandbox', CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID,
+        PAYMENT_OPERATOR_ID: 'v2-payments-261215.youtick-dev-v3.testnet', CLEENG_ENVIRONMENT: 'sandbox', CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID,
     });
     assert.equal(releaseVars('relayer', 'acceptance', 'sandbox').CARD_PATH_ENABLED, undefined);
     assert.throws(() => releaseVars('payment-service', 'closed', 'sandbox'), /card_path_requires_acceptance/);
