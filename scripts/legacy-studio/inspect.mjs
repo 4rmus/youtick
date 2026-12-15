@@ -27,3 +27,17 @@ export async function inspectException(stored, valid, parseWatch, readTicket) {
         ? status : 'unverified';
     return { kind: method, state, ticket };
 }
+
+// The old Bridge retained a broadcast watch after the ticket was refunded. Market V2
+// rejects mark_watched on a refunded ticket. Preserve that record and all four confirmations.
+export function verifyRetirement(report, admission) {
+    if (report.totalRecords !== 5 || report.confirmedRecords !== 4 || report.invalidRecords !== 1
+        || report.scanActive !== false || report.kind !== 'mark_watched'
+        || report.state !== 'BROADCAST' || report.ticket !== 'refunded') throw Error('operator_state_changed');
+    if (admission?.schema !== 'youtick.livepeer-admission-status.v1'
+        || !['OPEN', 'AUTO_CLOSED', 'UNINITIALIZED'].includes(admission.status)
+        || !admission.reservations || typeof admission.reservations !== 'object'
+        || Array.isArray(admission.reservations) || Object.keys(admission.reservations).length) {
+        throw Error('uploads_not_clear');
+    }
+}

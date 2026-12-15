@@ -30,8 +30,11 @@ const workflows = [
 
 test('Studio cleanup only runs manually in the default testnet account and restores the original version', async () => {
     const source = await readFile(new URL('../.github/workflows/retire-legacy-studio-jobs.yml', import.meta.url), 'utf8');
-    assert.match(source, /if: github.ref == 'refs\/heads\/main' && \(inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' \|\| inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX'\)/);
-    assert.match(source, /inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' && 'inspect' \|\| 'clean'/);
+    assert.match(source, /if: github.ref == 'refs\/heads\/main' && \(inputs.confirmation == 'RETIRE_TWO_LEGACY_STUDIO_JOBS' \|\| inputs.confirmation == 'INSPECT_LEGACY_V2_OUTBOX' \|\| inputs.confirmation == 'CLOSE_RETIRED_V2_SERVICES'\)/);
+    assert.match(source, /'RETIRE_TWO_LEGACY_STUDIO_JOBS' && 'clean' \|\| inputs.confirmation == 'CLOSE_RETIRED_V2_SERVICES' && 'close' \|\| 'inspect'/);
+    assert.match(source, /always\(\).*hashFiles\('legacy\/closed-id'\) == ''/);
+    assert.match(source, /success\(\).*'CLOSE_RETIRED_V2_SERVICES'.*hashFiles\('legacy\/closed-id'\) != ''/);
+    assert.doesNotMatch(source, /V2_MEDIA_|\bd1 (execute|migrations)|wrangler delete/);
     assert.match(source, /prepare.mjs "\$ACTION"/);
     assert.match(source, /maintenance.mjs "\$ACTION"/);
     assert.match(source, /environment:\n      name: v2-testnet/);
@@ -876,4 +879,19 @@ test('legacy diagnosis reports only whitelisted labels and reads only a verified
     stored.clear();
     assert.deepEqual(await probe(), { kind: 'none' });
     assert.equal(reads, 2);
+});
+
+test('retirement preserves the one refunded watch and refuses any other unresolved work', async () => {
+    const { verifyRetirement } = await import('./legacy-studio/inspect.mjs');
+    const report = { totalRecords: 5, confirmedRecords: 4, invalidRecords: 1, scanActive: false,
+        kind: 'mark_watched', state: 'BROADCAST', ticket: 'refunded' };
+    const admission = { schema: 'youtick.livepeer-admission-status.v1', status: 'OPEN', reservations: {} };
+    verifyRetirement(report, admission);
+    for (const changes of [{ totalRecords: 6 }, { confirmedRecords: 3 }, { invalidRecords: 2 }, { scanActive: true },
+        { kind: 'release_expired' }, { state: 'SIGNED' }, { ticket: 'purchased' }, { ticket: 'unverified' }]) {
+        assert.throws(() => verifyRetirement({ ...report, ...changes }, admission));
+    }
+    for (const reservations of [{ active: {} }, null, [], undefined]) {
+        assert.throws(() => verifyRetirement(report, { ...admission, reservations }));
+    }
 });
