@@ -16,17 +16,17 @@ on:
         required: true
         type: string
       mode:
-        description: closed answers 503 everywhere; acceptance opens both Workers to http://localhost:3000
+        description: Keep closed, allow localhost for acceptance or add preview.youtick.net in preview mode
         type: choice
         default: closed
-        options: [closed, acceptance]
+        options: [closed, acceptance, preview]
       card_path:
         description: off keeps the payment service's card path at 503; sandbox turns it on with the Cleeng sandbox (acceptance only)
         type: choice
         default: 'off'
         options: ['off', sandbox]
       confirmation:
-        description: Type DEPLOY_V2_TESTNET_closed or DEPLOY_V2_TESTNET_acceptance
+        description: Type DEPLOY_V2_TESTNET_ followed by the selected mode
         required: true
         type: string
 
@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           [[ "$REQUESTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$RELEASE_MODE" =~ ^(closed|acceptance)$ ]]
+          [[ "$RELEASE_MODE" =~ ^(closed|acceptance|preview)$ ]]
           [[ "$CARD_PATH" == "off" || ( "$CARD_PATH" == "sandbox" && "$RELEASE_MODE" == "acceptance" ) ]]
           [[ "$CONFIRMATION" == "DEPLOY_V2_TESTNET_${RELEASE_MODE}" ]]
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}" > "$RUNNER_TEMP/ci.json"
@@ -93,6 +93,9 @@ jobs:
             workers/relayer/package-lock.json
             workers/payment-service/package-lock.json
             workers/livepeer-bridge/package-lock.json
+      - name: Verify the V2 cutover and Preview login before opening the origin
+        if: inputs.mode == 'preview'
+        run: node scripts/preview-v2.mjs --auth-only
       - run: npm ci --no-audit --no-fund --prefer-offline
         working-directory: workers/relayer
       - run: npm ci --no-audit --no-fund --prefer-offline

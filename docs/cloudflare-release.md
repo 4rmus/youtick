@@ -14,6 +14,31 @@ doğrular (bkz. "Kök alan adı").
 - Production yeniden build etmez; başarılı Preview run'ındaki, 30 günden genç exact-SHA artifact'ini kullanır.
 - Durable Object migration yalnız mevcut `v1` olabilir. Version rollback state migration'ını geri almaz.
 
+## Optional V2 testnet access on Preview
+
+The default stays closed. Only the Preview web build can opt into the separate
+[Stream testnet](./v2-testnet-runbook.md). Production keeps its own closed bundle.
+The old Preview Bridge and catalog stay disabled. Discover reads Market V2 directly.
+
+1. Finish the protected bootstrap and verify the new gate before merging the
+   Worker account changes and the web trust pin. The testnet policy, Worker IDs
+   and current web gate must agree. Never replay a partial bootstrap.
+2. Have the NEAR Auth provider allow `https://preview.youtick.net` as an exact
+   callback and web origin for the same testnet client used by the gate. A different
+   client ID requires a new reviewed gate binding. The sessionless check expects
+   `login_required` for this origin and state. It never exchanges a code.
+3. With approval, run **V2 Testnet Workers** in `preview` mode with cards off and
+   **V2 Testnet Bridge** in `preview` mode with Stream enabled and the neutral
+   operator method set. This adds only Preview alongside localhost on the relayer,
+   payment service and Bridge. Keep the creator allowlist. Verify both receipts.
+4. Run **Deploy Preview** with `v2_stream` checked on the reviewed main commit.
+   Keep the derived catalog and multi-asset payments off. The workflow checks
+   the login callback, Stream readiness, Market binding and browser origins.
+   Candidate and promoted builds must serve `/studio`, `/tickets` and `/discover`.
+   A successful route check alone cannot prove sign-in, purchase or playback.
+5. To close Preview, redeploy the web with `v2_stream` unchecked and return both
+   testnet workflows to `acceptance` for localhost only, or `closed` to stop them.
+
 ## GitHub ayarları
 
 `Preview` ve `Production` environment'larında şu değerler bulunmalıdır:

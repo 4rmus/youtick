@@ -410,6 +410,7 @@ export async function runReleaseSmoke({
     expectedPublicBetaRateLimitReady = null,
     publicTestnetMode: publicMode,
     expectedReadModel,
+    previewV2 = false,
     bridgeBootstrap = false,
     includePlaybackV2 = true,
     includeProviderAssetDelete = true,
@@ -460,6 +461,12 @@ export async function runReleaseSmoke({
     expectStatus(root.response, 200, 'web_root');
     const tr = await request(webUrl, '/tr', {}, headers, fetchImpl);
     expectStatus(tr.response, 200, 'web_tr');
+    if (previewV2) {
+        for (const route of ['studio', 'tickets', 'discover']) {
+            const page = await request(webUrl, `/${route}`, {}, headers, fetchImpl);
+            expectStatus(page.response, 200, `web_${route}`);
+        }
+    }
     const rpc = await request(webUrl, '/api/near-rpc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

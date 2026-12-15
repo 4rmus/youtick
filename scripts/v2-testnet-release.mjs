@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 
 export const WRANGLER_VERSION = '4.173.1';
-export const MODES = Object.freeze(['closed', 'acceptance']);
+export const MODES = Object.freeze(['closed', 'acceptance', 'preview']);
 /** The payment service's card path (roadmap E8.3): `off`, or on with the Cleeng sandbox (acceptance only). */
 export const CARD_PATHS = Object.freeze(['off', 'sandbox']);
 export const PARENT = 'youtick-dev-v3.testnet';
@@ -27,8 +27,10 @@ export const PAYMENT_OPERATOR = `v2-payments-261007.${PARENT}`;
 export const CARD_OPERATOR_METHODS = Object.freeze(['issue_card_ticket', 'void_card_ticket']);
 /** Cleeng sandbox publisher (broadcaster) id, public; created by the owner on 2026-10-15. */
 export const CLEENG_SANDBOX_PUBLISHER_ID = '154746265';
-// The shared NEAR Auth testnet client only allows this origin (docs/v2-testnet-runbook.md).
+// Preview requires separate callback approval from NEAR Auth (docs/v2-testnet-runbook.md).
 export const ACCEPTANCE_ORIGIN = 'http://localhost:3000';
+export const PREVIEW_ORIGIN = 'https://preview.youtick.net';
+export const PREVIEW_ORIGINS = `${ACCEPTANCE_ORIGIN},${PREVIEW_ORIGIN}`;
 export const DENIED_ORIGIN = 'https://release-smoke.invalid';
 const VAT_KEY_VERSION = '1';
 // W3: the V2 read model. Market V2's first job, publication and ticket events are after this block
@@ -245,7 +247,8 @@ export function releaseVars(component, mode, card = 'off') {
     const spec = COMPONENTS[component] ?? fail('component_unknown');
     if (!MODES.includes(mode)) fail('mode_invalid');
     if (component === 'relayer') uploadProfileHashAllowlist(spec.vars.UPLOAD_PROFILE_HASH_ALLOWLIST);
-    const flags = Object.fromEntries(spec.flags.map((flag) => [flag, mode === 'acceptance' ? 'true' : 'false']));
+    const flags = Object.fromEntries(spec.flags.map((flag) => [flag, mode === 'closed' ? 'false' : 'true']));
+    if (mode === 'preview' && component !== 'read-model') flags.ALLOWED_ORIGINS = PREVIEW_ORIGINS;
     if (component !== 'payment-service') return { ...spec.vars, ...flags };
     // The card path is its own switch: an acceptance release without it keeps every card route at 503.
     const cardVars = cardPath(mode, card) === 'sandbox'
@@ -454,6 +457,11 @@ export async function request(fetchImpl, url, init) {
     }
 }
 
+export async function checkPreviewOrigin(fetchImpl, url) {
+    const result = await request(fetchImpl, url, { method: 'OPTIONS', headers: { Origin: PREVIEW_ORIGIN } });
+    if (result.status !== 204 || result.origin !== PREVIEW_ORIGIN) fail(`preview_cors_${result.status}`);
+}
+
 /**
  * Closed: every route answers 503 with the Worker's disabled error.
  * Acceptance: the allowed origin gets a CORS preflight, another origin is refused, and the payment
@@ -483,6 +491,7 @@ export async function smoke(component, mode, fetchImpl, card = 'off') {
         return { closed_status: allowed.status };
     }
     if (allowed.status !== 204 || allowed.origin !== ACCEPTANCE_ORIGIN) fail(`${component}_smoke_cors_${allowed.status}`);
+    if (mode === 'preview') await checkPreviewOrigin(fetchImpl, url);
     const denied = await request(fetchImpl, url, { method: 'OPTIONS', headers: { Origin: DENIED_ORIGIN } });
     if (denied.status !== 403 || denied.body?.error !== 'origin_denied') fail(`${component}_smoke_denied_${denied.status}`);
     const result = { allowed_origin_status: allowed.status, denied_origin_status: denied.status };

@@ -1611,6 +1611,7 @@ export async function deployRelease({
     const receiptOutput = resolve(receiptValue || '');
     const repoRoot = await realpath(resolve(repoValue));
     const release = await readRelease(artifactDir, target, sha);
+    const previewV2 = target === 'preview' && release.config.web?.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2 === 'true';
     if (release.config.bridge.LIVEPEER_BRIDGE_ENABLED !== 'false') fail('retired_media_target');
     const oneClickApiKey = validateOneClickApiKey(oneClickApiKeyValue, true);
     const shownForms = FORMS.filter(({ siteKey }) => release.config.web?.[siteKey]);
@@ -1778,6 +1779,7 @@ export async function deployRelease({
             }));
             await smokeFn(smokeInput(target, candidateWebUrl, {
                 bridgeUrl: candidateBridgeUrl,
+                previewV2,
                 overrideWorker: TARGETS[target].bridge.worker,
                 overrideVersion: prepared.bridge.candidate,
                 expectedBridgeVersion: prepared.bridge.candidate,
@@ -1853,6 +1855,7 @@ export async function deployRelease({
             await runPostPromotionSmoke(
                 smokeFn,
                 smokeInput(target, `https://${TARGETS[target].web.domain}`, {
+                    previewV2,
                     expectedBridgeVersion: prepared.bridge.candidate,
                     expectedBridgeEnabled: release.config.bridge.LIVEPEER_BRIDGE_ENABLED === 'true',
                     expectedUploadReady:

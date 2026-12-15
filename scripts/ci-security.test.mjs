@@ -284,7 +284,7 @@ test('V2 testnet Bridge is Stream-only (OD19): V2_STREAM_* secrets, no Studio tr
     assert.match(deploy, /\n          STREAM_WEBHOOK_SECRET_PREFLIGHT: \$\{\{ inputs\.stream_webhook_secret_preflight \}\}\n/);
     assert.doesNotMatch(bridge, /V2_STREAM_WEBHOOK_SECRET_PREFLIGHT/);
     const summary = steps.find((entry) => entry.name === 'Summarize the exact packet for environment approval').text;
-    assert.ok(summary.includes('vars: bridgeVars({ streamEnabled })'));
+    assert.ok(summary.includes('vars: bridgeVars({ streamEnabled, mode: process.env.RELEASE_MODE })'));
     assert.doesNotMatch(summary, /FIXED_VARS/);
 });
 
@@ -360,4 +360,14 @@ test('production promote proves the root unchanged unless the promoted web serve
     assert.match(proof, /root_attached="\$\(jq -r '\.rootHosts\.attached \| if type == "array" then index\("youtick\.net"\) != null else error\("rootHosts missing"\) end' \\\n\s+"\$\{RUNNER_TEMP\}\/production-deployment\.json"\)"/);
     assert.match(proof, /case "\$\{root_attached\}" in\n\s+false\)\n\s+node scripts\/release-smoke\.mjs compare \\\n\s+"\$\{RUNNER_TEMP\}\/root-before\.json" \\\n\s+"\$\{RUNNER_TEMP\}\/root-after\.json"\n\s+;;\n\s+true\)\n[^\n]+\n\s+;;\n\s+\*\)\n\s+exit 1\n\s+;;\n\s+esac/);
     assert.doesNotMatch(source, /stayed unchanged/);
+});
+
+test('Preview access is an explicit protected testnet mode, never the default', async () => {
+    for (const file of ['deploy-v2-testnet.yml', 'deploy-v2-testnet-bridge.yml']) {
+        const source = await readFile(new URL('../.github/workflows/' + file, import.meta.url), 'utf8');
+        assert.ok(source.includes('default: closed\n        options: [closed, acceptance, preview]'));
+        assert.ok(source.includes('"$RELEASE_MODE" =~ ^(closed|acceptance|preview)$'));
+        assert.ok(source.includes('.mode == $mode'));
+        assert.ok(source.includes("if: inputs.mode == 'preview'\n        run: node scripts/preview-v2.mjs --auth-only"));
+    }
 });

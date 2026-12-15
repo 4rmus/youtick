@@ -1396,3 +1396,13 @@ test('root smoke checks the next/font classes of every public page it serves', a
         }
     });
 });
+
+test('V2 Preview checks Studio, tickets and Discover before serving the new web build', async () => {
+    const site = fontSmokeSite();
+    const input = { ...fontSmokeInput(fontSmokeFetch({ ...site, seen: [] })), previewV2: true };
+    await assert.rejects(runReleaseSmoke(input), /release_smoke_web_studio_status_404/);
+    Object.assign(site.pages, { '/studio': 'Studio', '/tickets': 'Tickets', '/discover': 'Discover' });
+    await runReleaseSmoke(input);
+    delete site.pages['/tickets'];
+    await assert.rejects(runReleaseSmoke(input), /release_smoke_web_tickets_status_404/);
+});
