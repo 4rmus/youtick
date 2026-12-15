@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { verifyRetirement } from './inspect.mjs';
+import { matchingInspection, verifyRetirement } from './inspect.mjs';
 import { legacyBridgeStatus } from '../v2-legacy-bridge-status.mjs';
 import { JOBS } from './retire.mjs';
 
@@ -59,13 +59,19 @@ async function remaining(candidate) {
     return count;
 }
 
-async function inspect(candidate) {
+async function readInspection() {
     const response = await fetch('https://bridge-v2-testnet.youtick.net/v1/operations/operator-outbox-status', {
         headers: { Authorization: 'Bearer ' + operator },
         redirect: 'error', signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) throw Error('inspection_unavailable');
-    const { inspection, totalRecords, confirmedRecords, invalidRecords, scanActive } = await response.json();
+    return response.json();
+}
+
+async function inspect(candidate) {
+    const { inspection, totalRecords, confirmedRecords, invalidRecords, scanActive } = closing
+        ? await matchingInspection(candidate, readInspection, delay)
+        : await readInspection();
     if (inspection?.version !== candidate || typeof scanActive !== 'boolean'
         || ![totalRecords, confirmedRecords, invalidRecords].every(n => Number.isSafeInteger(n) && n >= 0)
         || totalRecords >= 256 || confirmedRecords + invalidRecords > totalRecords) throw Error('unverified_inspection');
@@ -107,11 +113,12 @@ if (closing || ['clean', 'inspect'].includes(process.argv[2])) {
     writeFileSync('candidate-id', candidate, { flag: 'wx' });
     await switchTo(candidate, original, closing);
     if (closing) {
+        const report = await inspect(candidate);
         const admission = await fetch('https://bridge-v2-testnet.youtick.net/v1/operations/admission-status', {
             headers: { Authorization: 'Bearer ' + operator }, redirect: 'error', signal: AbortSignal.timeout(15_000),
         });
         if (!admission.ok) throw Error('admission_unavailable');
-        verifyRetirement(await inspect(candidate), await admission.json());
+        verifyRetirement(report, await admission.json());
         if (active() !== candidate || !await healthy(candidate, true)) throw Error('closure_unverified');
         writeFileSync('closed-id', candidate, { flag: 'wx' });
         console.log('Legacy Bridge disabled. Refunded watch record preserved.');

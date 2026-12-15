@@ -895,3 +895,23 @@ test('retirement preserves the one refunded watch and refuses any other unresolv
         assert.throws(() => verifyRetirement(report, { ...admission, reservations }));
     }
 });
+
+test('retirement waits for the operator object version only while the original counters are intact', async () => {
+    const { matchingInspection } = await import('./legacy-studio/inspect.mjs');
+    const status = { schema: 'youtick.livepeer-operator-outbox-status.v1',
+        totalRecords: 5, confirmedRecords: 4, invalidRecords: 1, scanActive: false };
+    const target = { ...status, inspection: { version: 'target' } };
+    const responses = [status, { ...status, inspection: { version: 'old' } }, target];
+    let waits = 0;
+    const pause = async () => { waits++; };
+    assert.equal(await matchingInspection('target', () => responses.shift(), pause), target);
+    assert.equal(waits, 2);
+    for (const change of [{ scanActive: true }, { totalRecords: 6 }, { confirmedRecords: 2 },
+        { invalidRecords: 0 }, { schema: 'other' }]) {
+        await assert.rejects(matchingInspection('target', () => ({ ...status, ...change }), pause), /inspection_snapshot_changed/);
+    }
+    assert.equal(waits, 2);
+    await assert.rejects(matchingInspection('target', () => status, pause), /inspection_version_missing/);
+    await assert.rejects(matchingInspection('target', () => ({ ...status, inspection: { version: 'old' } }), pause), /inspection_version_mismatch/);
+    assert.equal(waits, 2 + 2 * 24);
+});

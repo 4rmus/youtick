@@ -41,3 +41,18 @@ export function verifyRetirement(report, admission) {
         throw Error('uploads_not_clear');
     }
 }
+
+// The edge health response can change before the existing operator object does.
+export async function matchingInspection(candidate, read, pause) {
+    for (let attempt = 0; ; attempt++) {
+        const status = await read();
+        if (status?.schema !== 'youtick.livepeer-operator-outbox-status.v1'
+            || status.totalRecords !== 5 || status.confirmedRecords !== 4
+            || status.invalidRecords !== 1 || status.scanActive !== false) throw Error('inspection_snapshot_changed');
+        if (status.inspection?.version === candidate) return status;
+        if (attempt === 24) {
+            throw Error(status.inspection?.version ? 'inspection_version_mismatch' : 'inspection_version_missing');
+        }
+        await pause(5000);
+    }
+}
