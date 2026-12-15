@@ -68,6 +68,7 @@ describe('Studio upload details', () => {
         const html = renderToStaticMarkup(createElement(UploadForm));
         expect(html).toContain('20 GB');
         expect(html).toContain('MP4, MOV, AVI, WebM, WMV, MKV, FLV');
+        expect(html).not.toMatch(/bytes|bayt/);
         expect(html).toContain('Ticket price');
         expect(html).toContain('Upload fee');
         expect(html).toMatch(/<button[^>]*disabled/);
