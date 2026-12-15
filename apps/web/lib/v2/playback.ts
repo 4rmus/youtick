@@ -12,18 +12,7 @@ export interface PlaybackV3Token {
     token: string;
     hlsUrl: string;
     expiresAtMs: number;
-    /** Present only on a Stream answer; a Studio answer has no `provider`. */
-    provider?: 'cloudflare-stream';
-}
-
-/**
- * Source for native HLS (iOS Safari), which cannot send a header: a Studio token goes in the
- * `jwt` query; a Stream URL already carries its token in the path and is used as it is.
- */
-export function nativePlaybackSource(access: PlaybackV3Token): string {
-    return access.provider === 'cloudflare-stream'
-        ? access.hlsUrl
-        : `${access.hlsUrl}?jwt=${encodeURIComponent(access.token)}`;
+    provider: 'cloudflare-stream';
 }
 
 function validStreamAnswer(value: Record<string, unknown>, customerCode: string): boolean {
@@ -91,7 +80,6 @@ export async function requestPlaybackV3Token(input: {
                 throw new PlaybackV3Error('playback_unavailable', response.status);
             }
             const access = { playbackId: value.playback_id, token: value.token, hlsUrl: value.hls_url, expiresAtMs: Number(value.expires_at_ms) };
-            if (value.provider === undefined) return access;
             if (value.provider !== 'cloudflare-stream'
                 || !validStreamAnswer(value, input.streamCustomerCode ?? V2_MEDIA_CONFIG.streamCustomerCode)) {
                 throw new PlaybackV3Error('playback_unavailable', response.status);

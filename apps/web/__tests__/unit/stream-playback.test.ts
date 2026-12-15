@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nativePlaybackSource } from '@/lib/v2/playback';
 import {
     createStreamHlsConfig, expectedStreamHlsUrl, isStreamAuthFailure, isStreamMediaUrl, reloadStreamSource, streamAuthRetryDelay,
     startPlaybackRenewal, streamCustomerHost, STREAM_TOKEN_PATTERN,
@@ -159,15 +158,6 @@ describe('Stream renewal', () => {
         const later = [1, 2, 3].map((failures) => streamAuthRetryDelay(failures)!);
         expect(later.every((delay, index) => delay > (index === 0 ? 0 : later[index - 1]))).toBe(true);
         expect(streamAuthRetryDelay(4)).toBeNull();
-    });
-
-    it('gives native HLS the Stream URL as it is and keeps the Studio jwt query', () => {
-        expect(nativePlaybackSource({ playbackId: UID, token: TOKEN, hlsUrl: MASTER, expiresAtMs: 1, provider: 'cloudflare-stream' }))
-            .toBe(MASTER);
-        expect(new URL(nativePlaybackSource({ playbackId: UID, token: TOKEN, hlsUrl: MASTER, expiresAtMs: 1, provider: 'cloudflare-stream' })).search)
-            .toBe('');
-        expect(nativePlaybackSource({ playbackId: 'pb', token: 'a.b+c', hlsUrl: 'https://livepeercdn.studio/hls/pb/index.m3u8', expiresAtMs: 1 }))
-            .toBe('https://livepeercdn.studio/hls/pb/index.m3u8?jwt=a.b%2Bc');
     });
 
     it('never logs a playback URL with its token', () => {

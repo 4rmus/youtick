@@ -320,6 +320,15 @@ describe('V2 tickets', () => {
 
 describe('playback v3 client', () => {
     const NOW = 1_791_360_000_000;
+    // Synthetic token: base64url of fake JSON, never a signed one.
+    const CODE = '7v4my51gigdqb5jn';
+    const TOKEN = 'eyJmYWtlIjoiaGVhZGVyIn0.eyJmYWtlIjoicGF5bG9hZCJ9.ZmFrZS1zaWduYXR1cmU';
+    const OTHER = 'eyJmYWtlIjoib3RoZXIifQ.eyJmYWtlIjoib3RoZXIifQ.b3RoZXI';
+    const HLS = `https://customer-${CODE}.cloudflarestream.com/${TOKEN}/manifest/video.m3u8`;
+    const answer = (overrides: Record<string, unknown> = {}) => ({
+        schema: 'youtick.livepeer-playback-token.v3', playback_id: '0123456789abcdef0123456789abcdef', token: TOKEN, hls_url: HLS,
+        expires_at_ms: String(NOW + 180_000), provider: 'cloudflare-stream', ...overrides,
+    });
 
     async function device() {
         return loadDeviceKey({ network: 'testnet', contractId: MARKET, origin: ORIGIN }, memoryBackend());
@@ -327,13 +336,13 @@ describe('playback v3 client', () => {
 
     it('sends a device-signed request the Bridge can verify and retries while the ticket settles', async () => {
         const key = await device();
-        const token = { schema: 'youtick.livepeer-playback-token.v3', playback_id: 'pb', token: 'jwt', hls_url: 'https://livepeercdn.studio/hls/pb/index.m3u8', expires_at_ms: String(NOW + 600_000) };
+        const token = answer();
         const { fetcher, calls } = fakeFetch([[503, { error: 'playback_pending' }], [200, token]]);
         const access = await requestPlaybackV3Token({
             bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: key,
-            fetch: fetcher, sleep: async () => undefined, now: () => NOW,
+            fetch: fetcher, sleep: async () => undefined, now: () => NOW, streamCustomerCode: CODE,
         });
-        expect(access).toEqual({ playbackId: 'pb', token: 'jwt', hlsUrl: token.hls_url, expiresAtMs: NOW + 600_000 });
+        expect(access).toEqual({ playbackId: token.playback_id, token: TOKEN, hlsUrl: HLS, expiresAtMs: NOW + 180_000, provider: 'cloudflare-stream' });
         expect(calls[0].url).toBe(`${BRIDGE}/v3/playback-tokens`);
         const body = calls[1].body as { request: Parameters<typeof playbackMessage>[0]; signature: string };
         expect(body.request).toMatchObject({ network: 'testnet', contract_id: MARKET, ticket_id: 'a'.repeat(64), session_public_key: key.sessionPublicKey, origin: ORIGIN });
@@ -366,15 +375,6 @@ describe('playback v3 client', () => {
     });
 
     describe('Stream answers (provider cloudflare-stream)', () => {
-        // Synthetic token: base64url of fake JSON, never a signed one.
-        const CODE = '7v4my51gigdqb5jn';
-        const TOKEN = 'eyJmYWtlIjoiaGVhZGVyIn0.eyJmYWtlIjoicGF5bG9hZCJ9.ZmFrZS1zaWduYXR1cmU';
-        const OTHER = 'eyJmYWtlIjoib3RoZXIifQ.eyJmYWtlIjoib3RoZXIifQ.b3RoZXI';
-        const HLS = `https://customer-${CODE}.cloudflarestream.com/${TOKEN}/manifest/video.m3u8`;
-        const answer = (overrides: Record<string, unknown> = {}) => ({
-            schema: 'youtick.livepeer-playback-token.v3', playback_id: '0123456789abcdef0123456789abcdef', token: TOKEN, hls_url: HLS,
-            expires_at_ms: String(NOW + 180_000), provider: 'cloudflare-stream', ...overrides,
-        });
         const run = async (body: Record<string, unknown>, streamCustomerCode: string = CODE) => requestPlaybackV3Token({
             bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: await device(),
             fetch: fakeFetch([[200, body]]).fetcher, sleep: async () => undefined, now: () => NOW, streamCustomerCode,
@@ -407,10 +407,10 @@ describe('playback v3 client', () => {
             await expect(run(answer(), '')).rejects.toThrow('playback_unavailable');
         });
 
-        it('keeps a Studio answer as before: no provider key, any https URL shape', async () => {
+        it('rejects legacy Studio playback even with a configured Stream customer', async () => {
             const studio = { schema: 'youtick.livepeer-playback-token.v3', playback_id: 'pb', token: 'jwt', hls_url: 'https://livepeercdn.studio/hls/pb/index.m3u8', expires_at_ms: String(NOW + 600_000) };
-            const access = await run(studio, '');
-            expect(access).toStrictEqual({ playbackId: 'pb', token: 'jwt', hlsUrl: studio.hls_url, expiresAtMs: NOW + 600_000 });
+            await expect(run(studio)).rejects.toThrow('playback_unavailable');
+            await expect(run(answer({ provider: undefined }))).rejects.toThrow('playback_unavailable');
         });
     });
 });
