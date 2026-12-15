@@ -87,6 +87,13 @@ export function validatePolicy(p) {
     const transfers = p.accounts.reduce((sum, a) => sum + decimal(a.funding_yocto), 0n)
         + decimal(p.usdc.storage_deposit_yocto) * BigInt(USDC_ROLES.length);
     check(transfers + decimal(p.max_upfront_fees_yocto) <= decimal(p.max_parent_debit_yocto), 'budget');
+    if (Object.hasOwn(p, 'continue_after_market')) {
+        const prior = p.continue_after_market;
+        check(prior && [prior.block_hash, prior.market_tx, prior.gate_tx].every((v) => typeof v === 'string'
+            && /^[1-9A-HJ-NP-Za-km-z]{43,44}$/.test(v) && baseDecode(v).length === 32)
+            && decimal(prior.market_nonce) > 0n && decimal(prior.initial_parent_balance_yocto) >= transfers
+            && decimal(prior.market_fee_yocto) > 0n, 'continuation_fields');
+    }
     check(Number.isSafeInteger(p.expected_protocol_version) && p.expected_protocol_version >= 87, 'protocol_version');
 }
 
@@ -184,12 +191,13 @@ function rpcClient(p, fetchImpl) {
     return async (method, params, allowMissing = false) => {
         let body;
         try {
-            const response = await fetchImpl(p.rpc_url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            const response = await fetchImpl(p.rpc_url, { redirect: 'error', method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ jsonrpc: '2.0', id: 'v2-testnet-bootstrap', method, params }), signal: AbortSignal.timeout(15_000) });
             check(response.ok, 'rpc_http'); body = await response.json();
         } catch { throw new Error('v2_bootstrap_rpc_unavailable'); }
+        if (method === 'tx' && params.wait_until === 'NONE' && body.error?.cause?.name === 'UNKNOWN_TRANSACTION') return null;
         if (allowMissing && body.error?.cause?.name === 'UNKNOWN_ACCOUNT') return null;
-        check(!body.error && body.result !== undefined, 'rpc_error'); return body.result;
+        check(!body.error && body.result !== undefined && body.result !== null, 'rpc_error'); return body.result;
     };
 }
 
@@ -228,8 +236,46 @@ export function checkBudget(ctx, state, start = 0, alreadyQuoted = 0n) {
     check(state.available >= remainingFunding(ctx.policy, start) + fees, 'parent_balance');
 }
 
+// Only the first, already-final Market can be carried over. Reconstruct both original hashes
+// and keep the very same gate nonce so a delayed submission cannot execute alongside this one.
+async function reconcileMarket(ctx, state, fetchImpl) {
+    const p = ctx.policy; const prior = p.continue_after_market;
+    if (!prior) return null;
+    const rpc = rpcClient(p, fetchImpl);
+    const [market, gate] = plannedTransactions(p);
+    const nonce = decimal(prior.market_nonce);
+    check(BigInt(state.nonce) === nonce, 'continuation_nonce');
+    const originalHash = (t, n) => {
+        const tx = createTransaction(p.parent.account_id, PublicKey.from(p.parent.public_key), t.receiver_id, n,
+            buildActions(p, t.role, ctx.wasm), baseDecode(prior.block_hash));
+        return baseEncode(Buffer.from(hash(encodeTransaction(tx)), 'hex'));
+    };
+    check(originalHash(market, nonce) === prior.market_tx && originalHash(gate, nonce + 1n) === prior.gate_tx, 'continuation_hash');
+    const result = await rpc('tx', { tx_hash: prior.market_tx, sender_account_id: p.parent.account_id, wait_until: 'FINAL' });
+    check(result.final_execution_status === 'FINAL' && result.transaction?.hash === prior.market_tx
+        && result.transaction.signer_id === p.parent.account_id && result.transaction.receiver_id === market.receiver_id
+        && Object.hasOwn(result.status ?? {}, 'SuccessValue')
+        && [result.transaction_outcome, ...result.receipts_outcome].every((o) => o.outcome?.status && !o.outcome.status.Failure), 'market_not_final');
+    const gateTx = await rpc('tx', { tx_hash: prior.gate_tx, sender_account_id: p.parent.account_id, wait_until: 'NONE' });
+    check(gateTx === null, 'gate_transaction_known');
+    const debit = decimal(prior.initial_parent_balance_yocto) - decimal(state.parent.amount);
+    check(debit >= 0n && debit + remainingFunding(p, 1) + state.fees.slice(1).reduce((a, b) => a + b, 0n)
+        <= decimal(p.max_parent_debit_yocto), 'continuation_budget');
+    return { ...market, reconciled: true, nonce: prior.market_nonce, tx_hash: prior.market_tx,
+        fee_quote_yocto: prior.market_fee_yocto, postcheck: await postcheck(ctx, market, rpc) };
+}
+
+async function preflight(ctx, fetchImpl) {
+    const state = await snapshot(ctx, fetchImpl);
+    const prior = await reconcileMarket(ctx, state, fetchImpl);
+    const start = prior ? 1 : 0;
+    check(state.targets.slice(start).every((a) => a === null), 'existing_target_reconcile');
+    checkBudget(ctx, state, start, prior ? decimal(prior.fee_quote_yocto) : 0n);
+    return { state, prior, start };
+}
+
 export async function prepare(ctx, privateKeyFile, directory, fetchImpl = fetch) {
-    const state = await snapshot(ctx, fetchImpl); check(state.targets.every((a) => a === null), 'existing_target_reconcile'); checkBudget(ctx, state);
+    const { state, prior, start } = await preflight(ctx, fetchImpl);
     check(!existsSync(directory), 'existing_plan_reconcile');
     const keyStat = lstatSync(privateKeyFile); check(keyStat.isFile() && !keyStat.isSymbolicLink() && (keyStat.mode & 0o777) === 0o600, 'private_key_file');
     let signer;
@@ -237,10 +283,11 @@ export async function prepare(ctx, privateKeyFile, directory, fetchImpl = fetch)
     catch { throw new Error('v2_bootstrap_signer_key_invalid'); }
     check((await signer.getPublicKey()).toString() === ctx.policy.parent.public_key, 'signer_key_mismatch');
     mkdirSync(directory, { mode: 0o700 }); mkdirSync(resolve(directory, 'signed'), { mode: 0o700 });
-    const transactions = [];
+    const transactions = prior ? [prior] : [];
     for (const [i, t] of plannedTransactions(ctx.policy).entries()) {
+        if (i < start) continue;
         const tx = createTransaction(ctx.policy.parent.account_id, PublicKey.from(ctx.policy.parent.public_key), t.receiver_id,
-            BigInt(state.nonce) + BigInt(i + 1), buildActions(ctx.policy, t.role, ctx.wasm), baseDecode(state.block.hash));
+            BigInt(state.nonce) + BigInt(i + 1 - start), buildActions(ctx.policy, t.role, ctx.wasm), baseDecode(state.block.hash));
         const { txHash, signedTransaction } = await signer.signTransaction(tx);
         writeFileSync(resolve(directory, 'signed', `${t.role}.txt`), Buffer.from(encodeTransaction(signedTransaction)).toString('base64'), { flag: 'wx', mode: 0o600 });
         transactions.push({ ...t, nonce: tx.nonce.toString(), tx_hash: baseEncode(txHash), fee_quote_yocto: state.fees[i].toString(),
@@ -248,8 +295,8 @@ export async function prepare(ctx, privateKeyFile, directory, fetchImpl = fetch)
     }
     const plan = { schema: 'youtick.v2-testnet-bootstrap-plan.v1', source_sha: ctx.sourceSha, ci_run_id: ctx.runId,
         ci_run_attempt: ctx.attempt, policy_sha256: ctx.policyHash, parent_id: ctx.policy.parent.account_id,
-        block_height: state.block.height, block_hash: state.block.hash, initial_parent_balance_yocto: state.parent.amount,
-        fee_quote_total_yocto: state.fees.reduce((s, n) => s + n, 0n).toString(), transactions };
+        block_height: state.block.height, block_hash: state.block.hash, initial_parent_balance_yocto: ctx.policy.continue_after_market?.initial_parent_balance_yocto ?? state.parent.amount,
+        fee_quote_total_yocto: transactions.reduce((s, t) => s + decimal(t.fee_quote_yocto), 0n).toString(), transactions };
     save(resolve(directory, 'public-plan.json'), plan, true);
     return { plan, sha256: hash(readFileSync(resolve(directory, 'public-plan.json'))) };
 }
@@ -301,8 +348,8 @@ async function postcheck(ctx, t, rpc) {
     return { block_height: block.height, block_hash: block.hash, account: state, keys: keyView, ...(contractState ? { contract_state: contractState } : {}) };
 }
 
-async function finalTransaction(rpc, txHash, parent, first, pause) {
-    let result = first;
+async function finalTransaction(rpc, txHash, parent, pause) {
+    let result;
     for (let i = 0; i < 12; i++) {
         if (result?.final_execution_status === 'FINAL') return result;
         if (i > 0) await pause(2000);
@@ -312,7 +359,7 @@ async function finalTransaction(rpc, txHash, parent, first, pause) {
     return result?.final_execution_status === 'FINAL' ? result : null;
 }
 
-export async function execute(ctx, directory, planHash, fetchImpl = fetch, pause = sleep) {
+export async function execute(ctx, directory, planHash, fetchImpl = fetch, pause = sleep, broadcastUrl = ctx.policy.rpc_url) {
     const planBytes = readFileSync(resolve(directory, 'public-plan.json')); check(hash(planBytes) === planHash, 'plan_hash');
     const plan = JSON.parse(planBytes); const p = ctx.policy; const planned = plannedTransactions(p);
     check(plan.schema === 'youtick.v2-testnet-bootstrap-plan.v1' && plan.policy_sha256 === ctx.policyHash
@@ -324,8 +371,21 @@ export async function execute(ctx, directory, planHash, fetchImpl = fetch, pause
     save(output, receipt, true);
     const rpc = rpcClient(p, fetchImpl); let quoted = 0n;
     try {
+        // Only submit via the protected Workers RPC. Always verify finality on the pinned public RPC.
+        check(broadcastUrl.startsWith('https://'), 'broadcast_rpc');
+        const broadcast = rpcClient({ rpc_url: broadcastUrl }, fetchImpl);
+        check((await broadcast('status', [])).chain_id === 'testnet', 'broadcast_network');
         for (const [i, t] of planned.entries()) {
             const state = await snapshot(ctx, fetchImpl);
+            if (i === 0 && p.continue_after_market) {
+                const prior = await reconcileMarket(ctx, state, fetchImpl);
+                check(prior.tx_hash === plan.transactions[0].tx_hash
+                    && plan.initial_parent_balance_yocto === p.continue_after_market.initial_parent_balance_yocto, 'continuation_plan');
+                receipt.transactions.push({ ...prior, status: 'VERIFIED' });
+                quoted = decimal(prior.fee_quote_yocto);
+                save(output, receipt);
+                continue;
+            }
             check(state.targets.slice(i).every((x) => x === null), 'existing_target_reconcile');
             check(state.block.height >= plan.block_height && state.block.height - plan.block_height <= 300, 'plan_expired');
             checkBudget(ctx, state, i, quoted);
@@ -341,10 +401,9 @@ export async function execute(ctx, directory, planHash, fetchImpl = fetch, pause
             const record = { ...entry, status: 'SUBMITTING', latest_fee_quote_yocto: state.fees[i].toString() };
             receipt.transactions.push(record); save(output, receipt);
             console.log(JSON.stringify({ event: 'v2_bootstrap_before_send', role: t.role, tx_hash: entry.tx_hash }));
-            let result;
-            try { result = await rpc('send_tx', { signed_tx_base64: encoded, wait_until: 'FINAL' }); }
-            catch { result = null; }
-            result = await finalTransaction(rpc, entry.tx_hash, p.parent.account_id, result, pause);
+            try { await broadcast('send_tx', { signed_tx_base64: encoded, wait_until: 'NONE' }); }
+            catch { /* An ambiguous submission is reconciled by hash, never resubmitted. */ }
+            const result = await finalTransaction(rpc, entry.tx_hash, p.parent.account_id, pause);
             if (!result) { record.status = 'AMBIGUOUS'; receipt.status = 'AMBIGUOUS'; save(output, receipt); return receipt; }
             check(result.transaction?.hash === entry.tx_hash && result.transaction.signer_id === p.parent.account_id
                 && result.transaction.receiver_id === t.receiver_id, 'transaction_identity');
@@ -373,10 +432,10 @@ if (main) {
         const ctx = loadInputs(artifactDir, sourceSha, runId, attempt, policyHash);
         if (command === 'verify') { check(extra.length === 0, 'arguments'); console.log(JSON.stringify({ status: 'PASS', policy_sha256: policyHash })); }
         if (command === 'preflight') {
-            check(extra.length === 0, 'arguments'); const state = await snapshot(ctx); check(state.targets.every((a) => a === null), 'existing_target_reconcile'); checkBudget(ctx, state);
-            console.log(JSON.stringify({ status: 'PASS', block_height: state.block.height, available_yocto: state.available.toString(), funding_yocto: state.funding.toString(), fee_quotes_yocto: state.fees.map(String) }));
+            check(extra.length === 0, 'arguments'); const { state, start } = await preflight(ctx, fetch);
+            console.log(JSON.stringify({ status: 'PASS', block_height: state.block.height, available_yocto: state.available.toString(), funding_yocto: remainingFunding(ctx.policy, start).toString(), fee_quotes_yocto: state.fees.slice(start).map(String) }));
         }
         if (command === 'prepare') { check(extra.length === 2, 'arguments'); const r = await prepare(ctx, extra[0], extra[1]); console.log(JSON.stringify({ plan_sha256: r.sha256, transactions: r.plan.transactions })); }
-        if (command === 'execute') { check(extra.length === 2 && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY === '4rmus/youtick', 'protected_workflow_required'); const r = await execute(ctx, extra[0], extra[1]); console.log(JSON.stringify({ status: r.status })); if (r.status !== 'PASS') process.exitCode = 1; }
+        if (command === 'execute') { check(extra.length === 2 && process.env.GITHUB_ACTIONS === 'true' && process.env.GITHUB_REPOSITORY === '4rmus/youtick', 'protected_workflow_required'); const r = await execute(ctx, extra[0], extra[1], fetch, sleep, process.env.V2_NEAR_RPC_URL || ''); console.log(JSON.stringify({ status: r.status })); if (r.status !== 'PASS') process.exitCode = 1; }
     } catch (error) { console.error(error.message?.startsWith('v2_bootstrap_') ? error.message : 'v2_bootstrap_failed'); process.exitCode = 1; }
 }
