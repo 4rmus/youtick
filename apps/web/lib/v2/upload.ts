@@ -5,38 +5,37 @@
 //   (protocol/youtick-market-v2 `upload_msg`: no sponsor quote, no playback session);
 // - `replace_upload_key` when the per-job upload key is lost.
 // Every other step (preflight, intent, tus upload, heartbeat) is signed by the per-job upload key
-// and reuses lib/livepeer-upload unchanged. The job is confirmed only by `get_media_job` on chain.
+// and uses the Stream upload client. The job is confirmed only by `get_media_job` on chain.
 import { KeyPair, PublicKey, actions, buildDelegateAction, encodeDelegateAction } from 'near-api-js';
 import { hasTitleContent } from '../../../../protocol/paid-media-livepeer-v1/title';
 import { requestDelegateApproval, type OidcEnvironment, type PopupLike } from '../near-auth/oidc';
-import { V2_MEDIA_CONFIG, type V2MediaProfile } from '../constants';
-import { readLivepeerUploadProgress, type LivepeerMediaJob } from '../livepeer-publication';
+import { V2_MEDIA_CONFIG } from '../constants';
+import { readMediaUploadProgress, type MediaJob } from '../media-publication';
 import {
     STREAM_PROFILE_HASH,
-    clearLivepeerJobSessionKey,
-    clearLivepeerUploadDraft,
-    forgetLivepeerUploadJob,
-    livepeerUploadFeeUsdc,
-    loadLivepeerJobSessionKey,
-    persistLivepeerJobSessionKey,
-    readLivepeerUploadDraft,
+    clearMediaJobSessionKey,
+    clearMediaUploadDraft,
+    mediaUploadFeeUsdc,
+    loadMediaJobSessionKey,
+    persistMediaJobSessionKey,
+    readMediaUploadDraft,
     readStoredUploadDraft,
-    parseLivepeerPriceUsdc,
-    requestLivepeerUploadIntent,
+    parseMediaPriceUsdc,
+    requestMediaUploadIntent,
     setUploadDraftFlag,
     validateJobSessionIdentity,
-    validateLivepeerSourceFile,
-    writeLivepeerUploadDraft,
-    type LivepeerSourceType,
-    type LivepeerUploadIntent,
-    type LivepeerUploadStatus,
-} from '../livepeer-upload';
+    validateMediaSourceFile,
+    writeMediaUploadDraft,
+    type MediaSourceType,
+    type MediaUploadIntent,
+    type MediaUploadStatus,
+} from '../media-upload';
 import type { V2Config } from './config';
 import type { ViewContract } from './tickets';
 
 /**
  * Market V2 profile id (protocol/youtick-market-v2 `upload_msg`); must match
- * workers/relayer/src/upload.ts `UPLOAD_PROFILE_ID`. The V1 path keeps its own id.
+ * workers/relayer/src/upload.ts `UPLOAD_PROFILE_ID`.
  */
 export const PROFILE_ID = 'paid-media-v1';
 /** Must match workers/relayer/src/upload.ts: the relayer rebuilds these exact bytes. */
@@ -52,14 +51,6 @@ export const MIN_TICKET_PRICE_USDC = 5_000_000n;
 export const UPLOAD_KEY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export const MAX_TITLE_BYTES = 200;
 const MAX_SOURCE_BYTES = 20_000_000_000n;
-/**
- * How long /studio waits for processing and the on-chain publication once the source is sent;
- * the job stays resumable past it. The legacy profile keeps its 10 minutes (120 polls of 5 s).
- * For Stream no M0-P7 run (processing time by source length) exists yet: the media-account
- * dashboard import of a 10 s 1080p source was ready in 13 s, and the spike's long sources reached
- * ready at 33-64 % of their encode, so its wait is sized generously.
- */
-export const LEGACY_PROCESSING_WAIT_MS = 120 * 5_000;
 export const STREAM_PROCESSING_WAIT_MS = 30 * 60 * 1000;
 export const PROCESSING_POLL_MS = 5_000;
 /**
@@ -69,15 +60,6 @@ export const PROCESSING_POLL_MS = 5_000;
  * the processing timeout, with the job offered for Resume.
  */
 export const PROCESSING_PROBE_EVERY = 12;
-
-/** Media profile of a job's profile hash: the Stream descriptor hash or the legacy profile. */
-export function v2ProfileOf(profileConfigSha256: string): V2MediaProfile {
-    return profileConfigSha256 === STREAM_PROFILE_HASH ? 'stream' : 'legacy';
-}
-
-export function processingWaitMs(profile: V2MediaProfile = V2_MEDIA_CONFIG.profile): number {
-    return profile === 'stream' ? STREAM_PROCESSING_WAIT_MS : LEGACY_PROCESSING_WAIT_MS;
-}
 
 /**
  * A Stream-profile fee is paid only while the Bridge reports its Stream adapter configured
@@ -274,9 +256,8 @@ async function readJob(deps: UploadDeps, marketContractId: string, jobId: string
 }
 
 export function clearStudioUpload(accountId: string, jobId: string) {
-    if (readStoredUploadDraft(accountId)?.jobId === jobId) clearLivepeerUploadDraft(accountId);
-    clearLivepeerJobSessionKey(accountId, jobId);
-    forgetLivepeerUploadJob(accountId, jobId);
+    if (readStoredUploadDraft(accountId)?.jobId === jobId) clearMediaUploadDraft(accountId);
+    clearMediaJobSessionKey(accountId, jobId);
 }
 
 /**
@@ -288,16 +269,17 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
     if (!stored) return null;
     const job = await view<MediaJobView | null>(contractId, 'get_media_job', { job_id: stored.jobId });
     if (!job && stored.stage === 'payment_pending' && !stored.paymentAttempted) return null;
-    const draft = await readLivepeerUploadDraft(accountId, file);
+    const draft = await readMediaUploadDraft(accountId, file);
     if (job?.status === 'Published' && job.creator_id === accountId && job.job_id === stored.jobId && !draft) {
         clearStudioUpload(accountId, stored.jobId);
         return null;
     }
     if (!draft || draft.jobId !== stored.jobId) throw new UploadError('livepeer_resume_file_mismatch');
     if (job && (job.job_id !== draft.jobId || job.creator_id !== accountId || job.title !== draft.title
-        || job.price_usdc !== parseLivepeerPriceUsdc(draft.price) || job.expected_source_bytes !== String(file.size))) {
+        || job.price_usdc !== parseMediaPriceUsdc(draft.price) || job.expected_source_bytes !== String(file.size))) {
         throw new UploadError('livepeer_paid_job_conflict');
     }
+    if (job) requireStreamJob(job);
     const state = job?.status === 'Published' ? 'published' : job?.status === 'Authorized' ? 'paid' : 'pending';
     return { state, jobId: draft.jobId, title: draft.title, price: draft.price, processing: draft.stage === 'provider_processing' };
 }
@@ -313,9 +295,11 @@ async function confirmUploadKey(deps: UploadDeps, marketContractId: string, acco
     throw new UploadError('upload_not_confirmed');
 }
 
-/** The chain job's hash; the intent then validates it against the known profiles. */
-function jobProfileHash(job: Partial<MediaJobView>, fallback: string): string {
-    return typeof job.profile_config_sha256 === 'string' ? job.profile_config_sha256 : fallback;
+function requireStreamJob(job: Partial<MediaJobView>): string {
+    if (job.profile_id !== PROFILE_ID || job.profile_config_sha256 !== STREAM_PROFILE_HASH) {
+        throw new UploadError('livepeer_paid_job_conflict');
+    }
+    return STREAM_PROFILE_HASH;
 }
 
 export interface AuthorizedV2Job {
@@ -351,7 +335,7 @@ export async function authorizeV2PaidJob(input: {
         input.signal?.throwIfAborted();
         validateJobSessionIdentity(session.accountId, input.jobId);
         const profileConfigSha256 = STREAM_PROFILE_HASH;
-        const existing = loadLivepeerJobSessionKey(session.accountId, input.jobId);
+        const existing = loadMediaJobSessionKey(session.accountId, input.jobId);
         const keyPair = existing?.keyPair ?? KeyPair.fromRandom('ed25519');
         const publicKey = keyPair.getPublicKey().toString();
         const uploadKeyExpiresAtMs = existing?.uploadKeyExpiresAtMs ?? String(now() + UPLOAD_KEY_LIFETIME_MS);
@@ -365,13 +349,12 @@ export async function authorizeV2PaidJob(input: {
             if (onChain.creator_id !== session.accountId) throw new UploadError('livepeer_paid_job_conflict');
             if (onChain.upload_public_key === publicKey && onChain.status === 'Authorized') {
                 closePopup();
-                // Already paid, possibly by a build with another media profile: keep the job's hash.
-                return { publicKey, profileConfigSha256: jobProfileHash(onChain, profileConfigSha256) };
+                return { publicKey, profileConfigSha256: requireStreamJob(onChain) };
             }
             // Same job, lost or expired key: the resume path replaces the key instead of paying again.
             throw new UploadError('livepeer_resume_required');
         }
-        const args: UploadArgs = { receiver_id: config.marketContractId, amount: livepeerUploadFeeUsdc(input.expectedSourceBytes), msg };
+        const args: UploadArgs = { receiver_id: config.marketContractId, amount: mediaUploadFeeUsdc(input.expectedSourceBytes), msg };
         if (V2_MEDIA_CONFIG.profile !== 'stream') throw new UploadError('media_provider_not_ready');
         await requireStreamConfigured(deps.fetch ?? ((...request: Parameters<typeof fetch>) => fetch(...request)), config.bridgeUrl);
         const key = await deps.accessKey(session.accountId, session.publicKey);
@@ -379,13 +362,13 @@ export async function authorizeV2PaidJob(input: {
         const maxBlockHeight = key.blockHeight + DELEGATE_TTL_BLOCKS;
         const bytes = uploadDelegateBytes({ senderId: session.accountId, publicKey: session.publicKey, usdcContractId: input.usdcContractId, args, nonce, maxBlockHeight });
         // The key is kept before the approval, so a closed tab can still finish the upload it paid for.
-        if (!existing) persistLivepeerJobSessionKey(session.accountId, input.jobId, keyPair, uploadKeyExpiresAtMs);
+        if (!existing) persistMediaJobSessionKey(session.accountId, input.jobId, keyPair, uploadKeyExpiresAtMs);
         input.signal?.throwIfAborted();
         await relayApproval({ config, session, popup: input.popup, redirectUri: input.redirectUri, deps, path: '/v1/uploads', alreadyDone: ['job_exists'] },
             bytes, { nonce, maxBlockHeight, args });
         // The relay landed; only the chain says whether the Market created the job or refunded the fee.
         const confirmed = await confirmUploadKey(deps, config.marketContractId, session.accountId, input.jobId, publicKey);
-        return { publicKey, profileConfigSha256: jobProfileHash(confirmed, profileConfigSha256) };
+        return { publicKey, profileConfigSha256: requireStreamJob(confirmed) };
     } catch (error) {
         closePopup();
         throw toUploadError(error);
@@ -403,7 +386,7 @@ export function terminalUploadErrorCode(state: string): 'livepeer_provider_faile
 }
 
 /** Asks the Bridge for a job's state; `job` is the chain job the wait just read. */
-export type ProcessingProbe = (job: LivepeerMediaJob) => Promise<LivepeerUploadStatus>;
+export type ProcessingProbe = (job: MediaJob) => Promise<MediaUploadStatus>;
 
 /**
  * The `recovery: 'reconcile'` probe of a job this tab sent the source of. The body must repeat the
@@ -415,10 +398,10 @@ export function bridgeStatusProbe(input: {
     jobId: string;
     expectedSourceBytes: number;
     sourceFingerprintSha256: string;
-    sourceType: LivepeerSourceType;
+    sourceType: MediaSourceType;
     profileConfigSha256: string;
 }): ProcessingProbe {
-    return (job) => requestLivepeerUploadIntent({
+    return (job) => requestMediaUploadIntent({
         accountId: input.accountId, jobId: input.jobId, generation: 1, expectedSourceBytes: input.expectedSourceBytes,
         sourceFingerprintSha256: input.sourceFingerprintSha256, sourceType: input.sourceType,
         profileId: PROFILE_ID, profileConfigSha256: job.profile_config_sha256 ?? input.profileConfigSha256, recovery: 'reconcile',
@@ -439,12 +422,12 @@ export async function awaitV2Publication(input: {
     waitMs: number;
     probe: ProcessingProbe;
     signal?: AbortSignal;
-    readProgress?: typeof readLivepeerUploadProgress;
+    readProgress?: typeof readMediaUploadProgress;
     sleep?: (ms: number) => Promise<void>;
     pollMs?: number;
     probeEvery?: number;
 }): Promise<void> {
-    const readProgress = input.readProgress ?? readLivepeerUploadProgress;
+    const readProgress = input.readProgress ?? readMediaUploadProgress;
     const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const pollMs = input.pollMs ?? PROCESSING_POLL_MS;
     const probeEvery = input.probeEvery ?? PROCESSING_PROBE_EVERY;
@@ -479,22 +462,23 @@ export async function prepareV2UploadResume(input: {
     redirectUri: string;
     deps: UploadDeps;
     signal?: AbortSignal;
-}): Promise<LivepeerUploadIntent | LivepeerUploadStatus> {
+}): Promise<MediaUploadIntent | MediaUploadStatus> {
     const { config, session, deps } = input;
     const now = deps.now ?? (() => Date.now());
     const closePopup = () => { if (!input.popup.closed) input.popup.close(); };
     try {
         input.signal?.throwIfAborted();
         validateJobSessionIdentity(session.accountId, input.jobId);
-        const draft = await readLivepeerUploadDraft(session.accountId, input.file);
+        const draft = await readMediaUploadDraft(session.accountId, input.file);
         if (!draft || draft.jobId !== input.jobId) throw new UploadError('livepeer_resume_file_mismatch');
-        const source = validateLivepeerSourceFile(input.file);
+        const source = validateMediaSourceFile(input.file);
         if (!source.ok) throw new UploadError(source.error);
         const job = await readJob(deps, config.marketContractId, input.jobId);
         if (!job) throw new UploadError('livepeer_job_missing');
         if (job.creator_id !== session.accountId) throw new UploadError('livepeer_job_creator_mismatch');
         if (job.status !== 'Authorized') throw new UploadError('livepeer_already_published');
-        let current = loadLivepeerJobSessionKey(session.accountId, input.jobId);
+        requireStreamJob(job);
+        let current = loadMediaJobSessionKey(session.accountId, input.jobId);
         if (current?.keyPair.getPublicKey().toString() !== job.upload_public_key || Number(job.upload_key_expires_at_ms) <= now()) {
             const keyPair = KeyPair.fromRandom('ed25519');
             const publicKey = keyPair.getPublicKey().toString();
@@ -504,13 +488,13 @@ export async function prepareV2UploadResume(input: {
             const nonce = key.nonce + 1n;
             const maxBlockHeight = key.blockHeight + DELEGATE_TTL_BLOCKS;
             const bytes = uploadKeyDelegateBytes({ senderId: session.accountId, publicKey: session.publicKey, marketContractId: config.marketContractId, args, nonce, maxBlockHeight });
-            persistLivepeerJobSessionKey(session.accountId, input.jobId, keyPair, expiresAtMs);
-            writeLivepeerUploadDraft(session.accountId, { ...draft, keyReplacementPending: true });
+            persistMediaJobSessionKey(session.accountId, input.jobId, keyPair, expiresAtMs);
+            writeMediaUploadDraft(session.accountId, { ...draft, keyReplacementPending: true });
             input.signal?.throwIfAborted();
             await relayApproval({ config, session, popup: input.popup, redirectUri: input.redirectUri, deps, path: '/v1/upload-keys', alreadyDone: [] },
                 bytes, { nonce, maxBlockHeight, args });
             await confirmUploadKey(deps, config.marketContractId, session.accountId, input.jobId, publicKey);
-            current = loadLivepeerJobSessionKey(session.accountId, input.jobId);
+            current = loadMediaJobSessionKey(session.accountId, input.jobId);
             if (!current) throw new UploadError('livepeer_session_key_missing');
         } else {
             closePopup();
@@ -520,12 +504,11 @@ export async function prepareV2UploadResume(input: {
         const intent = {
             accountId: session.accountId, jobId: input.jobId, generation: 1, expectedSourceBytes: input.file.size,
             sourceType: source.sourceType, sourceFingerprintSha256: draft.sourceFingerprintSha256, signal: input.signal,
-            // The job keeps the hash it was paid under, whatever this build's media profile is.
             profileId: PROFILE_ID, profileConfigSha256: job.profile_config_sha256,
         };
-        const status = await requestLivepeerUploadIntent({ ...intent, recovery: 'reconcile' });
+        const status = await requestMediaUploadIntent({ ...intent, recovery: 'reconcile' });
         if (!UPLOADABLE_STATES.includes(status.state)) return status;
-        return await requestLivepeerUploadIntent(intent);
+        return await requestMediaUploadIntent(intent);
     } catch (error) {
         closePopup();
         throw toUploadError(error);

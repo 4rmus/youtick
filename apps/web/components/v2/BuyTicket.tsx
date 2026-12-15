@@ -7,7 +7,7 @@ import { CheckCircle2, Clock3, CreditCard, Loader2, Ticket, Wallet } from 'lucid
 import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
 import { NEAR_CONFIG } from '@/lib/constants';
-import { formatUsdc } from '@/lib/livepeer-publication';
+import { formatUsdc } from '@/lib/media-publication';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { RECOVERY_GAP } from '@/lib/ticket-keys/recovery';
 import { MAX_KEY_ATTEMPTS } from '@/lib/v2/card-checkout';

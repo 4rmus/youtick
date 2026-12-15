@@ -63,7 +63,7 @@ function publicOutput(locale: LandingLocale, stage: LaunchStage = 'prova'): stri
 // mechanism. Ticket rights beyond the cancellation window, the refund rules, the networks behind playback
 // and the worked revenue example are not landing copy.
 const NOT_ON_THE_LANDING: readonly RegExp[] = [
-    /Livepeer/, /\bNEAR\b/, /\$\d/, /statutory/, /licence/, /personal right/,
+    /Livepeer|Cloudflare Stream/, /\bNEAR\b/, /\$\d/, /statutory/, /licence/, /personal right/,
     /screen recording/i, /ekran kaydı/i, /refunds? (?:cover|go back)/i, /resold/, /devredilemez.*kopyalama/,
     /own screening page/i, /kendi gösterim sayfası/i, /reads every application/i, /başvuruyu bir kişi okur/i,
 ];

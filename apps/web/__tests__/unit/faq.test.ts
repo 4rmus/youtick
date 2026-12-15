@@ -19,7 +19,7 @@ describe('FAQ', () => {
         for (const value of [
             'up to three devices at a time', 'cannot be resold, lent or transferred',
             'cancel within 14 days of purchase', 'refunds cover technical problems', 'your statutory rights are not affected',
-            'Livepeer processes, stores and delivers', 'recorded on the NEAR blockchain', 'Screen recording cannot be blocked',
+            'Cloudflare Stream processes, stores and delivers', 'recorded on the NEAR blockchain', 'Screen recording cannot be blocked',
             'a 5% youtick fee on the price before VAT', 'paid out monthly', 'our card payment provider',
             'href="/terms"', 'href="/refund-policy"', 'href="/apply"', 'href="/report"', 'href="/"',
         ]) expect(english).toContain(value);

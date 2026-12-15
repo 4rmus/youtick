@@ -60,16 +60,6 @@ vi.mock('near-api-js', () => ({
     },
 }));
 
-const keyStore = new Map<string, MockKeyPair>();
-class MockBrowserKeyStore {
-    constructor(private prefix = 'near-api-js:keystore:') {}
-    async getKey(networkId: string, accountId: string) { return keyStore.get(`${this.prefix}${accountId}:${networkId}`) || null; }
-    async setKey(networkId: string, accountId: string, key: MockKeyPair) { keyStore.set(`${this.prefix}${accountId}:${networkId}`, key); }
-    async removeKey(networkId: string, accountId: string) { keyStore.delete(`${this.prefix}${accountId}:${networkId}`); }
-}
-
-vi.mock('@/lib/keystore-v7', () => ({ BrowserKeyStore: MockBrowserKeyStore }));
-
 function storageMock() {
     const values = new Map<string, string>();
     return {
@@ -93,13 +83,10 @@ Object.defineProperty(globalThis, 'window', {
 
 process.env.NEXT_PUBLIC_NEAR_NETWORK = 'testnet';
 process.env.NEXT_PUBLIC_MARKET_CONTRACT_ID = 'market.testnet';
-process.env.NEXT_PUBLIC_ACCESS_CONTRACT_ID = 'access.testnet';
 
-export function clearMockKeyStore() { keyStore.clear(); }
 
 beforeEach(() => {
     vi.clearAllMocks();
-    keyStore.clear();
     local.clear();
     session.clear();
 });

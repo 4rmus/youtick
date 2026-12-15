@@ -1,5 +1,5 @@
 import { reportNonce, type CreatorReport, type ScreeningStats } from '../../../../protocol/youtick-market-v2/creator-report';
-import { readLivepeerPublications, readLivepeerPublicationsCount, type LivepeerPublication } from '../livepeer-publication';
+import { readMediaPublications, readMediaPublicationsCount, type MediaPublication } from '../media-publication';
 import { checkIdToken } from '../near-auth/id-token';
 import { loginWithNonce, type PopupLike } from '../near-auth/oidc';
 import type { V2Config } from './config';
@@ -8,9 +8,9 @@ export type { CreatorReport, ScreeningStats };
 
 // Discover drops suspended and removed works. Page backwards through Market's final publication index instead.
 export async function creatorPage(creator: string, cursor: number | null) {
-    const end = cursor ?? await readLivepeerPublicationsCount();
+    const end = cursor ?? await readMediaPublicationsCount();
     const start = Math.max(0, end - 24);
-    const entries = end ? await readLivepeerPublications(start, end - start) : [];
+    const entries = end ? await readMediaPublications(start, end - start) : [];
     if (entries.length !== end - start || new Set(entries.map(item => item.publication_id)).size !== entries.length) {
         throw new Error('invalid_creator_page');
     }
@@ -36,7 +36,7 @@ export function parseReport(value: unknown, market: string, creator: string): Cr
     return report;
 }
 
-export function statsFor(report: CreatorReport, work: LivepeerPublication) {
+export function statsFor(report: CreatorReport, work: MediaPublication) {
     if (report.creator !== work.creator_id) return undefined;
     return report.items.find(row => row.publication === work.publication_id && row.generation === work.generation);
 }

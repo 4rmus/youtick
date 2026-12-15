@@ -8,7 +8,7 @@ import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { FEATURE_FLAGS } from '@/lib/constants';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { formatUsdc } from '@/lib/livepeer-publication';
+import { formatUsdc } from '@/lib/media-publication';
 import type { TicketKey } from '@/lib/ticket-keys/keys';
 import { displayPrice } from '@/lib/v2/ticket-offer';
 import { watermarkCode } from '@/lib/v2/watermark';
@@ -175,7 +175,7 @@ export function MyTickets() {
         {tickets.data?.tickets.length === 0 && !tickets.isError && pendingGates.length === 0 && <Card className="space-y-4 rounded-2xl p-8 text-center">
             <Ticket className="mx-auto size-8 text-indigo-300" aria-hidden="true" />
             <p className="text-lg font-medium">{turkish ? 'Henüz biletin yok.' : 'You have no tickets yet.'}</p>
-            {(FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel) &&
+            {(FEATURE_FLAGS.enableStream || FEATURE_FLAGS.enableDerivedReadModel) &&
                 <Button asChild className="min-h-11 rounded-full"><Link href="/discover">{turkish ? 'Gösterimleri keşfet' : 'Browse screenings'}</Link></Button>}
         </Card>}
         {pendingGates.length > 0 && <Card className="space-y-3 p-5">

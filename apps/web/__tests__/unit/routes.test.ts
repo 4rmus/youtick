@@ -6,7 +6,7 @@ async function exists(path: string): Promise<boolean> {
     try { await access(path, constants.F_OK); return true; } catch { return false; }
 }
 
-describe('Livepeer-only routes', () => {
+describe('Stream-only routes', () => {
     it('keeps the Turkish dark-release smoke route available', async () => {
         await expect(exists('app/(tr)/tr/page.tsx')).resolves.toBe(true);
     });
@@ -22,10 +22,15 @@ describe('Livepeer-only routes', () => {
         ])).resolves.toEqual([false, false, false, false, false, false]);
     });
 
-    it('accepts only the job query on the watch route', async () => {
-        const source = await readFile('app/(site)/watch/page.tsx', 'utf8');
-        expect(source).toContain("get('job')");
-        expect(source).not.toContain("get('cid')");
+    it('retires wallet routes and dependencies even when old environment settings remain', async () => {
+        for (const route of ['watch', 'upload', 'profile']) {
+            expect(await exists(`app/(site)/${route}/page.tsx`)).toBe(false);
+        }
+        const { dependencies } = JSON.parse(await readFile('package.json', 'utf8'));
+        expect(dependencies).not.toHaveProperty('@livepeer/react');
+        expect(dependencies).not.toHaveProperty('@hot-labs/near-connect');
+        const shell = await readFile('components/RootShell.tsx', 'utf8');
+        expect(shell).not.toContain('WalletProvider');
     });
 
     it('shares one in-memory session across Discover and V2 without gating public discovery', async () => {
@@ -41,18 +46,9 @@ describe('Livepeer-only routes', () => {
         }
     });
 
-    it('opens publication reads without opening paid media actions', async () => {
-        const [discover, profile, card] = await Promise.all([
-            readFile('app/(site)/(viewer)/discover/page.tsx', 'utf8'),
-            readFile('app/(site)/profile/page.tsx', 'utf8'),
-            readFile('components/VideoCard.tsx', 'utf8'),
-        ]);
-
-        expect(discover).toContain('!FEATURE_FLAGS.enablePaidMediaLivepeerV1 && !FEATURE_FLAGS.enableDerivedReadModel');
-        expect(profile).toContain('!FEATURE_FLAGS.enablePaidMediaLivepeerV1 && !FEATURE_FLAGS.enableDerivedReadModel');
-        expect(profile).toContain('enabled: Boolean(accountId && FEATURE_FLAGS.enableDerivedReadModel && !FEATURE_FLAGS.enableCurrentCatalog)');
-        expect(profile).toContain('FEATURE_FLAGS.enablePaidMediaLivepeerV1 && (');
-        expect(card).toContain('return FEATURE_FLAGS.enablePaidMediaLivepeerV1 ? `/watch?job=');
-        expect(card).toContain('if (v2Config()) return `/tickets/buy?publication=');
+    it('links Discover cards only to V2 screening pages', async () => {
+        const card = await readFile('components/VideoCard.tsx', 'utf8');
+        expect(card).toContain('/tickets/buy?publication=');
+        expect(card).not.toContain('/watch?');
     });
 });

@@ -8,40 +8,29 @@ import type { V2Config } from '@/lib/v2/config';
 vi.unmock('near-api-js');
 vi.mock('next/image', () => ({ default: () => null }));
 
-const featureFlags = vi.hoisted(() => ({
-    enablePaidMediaLivepeerV1: true,
-    enableLivepeerNearCreatorFee: false,
-    enableSponsoredLivepeerUploads: false,
-    enablePlaybackAuthorizerV2: false,
-    publicTestnetBeta: false,
-    publicTestnetVideoV1: false,
-}));
-const mediaConfig = vi.hoisted(() => ({ profile: 'legacy' as 'legacy' | 'stream', streamCustomerCode: '' }));
+const mediaConfig = vi.hoisted(() => ({ profile: 'off' as 'off' | 'stream', streamCustomerCode: '' }));
 const near = vi.hoisted(() => ({ viewContract: vi.fn(), query: vi.fn() }));
 const intent = vi.hoisted(() => ({ request: vi.fn() }));
 
-vi.mock('@/lib/device-session', () => ({ preparePlaybackDevice: vi.fn(), rememberPlaybackDelegate: vi.fn() }));
-vi.mock('@/lib/signless-access-key', () => ({ signAndSendWithSignlessProvision: vi.fn() }));
 vi.mock('@/lib/near', () => ({ getProvider: () => ({ query: near.query }), viewContract: near.viewContract }));
 vi.mock('tus-js-client', () => ({ Upload: class {} }));
 vi.mock('@/lib/constants', () => ({
-    APP_CONFIG: { publicAppUrl: 'https://app.youtick.net', livepeerBridgeUrl: 'https://bridge.youtick.net' },
-    FEATURE_FLAGS: featureFlags,
-    MEDIA_UPLOAD_POLICY: { paidSourceMaxBytes: 20_000_000_000, livepeerTusChunkBytes: 32 * 1024 * 1024 },
+    APP_CONFIG: { publicAppUrl: 'https://app.youtick.net', mediaBridgeUrl: 'https://bridge.youtick.net' },
+    MEDIA_UPLOAD_POLICY: { paidSourceMaxBytes: 20_000_000_000, mediaTusChunkBytes: 32 * 1024 * 1024 },
     GAS_CONSTANTS: { mediumGas: 100_000_000_000_000n },
     NEAR_CONFIG: { marketContractId: 'market-v2.youtick.testnet', usdcContractId: 'usdc.fakes.testnet' },
     NEAR_NETWORK: 'testnet',
     V2_MEDIA_CONFIG: mediaConfig,
 }));
-vi.mock('@/lib/livepeer-upload', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@/lib/livepeer-upload')>();
-    return { ...actual, requestLivepeerUploadIntent: intent.request };
+vi.mock('@/lib/media-upload', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/lib/media-upload')>();
+    return { ...actual, requestMediaUploadIntent: intent.request };
 });
 
-import { fingerprintLivepeerSource, loadLivepeerJobSessionKey, persistLivepeerJobSessionKey, writeLivepeerUploadDraft } from '@/lib/livepeer-upload';
+import { fingerprintMediaSource, loadMediaJobSessionKey, persistMediaJobSessionKey, writeMediaUploadDraft } from '@/lib/media-upload';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, buildUploadMessage, prepareV2UploadResume, PROCESSING_POLL_MS, PROCESSING_PROBE_EVERY,
-    PROFILE_ID, UPLOAD_GAS, UPLOAD_KEY_DEPOSIT, UploadError, uploadDelegateBytes, uploadKeyDelegateBytes, processingWaitMs, v2ProfileOf,
+    PROFILE_ID, UPLOAD_GAS, UPLOAD_KEY_DEPOSIT, UploadError, uploadDelegateBytes, uploadKeyDelegateBytes, STREAM_PROCESSING_WAIT_MS,
 } from '@/lib/v2/upload';
 import { KeyPair } from 'near-api-js';
 
@@ -159,7 +148,7 @@ beforeEach(() => { sessionStorage.clear(); localStorage.clear(); intent.request.
 describe('NEAR Auth upload fee', () => {
     it('asks for approval of the exact delegate, relays it and confirms the job key on chain', async () => {
         let uploadKey = '';
-        const h = harness({ job: (reads) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: uploadKey } : null) });
+        const h = harness({ job: (reads) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: uploadKey } : null) });
         const beforeFeeRelay = vi.fn(() => {
             expect(h.requests.some((request) => request.url.endsWith('/oauth/token'))).toBe(true);
             expect(h.requests.some((request) => request.url.endsWith('/v1/uploads'))).toBe(false);
@@ -169,7 +158,7 @@ describe('NEAR Auth upload fee', () => {
             popup: h.popup, redirectUri: 'https://youtick.test', deps: { ...h.deps, beforeFeeRelay },
         });
         pending.catch(() => undefined);
-        await vi.waitFor(() => { const key = loadLivepeerJobSessionKey(session.accountId, JOB); expect(key).not.toBeNull(); uploadKey = key!.keyPair.getPublicKey().toString(); });
+        await vi.waitFor(() => { const key = loadMediaJobSessionKey(session.accountId, JOB); expect(key).not.toBeNull(); uploadKey = key!.keyPair.getPublicKey().toString(); });
         expect(beforeFeeRelay).not.toHaveBeenCalled();
         h.approve();
         expect(await pending).toEqual({ publicKey: uploadKey, profileConfigSha256: STREAM_PROFILE_HASH });
@@ -190,8 +179,8 @@ describe('NEAR Auth upload fee', () => {
 
     it('reuses an authorized job with this key under its on-chain hash, and sends to resume when the key is lost', async () => {
         const keyPair = KeyPair.fromRandom('ed25519');
-        persistLivepeerJobSessionKey(session.accountId, JOB, keyPair, String(NOW + 60_000));
-        const same = harness({ job: () => ({ job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: keyPair.getPublicKey().toString(), profile_id: 'paid-media-v1', profile_config_sha256: STREAM_PROFILE_HASH }) });
+        persistMediaJobSessionKey(session.accountId, JOB, keyPair, String(NOW + 60_000));
+        const same = harness({ job: () => ({ job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: keyPair.getPublicKey().toString() }) });
         await expect(authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'x', priceUsdc: '5000000', expectedSourceBytes: 1_024,
             popup: same.popup, redirectUri: 'https://youtick.test', deps: same.deps,
@@ -199,7 +188,7 @@ describe('NEAR Auth upload fee', () => {
         expect(same.requests).toEqual([]);
         expect(same.popup.closed).toBe(true);
 
-        const lost = harness({ job: () => ({ job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: 'ed25519:other' }) });
+        const lost = harness({ job: () => ({ job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: 'ed25519:other' }) });
         await expect(authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'x', priceUsdc: '5000000', expectedSourceBytes: 1_024,
             popup: lost.popup, redirectUri: 'https://youtick.test', deps: lost.deps,
@@ -226,14 +215,14 @@ describe('NEAR Auth upload fee', () => {
         let key = '';
         const exists = harness({
             relayer: [[409, { error: 'job_exists' }]],
-            job: (reads) => (reads >= 2 ? { job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: key } : null),
+            job: (reads) => (reads >= 2 ? { job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: key } : null),
         });
         const paid = authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'x', priceUsdc: '5000000', expectedSourceBytes: 1_024,
             popup: exists.popup, redirectUri: 'https://youtick.test', deps: exists.deps,
         });
         paid.catch(() => undefined);
-        await vi.waitFor(() => { const stored = loadLivepeerJobSessionKey(session.accountId, JOB); expect(stored).not.toBeNull(); key = stored!.keyPair.getPublicKey().toString(); });
+        await vi.waitFor(() => { const stored = loadMediaJobSessionKey(session.accountId, JOB); expect(stored).not.toBeNull(); key = stored!.keyPair.getPublicKey().toString(); });
         exists.approve();
         expect(await paid).toEqual({ publicKey: key, profileConfigSha256: STREAM_PROFILE_HASH });
         expect(exists.requests.filter((request) => request.url.endsWith('/v1/uploads/status'))).toEqual([]);
@@ -250,7 +239,7 @@ describe('media profile selector', () => {
             popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps,
         });
         pending.catch(() => undefined);
-        await vi.waitFor(() => { const key = loadLivepeerJobSessionKey(session.accountId, JOB); expect(key).not.toBeNull(); uploadKey = key!.keyPair.getPublicKey().toString(); state.key = uploadKey; });
+        await vi.waitFor(() => { const key = loadMediaJobSessionKey(session.accountId, JOB); expect(key).not.toBeNull(); uploadKey = key!.keyPair.getPublicKey().toString(); state.key = uploadKey; });
         h.approve();
         await pending;
         const relay = h.requests.find((request) => request.url === 'https://relayer.test/v1/uploads')!;
@@ -258,11 +247,11 @@ describe('media profile selector', () => {
     }
 
     function confirmedJob(h: { key: string }) {
-        return (reads: number) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: h.key } : null);
+        return (reads: number) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: h.key } : null);
     }
 
     it('refuses a new legacy upload before authorizing a fee', async () => {
-        mediaConfig.profile = 'legacy';
+        mediaConfig.profile = 'off';
         const h = harness({});
         await expect(authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'Clip', priceUsdc: '5000000', expectedSourceBytes: 1_024,
@@ -303,24 +292,20 @@ describe('media profile selector', () => {
         expect(h.popup.closed).toBe(true);
     });
 
-    it('keeps the legacy processing wait at 10 minutes and gives Stream 30', () => {
-        expect(processingWaitMs('legacy')).toBe(120 * 5_000);
-        expect(processingWaitMs('stream')).toBe(30 * 60 * 1000);
-        expect(processingWaitMs()).toBe(30 * 60 * 1000);
-        expect(v2ProfileOf(STREAM_HASH)).toBe('stream');
-        expect(v2ProfileOf(LEGACY_HASH)).toBe('legacy');
+    it('allows up to 30 minutes for Stream processing', () => {
+        expect(STREAM_PROCESSING_WAIT_MS).toBe(30 * 60 * 1000);
     });
 
     it('resumes with the hash the chain job was paid under', async () => {
-        writeLivepeerUploadDraft(session.accountId, {
-            schema: 'youtick.livepeer-ui-draft.v2', stage: 'authorized', jobId: JOB, title: 'x', price: '5', sourceBytes: file.size,
-            sourceName: file.name, sourceLastModified: file.lastModified, sourceFingerprintSha256: await fingerprintLivepeerSource(file),
+        writeMediaUploadDraft(session.accountId, {
+            schema: 'youtick.stream-ui-draft.v2', stage: 'authorized', jobId: JOB, title: 'x', price: '5', sourceBytes: file.size,
+            sourceName: file.name, sourceLastModified: file.lastModified, sourceFingerprintSha256: await fingerprintMediaSource(file),
         });
         const keyPair = KeyPair.fromRandom('ed25519');
-        persistLivepeerJobSessionKey(session.accountId, JOB, keyPair, String(NOW + 60_000));
+        persistMediaJobSessionKey(session.accountId, JOB, keyPair, String(NOW + 60_000));
         const h = harness({ job: () => ({
-            job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: keyPair.getPublicKey().toString(),
-            upload_key_expires_at_ms: String(NOW + 60_000), profile_id: 'paid-media-v1', profile_config_sha256: STREAM_HASH,
+            job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: keyPair.getPublicKey().toString(),
+            upload_key_expires_at_ms: String(NOW + 60_000),
         }) });
         intent.request.mockResolvedValue({ job_id: JOB, generation: 1, state: 'PROCESSING' });
         await prepareV2UploadResume({ config, session, jobId: JOB, file, popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps });
@@ -332,24 +317,35 @@ describe('media profile selector', () => {
 
 describe('NEAR Auth upload resume', () => {
     async function draft() {
-        writeLivepeerUploadDraft(session.accountId, {
-            schema: 'youtick.livepeer-ui-draft.v2', stage: 'authorized', jobId: JOB, title: 'x', price: '5', sourceBytes: file.size,
-            sourceName: file.name, sourceLastModified: file.lastModified, sourceFingerprintSha256: await fingerprintLivepeerSource(file),
+        writeMediaUploadDraft(session.accountId, {
+            schema: 'youtick.stream-ui-draft.v2', stage: 'authorized', jobId: JOB, title: 'x', price: '5', sourceBytes: file.size,
+            sourceName: file.name, sourceLastModified: file.lastModified, sourceFingerprintSha256: await fingerprintMediaSource(file),
         });
     }
+
+    it('rejects a retired profile before attempting a new key approval or contacting the Bridge', async () => {
+        await draft();
+        const h = harness({ job: () => ({
+            job_id: JOB, creator_id: session.accountId, status: 'Authorized', profile_id: PROFILE_ID, profile_config_sha256: LEGACY_HASH,
+        }) });
+        await expect(prepareV2UploadResume({ config, session, jobId: JOB, file, popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps }))
+            .rejects.toThrow('livepeer_paid_job_conflict');
+        expect(intent.request).not.toHaveBeenCalled();
+        expect(h.requests).toHaveLength(0);
+    });
 
     it('replaces a lost upload key through the relayer before asking the Bridge to resume', async () => {
         await draft();
         let replacement = '';
         const h = harness({
-            job: (reads) => ({ job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: reads >= 3 ? replacement : 'ed25519:old', upload_key_expires_at_ms: String(NOW + 60_000) }),
+            job: (reads) => ({ job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: reads >= 3 ? replacement : 'ed25519:old', upload_key_expires_at_ms: String(NOW + 60_000) }),
         });
         intent.request
             .mockResolvedValueOnce({ job_id: JOB, generation: 1, state: 'UPLOADING' })
             .mockResolvedValueOnce({ schema: 'youtick.livepeer-upload-intent.v2', job_id: JOB, created: false });
         const pending = prepareV2UploadResume({ config, session, jobId: JOB, file, popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps });
         pending.catch(() => undefined);
-        await vi.waitFor(() => { const stored = loadLivepeerJobSessionKey(session.accountId, JOB); expect(stored).not.toBeNull(); replacement = stored!.keyPair.getPublicKey().toString(); });
+        await vi.waitFor(() => { const stored = loadMediaJobSessionKey(session.accountId, JOB); expect(stored).not.toBeNull(); replacement = stored!.keyPair.getPublicKey().toString(); });
         h.approve();
         await expect(pending).resolves.toMatchObject({ job_id: JOB });
         const relay = h.requests.find((request) => request.url === 'https://relayer.test/v1/upload-keys')!;
@@ -365,8 +361,8 @@ describe('NEAR Auth upload resume', () => {
     it('needs no approval when this tab still holds the job key', async () => {
         await draft();
         const keyPair = KeyPair.fromRandom('ed25519');
-        persistLivepeerJobSessionKey(session.accountId, JOB, keyPair, String(NOW + 60_000));
-        const h = harness({ job: () => ({ job_id: JOB, creator_id: session.accountId, status: 'Authorized', upload_public_key: keyPair.getPublicKey().toString(), upload_key_expires_at_ms: String(NOW + 60_000) }) });
+        persistMediaJobSessionKey(session.accountId, JOB, keyPair, String(NOW + 60_000));
+        const h = harness({ job: () => ({ job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: keyPair.getPublicKey().toString(), upload_key_expires_at_ms: String(NOW + 60_000) }) });
         intent.request.mockResolvedValue({ job_id: JOB, generation: 1, state: 'PROCESSING' });
         await expect(prepareV2UploadResume({ config, session, jobId: JOB, file, popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps }))
             .resolves.toEqual({ job_id: JOB, generation: 1, state: 'PROCESSING' });
@@ -445,7 +441,7 @@ describe('processing wait', () => {
 
     it('probes with the intent the Bridge holds and the hash the chain job was paid under', async () => {
         intent.request.mockResolvedValue({ job_id: JOB, generation: 1, state: 'PROCESSING' });
-        const fingerprint = await fingerprintLivepeerSource(file);
+        const fingerprint = await fingerprintMediaSource(file);
         const probe = bridgeStatusProbe({
             accountId: session.accountId, jobId: JOB, expectedSourceBytes: file.size, sourceFingerprintSha256: fingerprint, sourceType: 'mp4', profileConfigSha256: LEGACY_HASH,
         });
@@ -463,10 +459,10 @@ describe('processing wait', () => {
 describe('upload refusal copy', () => {
     it('explains the platform-wide reservation budget and capacity without naming the provider', async () => {
         const { uploadErrorMessage } = await import('@/components/v2/UploadForm');
-        const { LivepeerAdmissionDeniedError } = await import('@/lib/livepeer-upload');
+        const { MediaAdmissionDeniedError } = await import('@/lib/media-upload');
         const copy = [
-            uploadErrorMessage(new LivepeerAdmissionDeniedError('reservation_budget', null)),
-            uploadErrorMessage(new LivepeerAdmissionDeniedError('capacity', null)),
+            uploadErrorMessage(new MediaAdmissionDeniedError('reservation_budget', null)),
+            uploadErrorMessage(new MediaAdmissionDeniedError('capacity', null)),
             uploadErrorMessage(new Error('provider_admission_closed')),
             uploadErrorMessage(new UploadError('media_provider_not_ready')),
             uploadErrorMessage(new Error('provider_admission_closed'), true),
@@ -483,11 +479,11 @@ describe('upload refusal copy', () => {
         expect(uploadErrorMessage(new UploadError('media_provider_not_ready'), true)).toBe(copy[3]);
         for (const text of copy) expect(text).not.toMatch(/livepeer|cloudflare|stream|studio|\(/i);
         // M4 2026-10-30: the creator's own limits read as such, not as a busy platform.
-        expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('daily_limit', 1))).toBe(
+        expect(uploadErrorMessage(new MediaAdmissionDeniedError('daily_limit', 1))).toBe(
             "You have used today's upload attempts. Please try again after midnight UTC. No fee was taken.");
-        expect(uploadErrorMessage(new LivepeerAdmissionDeniedError('active_upload', 1))).toMatch(/^You already have an upload in progress/);
+        expect(uploadErrorMessage(new MediaAdmissionDeniedError('active_upload', 1))).toMatch(/^You already have an upload in progress/);
         // An unknown reason keeps the admission_denied copy.
-        expect(uploadErrorMessage(new LivepeerAdmissionDeniedError(null, null))).toBe('Uploads are busy right now. Please try again in a few minutes.');
+        expect(uploadErrorMessage(new MediaAdmissionDeniedError(null, null))).toBe('Uploads are busy right now. Please try again in a few minutes.');
         // Discard refused by the Bridge: the job stays resumable and the copy points at Resume.
         expect(uploadErrorMessage(new Error('upload_cancel_denied'), true)).toMatch(/no longer be discarded.*Use Resume/);
     });

@@ -1,4 +1,3 @@
-import type { PlaybackEvent } from '@livepeer/react';
 import { NEAR_CONFIG, NEAR_NETWORK } from '@/lib/constants';
 
 type VideoPhase = 'payment_preparation' | 'payment_options' | 'sponsored_quote' | 'wallet_signature'
@@ -117,23 +116,4 @@ export function observeVideoState(state: string, publishedAtMs?: number): void {
         // Chain time is correlation metadata, never subtracted from the browser clock.
         chainPublishedAtMs: Number.isSafeInteger(publishedAtMs) ? publishedAtMs : undefined,
     });
-}
-
-export function recordVideoPlaybackEvents(events: PlaybackEvent[]): void {
-    for (const event of events) {
-        if (!['heartbeat', 'first-frame', 'play', 'pause', 'ended', 'error', 'warning'].includes(event.type)) continue;
-        const metrics: Record<string, number> = {};
-        if (event.type === 'heartbeat') {
-            for (const key of ['play_to_first_frame_ms', 'time_playing_ms', 'time_waiting_ms',
-                'time_stalled_ms', 'waiting_count', 'stalled_count', 'errors', 'warnings', 'duration_ms'] as const) {
-                const value = event[key];
-                if (typeof value === 'number' && Number.isFinite(value) && value >= 0) metrics[key] = value;
-            }
-        }
-        report({
-            phase: 'player_event', playerEvent: event.type, metrics,
-            // SDK events arrive in batches. Arrival time is not first-frame time.
-            playerTimestampMs: Number.isFinite(event.timestamp) ? event.timestamp : undefined,
-        });
-    }
 }

@@ -14,7 +14,7 @@ export interface V2Config {
 
 // The upload client signs Bridge envelopes with NEAR_CONFIG.marketContractId, which must match V2.
 export function studioEnabled(marketContractId: string): boolean {
-    return FEATURE_FLAGS.enablePaidMediaLivepeerV1 && NEAR_CONFIG.marketContractId === marketContractId;
+    return FEATURE_FLAGS.enableStream && NEAR_CONFIG.marketContractId === marketContractId;
 }
 
 const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
@@ -36,7 +36,7 @@ export function v2Config(
         marketContractId: process.env.NEXT_PUBLIC_MARKET_V2_CONTRACT_ID,
         gateAccountId: process.env.NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID,
         relayerUrl: process.env.NEXT_PUBLIC_RELAYER_URL,
-        bridgeUrl: APP_CONFIG.livepeerBridgeUrl,
+        bridgeUrl: APP_CONFIG.mediaBridgeUrl,
         paymentServiceUrl: process.env.NEXT_PUBLIC_PAYMENT_SERVICE_URL,
     },
 ): V2Config | null {

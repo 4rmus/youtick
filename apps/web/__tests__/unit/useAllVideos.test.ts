@@ -12,9 +12,9 @@ vi.mock('@/lib/constants', () => ({
 vi.mock('@/lib/market-read-model', () => ({
     readMarketPublicationPage: mocks.readPage,
 }));
-vi.mock('@/lib/livepeer-publication', () => ({
-    readLivepeerPublications: mocks.readNear,
-    readLivepeerPublicationsCount: mocks.readNearCount,
+vi.mock('@/lib/media-publication', () => ({
+    readMediaPublications: mocks.readNear,
+    readMediaPublicationsCount: mocks.readNearCount,
 }));
 
 import { fetchDiscoverPage } from '@/hooks/useAllVideos';

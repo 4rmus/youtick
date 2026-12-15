@@ -2,13 +2,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { PublishedUpload, UploadForm, studioPrice, uploadErrorMessage } from '@/components/v2/UploadForm';
-import { fingerprintLivepeerSource, readStoredUploadDraft, writeLivepeerUploadDraft } from '@/lib/livepeer-upload';
+import { STREAM_PROFILE_HASH, fingerprintMediaSource, readStoredUploadDraft, writeMediaUploadDraft } from '@/lib/media-upload';
 import { checkStudioUpload, validUploadTitle } from '@/lib/v2/upload';
 
 vi.mock('next/image', () => ({ default: () => null }));
 vi.mock('@/lib/constants', async (original) => {
     const constants = await original<typeof import('@/lib/constants')>();
-    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, enablePaidMediaLivepeerV1: true } };
+    return { ...constants, FEATURE_FLAGS: { ...constants.FEATURE_FLAGS, enableStream: true } };
 });
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
     useNearAuthV2: () => ({
@@ -76,12 +76,12 @@ describe('Studio upload details', () => {
 
 describe('Studio recovery', () => {
     const file = new File(['movie'], 'clip.mp4', { type: 'video/mp4', lastModified: 42 });
-    const job = { job_id: 'lp-saved', status: 'Authorized', creator_id: 'artist.testnet', title: 'Film', price_usdc: '5000000', expected_source_bytes: '5' };
+    const job = { job_id: 'lp-saved', profile_id: 'paid-media-v1', profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', creator_id: 'artist.testnet', title: 'Film', price_usdc: '5000000', expected_source_bytes: '5' };
     async function save(stage: 'uploading' | 'payment_pending', attempted = false) {
-        writeLivepeerUploadDraft(job.creator_id, {
-            schema: 'youtick.livepeer-ui-draft.v2', jobId: job.job_id, stage, paymentAttempted: attempted,
+        writeMediaUploadDraft(job.creator_id, {
+            schema: 'youtick.stream-ui-draft.v2', jobId: job.job_id, stage, paymentAttempted: attempted,
             sourceName: file.name, sourceBytes: file.size, sourceLastModified: file.lastModified,
-            sourceFingerprintSha256: await fingerprintLivepeerSource(file), title: job.title, price: '5',
+            sourceFingerprintSha256: await fingerprintMediaSource(file), title: job.title, price: '5',
         });
     }
     it('restores a matching job only for the original file and creator', async () => {

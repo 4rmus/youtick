@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { studioEnabled } from '@/lib/v2/config';
 import { ScreenState } from '@/components/ScreenState';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
-import { formatUsdc } from '@/lib/livepeer-publication';
+import { formatUsdc } from '@/lib/media-publication';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { SignInPanel } from './SignInPanel';
 

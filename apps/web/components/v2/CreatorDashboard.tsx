@@ -6,7 +6,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ArrowUpRight, ChevronDown, LockKeyhole, Pencil, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NEAR_NETWORK } from '@/lib/constants';
-import { formatUsdc, readCreatorBalance, type LivepeerPublication } from '@/lib/livepeer-publication';
+import { formatUsdc, readCreatorBalance, type MediaPublication } from '@/lib/media-publication';
 import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport } from '@/lib/v2/creator-dashboard';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
@@ -162,7 +162,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
 }
 
 function WorkSummary({ work, tr, select, busy, price }: Pick<Props, 'tr' | 'select'> & {
-    work: LivepeerPublication; busy: boolean; price: string;
+    work: MediaPublication; busy: boolean; price: string;
 }) {
     const { config } = useNearAuthV2();
     const details = useScreeningDetails(config, work);

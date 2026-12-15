@@ -430,11 +430,11 @@ test('the Protocol job checks both media descriptor directories', async () => {
     ]);
 });
 
-test('web CI verifies the immutable sponsored-wallet executor', async () => {
+test('web CI builds without the retired wallet and Livepeer checks', async () => {
     const source = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const web = source.slice(source.indexOf('  web:'), source.indexOf('  livepeer-bridge:'));
 
-    assert.match(web, /npm run test:wallet-provenance/);
+    assert.doesNotMatch(web, /test:wallet-provenance|test:livepeer-canary|test:multi-creator-upload-canary/);
     assert.match(web, /npm run lint/);
     assert.match(web, /npm test -- --run/);
     assert.match(web, /npm run build/);

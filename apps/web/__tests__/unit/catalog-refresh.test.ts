@@ -1,28 +1,27 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { QueryClient, QueryObserver, InfiniteQueryObserver, focusManager } from '@tanstack/react-query';
+import { QueryClient, InfiniteQueryObserver, focusManager } from '@tanstack/react-query';
 
 vi.mock('next/image', () => ({ default: () => null }));
 const state = vi.hoisted(() => ({
-    flags: { enableDerivedReadModel: true, enablePaidMediaLivepeerV1: false },
+    flags: { enableDerivedReadModel: true, enableStream: false },
     infinite: vi.fn(), query: vi.fn(), read: vi.fn(), nearCount: vi.fn(), nearRead: vi.fn(),
 }));
 vi.mock('@/lib/constants', () => ({ FEATURE_FLAGS: state.flags, NEAR_NETWORK: 'testnet', NEAR_CONFIG: { marketContractId: 'market.testnet' } }));
 vi.mock('@/lib/market-read-model', () => ({ readMarketPublicationPage: state.read, readMarketCreatorPublicationPage: state.read }));
-vi.mock('@/lib/v2/config', () => ({ v2Config: () => null }));
-vi.mock('@/lib/livepeer-publication', () => ({
-    readLivepeerPublications: state.nearRead, readLivepeerPublicationsCount: state.nearCount,
-    livepeerPublicationCoverUrl: () => null,
+vi.mock('@/lib/v2/screening-editor', () => ({ useScreeningDetails: () => ({}) }));
+vi.mock('@/lib/v2/config', () => ({ v2Config: () => ({ marketContractId: 'market.testnet', paymentServiceUrl: null }) }));
+vi.mock('@/lib/media-publication', () => ({
+    readMediaPublications: state.nearRead, readMediaPublicationsCount: state.nearCount,
+    mediaPublicationCoverUrl: () => null,
     formatUsdc: () => '0', readCreatorBalance: async () => '0', withdrawCreatorBalance: vi.fn(),
 }));
-vi.mock('@/components/providers/WalletProvider', () => ({ useWallet: () => ({ accountId: 'creator.testnet', isReady: true }) }));
 vi.mock('@tanstack/react-query', async importOriginal => ({
     ...await importOriginal<typeof import('@tanstack/react-query')>(),
     useInfiniteQuery: state.infinite, useQuery: state.query, useQueryClient: () => ({}),
 }));
 import { useAllVideos } from '@/hooks/useAllVideos';
-import ProfilePage from '@/app/(site)/profile/page';
 import { DiscoverView } from '@/components/discover/DiscoverView';
 
 let client: QueryClient;
@@ -191,20 +190,4 @@ it.each([true, false])('can continue from an inactive NEAR page to an older page
     expect(state.nearRead).toHaveBeenNthCalledWith(2, 0, 24);
     expect(state.nearCount).toHaveBeenCalledOnce();
     expect(state.read).toHaveBeenCalledOnce();
-});
-
-it('Profile activity uses the same visible-only refresh behavior', async () => {
-    renderToStaticMarkup(createElement(ProfilePage));
-    const options = state.query.mock.calls.find(([options]) => options.queryKey[0] === 'creatorReadModel')![0];
-    const observer = new QueryObserver(client, options);
-    unsubscribe = observer.subscribe(() => {});
-    await vi.advanceTimersByTimeAsync(1);
-    expect(state.read).toHaveBeenCalledTimes(1);
-    expect(state.read).toHaveBeenNthCalledWith(1, 'creator.testnet', null, 5);
-    await vi.advanceTimersByTimeAsync(15000);
-    expect(state.read).toHaveBeenCalledTimes(2);
-    expect(state.read).toHaveBeenNthCalledWith(2, 'creator.testnet', null, 5);
-    focusManager.setFocused(false);
-    await vi.advanceTimersByTimeAsync(45000);
-    expect(state.read).toHaveBeenCalledTimes(2);
 });

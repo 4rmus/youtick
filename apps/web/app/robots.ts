@@ -1,6 +1,6 @@
 import { MetadataRoute } from 'next';
 import { headers } from 'next/headers';
-import { FEATURE_FLAGS } from '@/lib/constants';
+import { NEAR_NETWORK } from '@/lib/constants';
 import { PUBLIC_ROOT_PAGES, configuredPublicRootHosts, isPublicRootHost } from '@/lib/public-routes';
 
 const baseUrl = 'https://youtick.net';
@@ -25,7 +25,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
         };
     }
 
-    if (FEATURE_FLAGS.publicTestnetBeta) {
+    if (NEAR_NETWORK === 'testnet') {
         return { rules: { userAgent: '*', disallow: '/' }, host: baseUrl };
     }
 

@@ -41,7 +41,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
     const published = item.published_at_ms && Number.isSafeInteger(item.published_at_ms) && item.published_at_ms > 0 && item.published_at_ms < 8.64e15
         ? new Date(item.published_at_ms).toLocaleDateString(lang === 'tr' ? 'tr-TR' : 'en-GB', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
         : null;
-    const discover = FEATURE_FLAGS.enablePaidMediaLivepeerV1 || FEATURE_FLAGS.enableDerivedReadModel;
+    const discover = FEATURE_FLAGS.enableStream || FEATURE_FLAGS.enableDerivedReadModel;
 
     if (item.availability === 'TAKEDOWN') {
         return <div lang={lang} className="mx-auto max-w-lg space-y-6 px-5 py-16">

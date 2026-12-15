@@ -1,4 +1,4 @@
-import { formatUsdc } from '../livepeer-publication';
+import { formatUsdc } from '../media-publication';
 import { cardPriceLabel, cardRailFromEnv } from './card-checkout';
 import { cryptoRailEnabled } from './funding';
 

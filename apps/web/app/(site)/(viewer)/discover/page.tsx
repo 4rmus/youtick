@@ -1,9 +1,12 @@
 import { DiscoverView } from '@/components/discover/DiscoverView';
 import { RuntimeClosed } from '@/components/RuntimeClosed';
-import { FEATURE_FLAGS } from '@/lib/constants';
+import { v2Config } from '@/lib/v2/config';
+import { FEATURE_FLAGS, NEAR_CONFIG } from '@/lib/constants';
 
 export default function DiscoverPage() {
-    if (!FEATURE_FLAGS.enablePaidMediaLivepeerV1 && !FEATURE_FLAGS.enableDerivedReadModel) {
+    const config = v2Config();
+    if (!config || config.marketContractId !== NEAR_CONFIG.marketContractId
+        || (!FEATURE_FLAGS.enableStream && !FEATURE_FLAGS.enableDerivedReadModel)) {
         return <RuntimeClosed />;
     }
     return <DiscoverView />;

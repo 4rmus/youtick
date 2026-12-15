@@ -1,8 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { LivepeerPublication } from '@/lib/livepeer-publication';
+import type { MediaPublication } from '@/lib/media-publication';
 
 vi.mock('next/image', () => ({ default: () => null }));
 
@@ -26,14 +25,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-it('takes a normal public Discover result to its Watch link', async () => {
+it('offers no wallet fallback without V2', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(page)));
     const { fetchDiscoverPage } = await import('@/hooks/useAllVideos');
     const { VideoCard } = await import('@/components/VideoCard');
     const result = await fetchDiscoverPage({ source: 'auto' });
     expect(result.publications[0].title).toBe('My video');
     const html = renderToStaticMarkup(React.createElement(VideoCard, { publication: result.publications[0] }));
-    expect(html).toContain('href="/watch?job=new-video"');
+    expect(html).toBe('');
     expect(near.view).not.toHaveBeenCalled();
 });
 
@@ -63,35 +62,19 @@ it('aborts a stalled initial request after 2500 ms and uses the same NEAR fallba
     expect(near.view).toHaveBeenCalledTimes(2);
 });
 
-it('shows public limits and self-service token guidance without the legacy campaign', async () => {
-    const { PublicTestnetBetaBanner } = await import('@/components/PublicTestnetBetaBanner');
-    const { default: Terms } = await import('@/app/(site)/terms/page');
-    const client = new QueryClient();
-    const banner = renderToStaticMarkup(React.createElement(QueryClientProvider, { client }, React.createElement(PublicTestnetBetaBanner)));
-    const terms = renderToStaticMarkup(React.createElement(Terms));
-    expect(banner).toContain('5 GB/file');
-    expect(banner).toContain('2 uploads/UTC day');
-    expect(banner).not.toMatch(/14-day|10 uploads total|day 13/);
-    // The terms name the statutory 14-day right to cancel (C3), never the retired 14-day campaign.
-    expect(terms).not.toMatch(/14-day (?:beta|public|campaign|testnet)|10 uploads total|day 13/);
-    expect(terms).toContain('https://faucet.circle.com/');
-    expect(terms).toContain('Near Testnet');
-    expect(near.view).not.toHaveBeenCalled();
-    client.clear();
-});
 
 it('sends a V2 Discover card to the NEAR Auth ticket page, not the wallet watch page', async () => {
     vi.doMock('@/lib/v2/config', () => ({ v2Config: () => ({ marketContractId: 'market-v2.testnet', paymentServiceUrl: 'https://pay.example' }) }));
     const { VideoCard } = await import('@/components/VideoCard');
-    const html = renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as unknown as LivepeerPublication }));
+    const html = renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as unknown as MediaPublication }));
     expect(html).toContain('href="/tickets/buy?publication=new-video"');
     expect(html).not.toContain('/watch?job=');
     expect(html).not.toContain('USDC');
-    const card = (languages: string[]) => renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as LivepeerPublication, languages }));
+    const card = (languages: string[]) => renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as MediaPublication, languages }));
     expect(card(['en'])).toContain('2 USDC');
     expect(card(['tr-TR'])).toContain('Yeni bilet alınamıyor');
     expect(card(['en', 'tr'])).not.toContain('USDC');
-    const lead = renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as LivepeerPublication, languages: ['tr-TR'], lead: true }));
+    const lead = renderToStaticMarkup(React.createElement(VideoCard, { publication: publication as MediaPublication, languages: ['tr-TR'], lead: true }));
     expect(lead).toContain('Gösterimi incele');
     expect(lead).toContain('href="/tickets/buy?publication=new-video"');
     expect(lead).not.toMatch(/<video|USDC/);

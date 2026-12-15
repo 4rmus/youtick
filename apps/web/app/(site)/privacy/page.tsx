@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { PageShell, publicPage } from '@/components/PageShell';
 import { LegalDraftNotice } from '@/components/legal/LegalDraftNotice';
 import { COMPANY } from '@/components/legal/legal-facts';
-import { FEATURE_FLAGS } from '@/lib/constants';
 import { OPENING_NOTICE_RETENTION_DAYS_AFTER_OPENING } from '@/lib/opening-notice';
 
 export const metadata: Metadata = {
@@ -14,8 +13,6 @@ export const metadata: Metadata = {
 
 const link = publicPage.inlineLink;
 
-/** The V1 wallet pilot notice renders only in the testnet builds that still run that pilot, never in the public launch build. */
-const showV1Pilot = FEATURE_FLAGS.publicTestnetVideoV1 || FEATURE_FLAGS.publicTestnetBeta;
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
     return <section id={id} className="space-y-3">
@@ -64,11 +61,11 @@ export default function PrivacyPage() {
 
             <Section id="watching" title="5. Watching">
                 <p>Your browser creates a playback key for this site that cannot be exported. Its public part, with a certificate hash, is linked to your ticket on the NEAR blockchain. Tickets bought in the same browser share that key, so they can be linked to each other on the blockchain.</p>
-                <p>Before playback, youtick checks your ticket and gives your browser a short-lived playback token. Livepeer delivers the video and receives your network address, browser details and the token; on iPhone and iPad the token is part of the video address. While the video plays, a short ticket code is shown on the screen.</p>
+                <p>Before playback, youtick checks your ticket and gives your browser a short-lived playback token. Cloudflare Stream delivers the video and receives your network address, browser details and the token in the video address. While the video plays, a short ticket code is shown on the screen.</p>
             </Section>
 
             <Section id="creators" title="6. Releasing your work">
-                <p>When you upload, your browser keeps the upload details (file name, size, a fingerprint of the file, title and price) until the upload finishes or you close the tab. If an upload does not finish, your browser also keeps your NEAR account and the upload&apos;s identifier until you clear the site&apos;s data. Each upload approval records an approval token with the same sign-in identifier as in section 3 on the NEAR blockchain. The video goes directly from your browser to Livepeer for processing, storage and delivery; our services do not receive the video itself. Our upload service keeps a record of each upload job, and the publication (your NEAR account, the title, the price and the times) is recorded on the NEAR blockchain, where it is public. A first-frame cover image of a published video can be shown publicly. Keep the permissions needed to publish people&apos;s images, voices and other content.</p>
+                <p>When you upload, your browser keeps the upload details (file name, size, a fingerprint of the file, title and price) until the upload finishes or you close the tab. Each upload approval records an approval token with the same sign-in identifier as in section 3 on the NEAR blockchain. The video goes directly from your browser to Cloudflare Stream for processing, storage and delivery. Our servers do not receive the video itself. Our upload service keeps a record of each upload job, and the publication (your NEAR account, the title, the price and the times) is recorded on the NEAR blockchain, where it is public. A first-frame cover image of a published video can be shown publicly. Keep the permissions needed to publish people&apos;s images, voices and other content.</p>
                 <p>If you publish screening details in Studio, we store and display your artist name, biography, synopsis, cover and trailer link. Anyone can see the link, including links to unlisted trailers. The video stays with the host you chose.</p>
                 <p>When you open or refresh the ticket report, our service checks a fresh sign-in token against your publishing account. The report shows aggregate counts and creator shares for your works. It stays in memory while you use the dashboard and editor.</p>
                 <p>Payments to creators and the details they need are handled under our agreement with each creator.</p>
@@ -109,7 +106,7 @@ export default function PrivacyPage() {
                     <li>Google Workspace: youtick&apos;s inbox.</li>
                     <li>The NEAR Auth sign-in service and Google: sign-in.</li>
                     <li>The NEAR network and NEAR RPC providers: blockchain records and requests. Blockchain records are copied to computers worldwide.</li>
-                    <li>Livepeer: video processing, storage and delivery.</li>
+                    <li>Cloudflare Stream handles video processing, storage and delivery.</li>
                     <li>Our card payment provider: card payments, as described in section 4.</li>
                 </ul>
                 <p>Some of these providers process data outside the UK under their own transfer safeguards.</p>
@@ -138,14 +135,6 @@ export default function PrivacyPage() {
             <Section id="rights" title="15. Your rights">
                 <p>You can ask us to give you a copy of your data, correct it, delete it, restrict or object to its use, or move it to another service, and you can withdraw consent at any time. Write to <Contact />. We will explain what can be changed in youtick&apos;s records and what remains on the public blockchain or with another provider, such as our card payment provider. You can also complain to the ICO.</p>
             </Section>
-
-            {showV1Pilot && <Section id="v1-pilot" title="Earlier wallet-based version on NEAR testnet">
-                <p>This section describes the wallet-based V1 testnet pilot.</p>
-                <p>youtick uses your connected NEAR account for publishing, ticket purchases, recovery and playback access. Wallet identifiers, transaction details and contract activity are public on NEAR. Clearing browser data does not delete public blockchain records.</p>
-                <p>IndexedDB holds playback device keys and certificates, authorization information and saved watch progress. localStorage holds public-testnet upload drafts, upload bookmarks and some preferences; sessionStorage holds upload job keys, recovery evidence and legacy drafts. These records support account access and recovery across reloads; they are separate from short-lived playback tokens.</p>
-                <p>On the pilot pages (Discover, Upload, Watch and Profile), or when you choose Connect, the NEAR wallet connector fetches a list of supported wallets from GitHub, or from jsDelivr as a fallback, so those services receive your network address and browser details, and it keeps its own records in your browser&apos;s storage.</p>
-                <p>Your selected wallet and NEAR RPC services handle wallet and chain requests. The video player may send playback/session identifiers and playback/device diagnostics to Livepeer. If the derived catalogue is enabled, it stores publication and activity data read from NEAR.</p>
-            </Section>}
 
             <Link href="/" className={publicPage.link}>Back home</Link>
         </PageShell>

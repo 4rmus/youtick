@@ -80,7 +80,7 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'playback',
                 question: 'What happens when I press play?',
                 answers: [
-                    'youtick checks that the signed-in account holds a ticket, then gives short-lived access to the video. Livepeer processes, stores and delivers the video to your screen.',
+                    'youtick checks that the signed-in account holds a ticket, then gives short-lived access to the video. Cloudflare Stream processes, stores and delivers the video to your screen.',
                     'Screenings and tickets are recorded on the NEAR blockchain, so a ticket’s status can be checked. The record holds no name or email, and it does not make the ticket something you can trade.',
                     'A short ticket code is shown on screen while the video plays. Screen recording cannot be blocked.',
                 ],
@@ -159,7 +159,7 @@ export const faqCopy: Record<FaqLocale, FaqCopy> = {
                 id: 'playback',
                 question: 'Oynat’a bastığımda ne olur?',
                 answers: [
-                    'youtick, giriş yapan hesabın biletini doğrular ve videoya kısa süreli erişim verir. Videoyu Livepeer işler, saklar ve ekranına ulaştırır.',
+                    'youtick, giriş yapan hesabın biletini doğrular ve videoya kısa süreli erişim verir. Videoyu Cloudflare Stream işler, saklar ve ekranına ulaştırır.',
                     'Her bilet kayıt altındadır; böylece durumu doğrulanabilir. Kayıtta ad ya da e-posta yer almaz.',
                     'Video oynarken ekranda kısa bir bilet kodu görünür. Ekran kaydı engellenemez.',
                 ],

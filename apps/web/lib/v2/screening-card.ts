@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { handleNearRpcRequest } from '@/app/api/near-rpc/proxy';
 import { APP_CONFIG } from '../constants';
-import { livepeerPublicationCoverUrl, parseLivepeerPublication } from '../livepeer-publication';
+import { mediaPublicationCoverUrl, parseMediaPublication } from '../media-publication';
 import { parseViewResponse, viewBody } from '../near-view';
 import type { V2Config } from './config';
 import { parseDetails, screeningEndpoint } from './public-screening';
@@ -17,7 +17,7 @@ export async function readPublicScreening(config: V2Config | null, id: string | 
             signal: AbortSignal.timeout(3000),
         });
         const response = await handleNearRpcRequest(request, 'read');
-        const item = parseLivepeerPublication(await parseViewResponse(response), id);
+        const item = parseMediaPublication(await parseViewResponse(response), id);
         return item.availability === 'TAKEDOWN' ? null : item;
     } catch {
         return null;
@@ -61,7 +61,7 @@ export async function screeningCard(config: V2Config | null, id: string | null, 
     const text = Array.from(synopsis?.replace(/\s+/g, ' ').trim() || fallback);
     const description = text.length > 180 ? text.slice(0, 179).join('').trimEnd() + '…' : text.join('');
     const url = screeningUrl(APP_CONFIG.publicAppUrl, id);
-    let image = livepeerPublicationCoverUrl(item);
+    let image = mediaPublicationCoverUrl(item);
     if (details?.cover) {
         const cover = new URL('/tickets/cover', url);
         cover.searchParams.set('publication', id);

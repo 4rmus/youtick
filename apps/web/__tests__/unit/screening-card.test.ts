@@ -5,7 +5,7 @@ import type { V2Config } from '@/lib/v2/config';
 
 vi.mock('@/lib/constants', async original => ({
     ...await original<typeof import('@/lib/constants')>(),
-    APP_CONFIG: { publicAppUrl: 'https://app.example', livepeerBridgeUrl: 'https://bridge.example' },
+    APP_CONFIG: { publicAppUrl: 'https://app.example', mediaBridgeUrl: 'https://bridge.example' },
 }));
 
 const config = { marketContractId: 'v2.testnet', relayerUrl: 'https://relay.example', bridgeUrl: 'https://bridge.example' } as V2Config;
