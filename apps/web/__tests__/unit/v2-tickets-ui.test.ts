@@ -277,6 +277,21 @@ describe('V2 tickets', () => {
         await expect(read()).rejects.toThrow();
     });
 
+    it('rechecks a transient refund status error once without resubmitting the request', async () => {
+        const ticket = ticketKey(deriveRootKey(new Uint8Array(32)), 2);
+        const binding = { network: 'testnet', contractId: MARKET };
+        const request = 'b'.repeat(32);
+        const { fetcher, calls } = fakeFetch([
+            [503, { error: 'rpc_unavailable' }],
+            [200, { request_id: request, status: 'pending', answer_by_ms: '1792264200000' }],
+            [400, { error: 'invalid_signature' }],
+        ]);
+        const read = () => readRefundStatus('https://pay.example', binding, ticket, fetcher);
+        await expect(read()).resolves.toMatchObject({ requestId: request, status: 'pending' });
+        await expect(read()).rejects.toThrow('invalid_signature');
+        expect(calls.map(({ url }) => url)).toEqual(Array(3).fill('https://pay.example/v1/refund-requests/status'));
+    });
+
     it('counts refund reasons like the inbox, not as UTF-16 units', () => {
         expect(validRefundReason('     short    ')).toBe(false);
         expect(validRefundReason('😀'.repeat(5))).toBe(false);

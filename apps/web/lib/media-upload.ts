@@ -408,7 +408,7 @@ export async function requestMediaUploadIntent(input: UploadIntentInput): Promis
     if (input.recovery === 'reconcile') {
         if (value.job_id !== input.jobId || value.generation !== input.generation
             || typeof value.state !== 'string'
-            || !['UPLOAD_READY', 'UPLOADING', 'PROCESSING', 'READY_VERIFIED', 'FINALIZE_QUEUED',
+            || !['AUTHORIZED', 'LEASED', 'UPLOAD_READY', 'UPLOADING', 'PROCESSING', 'READY_VERIFIED', 'FINALIZE_QUEUED',
                 'FINALIZE_RETRY', 'ONCHAIN_PUBLISHED', 'PROVIDER_FAILED', 'UPLOAD_EXPIRED'].includes(value.state)) {
             throw new Error('livepeer_upload_status_unavailable');
         }

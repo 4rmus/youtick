@@ -92,7 +92,7 @@ export function RefundRequest({ binding, ticket, accountId, paymentServiceUrl, t
                     await check();
                     return;
                 }
-                if (['refund_request_failed', 'refund_service_unreachable', 'internal_error', 'refund_inbox_unavailable'].includes(code)) {
+                if (['refund_request_failed', 'refund_service_unreachable', 'internal_error', 'refund_inbox_unavailable', 'rpc_unavailable'].includes(code)) {
                     // A timeout may follow a successful insert. Look for the receipt before offering e-mail.
                     const latest = await readRefundStatus(paymentServiceUrl, binding, ticket).catch(() => null);
                     if (latest && latest.status !== 'none' && latest.status !== 'declined') {
