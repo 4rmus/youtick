@@ -36,7 +36,7 @@ Transaction submission providers are unchanged. This is a per-contract-read
 deadline; a Discover fallback page can perform count and list reads sequentially.
 
 The V1 wallet connector (`@hot-labs/near-connect`) is created on visit only on
-the V1 pages (`/discover`, `/upload`, `/watch`, `/profile`). Creating it fetches
+the V1 pages (`/upload`, `/watch`, `/profile` and `/discover` without V2). Creating it fetches
 the wallet list from GitHub (jsDelivr as fallback) and opens its own browser
 storage, so the public, V2 and missing pages create it only on the first
 Connect. `wallet-provider-pages.test.ts` covers that split, Connect after the
@@ -579,8 +579,15 @@ node --test scripts/check-rust-wasm-advisories.test.mjs
 node --test scripts/generate-contract-spdx.test.mjs
 npm --prefix apps/web audit --omit=dev --audit-level=high
 npm --prefix workers/livepeer-bridge audit --omit=dev --audit-level=high
+npm --prefix workers/relayer audit --omit=dev --audit-level=high
+npm --prefix workers/payment-service audit --omit=dev --audit-level=high
 npm --prefix docs audit --omit=dev --audit-level=high
 ```
+
+For a local check that also includes the development tools, run
+`npm --prefix <directory> audit --include=dev` for the five directories above
+and `scripts/near-auth-provider-handoff`. The latter only reproduces the provider
+patch with synthetic data.
 
 The workflow regression requires every tracked third-party GitHub Action to use
 a full commit SHA. CI requires the runtime npm audits above. The reusable
@@ -592,18 +599,24 @@ On pull requests the npm audit runs only when a `package.json` or
 run both. Draft pull requests run no CI jobs; marking one ready for review does. Local source inspection
 does not prove an analysis run; report it as `UNPROVEN` until GitHub executes
 the exact revision. CI downloads checksum-pinned cargo-audit 0.22.2 and fails
-when a RustSec vulnerability is reachable from either contract's normal WASM
-graph.
+on a reachable RustSec vulnerability in the normal WASM dependencies of
+`nft-ticket`, `market-v2`, `ckd-gate` or `access-control`, subject to the exact
+exception in `scripts/check-rust-wasm-advisories.mjs`. That exception covers
+[RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html)
+only for `crypto-bigint@0.7.0-pre.4` in the testnet `ckd-gate` verifier.
+The upgrade remains a mainnet prerequisite.
+
 The same exact normal-WASM package lists are joined with full Cargo metadata to
-produce deterministic SPDX 2.3 documents. CI retains the two contract SBOMs as
+produce deterministic SPDX 2.3 documents. CI retains the four contract SBOMs as
 an exact-SHA artifact for 30 days; test/dev-only packages and local source paths
 must be absent. This CI artifact is not a release attestation and a local
 generation does not prove that GitHub produced or retained it.
 The remaining `time` vulnerability is test/dev-only and stays visible because
 its fix requires Rust 1.88 while NEAR contract builds are pinned to Rust 1.86.
-NEAR SDK's default `wee_alloc` feature is disabled, so its unmaintained warning
-is absent from both normal WASM graphs. Other lockfile-only informational
-warnings stay visible; they do not silently become passing production claims.
+The three contracts on NEAR SDK 5.5.0 disable the default `wee_alloc` feature.
+The standalone `ckd-gate` on NEAR SDK 5.18.1 still includes `wee_alloc@0.4.5`
+in its normal WASM dependencies. Its [maintenance warning](https://rustsec.org/advisories/RUSTSEC-2022-0054.html)
+remains visible in the audit output.
 
 ## Observability policy
 

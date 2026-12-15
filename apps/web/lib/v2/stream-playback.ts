@@ -76,7 +76,7 @@ export interface StreamVideoLike {
 /**
  * Loads a renewed path-token URL and puts the viewer back where they were. The swap is required
  * on Stream: hls.js does not re-fetch a VOD playlist, and the segment `p`/`s` signatures in it
- * expire with the token, so only a new manifest carries usable segment URLs. hls.js 1.6 restarts
+ * expire with the token, so only a new manifest carries usable segment URLs. hls.js restarts
  * the media pipeline on `loadSource`; `startPosition` makes its first fetch at the saved position,
  * and the seek after `MANIFEST_PARSED` stays as the fallback, with the play/pause state restored.
  * The stall each 180 s renewal causes is measured in M4 (OD4, DP1-Stream).

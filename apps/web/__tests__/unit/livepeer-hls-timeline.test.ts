@@ -52,7 +52,7 @@ function deliverSegment(loaders: ReturnType<typeof createObservedTimelineLoaders
     const callbacks = state.callbacks.at(-1)!;
     expect(callbacks.onError).toBe(onError);
     expect(callbacks.onTimeout).toBe(onTimeout);
-    const stats = {}, network = {};
+    const stats = {}, network = new Response();
     callbacks.onSuccess({ url: context.url, data: input }, stats as never, context as never, network);
     expect(onSuccess).toHaveBeenCalledOnce();
     expect(onSuccess.mock.calls[0].slice(1)).toEqual([stats, context, network]);

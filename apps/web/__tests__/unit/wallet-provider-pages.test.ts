@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const pageState = vi.hoisted(() => ({
     pathname: '/',
+    v2: false,
     // A small hook runtime: state, refs and callbacks keep their slot across renders, effects run after the
     // render pass and only when their dependencies change, and a state update during render renders again.
     slots: [] as unknown[],
@@ -58,6 +59,7 @@ vi.mock('react', async (importOriginal) => {
     };
 });
 
+vi.mock('@/lib/v2/config', () => ({ v2Config: () => pageState.v2 ? { marketContractId: 'market.testnet' } : null }));
 vi.mock('next/navigation', () => ({ usePathname: () => pageState.pathname }));
 
 vi.mock('@hot-labs/near-connect', () => ({
@@ -125,6 +127,7 @@ describe('WalletProvider pages', () => {
     afterEach(() => {
         for (const effect of pageState.effects) effect?.cleanup?.();
         pageState.pathname = '/';
+        pageState.v2 = false;
         pageState.slots = [];
         pageState.effects = [];
         pageState.events = [];
@@ -155,6 +158,21 @@ describe('WalletProvider pages', () => {
         expect(pageState.connectors).toBe(0);
         expect(pageState.addEventListener).not.toHaveBeenCalled();
         expect(value).toMatchObject({ accountId: null, isReady: true });
+    });
+
+    it('skips the V1 wallet on V2 Discover but restores it when navigating to V1 Watch', async () => {
+        pageState.v2 = true;
+        pageState.pathname = '/discover';
+        expect(render().isReady).toBe(true);
+        expect(pageState.connectors).toBe(0);
+        expect(pageState.addEventListener).not.toHaveBeenCalled();
+
+        pageState.pathname = '/watch';
+        pageState.getConnectedWallet.mockResolvedValue(restoredSession);
+        expect(render().isReady).toBe(false);
+        await vi.waitFor(() => expect(pageState.dirty).toBe(true));
+        expect(render()).toMatchObject({ accountId: 'saved.testnet', isReady: true });
+        expect(pageState.connectors).toBe(1);
     });
 
     it('creates the connector on a V1 page and keeps it after client navigation to a public page', async () => {
