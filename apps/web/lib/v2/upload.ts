@@ -10,16 +10,19 @@ import { KeyPair, PublicKey, actions, buildDelegateAction, encodeDelegateAction 
 import { hasTitleContent } from '../../../../protocol/paid-media-v1/title';
 import { requestDelegateApproval, type OidcEnvironment, type PopupLike } from '../near-auth/oidc';
 import { V2_MEDIA_CONFIG } from '../constants';
-import { readMediaUploadProgress, type MediaJob } from '../media-publication';
+import { formatUsdc, readMediaUploadProgress, type MediaJob } from '../media-publication';
 import {
     STREAM_PROFILE_HASH,
     clearMediaJobSessionKey,
     clearMediaUploadDraft,
+    clearUploadRecovery,
+    fingerprintMediaSource,
     mediaUploadFeeUsdc,
     loadMediaJobSessionKey,
     persistMediaJobSessionKey,
     readMediaUploadDraft,
     readStoredUploadDraft,
+    readUploadRecovery,
     parseMediaPriceUsdc,
     requestMediaUploadIntent,
     setUploadDraftFlag,
@@ -258,6 +261,7 @@ async function readJob(deps: UploadDeps, marketContractId: string, jobId: string
 export function clearStudioUpload(accountId: string, jobId: string) {
     if (readStoredUploadDraft(accountId)?.jobId === jobId) clearMediaUploadDraft(accountId);
     clearMediaJobSessionKey(accountId, jobId);
+    clearUploadRecovery(accountId, jobId);
 }
 
 /**
@@ -266,15 +270,37 @@ export function clearStudioUpload(accountId: string, jobId: string) {
  */
 export async function checkStudioUpload(view: ViewContract, contractId: string, accountId: string, file: File) {
     const stored = readStoredUploadDraft(accountId);
-    if (!stored) return null;
-    const job = await view<MediaJobView | null>(contractId, 'get_media_job', { job_id: stored.jobId });
-    if (!job && stored.stage === 'payment_pending' && !stored.paymentAttempted) return null;
+    const recovery = readUploadRecovery(accountId);
+    const jobId = recovery?.jobId ?? stored?.jobId;
+    if (!jobId) return null;
+    const job = await view<MediaJobView | null>(contractId, 'get_media_job', { job_id: jobId });
+    if (recovery && stored?.jobId !== jobId) {
+        if (!job) throw new UploadError('upload_not_confirmed');
+        if (job.job_id !== jobId || job.creator_id !== accountId) throw new UploadError('livepeer_paid_job_conflict');
+        if (job.status === 'Published') {
+            clearStudioUpload(accountId, jobId);
+            return null;
+        }
+        requireStreamJob(job);
+        if (job.status !== 'Authorized') throw new UploadError('upload_not_confirmed');
+        if (job.expected_source_bytes !== String(file.size) || await fingerprintMediaSource(file) !== recovery.sourceFingerprintSha256) {
+            throw new UploadError('livepeer_resume_file_mismatch');
+        }
+        const price = formatUsdc(job.price_usdc);
+        writeMediaUploadDraft(accountId, {
+            schema: 'youtick.stream-ui-draft.v2', jobId, stage: 'authorized', paymentAttempted: true,
+            sourceName: file.name, sourceBytes: file.size, sourceLastModified: file.lastModified,
+            sourceFingerprintSha256: recovery.sourceFingerprintSha256, title: job.title, price,
+        });
+        return { state: 'paid', jobId, title: job.title, price, processing: false };
+    }
+    if (!job && !recovery && stored?.stage === 'payment_pending' && !stored.paymentAttempted) return null;
     const draft = await readMediaUploadDraft(accountId, file);
-    if (job?.status === 'Published' && job.creator_id === accountId && job.job_id === stored.jobId && !draft) {
-        clearStudioUpload(accountId, stored.jobId);
+    if (job?.status === 'Published' && job.creator_id === accountId && job.job_id === jobId && !draft) {
+        clearStudioUpload(accountId, jobId);
         return null;
     }
-    if (!draft || draft.jobId !== stored.jobId) throw new UploadError('livepeer_resume_file_mismatch');
+    if (!draft || draft.jobId !== jobId) throw new UploadError('livepeer_resume_file_mismatch');
     if (job && (job.job_id !== draft.jobId || job.creator_id !== accountId || job.title !== draft.title
         || job.price_usdc !== parseMediaPriceUsdc(draft.price) || job.expected_source_bytes !== String(file.size))) {
         throw new UploadError('livepeer_paid_job_conflict');
@@ -361,7 +387,7 @@ export async function authorizeV2PaidJob(input: {
         const nonce = key.nonce + 1n;
         const maxBlockHeight = key.blockHeight + DELEGATE_TTL_BLOCKS;
         const bytes = uploadDelegateBytes({ senderId: session.accountId, publicKey: session.publicKey, usdcContractId: input.usdcContractId, args, nonce, maxBlockHeight });
-        // The key is kept before the approval, so a closed tab can still finish the upload it paid for.
+        // This tab can reuse its key after a reload. A new tab requests a replacement for the same job.
         if (!existing) persistMediaJobSessionKey(session.accountId, input.jobId, keyPair, uploadKeyExpiresAtMs);
         input.signal?.throwIfAborted();
         await relayApproval({ config, session, popup: input.popup, redirectUri: input.redirectUri, deps, path: '/v1/uploads', alreadyDone: ['job_exists'] },

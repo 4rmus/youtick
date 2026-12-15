@@ -2,8 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { PublishedUpload, UploadForm, studioPrice, uploadErrorMessage } from '@/components/v2/UploadForm';
-import { STREAM_PROFILE_HASH, fingerprintMediaSource, readStoredUploadDraft, writeMediaUploadDraft } from '@/lib/media-upload';
-import { checkStudioUpload, validUploadTitle } from '@/lib/v2/upload';
+import { STREAM_PROFILE_HASH, fingerprintMediaSource, readStoredUploadDraft, setUploadDraftFlag, writeMediaUploadDraft } from '@/lib/media-upload';
+import { checkStudioUpload, clearStudioUpload, validUploadTitle } from '@/lib/v2/upload';
 
 vi.mock('next/image', () => ({ default: () => null }));
 vi.mock('@/lib/constants', async (original) => {
@@ -85,6 +85,44 @@ describe('Studio recovery', () => {
             sourceFingerprintSha256: await fingerprintMediaSource(file), title: job.title, price: '5',
         });
     }
+    it('resumes after closing the tab without persisting the file details or another account’s draft', async () => {
+        await save('payment_pending');
+        expect(localStorage.length).toBe(0);
+        setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true);
+        sessionStorage.clear();
+        const view = vi.fn().mockResolvedValue(job);
+        const check = (picked: File) => checkStudioUpload(view, 'market.testnet', job.creator_id, picked);
+        expect(await checkStudioUpload(view, 'market.testnet', 'other.testnet', file)).toBeNull();
+        expect(view).not.toHaveBeenCalled();
+        await expect(check(new File(['other'], file.name, { lastModified: 42 }))).rejects.toThrow('livepeer_resume_file_mismatch');
+        view.mockResolvedValueOnce(null);
+        await expect(check(file)).rejects.toThrow('upload_not_confirmed');
+        view.mockResolvedValueOnce({ ...job, profile_config_sha256: '0'.repeat(64) });
+        await expect(check(file)).rejects.toThrow('livepeer_paid_job_conflict');
+        await expect(check(file)).resolves.toMatchObject({ state: 'paid', jobId: job.job_id, title: 'Film', price: '5' });
+        expect(readStoredUploadDraft(job.creator_id)?.jobId).toBe(job.job_id);
+        expect(JSON.parse(localStorage.getItem(localStorage.key(0)!)!)).toEqual({
+            jobId: job.job_id, sourceFingerprintSha256: await fingerprintMediaSource(file),
+        });
+        clearStudioUpload(job.creator_id, job.job_id);
+        expect(localStorage.length).toBe(0);
+    });
+
+    it('holds the payment when the recovery marker cannot be saved', async () => {
+        await save('payment_pending');
+        vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('storage unavailable'); });
+        expect(() => setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true)).toThrow('livepeer_draft_write_failed');
+        expect(readStoredUploadDraft(job.creator_id)?.paymentAttempted).toBeFalsy();
+    });
+
+    it('does not leave an unsubmitted payment behind when the tab cannot save its draft', async () => {
+        await save('payment_pending');
+        vi.mocked(sessionStorage.setItem).mockImplementationOnce(() => { throw new Error('storage unavailable'); });
+        expect(() => setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true)).toThrow('livepeer_draft_write_failed');
+        expect(localStorage.length).toBe(0);
+        expect(readStoredUploadDraft(job.creator_id)?.paymentAttempted).toBeFalsy();
+    });
+
     it('restores a matching job only for the original file and creator', async () => {
         await save('uploading');
         const view = vi.fn(async () => job);

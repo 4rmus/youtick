@@ -143,6 +143,32 @@ function draftStorage(accountId: string) {
     return { storage: sessionStorage, key: `${MEDIA_DRAFT_STORAGE_PREFIX}${accountId}` };
 }
 
+// Only the payment reference and file fingerprint survive a closed tab. Keys stay in sessionStorage.
+type UploadRecovery = Pick<MediaUploadDraft, 'jobId' | 'sourceFingerprintSha256'>;
+
+function recoveryKey(accountId: string): string {
+    return `youtick:stream-recovery:${NEAR_NETWORK}:${NEAR_CONFIG.marketContractId}:${accountId}`;
+}
+
+export function readUploadRecovery(accountId: string): UploadRecovery | null {
+    try {
+        const raw = localStorage.getItem(recoveryKey(accountId));
+        if (raw === null) return null;
+        const value = JSON.parse(raw);
+        if (typeof value?.jobId === 'string' && JOB_ID_PATTERN.test(value.jobId)
+            && typeof value.sourceFingerprintSha256 === 'string' && /^[0-9a-f]{64}$/.test(value.sourceFingerprintSha256)) {
+            return value;
+        }
+    } catch {
+        // A storage error must not turn an unconfirmed payment into a new job.
+    }
+    throw new Error('livepeer_draft_read_failed');
+}
+
+export function clearUploadRecovery(accountId: string, jobId: string): void {
+    if (readUploadRecovery(accountId)?.jobId === jobId) localStorage.removeItem(recoveryKey(accountId));
+}
+
 export function readStoredUploadDraft(accountId: string): MediaUploadDraft | null {
     try {
         return requireStoredUploadDraft(accountId);
@@ -213,7 +239,22 @@ export function clearMediaUploadDraft(accountId: string): void {
 
 export function setUploadDraftFlag(accountId: string, jobId: string, flag: 'paymentAttempted' | 'keyReplacementPending', value: boolean): void {
     const draft = requireStoredUploadDraft(accountId, jobId);
-    writeMediaUploadDraft(accountId, { ...draft, [flag]: value });
+    const markPayment = flag === 'paymentAttempted' && value;
+    const recovery = markPayment && readUploadRecovery(accountId);
+    if (recovery && recovery.jobId !== jobId) throw new Error('livepeer_pending_upload_exists');
+    const createMarker = markPayment && !recovery;
+    try {
+        if (createMarker) {
+            writeCheckedUploadStorage(localStorage, recoveryKey(accountId), JSON.stringify({
+                jobId, sourceFingerprintSha256: draft.sourceFingerprintSha256,
+            }));
+        }
+        writeMediaUploadDraft(accountId, { ...draft, [flag]: value });
+    } catch (error) {
+        // A failed write stops the relay. Keep any marker from a previous attempt.
+        if (createMarker) clearUploadRecovery(accountId, jobId);
+        throw error;
+    }
 }
 
 export function advanceMediaUploadDraftStage(accountId: string, jobId: string, stage: UploadRecoveryStage): void {
