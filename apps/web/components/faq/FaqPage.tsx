@@ -48,6 +48,12 @@ export function FaqPage({ locale }: { locale: FaqLocale }) {
                         <h2 className="text-xl font-semibold leading-snug tracking-[-0.015em] text-white sm:text-2xl lg:col-span-5">{entry.question}</h2>
                         <div className="space-y-4 text-[16.5px] leading-relaxed text-zinc-300 lg:col-span-7">
                             {entry.answers.map((answer) => <p key={answer}>{answer}</p>)}
+                            {entry.details && (
+                                <details className="space-y-3">
+                                    <summary className="min-h-11 cursor-pointer py-2 font-medium text-white">{entry.details.title}</summary>
+                                    {entry.details.paragraphs.map((text) => <p key={text}>{text}</p>)}
+                                </details>
+                            )}
                             {entry.id === 'artist-share' && copy.revenue && <RevenueExample copy={copy.revenue} />}
                             {entry.link && (
                                 <Link href={entry.link.href} className={publicPage.link}>

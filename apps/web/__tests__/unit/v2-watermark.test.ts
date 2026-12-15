@@ -46,6 +46,7 @@ describe('V2 ticket player overlay copy', () => {
         }));
         expect(html).toContain('Your ticket code A1B2-C3D4 is shown over the video while it plays.');
         expect(html).toContain('Starting playback uses your ticket.');
+        expect(html).toContain('watch again while the title is on youtick');
         expect(html).toMatch(/<button[^>]*aria-describedby=/);
         expect(html).not.toMatch(/<video[^>]* (?:src|autoPlay)=/i);
         const repeat = renderToStaticMarkup(React.createElement(TicketPlayer, {

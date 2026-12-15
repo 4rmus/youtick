@@ -228,7 +228,7 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
                     </div>
                     <nav aria-label={locale === 'tr' ? 'Bilgi' : 'Information'} className="grid grid-cols-2 content-start gap-x-4 sm:grid-cols-[repeat(2,max-content)] sm:gap-x-12 md:justify-end">
                         {links.map((link) => <Link key={link.href} href={link.href} className={footerLink}>{link.label}</Link>)}
-                        <a href="mailto:contact@youtick.net" className={footerLink}>{copy.footer.support}</a>
+                        <a href="mailto:contact@youtick.net" className={cn(footerLink, 'max-[360px]:col-span-2')}>{copy.footer.support}</a>
                     </nav>
                 </div>
                 <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6 text-sm">

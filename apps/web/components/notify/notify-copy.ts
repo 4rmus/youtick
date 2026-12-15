@@ -15,6 +15,7 @@ export type NotifyCopy = {
     sending: string;
     sent: { title: string; body: string };
     unavailable: string;
+    verificationFailed: string;
     errors: Record<OpeningNoticeError, string> & { verification_pending: string };
     back: string;
 };
@@ -33,12 +34,13 @@ export const notifyCopy = {
             title: 'Thank you',
             body: 'We will write to you once, when youtick opens.',
         },
-        unavailable: 'The sign-up form is not available at the moment. You can write to us instead, and we will tell you when youtick opens:',
+        unavailable: 'Email us “Notify me when youtick opens” and we’ll write to you once.',
+        verificationFailed: 'Verification failed.',
         errors: {
             invalid_request: 'Please enter a valid email address.',
             consent_required: 'Please tick the box so we can write to you.',
             verification_failed: 'The security check did not pass. Please try again.',
-            verification_pending: 'Waiting for verification. If it stalls, email us at',
+            verification_pending: 'Checking the form. If this takes too long, email us at',
             rate_limited: 'Too many attempts. Please wait a minute and try again.',
             unavailable: 'Your request could not be sent. Try again or email us at',
         },
@@ -57,12 +59,13 @@ export const notifyCopy = {
             title: 'Teşekkürler',
             body: 'youtick açıldığında sana bir kez yazacağız.',
         },
-        unavailable: 'Kayıt formu şu anda kullanılamıyor. Bunun yerine bize yazabilirsin; youtick açıldığında haber veririz:',
+        unavailable: 'Açılıştan haberdar olmak için bize “Açılışta bana haber ver” yazabilirsin.',
+        verificationFailed: 'Doğrulama tamamlanamadı.',
         errors: {
             invalid_request: 'Lütfen geçerli bir e-posta adresi gir.',
             consent_required: 'Sana yazabilmemiz için lütfen kutuyu işaretle.',
             verification_failed: 'Güvenlik kontrolü tamamlanamadı. Lütfen tekrar dene.',
-            verification_pending: 'Doğrulama bekleniyor. Uzun sürerse bize yazabilirsin.',
+            verification_pending: 'Form doğrulanıyor. Uzun sürerse bize e-postayla ulaşabilirsin.',
             rate_limited: 'Çok fazla deneme yapıldı. Bir dakika bekleyip tekrar dene.',
             unavailable: 'İstek gönderilemedi. Tekrar deneyebilir veya bize yazabilirsin.',
         },

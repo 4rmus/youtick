@@ -91,25 +91,28 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
             {total && <div role="status">
                 {report.items.length ? <dl className="mb-3 grid grid-cols-2 gap-4 border-y border-white/15 py-4 lg:grid-cols-4">
                     {[
-                        [tr ? 'Satılan bilet' : 'Tickets sold', total.tickets],
-                        [tr ? 'İzleme izni' : 'Viewing authorizations', total.starts],
+                        [tr ? 'Toplam bilet satışı' : 'Total tickets sold', total.tickets],
+                        [tr ? 'İlk oynatma izni verilen biletler' : 'Tickets approved for first playback', total.starts],
                         [tr ? 'Kesinleşen · USDC' : 'Settled · USDC', amount(total.settled)],
                         [tr ? 'Bekleyen · USDC' : 'Pending · USDC', amount(total.pending)],
-                    ].map(([label, value]) => <div key={label} className="min-w-0">
+                    ].map(([label, value]) => <div key={label} className="flex min-w-0 flex-col justify-between">
                         <dt className="text-sm text-zinc-300">{label}</dt>
                         <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-2xl">{value}</dd>
                     </div>)}
                 </dl> : <p>{tr ? 'Raporda henüz eser kaydı yok.' : 'No screenings in the report yet.'}</p>}
                 <p className="text-sm text-zinc-300">{tr
-                    ? `Satışlara ${total.reversed} iade veya iptal dahil. Kart gelirleri hariç.`
+                    ? `Toplam satışa ${total.reversed} iade veya iptal dahil. Kart gelirleri hariç.`
                     : `Sales include ${total.reversed} refunds or cancellations. Card revenue is excluded.`}</p>
+                <p className="mt-1 text-sm text-zinc-300">{tr
+                    ? 'Video açılmasa da ilk oynatma izni verilen biletlerin sayısı artabilir.'
+                    : 'A ticket can count towards first playback approvals even if the video never starts.'}</p>
                 <details className="group text-sm text-zinc-300">
                     <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-white">
                         {tr ? 'Rakamlar ne anlama geliyor?' : 'What do the numbers mean?'}<ChevronDown className="size-4 group-open:rotate-180" />
                     </summary>
                     <p className="max-w-prose leading-relaxed">{tr
-                        ? 'İzleme izni, ilk oynatma için izin kaydı bulunan bilet sayısıdır. Videonun izlendiğini veya tamamlandığını göstermez. Bekleyen pay iadelerle değişebilir ve kaldırılan eserleri kapsamaz. Kesinleşen pay daha önce çekilen tutarları da içerir.'
-                        : 'Viewing authorizations count tickets with a recorded first playback authorization. They do not prove a playback or completion. Pending shares exclude removed works and may change after refunds. Settled shares include prior withdrawals.'}</p>
+                        ? 'Her bilet için yalnızca ilk oynatma izni sayılır. Bu sayı videonun izlendiğini veya tamamlandığını göstermez. Bekleyen pay iadelerle değişebilir ve kaldırılan eserleri kapsamaz. Kesinleşen pay daha önce çekilen tutarları da içerir.'
+                        : 'Each ticket counts once when first approved for playback. This does not measure views or completed screenings. Pending shares exclude removed works and may change after refunds. Settled shares include prior withdrawals.'}</p>
                     <p className="mt-2 max-w-prose leading-relaxed">{tr
                         ? `Kartla alınan ${total.cards} bilet satış sayısına dahil. Burada yalnızca USDC ile alınan biletlerdeki payını görürsün.`
                         : `Sales include ${total.cards} card tickets. Shares cover only tickets paid in USDC.`}</p>
@@ -140,12 +143,12 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                     {report && <div className="mt-4 border-t border-white/10 pt-4 text-sm [overflow-wrap:anywhere]">
                         {stats ? <dl className="grid grid-cols-6 gap-x-2 gap-y-3 sm:grid-cols-5">
                             {[
-                                [tr ? 'Satılan bilet' : 'Tickets sold', stats.tickets],
+                                [tr ? 'Toplam bilet satışı' : 'Total tickets sold', stats.tickets],
                                 [tr ? 'İade / iptal' : 'Reversed', stats.reversed],
-                                [tr ? 'İzleme izni' : 'Authorized', stats.starts],
+                                [tr ? 'İlk oynatma izni' : 'First playback approvals', stats.starts],
                                 [tr ? 'Kesinleşen' : 'Settled', usdc(stats.settled)],
                                 [tr ? 'Bekleyen' : 'Pending', usdc(stats.pending)],
-                            ].map(([label, value], i) => <div key={label} className={i < 3 ? 'max-sm:col-span-2' : 'max-sm:col-span-3'}>
+                            ].map(([label, value], i) => <div key={label} className={`flex flex-col justify-between ${i < 3 ? 'max-sm:col-span-2' : 'max-sm:col-span-3'}`}>
                                 <dt className="text-xs text-zinc-400">{label}</dt>
                                 <dd className="mt-1 font-medium tabular-nums">{value}</dd>
                             </div>)}

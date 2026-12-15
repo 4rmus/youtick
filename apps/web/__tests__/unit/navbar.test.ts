@@ -2,13 +2,13 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const navState = vi.hoisted(() => ({ turkish: false, v2: false, publicTestnetVideoV1: false, menuOpen: false, pathname: '/', accountId: 'creator.testnet' as string | null, connect: vi.fn(), signOut: vi.fn() }));
+const navState = vi.hoisted(() => ({ turkish: false, v2: false, closed: false, publicTestnetVideoV1: false, menuOpen: false, pathname: '/', accountId: 'creator.testnet' as string | null, connect: vi.fn(), signOut: vi.fn() }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), useState: () => [navState.menuOpen, vi.fn()] }));
 
 vi.mock('@/hooks/useBrowserLanguages', () => ({ useBrowserLanguages: () => ({ turkish: navState.turkish }) }));
 vi.mock('next/navigation', () => ({ usePathname: () => navState.pathname }));
 vi.mock('@/lib/v2/config', async original => ({ ...await original<typeof import('@/lib/v2/config')>(), v2Config: () => navState.v2 ? { marketContractId: 'market.testnet' } : null }));
-vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { enablePaidMediaLivepeerV1: true, get publicTestnetVideoV1() { return navState.publicTestnetVideoV1; } } }));
+vi.mock('@/lib/constants', () => ({ NEAR_CONFIG: { marketContractId: 'market.testnet' }, LAUNCH_STAGE: 'prova', FEATURE_FLAGS: { get enablePaidMediaLivepeerV1() { return !navState.closed; }, get publicTestnetVideoV1() { return navState.publicTestnetVideoV1; } } }));
 vi.mock('@/components/providers/WalletProvider', () => ({
     useWallet: () => ({
         accountId: navState.accountId,
@@ -18,13 +18,33 @@ vi.mock('@/components/providers/WalletProvider', () => ({
     }),
 }));
 
+import { RuntimeClosed } from '@/components/RuntimeClosed';
 import { Navbar } from '@/components/Navbar';
 import { LegalFooter } from '@/components/legal/LegalFooter';
 
 describe('Navbar', () => {
     afterEach(() => {
-        navState.turkish = false; navState.v2 = false; navState.publicTestnetVideoV1 = false; navState.menuOpen = false; navState.pathname = '/'; navState.accountId = 'creator.testnet';
+        navState.closed = navState.turkish = false; navState.v2 = false; navState.publicTestnetVideoV1 = false; navState.menuOpen = false; navState.pathname = '/'; navState.accountId = 'creator.testnet';
         vi.clearAllMocks();
+    });
+
+    it.each(['/discover', '/watch', '/upload', '/profile'])('offers working public actions while %s is closed', pathname => {
+        navState.closed = true;
+        navState.accountId = null;
+        navState.pathname = pathname;
+        for (const tr of [true, false]) {
+            navState.turkish = tr;
+            const prefix = tr ? '/tr' : '';
+            const screen = renderToStaticMarkup(React.createElement(RuntimeClosed));
+            const menu = renderToStaticMarkup(React.createElement(Navbar));
+            const footer = renderToStaticMarkup(React.createElement(LegalFooter, { lang: 'en' }));
+            expect(screen).toContain(`href="${prefix}/notify"`);
+            expect(screen).toContain(`href="${prefix}/apply"`);
+            expect(menu).toContain(`href="${prefix}/apply"`);
+            expect(menu).toContain(`href="${prefix}/faq"`);
+            expect(menu).not.toMatch(/Connect|href="\/(upload|discover)"/);
+            expect(footer).toContain(`href="${prefix}/report"`);
+        }
     });
 
     it.each(['/discover', '/tickets', '/tickets/buy', '/studio', '/invite'])('links to V2 tickets without a competing wallet login on %s', (pathname) => {

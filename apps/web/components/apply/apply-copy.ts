@@ -33,6 +33,7 @@ export type ApplyCopy = {
     sending: string;
     sent: { title: string; body: string };
     unavailable: string;
+    verificationFailed: string;
     errors: Record<CreatorApplicationError, string> & { verification_pending: string };
     back: string;
 };
@@ -68,19 +69,20 @@ export const applyCopy = {
         },
         consent: 'youtick may email me about this application. My details are handled as described in the privacy notice.',
         privacyLink: 'Privacy notice (new tab)',
-        assurance: 'Applying creates no account and commits you to nothing.',
+        assurance: 'Applying doesn’t create an account or commit you to anything.',
         submit: 'Send application',
         sending: 'Sending…',
         sent: {
             title: 'Application received',
             body: 'Thank you. Look for our reply by email within a few working days.',
         },
-        unavailable: 'The application form is not available at the moment. Instead, email your name, country and a link to your work to',
+        unavailable: 'Email us your name, country, type of work and a link to your work.',
+        verificationFailed: 'Verification failed.',
         errors: {
-            invalid_request: 'Please check the fields: every required field must be filled in, and the link must start with https://.',
+            invalid_request: 'Fill in all required fields and check that your link starts with https://.',
             consent_required: 'Please tick the box so we can reply to you.',
             verification_failed: 'The security check did not pass. Please try again.',
-            verification_pending: 'Waiting for verification. If it stalls, email us at',
+            verification_pending: 'Checking the form. If this takes too long, email us at',
             rate_limited: 'Too many attempts. Please wait a minute and try again.',
             unavailable: 'Your application could not be sent. Try again or email us at',
         },
@@ -116,19 +118,20 @@ export const applyCopy = {
         },
         consent: 'youtick bu başvuruyla ilgili bana e-posta gönderebilir. Bilgilerim gizlilik bildiriminde anlatıldığı şekilde işlenir.',
         privacyLink: 'Gizlilik bildirimi (İngilizce, yeni sekme)',
-        assurance: 'Başvuru hesap açmaz ve seni hiçbir şeye bağlamaz.',
+        assurance: 'Başvurunca hesap açılmaz. Herhangi bir taahhütte bulunmazsın.',
         submit: 'Başvuruyu gönder',
         sending: 'Gönderiliyor…',
         sent: {
             title: 'Başvurun alındı',
-            body: 'Teşekkürler. Birkaç iş günü içinde e-postanı kontrol et.',
+            body: 'Birkaç iş günü içinde sana e-postayla yanıt vereceğiz.',
         },
-        unavailable: 'Başvuru formu şu anda kullanılamıyor. Bunun yerine adını, ülkeni ve eserine bir bağlantıyı şu adrese gönder:',
+        unavailable: 'Başvurunu e-postayla gönder. Adını, ülkeni, eserin türünü ve bağlantısını ekle.',
+        verificationFailed: 'Doğrulama tamamlanamadı.',
         errors: {
-            invalid_request: 'Lütfen alanları kontrol et: zorunlu alanların hepsi dolu olmalı ve bağlantı https:// ile başlamalı.',
+            invalid_request: 'Zorunlu alanları doldur ve bağlantının https:// ile başladığını kontrol et.',
             consent_required: 'Sana dönebilmemiz için lütfen kutuyu işaretle.',
             verification_failed: 'Güvenlik kontrolü tamamlanamadı. Lütfen tekrar dene.',
-            verification_pending: 'Doğrulama bekleniyor. Uzun sürerse bize yazabilirsin.',
+            verification_pending: 'Form doğrulanıyor. Uzun sürerse bize e-postayla ulaşabilirsin.',
             rate_limited: 'Çok fazla deneme yapıldı. Bir dakika bekleyip tekrar dene.',
             unavailable: 'Başvuru gönderilemedi. Tekrar deneyebilir veya bize yazabilirsin.',
         },

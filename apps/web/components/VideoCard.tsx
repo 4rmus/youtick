@@ -27,7 +27,7 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
     const config = v2Config();
     const href = publicationHref(publication.publication_id);
     if (config && href) {
-        const { price } = ticketOffer(publication, languages, config.paymentServiceUrl);
+        const { price, cryptoRail } = ticketOffer(publication, languages, config.paymentServiceUrl);
         const tr = /^tr(?:-|$)/i.test(languages?.[0] ?? '');
         const info = screeningInfo(publication, NEAR_CONFIG.marketContractId);
         const artist = artistName ?? info?.artist.name ?? (/^[a-f0-9]{64}$/.test(publication.creator_id) ? null : publication.creator_id);
@@ -35,6 +35,7 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
         const details = [artist, work?.genre?.[tr ? 'tr' : 'en'], work?.durationMinutes && `${work.durationMinutes} ${tr ? 'dk' : 'min'}`].filter(Boolean).join(' · ');
         const availability = <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
             <Ticket aria-hidden="true" className="size-4 shrink-0 text-indigo-300" />
+            {price && !cryptoRail && (tr ? 'Ara toplam · ' : 'Subtotal · ')}
             {languages === null ? '…' : price ? displayPrice(price, tr) : (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}
         </span>;
 

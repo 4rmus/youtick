@@ -9,7 +9,7 @@ import { useWallet } from '@/components/providers/WalletProvider';
 import { Button } from '@/components/ui/button';
 import { frame } from '@/components/ui/styles';
 import { faqHref, getLandingCopy, getLandingCtas, landingHomeHref, landingNavSections, type LandingLocale } from '@/components/landing/landing-copy';
-import { LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
+import { isClosedViewerPage, LANDING_NAV_PATHS } from '@/components/landing/landing-paths';
 import { openingProgrammeMode } from '@/components/landing/opening-programme';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { TURKISH_APP_TITLES } from '@/lib/v2/page-titles';
@@ -61,6 +61,7 @@ function TicketNavigation({ pathname, market }: { pathname: string; market: stri
 
 export function Navbar() {
     const pathname = usePathname();
+    const { turkish } = useBrowserLanguages();
     const { accountId, connect, isReady, signOut } = useWallet();
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     if (Object.hasOwn(TURKISH_APP_TITLES, pathname)) {
@@ -68,8 +69,9 @@ export function Navbar() {
         if (config) return <TicketNavigation pathname={pathname} market={config.marketContractId} />;
     }
     // The public pages use the landing navigation in their own language.
+    const closed = isClosedViewerPage(pathname);
     const isLanding = LANDING_NAV_PATHS.includes(pathname);
-    const locale: LandingLocale = TURKISH_PATHS.includes(pathname) ? 'tr' : 'en';
+    const locale: LandingLocale = TURKISH_PATHS.includes(pathname) || (closed && turkish) ? 'tr' : 'en';
     const copy = getLandingCopy(locale, LAUNCH_STAGE);
     const ctas = getLandingCtas(locale, LAUNCH_STAGE);
     const landingHome = landingHomeHref(locale);
@@ -78,9 +80,10 @@ export function Navbar() {
     const otherLocale: LandingLocale = locale === 'tr' ? 'en' : 'tr';
     const appLinks = accountId ? LINKS : LINKS.filter((link) => link.href !== '/profile');
 
-    if (isLanding && !accountId) {
+    if (closed || (isLanding && !accountId)) {
         const showNotice = ![landingHome, ctas.primary.href, ctas.secondary.href].includes(pathname);
         const links = [
+            ...(closed ? [ctas.secondary] : []),
             ...sections.map(({ hash, label }) => ({ href: `${landingHome}#${hash}`, label })),
             { href: faqHref(locale), label: locale === 'tr' ? 'SSS' : 'FAQ' },
         ].map(({ href, label }) => (
@@ -94,7 +97,7 @@ export function Navbar() {
             </Link>
         ));
         return (
-            <nav className="sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
+            <nav lang={locale} className="sticky top-0 z-40 border-b border-white/10 bg-background/95 backdrop-blur-lg">
                 {/* The same grid as the landing (components/landing/LandingPage.tsx), so the wordmark lines up with the page. */}
                 <div className={`${frame} flex min-h-16 items-center justify-between gap-2 py-2`}>
                     <Link href={landingHome} className="inline-flex min-h-11 items-center text-[22px]"><BrandWordmark /></Link>
@@ -172,7 +175,7 @@ export function Navbar() {
                             </Button>
                         </div>
                     ) : (
-                        <Button className="rounded-full" disabled={!isReady} onClick={() => void connect()}>Connect</Button>
+                        <Button className="rounded-full" disabled={!isReady} onClick={() => void connect()}>{copy.nav.connect}</Button>
                     )}
                 </div>
 
@@ -215,7 +218,7 @@ export function Navbar() {
                             <button type="button" onClick={() => void signOut()} className="min-h-11 rounded-md font-medium text-near-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-red">{disconnect}</button>
                         </div>
                     ) : (
-                        <button type="button" disabled={!isReady} onClick={() => void connect()} className="min-h-11 rounded-md text-left font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green disabled:opacity-50">Connect</button>
+                        <button type="button" disabled={!isReady} onClick={() => void connect()} className="min-h-11 rounded-md text-left font-bold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-near-green disabled:opacity-50">{copy.nav.connect}</button>
                     )}
                 </div>
             )}

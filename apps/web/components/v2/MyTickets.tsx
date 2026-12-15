@@ -236,8 +236,8 @@ export function MyTickets() {
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
                     {!showingPlayer && (ticket.rail === 'card' ? <details className="ticket-rule group w-full pt-1 text-sm">
                         <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
-                        <p className="text-zinc-300">{turkish ? 'İade için bilet kodunla destek ekibine yaz. Onaylanan tutar ödeme yaptığın karta döner. Yanıtı e-postayla takip edebilirsin.'
-                            : 'Email support with your ticket code. Approved refunds go to your original card. Follow the response by e-mail.'}</p>
+                        <p className="text-zinc-300">{turkish ? 'İade istemek için bilet kodunla destek ekibine e-posta gönder. Video açılmadıysa sorunu anlat. Onaylanan tutar ödeme yaptığın karta döner.'
+                            : 'To request a refund, email support with your ticket code. If the video didn’t play, describe the problem. Approved refunds go back to the card you used.'}</p>
                         <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {watermarkCode(ticket.ticket_id)}</p>
                         <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:contact@youtick.net?subject=Ticket%20${watermarkCode(ticket.ticket_id)}`}>contact@youtick.net</a>
                     </details> : <RefundRequest binding={{ network: config.auth.network, contractId: config.marketContractId }}

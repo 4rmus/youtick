@@ -25,6 +25,17 @@ afterEach(() => {
     work.availability = 'ACTIVE';
 });
 
+it.each([true, false])('explains reversals and playback permissions outside report details (tr=%s)', tr => {
+    details.mockReturnValue({ data: null });
+    const report = { creator, market: 'market.testnet', asOfMs: 1000, items: [
+        { publication: work.publication_id, generation: 1, tickets: 4, starts: 2, reversed: 2, cards: 0, pending: '0', settled: '0' },
+    ] };
+    const html = renderToStaticMarkup(createElement(CreatorDashboard, { creator, tr, select: vi.fn(), back: vi.fn(), report, setReport: vi.fn() }));
+    const visible = html.split('<details')[0];
+    expect(visible).toContain(tr ? '2 iade veya iptal' : 'Sales include 2 refunds or cancellations');
+    expect(visible).toContain(tr ? 'Video açılmasa da' : 'even if the video never starts');
+});
+
 it('offers completion for a confirmed missing credit in either language, including paused works', () => {
     details.mockReturnValue({ data: null });
     expect(render()).toContain('Sanatçı adı eksik');

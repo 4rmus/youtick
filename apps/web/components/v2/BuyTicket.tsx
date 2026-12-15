@@ -49,7 +49,7 @@ const ERRORS: Record<string, string> = {
     buyer_country_unknown: 'Card payment is not available from your connection (for example through a VPN). Please try again without it.',
     provider_unavailable: 'The card payment service is not reachable right now. Please try again in a few minutes.',
     checkout_unavailable: 'The card payment service is not reachable right now. Please try again in a few minutes.',
-    card_order_closed: 'This payment was closed. Please start again.',
+    card_order_closed: 'The payment form closed. If you paid, check My tickets before trying again.',
     card_payment_cancelled: 'This card order was cancelled. Contact support if you were charged.',
     card_payment_timeout: 'Card payment status could not be confirmed.',
     card_void_pending: 'A card reversal is in progress.',
@@ -169,7 +169,13 @@ function Checkout({ publicationId, track }: {
         if (balanceLow && cryptoRail) track('balance_low');
     }, [onSale, signedIn, ownership.data?.owned, balanceLow, cryptoRail, track]);
 
-    if (!valid) return <ScreenState icon={<Ticket className="h-7 w-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
+    const missing = <ScreenState icon={<Ticket className="size-7" />}
+        title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'}
+        description={turkish ? 'Sanatçının paylaştığı bağlantıyı kontrol et. Biletin varsa Biletlerim’e git.'
+            : 'Check the link the artist shared. If you already have a ticket, go to My tickets.'}
+        actions={<Button asChild><Link href="/tickets">{turkish ? 'Biletlerim' : 'My tickets'}</Link></Button>}
+    />;
+    if (!valid) return missing;
     if (languages === null || publication.isLoading) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
     if (publication.isError) {
         return <ScreenState title={turkish ? 'Gösterim yüklenemedi' : 'We couldn’t load this screening'} actions={
@@ -177,7 +183,7 @@ function Checkout({ publicationId, track }: {
         } />;
     }
     const item = publication.data;
-    if (!item || item.publication_id !== publicationId) return <ScreenState icon={<Ticket className="size-7" />} title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'} />;
+    if (!item || item.publication_id !== publicationId) return missing;
     if (state === 'pending' || state === 'done') {
         const done = state === 'done';
         const reversing = error === 'card_void_pending';
@@ -239,22 +245,27 @@ function Checkout({ publicationId, track }: {
                 <span className="flex items-center gap-1.5 text-sm text-zinc-300"><Ticket className="size-4 text-spotlight" aria-hidden="true" />{turkish ? '1 bilet' : '1 ticket'}</span>
                 <h2 className="mt-1 font-semibold [overflow-wrap:anywhere]">{item.title?.trim() || (turkish ? 'Gösterim' : 'Screening')}</h2>
             </div>
-            <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{displayPrice(byCard ? cardPrice! : priceLabel!, turkish)}</strong>
+            <div className="min-w-0 sm:text-right">
+                {byCard && <span className="block text-sm text-zinc-300">{turkish ? 'Ara toplam' : 'Subtotal'}</span>}
+                <strong className="text-2xl tracking-tight [overflow-wrap:anywhere]">{displayPrice(byCard ? cardPrice! : priceLabel!, turkish)}</strong>
+            </div>
         </div>
         <p className="text-sm text-zinc-300">{byCard
-            ? (turkish ? 'Vergi eklenebilir. Son tutarı kart formunda kontrol et.' : 'Tax may be added. Check the total on the card form.')
+            ? (turkish ? 'Ödemeyi onaylamadan önce vergiler dahil toplam tutarı kart formunda kontrol et.' : 'Check the total, including any tax, on the card form before you confirm payment.')
             : (turkish ? 'KDV dahil · youtick bakiyenden ödenir.' : 'VAT included · Paid from your youtick balance.')}</p>
     </div>;
-    const rights = <p className="text-sm leading-relaxed text-zinc-300">{turkish
-        ? 'Eser yayında kaldıkça tekrar izleyebilirsin. İzlemeye başlamadan önce ilk 14 gün içinde cayabilirsin.'
-        : 'Watch again while the work is available. You can cancel within 14 days if you haven’t started playback.'}</p>;
+    const cancellation = turkish
+        ? 'Oynatma başlamadıysa bileti aldığın tarihten itibaren 14 gün içinde cayabilirsin.'
+        : 'You can cancel within 14 days of purchase if playback hasn’t started.';
 
     if (!signedIn) {
         return <ScreeningPage item={item}>
             {price}
             <h2 className="text-xl font-semibold tracking-tight">{turkish ? 'Biletin için giriş yap' : 'Sign in to get your ticket'}</h2>
             <p className="leading-normal text-zinc-300">{turkish ? 'Biletin giriş yaptığın hesaba kaydedilir.' : 'Review the details before you pay. Your ticket stays with your account.'}</p>
-            {rights}
+            <p className="text-sm leading-relaxed text-zinc-300">
+                {turkish ? 'Eser yayında kaldıkça istediğin kadar izleyebilirsin.' : 'Watch as often as you like while the title is on youtick.'} {cancellation}
+            </p>
             <SignInPanel turkish={turkish} />
         </ScreeningPage>;
     }
@@ -351,8 +362,8 @@ function Checkout({ publicationId, track }: {
             </p>)}
         {!cardBusy && <>
             <p className="text-sm leading-relaxed text-zinc-300">
-                {turkish ? 'İzlemeye başlamadıysan 14 gün içinde cayabilirsin. ' : 'Cancel within 14 days if you haven’t started playback. '}
-                {byCard ? (turkish ? 'Kart iadesi için Biletlerim’deki kodla destek al.' : 'For a card refund, contact support with the code in My tickets.')
+                {cancellation}{' '}
+                {byCard ? (turkish ? 'Kart iadesi istemek için Biletlerim’deki bilet kodunla destek ekibine yaz.' : 'To request a card refund, email support with the ticket code in My tickets.')
                     : (turkish ? 'Teknik sorun veya içerik uyuşmazlığı için 27 gün içinde Biletlerim’den başvur. Yanıt süresi 72 saat.'
                         : 'For technical issues or misdescribed content, apply in My tickets within 27 days. We reply within 72 hours.')}
             </p>
