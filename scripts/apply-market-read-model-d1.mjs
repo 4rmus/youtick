@@ -280,6 +280,8 @@ function projectionStatements(db, record, data) {
             UPDATE market_v2_tickets SET payout_credited_to_balance=1, source_block_height=?
             WHERE network=? AND contract_id=? AND ticket_id=? AND source_block_height <= ?
         `, [height, ...scope, data.ticket_id, height])];
+    case 'media_job_card_voided': // Job status stays authoritative in get_media_job.
+        return [];
     case 'device_added':
     case 'device_revoked':
         // Devices are authoritative only through get_ticket; chain_events keeps the raw event.

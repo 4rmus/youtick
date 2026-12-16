@@ -8,6 +8,7 @@ const MAX_BLOCK_BYTES = 16 * 1024 * 1024;
 const EVENT_PREFIX = 'EVENT_JSON:';
 const EVENT_CATALOG = new Set([
     'media_job_authorized',
+    'media_job_card_voided',
     'media_job_upload_key_replaced',
     'publication_finalized',
     'publication_sales_suspended',

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const CATALOG = new Set([
     'media_job_authorized',
+    'media_job_card_voided',
     'media_job_upload_key_replaced',
     'publication_finalized',
     'publication_sales_suspended',
@@ -181,7 +182,7 @@ function applyProjection(record, data, stores) {
             creator_id: requiredAccount(data.account_id),
             generation: requiredPositiveInteger(data.generation),
             expected_source_bytes: requiredDecimal(data.expected_source_bytes),
-            fee_asset: requiredAsset(data.asset),
+            fee_asset: data.asset === 'CARD_USD' ? data.asset : requiredAsset(data.asset),
             fee_amount: requiredDecimal(data.amount),
             upload_public_key_sha256: null,
         });

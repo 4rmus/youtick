@@ -75,6 +75,7 @@ const STREAM_PROFILE_HASH: &str =
 pub enum FeeAsset {
     Usdc,
     Near,
+    CardUsd,
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +105,7 @@ impl StorageKey {
 pub enum MediaJobStatus {
     Authorized,
     Published,
+    Voided,
 }
 
 #[near(serializers = [borsh, json])]
@@ -437,6 +439,17 @@ pub struct PlaybackDevice {
     // None denotes a delegated payment: the Bridge verifies the user's delegate,
     // never the relayer's signer key, before granting playback.
     pub authorizing_public_key: Option<String>,
+}
+
+#[near(serializers = [json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardUploadRequest {
+    pub creator_id: AccountId,
+    pub job_id: String,
+    pub title: String,
+    pub price_usdc: U128,
+    pub expected_source_bytes: U128,
+    pub profile_config_sha256: String,
 }
 
 #[near(serializers = [json])]
@@ -1257,6 +1270,114 @@ impl Contract {
         PromiseOrValue::Value(job)
     }
 
+    /// Preflight for the payment service. Returns USD cents, including the started GB.
+    pub fn get_card_upload_fee(&self, request: CardUploadRequest, operator_id: AccountId) -> U128 {
+        require!(
+            operator_id == self.payment_operator_id,
+            "Wrong payment operator"
+        );
+        require!(!self.new_purchases_paused(), "New purchases are paused");
+        require!(
+            self.public_testnet_beta_state().is_none(),
+            "Public beta requires a sponsored upload quote"
+        );
+        assert_identifier("job_id", &request.job_id);
+        require!(
+            self.media_jobs.get(&request.job_id).is_none(),
+            "Media job already exists"
+        );
+        assert_title(&request.title);
+        assert_profile(PROFILE, &request.profile_config_sha256);
+        require!(
+            request.price_usdc.0 >= MIN_TICKET_PRICE_USDC,
+            "Invalid ticket price"
+        );
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        U128(upload_fee_usdc(request.expected_source_bytes.0) / 10_000)
+    }
+
+    /// A verified card payment reserves one job. Only the creator can install its first
+    /// usable key via replace_upload_key. No operator-supplied key can upload on their behalf.
+    pub fn issue_card_upload(
+        &mut self,
+        request: CardUploadRequest,
+        payment_reference_hmac: String,
+        gross_minor: U128,
+        currency: String,
+    ) -> MediaJob {
+        let cents = self.get_card_upload_fee(request.clone(), env::predecessor_account_id());
+        require!(
+            currency == "USD" && cents == gross_minor,
+            "Incorrect card upload fee"
+        );
+        assert_sha256("payment_reference_hmac", &payment_reference_hmac);
+        require!(
+            !self.card_references.contains(&payment_reference_hmac),
+            "Payment reference already used"
+        );
+        let job = MediaJob {
+            creator_id: request.creator_id,
+            job_id: request.job_id,
+            title: request.title,
+            price_usdc: request.price_usdc,
+            profile_id: PROFILE.into(),
+            profile_config_sha256: request.profile_config_sha256,
+            expected_source_bytes: request.expected_source_bytes,
+            generation: 1,
+            status: MediaJobStatus::Authorized,
+            created_at_ms: env::block_timestamp_ms(),
+            published_at_ms: None,
+            fee_asset: FeeAsset::CardUsd,
+            fee_amount: cents,
+            fee_usd_micro: U128(cents.0 * 10_000),
+            fee_quote_hash: Some(payment_reference_hmac.clone()),
+            upload_public_key: String::new(),
+            upload_key_expires_at_ms: U64(0),
+        };
+        self.card_references.insert(&payment_reference_hmac);
+        self.media_jobs.insert(&job.job_id, &job);
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        emit_media_job_authorized(&job);
+        job
+    }
+
+    /// A reversal cannot silently take down an existing publication or its viewers' tickets.
+    pub fn void_card_upload(
+        &mut self,
+        job_id: String,
+        payment_reference_hmac: String,
+        reason: String,
+    ) {
+        require!(
+            env::predecessor_account_id() == self.payment_operator_id,
+            "Wrong payment operator"
+        );
+        require!(!self.new_purchases_paused(), "New purchases are paused");
+        require!(
+            matches!(reason.as_str(), "refund" | "chargeback"),
+            "Invalid void reason"
+        );
+        let mut job = self.media_jobs.get(&job_id).expect("Media job not found");
+        require!(
+            job.fee_asset == FeeAsset::CardUsd
+                && job.fee_quote_hash.as_ref() == Some(&payment_reference_hmac),
+            "Wrong card upload"
+        );
+        require!(
+            job.status == MediaJobStatus::Authorized,
+            "Upload no longer open"
+        );
+        job.status = MediaJobStatus::Voided;
+        self.media_jobs.insert(&job_id, &job);
+        emit_market_event(
+            "media_job_card_voided",
+            &format!("job:{job_id}:voided"),
+            near_sdk::serde_json::json!({
+                "job_id": job_id, "account_id": job.creator_id, "reason": reason,
+            }),
+        );
+    }
+
     pub fn replace_upload_key(
         &mut self,
         job_id: String,
@@ -1344,7 +1465,7 @@ impl Contract {
             "Only the creator can restart a media job"
         );
         require!(
-            job.status != MediaJobStatus::Published,
+            job.status == MediaJobStatus::Authorized,
             "Published media jobs cannot restart"
         );
         assert_source_bytes(expected_source_bytes.0);
@@ -1377,6 +1498,10 @@ impl Contract {
         require!(submission.ready_at_ms.0 > 0, "ready_at_ms must be positive");
 
         let mut job = self.job_for_generation(&submission.job_id, submission.generation);
+        require!(
+            job.status != MediaJobStatus::Voided && !job.upload_public_key.is_empty(),
+            "Upload not activated"
+        );
         require!(
             job.creator_id == submission.creator_id,
             "Media job creator mismatch"
@@ -3843,6 +3968,7 @@ fn fee_asset_name(asset: &FeeAsset) -> &'static str {
     match asset {
         FeeAsset::Usdc => "USDC",
         FeeAsset::Near => "NEAR",
+        FeeAsset::CardUsd => "CARD_USD",
     }
 }
 

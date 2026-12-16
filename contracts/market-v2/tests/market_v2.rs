@@ -445,7 +445,8 @@ fn sponsored_usdc_quote_charges_one_total_and_refunds_exact_replay() {
     let mut replay_context = context(TESTNET_USDC);
     replay_context.block_height(1_200);
     testing_env!(replay_context.build());
-    let paused_replay = contract.ft_on_transfer(account("creator.testnet"), U128(5_100_000), message);
+    let paused_replay =
+        contract.ft_on_transfer(account("creator.testnet"), U128(5_100_000), message);
     assert!(matches!(
         paused_replay,
         PromiseOrValue::Value(U128(5_100_000))
@@ -4564,4 +4565,89 @@ fn payment_operator_cannot_share_the_takedown_or_tax_account() {
             market.propose_role_rotation(GovernanceRole::PaymentOperator, account(clash));
         });
     }
+}
+
+#[test]
+fn card_upload_is_paid_once_and_only_the_creator_can_activate_it() {
+    let mut market = contract();
+    let mut request = youtick_market_v2::CardUploadRequest {
+        creator_id: account("creator.testnet"),
+        job_id: "lp-card".into(),
+        title: "Film".into(),
+        price_usdc: U128(5_000_000),
+        expected_source_bytes: U128(1_000_000),
+        profile_config_sha256: PROFILE_HASH.into(),
+    };
+    let reference = "e".repeat(64);
+    let issue = |market: &mut Contract, r: &youtick_market_v2::CardUploadRequest, cents| {
+        market.issue_card_upload(r.clone(), reference.clone(), U128(cents), "USD".into())
+    };
+    testing_env!(context("creator.testnet").build());
+    must_fail(|| {
+        issue(&mut market, &request, 500);
+    });
+    testing_env!(context("payments.testnet").build());
+    must_fail(|| {
+        issue(&mut market, &request, 499);
+    });
+    let job = issue(&mut market, &request, 500);
+    assert_eq!(job.fee_asset, FeeAsset::CardUsd);
+    assert_eq!(job.fee_amount, U128(500));
+    assert_eq!(job.fee_usd_micro, U128(5_000_000));
+    assert_eq!(market.get_platform_balance(), U128(0));
+    assert_eq!(job.upload_key_expires_at_ms, U64(0));
+    must_fail(|| {
+        issue(&mut market, &request, 500);
+    });
+    request.job_id = "another".into();
+    must_fail(|| {
+        issue(&mut market, &request, 500);
+    });
+    let activate = |market: &mut Contract| {
+        market.replace_upload_key(
+            job.job_id.clone(),
+            UPLOAD_KEY.into(),
+            U64(1_785_589_900_000),
+        )
+    };
+    must_fail(|| {
+        activate(&mut market);
+    });
+    let publish = |market: &mut Contract| {
+        market.finalize_publication(submission(
+            &job.job_id,
+            1,
+            "creator.testnet",
+            ASSET_HASH,
+            "video_card",
+        ))
+    };
+    testing_env!(context("bridge.testnet").build());
+    must_fail(|| {
+        publish(&mut market);
+    });
+    testing_env!(context("creator.testnet").build());
+    activate(&mut market);
+    let void = |market: &mut Contract| {
+        market.void_card_upload(job.job_id.clone(), reference.clone(), "refund".into())
+    };
+    must_fail(|| void(&mut market));
+    testing_env!(context("payments.testnet").build());
+    void(&mut market);
+    testing_env!(context("creator.testnet").build());
+    must_fail(|| {
+        activate(&mut market);
+    });
+    must_fail(|| {
+        market.restart_paid_job(
+            job.job_id.clone(),
+            job.expected_source_bytes,
+            PROFILE.into(),
+            PROFILE_HASH.into(),
+        );
+    });
+    testing_env!(context("bridge.testnet").build());
+    must_fail(|| {
+        publish(&mut market);
+    });
 }
