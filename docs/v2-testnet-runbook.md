@@ -634,6 +634,27 @@ The payment service's card path runs only in an `acceptance` release with `card_
 - **Smoke:** an unsigned `POST /webhooks/card` must answer `401 invalid_webhook` with the card path
   on and `503 card_path_disabled` with it off.
 
+### Closed testnet queue check
+
+Use the two read-only GETs below after verifying the closed Workers and Bridge
+receipts for the same revision. Both require the matching operator bearer,
+reject browser origins and return only counts and deployment identity. Keep
+the credentials in the operator's own terminal. Do not put them on a command line.
+
+- The Stream Bridge serves `/v1/operations/queue-status` with the existing media
+  operator permission. Verify the target Market and epoch 2. Check `activeUploads`
+  (stored reservations), `unpublished` (catalog jobs without a matching publication),
+  `unconfirmed` (operator records outside confirmed state) and `invalid` (a subset).
+  An unmatched job can be expired or still finalizing. Inspect it before proceeding.
+- The payment service serves `/internal/queue-status` with the existing refund admin
+  permission. Check `paid` (including bound or in-flight payments) and `void_pending`
+  (including issued orders with a recorded reversal). No Cleeng session is created.
+
+Proceed only if both responses match the expected deployment and all counts are zero.
+Treat unavailable data, an uninitialized catalog or an incomplete scan as unknown.
+These checks cover recorded work. They cannot account for undelivered provider callbacks.
+Preserve the original records and reconcile any findings before changing permissions.
+
 ### Owner steps (E8.3)
 
 Each value goes from a file to GitHub; none is printed. All files live in `~/youtick-v2-testnet-keys`.

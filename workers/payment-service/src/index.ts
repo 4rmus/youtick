@@ -113,9 +113,26 @@ async function handleInternal(request: Request, env: Env, config: PaymentConfig,
 }
 
 export async function handle(request: Request, env: Env, deps: PaymentDeps = {}): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/internal/queue-status' && !request.headers.has('Origin')
+        && env.NEAR_NETWORK === 'testnet' && env.PAYMENT_SERVICE_ENABLED === 'false' && env.CARD_PATH_ENABLED === 'false') {
+        if (!adminAuthorized(request.headers.get('authorization'), env.REFUND_ADMIN_TOKEN)) return json({ error: 'unauthorized' }, 401);
+        if (!env.REFUNDS || !env.MARKET_V2_CONTRACT_ID) return json({ error: 'queue_unavailable' }, 503);
+        // Include a payment bound just before a webhook stopped, even if the status hasn't advanced yet.
+        const counts = await env.REFUNDS.prepare(`SELECT
+            COUNT(CASE WHEN status = 'paid' OR (status IN ('created','awaiting_payment') AND provider_payment_id IS NOT NULL)
+                OR (pending_tx_hash IS NOT NULL AND status != 'void_pending') THEN 1 END) AS paid,
+            COUNT(CASE WHEN status = 'void_pending' OR (status = 'issued' AND EXISTS (
+                SELECT 1 FROM card_ledger l WHERE l.order_id = card_orders.order_id
+                    AND l.kind IN ('refund','chargeback') AND l.amount_minor < 0)) THEN 1 END) AS void_pending FROM card_orders`)
+            .first<{ paid: number; void_pending: number }>().catch(() => null);
+        if (!counts || ![counts.paid, counts.void_pending].every(n => Number.isSafeInteger(n) && n >= 0)) {
+            return json({ error: 'queue_unavailable' }, 503);
+        }
+        return json({ market: env.MARKET_V2_CONTRACT_ID, paid: counts.paid, void_pending: counts.void_pending });
+    }
     const config = paymentConfig(env);
     if (!config) return json({ error: 'payment_service_disabled' }, 503);
-    const url = new URL(request.url);
     if (url.pathname.startsWith('/internal/')) return handleInternal(request, env, config, url, deps);
     if (url.pathname === '/webhooks/card') {
         // Server to server: no browser origin; the provider adapter authenticates the delivery.

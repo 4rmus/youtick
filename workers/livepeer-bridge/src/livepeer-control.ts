@@ -246,6 +246,16 @@ export class LivepeerControl {
             if (request.method === 'POST' && url.pathname === '/internal/admission/reopen') {
                 return await reopenAdmission(this.state, await readJsonObject(request));
             }
+            if (request.method === 'GET' && url.pathname === '/internal/admission/queue-count') {
+                const record = await this.state.storage.get<AdmissionRecord>(ADMISSION_KEY);
+                const reservations = record?.reservations;
+                if (record?.schema !== 'youtick.livepeer-admission.v2' || !reservations || typeof reservations !== 'object'
+                    || Array.isArray(reservations)) return json({ error: 'queue_unavailable' }, 503);
+                const held = record.stream?.reservations;
+                if (record.stream && (!held || typeof held !== 'object' || Array.isArray(held))) return json({ error: 'queue_unavailable' }, 503);
+                const active = new Set([...Object.keys(reservations), ...Object.keys(held ?? {})]);
+                return json({ activeUploads: active.size });
+            }
             if (request.method === 'GET' && url.pathname === '/internal/admission/status') {
                 return await readAdmissionStatus(this.state, this.env);
             }

@@ -737,3 +737,38 @@ describe('creator card uploads', () => {
         expect(h.orders()).toBe(0);
     });
 });
+
+describe('closed testnet queue check', () => {
+    it('counts paid, in-flight and reversing orders only for the authorized operator', async () => {
+        const h = harness();
+        const path = '/internal/queue-status';
+        const read = (token = ADMIN_TOKEN, method = 'GET') => handle(new Request('https://pay.example' + path, {
+            method, headers: { Authorization: 'Bearer ' + token },
+        }), h.env, h.deps);
+        expect((await read()).ok).toBe(false);
+        const orders = await Promise.all([openOrder(h), openOrder(h), openOrder(h), openOrder(h)]);
+        h.env.PAYMENT_SERVICE_ENABLED = 'false';
+        h.env.CARD_PATH_ENABLED = 'false';
+        expect((await read('wrong')).status).toBe(401);
+        expect((await h.call(path, { method: 'GET', headers: { Authorization: 'Bearer ' + ADMIN_TOKEN } })).ok).toBe(false);
+        expect((await read(ADMIN_TOKEN, 'POST')).ok).toBe(false);
+        const empty = await read();
+        expect(empty.headers.get('Cache-Control')).toBe('no-store');
+        expect(await empty.json()).toEqual({ market: MARKET, paid: 0, void_pending: 0 });
+        for (const [i, change] of ["status = 'paid'", "status = 'void_pending'", "provider_payment_id = '11'", "status = 'issued'"].entries()) {
+            await h.db.prepare('UPDATE card_orders SET ' + change + ' WHERE order_id = ?').bind(orders[i].order.order_id).run();
+        }
+        expect(await (await read()).json()).toEqual({ market: MARKET, paid: 2, void_pending: 1 });
+        // A verified reversal may be in the ledger even if the status transition stopped.
+        await h.db.prepare(`INSERT INTO card_ledger (provider, provider_event_id, order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms)
+            VALUES ('test','refund-lost',?,'refund',-500,'USD','lp-job','creator.testnet',?)`).bind(orders[3].order.order_id, NOW).run();
+        expect(await (await read()).json()).toEqual({ market: MARKET, paid: 2, void_pending: 2 });
+        expect(h.wakes()).toBe(0);
+        expect((await h.call('/v1/card-uploads', { body: {} })).status).toBe(503);
+        h.env.NEAR_NETWORK = 'mainnet';
+        expect((await read()).status).toBe(503);
+        h.env.NEAR_NETWORK = 'testnet';
+        h.env.REFUNDS = undefined;
+        expect((await read()).status).toBe(503);
+    });
+});

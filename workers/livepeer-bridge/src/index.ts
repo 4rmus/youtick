@@ -35,6 +35,7 @@ import { rateLimitResponse } from './request-limits';
 import { streamHealthBlock } from './admission';
 import { runScheduledRelease } from './operator-outbox';
 import {
+    closedQueueStatus,
     forwardAdmissionReopen,
     forwardAdmissionStatus,
     forwardOperatorOutboxStatus,
@@ -202,6 +203,11 @@ const bridgeWorker = {
                 return json({ error: 'runtime_not_configured' }, 503);
             }
             return forwardAdmissionReopen(request, env);
+        }
+
+        if (request.method === 'GET' && url.pathname === '/v1/operations/queue-status' && !request.headers.has('Origin')
+            && env.VIDEO_ENVIRONMENT === 'v2-testnet' && env.NEAR_NETWORK === 'testnet' && env.LIVEPEER_BRIDGE_ENABLED === 'false') {
+            return closedQueueStatus(request, env);
         }
 
         if (request.method === 'GET' && url.pathname === '/v1/operations/admission-status') {
