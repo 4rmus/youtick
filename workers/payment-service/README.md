@@ -131,7 +131,7 @@ sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
   headroom (gate E8.0), so `PAYMENT_OPERATOR_PRIVATE_KEY` is a function-call key limited to these
   two methods, never a full-access key. Each transaction hash is stored before sending.
   A final access-key read provides both the nonce and block hash. The sender requests
-  `INCLUDED`, checks the stored hash with `tx` using `NONE`, and confirms access from the
+  `INCLUDED_FINAL`, checks the stored hash with `tx` using `NONE`, and confirms access from the
   matching final Market ticket. A timeout, rate limit, missing transaction or intermediate
   response never permits a fresh send. Only fixed outcome codes are logged.
   The five-send cap still allows read-only reconciliation of the last pending hash.
