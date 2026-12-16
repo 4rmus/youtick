@@ -86,6 +86,9 @@ async function setup(input: {
     markWatched?: Response;
     flags?: Partial<Env>;
     profileId?: string;
+    unavailableReads?: number;
+    publicationDown?: boolean;
+    voidOnRetry?: boolean;
 }) {
     const keys = await createStreamKeys();
     const device = KeyPair.fromRandom('ed25519');
@@ -104,9 +107,13 @@ async function setup(input: {
     const backend = await streamBackend(keys);
     backend.state.rpc = rpc => {
         views.push(String(rpc.params.method_name ?? ''));
+        if (views.length <= (input.unavailableReads ?? 0)
+            || (input.publicationDown && rpc.params.method_name === 'get_publication')) {
+            return Response.json({ error: { name: 'INTERNAL_ERROR' } });
+        }
         const value = rpc.params.method_name === 'get_ticket'
             ? {
-                ticket_id: TICKET_ID, publication_id: 'job-001', status: input.status,
+                ticket_id: TICKET_ID, publication_id: 'job-001', status: input.voidOnRetry && views.length > 1 ? 'voided' : input.status,
                 devices: [{ session_public_key: session, expires_at_ms: String(Date.now() + 86_400_000) }],
             }
             : {
@@ -135,6 +142,43 @@ async function setup(input: {
 }
 
 describe('/v3/playback-tokens', () => {
+    it('rejects a voided or refunded ticket without depending on the publication RPC', async () => {
+        for (const status of ['voided', 'refunded']) {
+            const denied = await setup({ status, publicationDown: true });
+            const response = await denied.call();
+            expect(response.status).toBe(403);
+            expect(await response.json()).toEqual({ error: 'playback_denied' });
+            expect(denied.views).toEqual(['get_ticket']);
+            expect(denied.markWatched).not.toHaveBeenCalled();
+        }
+    });
+
+    it('recovers one transient authorization read without repeating the first watch', async () => {
+        const recovered = await setup({ status: 'purchased', unavailableReads: 1 });
+        expect((await recovered.call()).status).toBe(200);
+        expect(recovered.views).toEqual(['get_ticket', 'get_ticket', 'get_publication']);
+        expect(recovered.markWatched).toHaveBeenCalledTimes(1);
+        const revoked = await setup({ status: 'voided', unavailableReads: 1 });
+        expect((await revoked.call()).status).toBe(403);
+        expect(revoked.views).toEqual(['get_ticket', 'get_ticket']);
+    });
+
+    it('checks a fresh final ticket after a failed pinned publication read', async () => {
+        const cancelled = await setup({ status: 'purchased', publicationDown: true, voidOnRetry: true });
+        expect((await cancelled.call()).status).toBe(403);
+        expect(cancelled.views).toEqual(['get_ticket', 'get_publication', 'get_ticket']);
+        expect(cancelled.markWatched).not.toHaveBeenCalled();
+    });
+
+    it('fails closed if the final state remains unavailable', async () => {
+        const down = await setup({ status: 'watched', unavailableReads: 5 });
+        const response = await down.call();
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: 'playback_authorization_unavailable' });
+        expect(down.views).toEqual(['get_ticket', 'get_ticket']);
+        expect(down.markWatched).not.toHaveBeenCalled();
+    });
+
     it('finalizes mark_watched before the first token and skips it afterwards', async () => {
         const first = await setup({ status: 'purchased' });
         const response = await first.call();
