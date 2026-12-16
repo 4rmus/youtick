@@ -4,6 +4,8 @@ Shared by Codex and Claude Code. Keep this as the root instruction file. Do not 
 
 ## Start here
 
+- Start each task with `git status --short --branch`, then `git fetch origin main` and `git rev-list --left-right --count HEAD...origin/main` (ahead, behind). If fetching fails, report that freshness is unknown and skip the update.
+- Outside read-only tasks, if the current branch is `main` and only behind, check that incoming changes preserve all local work, including untracked and ignored files. If safe, run `git pull --ff-only --no-autostash origin main`, verify both counts are zero and reread this file. If blocked, report why. Never switch branches or update another worktree to sync.
 - Follow [V2 architecture](docs/architecture/README.md) for ownership and [testing](docs/testing.md) for commands. Check the affected callers, manifests, locks and installed APIs. Preserve disabled defaults. Source and historical records do not establish live state.
 - Market V2 decides payments and access. Cloudflare Stream handles video. Only the catalog D1 is rebuildable from chain events. Preserve payment records and keep relayer, Bridge and payment operator permissions separate.
 - Choose a skill in this checkout’s `.agents/skills/` by task. Read additional skills only for affected areas. Claude uses the same files through `.claude/skills`. See [sources](.agents/skills/SOURCES.md) for updates.
