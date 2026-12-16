@@ -2,7 +2,7 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'YouTick Docs',
-  description: 'NEAR and Livepeer paid-video architecture',
+  description: 'Market V2, NEAR Auth and Cloudflare Stream architecture',
   base: '/',
 
   srcExclude: ['README.md'],

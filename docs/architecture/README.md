@@ -1,7 +1,8 @@
 # Architecture
 
 YouTick uses NEAR Auth, Market V2 and Cloudflare Stream on NEAR testnet.
-The wallet-only V1 pilot has been retired.
+The wallet-only V1 pilot has been retired. The directory `workers/livepeer-bridge`
+keeps its historical name for existing bindings. It serves Stream only.
 
 > `current-state.md` and `transformation-progress.md` are the V1 pilot's dated
 > snapshot and append-only checkpoint journal. They are history, not the active
@@ -50,14 +51,15 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
   secret that `ckd-gate` returns. The ticket never records the buyer account.
   Keys are not stored; each device derives them again.
 - The relayer pays gas for NEAR Auth users and sponsors only the transactions
-  it rebuilds itself: account creation, the key derivation request, the
-  purchase, the upload fee, an upload-key replacement and `add_device`. The
+  it rebuilds itself, including purchases, upload fees, upload-key replacements
+  and `add_device`. It also funds accounts and pays single-use invite credits.
+  Keep its account separate from the Bridge and payment operators. The
   key derivation response is encrypted to the browser; the relayer cannot read
   it.
 - The payment service issues VAT attestations and keeps refund requests. It
   never moves money. The price is read from the publication in final state,
   never from the request.
-- The whole gross amount stays in escrow at purchase. Watching moves no money.
+- For USDC tickets the gross amount stays in escrow at purchase. Watching moves no money.
   A ticket still in escrow 30 days after purchase is released: VAT to the tax
   balance, 5% of net to the platform, the rest to the creator.
 - Refunds are decided by youtick, for technical failure, content not as
@@ -74,12 +76,15 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
 - The Bridge operator key is a function-call key limited to
   `finalize_publication`, `suspend_sales`, `mark_watched` and
   `release_expired`.
-- The card path issues tickets through `issue_card_ticket`, signed by a
-  separate payment operator function-call key after a verified provider
-  purchase event. No tokens move on chain for a card ticket. The path is
-  disabled by default.
+- Card checkout defaults off and supports the Cleeng sandbox only. The payment
+  operator uses a separate restricted key for `issue_card_ticket` and
+  `void_card_ticket` after verified provider events or imported reports.
+  No tokens move on chain for a card ticket.
 - `ckd-gate` holds no access key. It has not been audited.
-- D1 remains a derived read model that can be rebuilt from final events.
+- The catalog D1 in `read-model/` can be rebuilt from final events. The payment
+  service's `REFUNDS` D1 holds original refund requests, decisions, card orders,
+  events and ledger entries. Preserve these records. Chain replay cannot
+  reconstruct them. See `workers/payment-service/migrations/`.
 
 ### V2 activation
 
@@ -90,11 +95,11 @@ Every V2 gate defaults to off in source:
   `TICKET_DAILY_DEVICE_LIMIT`.
 - Payment service: `PAYMENT_SERVICE_ENABLED`; the card path needs
   `CARD_PATH_ENABLED`.
-- Bridge: `MARKET_PROTOCOL=v2` with `LIVEPEER_PLAYBACK_V3_ENABLED` for ticket
-  playback, `MEDIA_PROVIDER_STREAM_ENABLED` for Cloudflare Stream and
-  `MARKET_V2_RELEASE_ENABLED` for the scheduled escrow release, on top of the
-  Bridge gates listed under V1. Bridge variable names keep the `LIVEPEER_`
-  prefix from V1.
+- The Bridge requires `MARKET_PROTOCOL=v2` and `LIVEPEER_BRIDGE_ENABLED`.
+  Stream uses `MEDIA_PROVIDER_STREAM_ENABLED`. Ticket playback also requires
+  `LIVEPEER_PLAYBACK_ISSUANCE_ENABLED` and `LIVEPEER_PLAYBACK_V3_ENABLED`.
+  Check the separate provider, operator and scheduled release flags in
+  `scripts/v2-testnet-bridge-release.mjs` for the selected mode.
 
 Details: [Configuration](../getting-started/configuration.md),
 `contracts/market-v2/README.md`, `protocol/youtick-market-v2/README.md`,
