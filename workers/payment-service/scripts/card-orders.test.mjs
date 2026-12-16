@@ -67,3 +67,18 @@ test('reconcile pages through every status and reads each ticket', async () => {
     assert.equal(paths.filter((path) => path.startsWith('/internal/card-orders')).length, 7);
     assert.equal(out[0], '1 card order(s), 0 finding(s).');
 });
+
+test('upload fees reconcile with jobs and stay out of creator sales', () => {
+    const row = order({ is_upload: 1, publication_id: 'lp-job', creator_id: 'owner.testnet' });
+    const job = { status: 'Published', fee_asset: 'CARD_USD', fee_quote_hash: HMAC, fee_amount: '500', creator_id: row.creator_id, job_id: 'lp-job' };
+    assert.deepEqual(reconcileOrder(row, job, [sale], NOW), []);
+    const entries = [0, 1].map(is_upload => ({ ...sale, is_upload, creator_id: row.creator_id, currency: 'USD', occurred_at_ms: Date.parse('2026-11-01T00:00:00Z') }));
+    assert.deepEqual(ledgerByCreator(entries, '2026-11').map(r => r.sales_minor), [500, 500]);
+});
+
+test('unresolved upload payment age and missing refund currency require review', () => {
+    const waiting = order({ status: 'paid', is_upload: 1, paid_at_ms: NOW - STUCK_AFTER_MS - 1, updated_at_ms: NOW });
+    assert.deepEqual(reconcileOrder(waiting, null, [sale], NOW).map(row => row.code), ['stuck_paid']);
+    const closed = order({ status: 'cancelled', is_upload: 1 });
+    assert.deepEqual(reconcileOrder(closed, null, [sale, { ...refund, currency: 'XXX' }], NOW).map(row => row.code), ['currency_review_required']);
+});

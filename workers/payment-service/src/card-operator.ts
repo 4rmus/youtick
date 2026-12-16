@@ -31,7 +31,7 @@ export interface SignedCall {
 }
 
 /** Signs one call to Market V2 as the payment operator. Separate from sending so the hash is stored first. */
-export type SignCall = (method: 'issue_card_ticket' | 'void_card_ticket', args: Record<string, unknown>, deposit: bigint) => Promise<SignedCall>;
+export type SignCall = (method: 'issue_card_ticket' | 'void_card_ticket' | 'issue_card_upload' | 'void_card_upload', args: Record<string, unknown>, deposit: bigint) => Promise<SignedCall>;
 
 /** The final outcome of a sent transaction; `unknown` while the chain does not know it (yet). */
 export type TxStatus = (hash: string) => Promise<SendOutcome>;
@@ -47,6 +47,8 @@ export interface OperatorDeps {
 }
 
 interface OrderRow {
+    upload_request: string | null;
+    creator_id: string;
     order_id: string;
     payment_reference_hmac: string;
     publication_id: string;
@@ -162,8 +164,19 @@ export function nearSigner(input: { rpcUrl: string; operatorId: string; privateK
     return { sign, txStatus };
 }
 
-async function readTicket(deps: OperatorDeps, ticketId: string): Promise<ChainTicket | null> {
-    return deps.view<ChainTicket | null>(deps.contractId, 'get_ticket', { ticket_id: ticketId });
+interface ChainUpload {
+    job_id: string;
+    creator_id: string;
+    fee_asset: string;
+    fee_amount: string;
+    fee_quote_hash: string;
+    status: string;
+}
+
+async function readFulfillment(deps: OperatorDeps, order: OrderRow): Promise<ChainTicket | ChainUpload | null> {
+    return order.upload_request
+        ? deps.view<ChainUpload | null>(deps.contractId, 'get_media_job', { job_id: order.publication_id })
+        : deps.view<ChainTicket | null>(deps.contractId, 'get_ticket', { ticket_id: order.ticket_id });
 }
 
 /** Updates the order only if its status is still the one read; returns whether it did. */
@@ -175,11 +188,18 @@ async function update(deps: OperatorDeps, order: OrderRow, fields: Record<string
     return Boolean(result.meta?.changes);
 }
 
-function ours(ticket: ChainTicket | null, order: OrderRow): boolean {
-    return ticket?.rail === 'card' && ticket.ticket_id === order.ticket_id && ticket.card?.payment_reference_hmac === order.payment_reference_hmac;
+function ours(ticket: ChainTicket | ChainUpload | null, order: OrderRow): boolean {
+    if (!ticket) return false;
+    if (order.upload_request) {
+        return 'job_id' in ticket && ticket.job_id === order.publication_id && ticket.creator_id === order.creator_id
+            && ticket.fee_asset === 'CARD_USD' && ticket.fee_amount === String(order.gross_minor)
+            && ticket.fee_quote_hash === order.payment_reference_hmac;
+    }
+    return 'rail' in ticket && ticket.rail === 'card' && ticket.ticket_id === order.ticket_id && ticket.card?.payment_reference_hmac === order.payment_reference_hmac;
 }
 
 async function expiredIssue(deps: OperatorDeps, order: OrderRow): Promise<boolean> {
+    if (order.upload_request) return false;
     const expiry = order.device_expires_at_ms;
     return expiry !== null && Number.isSafeInteger(expiry) && expiry > 0 && deps.now() >= expiry
         && await deps.expiredWithoutTicket(order.ticket_id, expiry);
@@ -196,7 +216,7 @@ async function sendRecorded(order: OrderRow, call: SignedCall) {
 }
 
 async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | unknown> {
-    const before = await readTicket(deps, order.ticket_id);
+    const before = await readFulfillment(deps, order);
     if (before) {
         if (!ours(before, order)) return update(deps, order, { last_error: 'ticket_conflict', attempts: MAX_SEND_ATTEMPTS });
         // A refund raced the issue: the ticket is ours, so it now needs a void.
@@ -214,27 +234,35 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
         order = { ...order, pending_tx_hash: null };
     }
     if (order.attempts >= MAX_SEND_ATTEMPTS) return;
-    if (!order.device_signature || !order.session_public_key || !order.certificate_sha256 || order.device_expires_at_ms === null) {
-        return update(deps, order, { last_error: 'device_signature_missing' });
+    let call: SignedCall;
+    if (order.upload_request) {
+        call = await deps.sign('issue_card_upload', {
+            request: JSON.parse(order.upload_request), payment_reference_hmac: order.payment_reference_hmac,
+            gross_minor: String(order.gross_minor), currency: order.currency,
+        }, 0n);
+    } else {
+        if (!order.device_signature || !order.session_public_key || !order.certificate_sha256 || order.device_expires_at_ms === null) {
+            return update(deps, order, { last_error: 'device_signature_missing' });
+        }
+        if (order.device_expires_at_ms - DEVICE_EXPIRY_MARGIN_MS <= deps.now()) {
+            // The buyer's page asks the ticket key to sign again (POST /v1/card-orders/<id>/device).
+            return update(deps, order, { last_error: 'device_signature_expired' });
+        }
+        call = await deps.sign('issue_card_ticket', {
+            ticket_public_key: order.ticket_public_key, publication_id: order.publication_id,
+            device: {
+                session_public_key: order.session_public_key, certificate_sha256: order.certificate_sha256,
+                expires_at_ms: String(order.device_expires_at_ms), signature: order.device_signature,
+            },
+            payment_reference_hmac: order.payment_reference_hmac, gross_minor: String(order.gross_minor), currency: order.currency,
+        }, 0n);
     }
-    if (order.device_expires_at_ms - DEVICE_EXPIRY_MARGIN_MS <= deps.now()) {
-        // The buyer's page asks the ticket key to sign again (POST /v1/card-orders/<id>/device).
-        return update(deps, order, { last_error: 'device_signature_expired' });
-    }
-    const call = await deps.sign('issue_card_ticket', {
-        ticket_public_key: order.ticket_public_key, publication_id: order.publication_id,
-        device: {
-            session_public_key: order.session_public_key, certificate_sha256: order.certificate_sha256,
-            expires_at_ms: String(order.device_expires_at_ms), signature: order.device_signature,
-        },
-        payment_reference_hmac: order.payment_reference_hmac, gross_minor: String(order.gross_minor), currency: order.currency,
-    }, 0n);
     // A refund that arrived meanwhile moved the order on; then nothing is sent.
     if (!(await update(deps, order, { pending_tx_hash: call.hash, attempts: order.attempts + 1 }))) return;
     // From here a refund turns the order into void_pending (src/card-events.ts), never cancelled.
     order = { ...order, pending_tx_hash: call.hash };
     const outcome = await sendRecorded(order, call);
-    const after = await readTicket(deps, order.ticket_id);
+    const after = await readFulfillment(deps, order);
     if (ours(after, order)) {
         await update(deps, order, { status: 'issued', issue_tx_hash: call.hash, pending_tx_hash: null, last_error: null });
         return 'issued';
@@ -257,7 +285,7 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
     ).bind(order.order_id, order.void_reason).first()) {
         return update(deps, order, { last_error: 'review_required' });
     }
-    const before = await readTicket(deps, order.ticket_id);
+    const before = await readFulfillment(deps, order);
     if (!before && !order.issue_tx_hash) {
         if (order.pending_tx_hash && !await expiredIssue(deps, order)) {
             const outcome = await deps.txStatus(order.pending_tx_hash);
@@ -267,10 +295,14 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
     }
     // The issuance was confirmed earlier. A missing read cannot prove cancellation or spend a void attempt.
     if (!before) return update(deps, order, { last_error: 'issued_ticket_missing' });
-    if (before.status === 'voided' && ours(before, order)) {
+    if (before.status === (order.upload_request ? 'Voided' : 'voided') && ours(before, order)) {
         return update(deps, order, { status: 'voided', void_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
     }
-    if (!ours(before, order) || !['purchased', 'watched'].includes(before.status)) {
+    if (order.upload_request && (!ours(before, order) || before.status !== 'Authorized')) {
+        // Published content may already have viewers. Park for manual review without touching their tickets.
+        return update(deps, order, { last_error: 'review_required', attempts: MAX_SEND_ATTEMPTS });
+    }
+    if (!order.upload_request && (!ours(before, order) || !['purchased', 'watched'].includes(before.status))) {
         return update(deps, order, { last_error: 'ticket_not_voidable', attempts: MAX_SEND_ATTEMPTS });
     }
     if (order.pending_tx_hash) {
@@ -285,12 +317,14 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
         order = { ...order, pending_tx_hash: null };
     }
     if (order.attempts >= MAX_SEND_ATTEMPTS) return;
-    const call = await deps.sign('void_card_ticket', { ticket_id: order.ticket_id, reason: order.void_reason ?? 'refund' }, 0n);
+    const call = order.upload_request
+        ? await deps.sign('void_card_upload', { job_id: order.publication_id, payment_reference_hmac: order.payment_reference_hmac, reason: order.void_reason }, 0n)
+        : await deps.sign('void_card_ticket', { ticket_id: order.ticket_id, reason: order.void_reason ?? 'refund' }, 0n);
     if (!(await update(deps, order, { pending_tx_hash: call.hash, attempts: order.attempts + 1 }))) return;
     order = { ...order, pending_tx_hash: call.hash };
     const outcome = await sendRecorded(order, call);
-    const after = await readTicket(deps, order.ticket_id);
-    if (after?.status === 'voided' && ours(after, order)) {
+    const after = await readFulfillment(deps, order);
+    if (after?.status === (order.upload_request ? 'Voided' : 'voided') && ours(after, order)) {
         await update(deps, order, { status: 'voided', void_tx_hash: call.hash, pending_tx_hash: null, last_error: null });
         return;
     }

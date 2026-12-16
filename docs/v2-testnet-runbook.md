@@ -613,14 +613,24 @@ relayer, web, read-model and release-script tests). No step above has run.
 The payment service's card path runs only in an `acceptance` release with `card_path: sandbox`
 (*V2 Testnet Workers*). `off` (the default) keeps every card route at `503 card_path_disabled`.
 
-- **What `sandbox` sets:** `CARD_PATH_ENABLED=true`, `PAYMENT_OPERATOR_ID=v2-payments-261007…`,
+- **What `sandbox` sets:** `CARD_PATH_ENABLED=true`, `PAYMENT_OPERATOR_ID=v2-payments-261215.youtick-dev-v3.testnet`,
   `CLEENG_ENVIRONMENT=sandbox` and `CLEENG_PUBLISHER_ID=154746265` (the owner's Cleeng sandbox
   account, created 2026-10-15), plus four secrets.
 - **Every release** ships the `CardOperator` Durable Object (migration `v1`) and a `*/5` cron; both
   do nothing while the card path is off. The payments D1 migrations (`0002_card_orders.sql`) are
   applied by the same idempotent step as the refund inbox.
-- **Preflight:** the card key must be a function-call key of `v2-payments-261007…` for Market V2
-  with exactly `issue_card_ticket` and `void_card_ticket`. A full-access key is refused.
+- **Preflight:** the payment operator key must target only the configured Market V2. Ticket-only
+  keys allow exactly `issue_card_ticket` and `void_card_ticket`. Studio payments require both
+  `issue_card_upload` and `void_card_upload` in addition. Any other scope is refused.
+- **Coordinated upgrade:** keep new uploads closed while updating the catalog consumers, Market
+  code, relayer, Bridge, payment service (including migration 0005) and Web to the same fee policy.
+  Preserve the Market state and existing payment database. Confirm the operator scope and allowance
+  before enabling sandbox checkout. The owner signs the Market upgrade and key changes separately.
+- **Studio acceptance:** use a creator with zero USDC and `NEXT_PUBLIC_V2_CARD_RAIL=sandbox`.
+  Confirm $5 through 10 GB, then $0.50 per started GB up to 20 GB. Confirm the signed sandbox sale,
+  final `CARD_USD` job, creator key approval, interrupted transfer recovery and Stream publication.
+  Reverse a separate unpublished job and verify it cannot publish. Reconcile both orders against
+  the ledger. A published reversal requires manual review and preserves viewer tickets.
 - **Smoke:** an unsigned `POST /webhooks/card` must answer `401 invalid_webhook` with the card path
   on and `503 card_path_disabled` with it off.
 

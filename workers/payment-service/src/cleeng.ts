@@ -108,14 +108,14 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
             if (!COUNTRY.test(input.country ?? '') || NOT_A_COUNTRY.has(input.country!)) fail('buyer_country_unknown');
             if (!Number.isSafeInteger(input.grossMinor) || input.grossMinor <= 0 || input.currency !== 'USD') fail('invalid_request');
             const offer = await call<{ id?: unknown; longId?: unknown; price?: { amount?: unknown; currency?: unknown; taxIncluded?: unknown } }>(`${hosts.core}/offers`, {
-                title: `youtick ticket ${input.publicationId}`.slice(0, 70),
+                title: input.upload ? 'YouTick video upload and processing' : `youtick ticket ${input.publicationId}`.slice(0, 70),
                 type: 'vod',
                 countryCode: USD_BASE_COUNTRY,
                 price: { amount: input.grossMinor / 100, currency: input.currency },
                 // Access is the ticket on NEAR; Cleeng's own entitlement is not used. The documented
                 // minimum unit for `vod` is an hour.
                 entitlement: { duration: { periodUnit: 'hour', amount: 1 } },
-                externalProperties: { order_id: input.orderId, publication_id: input.publicationId },
+                externalProperties: input.upload ? { order_id: input.orderId, job_id: input.publicationId, purpose: 'upload' } : { order_id: input.orderId, publication_id: input.publicationId },
             });
             if (typeof offer.id !== 'string' || !OFFER_ID.test(offer.id)) fail('provider_unavailable');
             const fullId = `${offer.id.split('_')[0]}_${USD_BASE_COUNTRY}`;

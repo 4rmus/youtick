@@ -3,6 +3,7 @@
 // decides (src/refunds.ts). It never moves money. The card path (src/card-*.ts and the Cleeng
 // adapter src/cleeng.ts, off until enabled) writes and voids card tickets as the payment operator. For a refund request it stores the buyer's text
 // and the refund account (a pseudonymous NEAR account tied to the ticket); no e-mail or IP.
+import { uploadOperatorReady } from './card-uploads';
 import { CardOperator, wakeCardOperator } from './card-operator-object';
 import type { CardProvider } from './card-provider';
 import { handleCardInternal, handleCardPublic, handleCardWebhook, isCardPublicPath, type CardContext } from './card-routes';
@@ -24,6 +25,7 @@ export interface PaymentDeps {
     now?: () => number;
     /** The card provider adapter; without one the Cleeng adapter is built from the environment, if configured. */
     cardProvider?: CardProvider;
+    uploadOperatorReady?: () => Promise<boolean>;
     wakeCardOperator?: () => Promise<void>;
 }
 
@@ -37,6 +39,7 @@ function cardContext(request: Request, env: Env, config: PaymentConfig, deps: Pa
     return {
         db: env.REFUNDS, view: deps.view ?? rpcView(config.rpcUrl), provider, config, card,
         nowMs: (deps.now ?? Date.now)(), country: typeof country === 'string' ? country : null,
+        uploadOperatorReady: deps.uploadOperatorReady ?? (() => uploadOperatorReady(config, card)),
         wake: deps.wakeCardOperator ?? (() => wakeCardOperator(env)),
     };
 }

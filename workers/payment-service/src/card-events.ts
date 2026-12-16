@@ -26,6 +26,7 @@ export type EventOutcome = 'applied' | 'recorded' | 'duplicate' | 'unknown_order
 
 interface OrderRow {
     order_id: string;
+    is_upload: number;
     publication_id: string;
     creator_id: string;
     gross_minor: number;
@@ -56,9 +57,9 @@ async function transition(db: D1Database, orderId: string, from: string[], field
 
 async function ledger(db: D1Database, provider: string, event: CardEvent, order: OrderRow, kind: 'sale' | 'refund' | 'chargeback'): Promise<void> {
     await db.prepare(`INSERT OR IGNORE INTO card_ledger (provider, provider_event_id, order_id, kind, amount_minor, currency, publication_id,
-        creator_id, occurred_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        creator_id, occurred_at_ms, upload_payment_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .bind(provider, event.providerEventId, order.order_id, kind, kind === 'sale' ? event.amountMinor : -event.amountMinor,
-            event.currency, order.publication_id, order.creator_id, event.occurredAtMs).run();
+            event.currency, order.publication_id, order.creator_id, event.occurredAtMs, order.is_upload ? event.providerPaymentId ?? null : null).run();
 }
 
 /** Refund or lost chargeback: before any send the order is cancelled; after one the ticket must be voided. */
@@ -78,23 +79,28 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
         .bind(provider, event.providerEventId).first();
     if (seen) return 'duplicate';
     const matches = await db.prepare(`SELECT order_id, publication_id, creator_id, gross_minor, currency, status, pending_tx_hash,
-        provider_customer_id, provider_payment_id FROM card_orders
+        upload_request IS NOT NULL AS is_upload, provider_customer_id, provider_payment_id FROM card_orders
         WHERE provider = ? AND provider_order_id IN (?, ?)`)
         .bind(provider, event.providerOrderId, event.alternateProviderOrderId ?? null).all<OrderRow>();
     // Never choose between two orders, even when one ID is an exact match.
     let order = matches.results.length === 1 ? matches.results[0] : null;
+    let extraUploadSale = false;
     if (order && event.providerPaymentId) {
         if ((order.provider_customer_id && order.provider_customer_id !== event.providerCustomerId)
-            || (event.customerOrderId && event.customerOrderId !== order.order_id)
-            || (order.provider_payment_id && order.provider_payment_id !== event.providerPaymentId)) {
+            || (event.customerOrderId && event.customerOrderId !== order.order_id)) {
             order = null;
+        } else if (order.provider_payment_id && order.provider_payment_id !== event.providerPaymentId) {
+            // A second purchase of the same offer must be reported, never fulfilled again.
+            extraUploadSale = Boolean(order.is_upload && event.kind === 'purchase' && order.provider_customer_id === event.providerCustomerId);
+            if (!extraUploadSale) order = null;
         } else if (!order.provider_payment_id && (event.kind !== 'purchase'
             || (event.amountMinor === order.gross_minor && event.currency === order.currency))) {
             // A refund can arrive before the sale. Pin one payment before either transition,
             // without retroactively binding an issued legacy ticket to an unverified refund.
             const bound = await db.prepare(`UPDATE OR IGNORE card_orders SET provider_payment_id = ? WHERE order_id = ?
-                AND status IN ('created', 'awaiting_payment') AND (provider_payment_id IS NULL OR provider_payment_id = ?)`)
-                .bind(event.providerPaymentId, order.order_id, event.providerPaymentId).run();
+                AND (status IN ('created', 'awaiting_payment') OR (status = 'cancelled' AND upload_request IS NOT NULL AND ? = 'purchase'))
+                AND (provider_payment_id IS NULL OR provider_payment_id = ?)`)
+                .bind(event.providerPaymentId, order.order_id, event.kind, event.providerPaymentId).run();
             if (!bound.meta?.changes) {
                 // A matching sale may already have advanced to paid or issued.
                 const current = await db.prepare(`SELECT status, pending_tx_hash FROM card_orders
@@ -113,7 +119,7 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
             outcome = 'amount_mismatch';
         } else {
             await ledger(db, provider, event, order, 'sale');
-            outcome = await transition(db, order.order_id, ['created', 'awaiting_payment'], { status: 'paid', paid_at_ms: event.occurredAtMs }, nowMs)
+            outcome = !extraUploadSale && await transition(db, order.order_id, ['created', 'awaiting_payment'], { status: 'paid', paid_at_ms: event.occurredAtMs }, nowMs)
                 ? 'applied' : 'order_not_open';
         }
     } else if (event.kind === 'refund' || event.kind === 'chargeback_lost') {

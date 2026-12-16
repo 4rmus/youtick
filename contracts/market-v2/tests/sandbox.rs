@@ -250,7 +250,7 @@ async fn exact_publication_publishes_once() -> anyhow::Result<()> {
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "memo": "paid-media-v1 sandbox",
             "msg": create_message,
         }))
@@ -277,14 +277,14 @@ async fn exact_publication_publishes_once() -> anyhow::Result<()> {
         .args_json(json!({ "account_id": contract.id() }))
         .await?
         .json()?;
-    assert_eq!(creator_after_create, "19500000");
-    assert_eq!(market_after_create, "500000");
+    assert_eq!(creator_after_create, "15000000");
+    assert_eq!(market_after_create, "5000000");
 
     creator
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "memo": "paid-media-v1 replay",
             "msg": json!({
                 "action": "create_paid_job",
@@ -326,7 +326,7 @@ async fn exact_publication_publishes_once() -> anyhow::Result<()> {
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "memo": "paid-media-v1 paused",
             "msg": json!({
                 "action": "create_paid_job",
@@ -507,7 +507,7 @@ async fn ticket_purchase_escrows_usdc_on_chain_and_credits_no_balance() -> anyho
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "msg": json!({
                 "action": "create_paid_job",
                 "job_id": "job-exit",
@@ -839,7 +839,7 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "msg": json!({
                 "action": "create_paid_job",
                 "job_id": "job-settle",
@@ -1036,5 +1036,50 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
     assert_eq!(refunded["devices"], json!([]));
     let escrow: String = contract.view("get_escrow_balance").await?.json()?;
     assert_eq!(escrow, "5000000");
+    Ok(())
+}
+
+#[tokio::test]
+async fn card_upload_quote_issue_activation_and_void_leave_usdc_untouched() -> anyhow::Result<()> {
+    let (worker, market, _, _, creator, usdc, _) = init_with_worker().await?;
+    let operator = payment_operator(&worker)?;
+    let before = ft_balance(&usdc, creator.id()).await?;
+    let request = json!({
+        "creator_id": creator.id(), "job_id": "lp-card", "title": "İlk film",
+        "expected_source_bytes": "10500000000", "price_usdc": "8000000",
+        "profile_config_sha256": PROFILE_HASH,
+    });
+    let cents: String = market
+        .view("get_card_upload_fee")
+        .args_json(json!({"request": request, "operator_id": operator.id()}))
+        .await?
+        .json()?;
+    assert_eq!(cents, "550");
+    let reference = "e".repeat(64);
+    transact_final(&worker, operator.call(market.id(), "issue_card_upload").gas(Gas::from_tgas(20))
+        .args_json(json!({"request": request, "payment_reference_hmac": reference, "gross_minor": cents, "currency": "USD"})))
+        .await?.into_result()?;
+    let job: serde_json::Value = market
+        .view("get_media_job")
+        .args_json(json!({"job_id":"lp-card"}))
+        .await?
+        .json()?;
+    assert_eq!(job["fee_asset"], "CARD_USD");
+    assert_eq!(job["fee_amount"], "550");
+    assert_eq!(job["upload_public_key"], "");
+    transact_final(&worker, creator.call(market.id(), "replace_upload_key").args_json(json!({
+        "job_id":"lp-card", "new_public_key": near_key(&test_key("card-upload")), "expires_at_ms": "9999999999999",
+    }))).await?.into_result()?;
+    transact_final(&worker, operator.call(market.id(), "void_card_upload").gas(Gas::from_tgas(20))
+        .args_json(json!({"job_id":"lp-card", "payment_reference_hmac": reference, "reason": "refund"})))
+        .await?.into_result()?;
+    let job: serde_json::Value = market
+        .view("get_media_job")
+        .args_json(json!({"job_id":"lp-card"}))
+        .await?
+        .json()?;
+    assert_eq!(job["status"], "Voided");
+    assert_eq!(ft_balance(&usdc, creator.id()).await?, before);
+    assert_eq!(ft_balance(&usdc, market.id()).await?, "0");
     Ok(())
 }

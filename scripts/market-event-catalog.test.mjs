@@ -76,6 +76,7 @@ test('Market V2 governance and historical read-model events retain their respect
     const historicalEmitted = sorted([...REQUIRED_EVENTS, ...PILOT_EXTENSIONS]);
     const expectedEmitted = sorted([
         ...historicalEmitted,
+        'media_job_card_voided',
         ...PUBLIC_BETA_EXTENSIONS,
         ...ROLE_ROTATION_EXTENSIONS,
         ...ADMIN_TIMELOCK_EXTENSIONS,

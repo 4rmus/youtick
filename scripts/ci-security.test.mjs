@@ -18,6 +18,14 @@ test('every third-party GitHub Action is pinned to a full commit SHA', async () 
     }
 });
 
+test('the public reproducible build has its own Docker client configuration', async () => {
+    const source = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const step = source.split('      - name: Build ckd-gate reproducibly')[1].split('      - name:')[0];
+    assert.ok(step.includes('DOCKER_CONFIG="${RUNNER_TEMP}/ckd-docker"'));
+    assert.match(step, /export DOCKER_CONFIG[\s\S]+cargo near build reproducible-wasm/);
+    assert.doesNotMatch(step, /continue-on-error|docker login|\|\| true/);
+});
+
 test('release provenance and runtime SBOM attestations stay mandatory', async () => {
     const source = await readFile(
         new URL('../.github/workflows/deploy-preview.yml', import.meta.url),

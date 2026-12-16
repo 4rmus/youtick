@@ -71,7 +71,7 @@ function fetcherOf(deps: CardCheckoutDeps): typeof fetch {
     return deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 }
 
-async function request(fetcher: typeof fetch, url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 30_000): Promise<{ status: number; value: Record<string, unknown> }> {
+export async function cardRequest(fetcher: typeof fetch, url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 30_000): Promise<{ status: number; value: Record<string, unknown> }> {
     let response: Response;
     try {
         response = await fetcher(url, {
@@ -140,7 +140,7 @@ export async function signCardOrder(input: {
         paymentReferenceHmac: order.paymentReferenceHmac, grossMinor: order.grossMinor, currency: order.currency,
         expiresAtMs: signatureExpiry((input.deps.now ?? Date.now)()),
     });
-    const signed = await request(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}/device`, 'POST', device);
+    const signed = await cardRequest(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}/device`, 'POST', device);
     if (signed.status !== 200) throw new CheckoutError(errorCode(signed.value, 'checkout_unavailable'));
     return sameOrder(signed.value, order);
 }
@@ -161,7 +161,7 @@ export async function openCardOrder(input: {
         const ticketIndex = input.startIndex + attempt;
         const ticket = ticketKey(root, ticketIndex);
         // Allow for two Market reads with one retry each, then three Cleeng calls. Never replay a lost POST.
-        const created = await request(fetcher, `${input.paymentServiceUrl}/v1/card-orders`, 'POST', {
+        const created = await cardRequest(fetcher, `${input.paymentServiceUrl}/v1/card-orders`, 'POST', {
             publication_id: input.publicationId, ticket_public_key: ticket.publicKey, consent_version: input.consentVersion,
         }, 60_000);
         if (created.status === 409 && created.value?.error === 'ticket_key_used') continue;
@@ -185,7 +185,7 @@ export async function openCardOrder(input: {
 
 /** A new provider session for an order that is still open (the provider's expires after minutes). */
 export async function refreshCardCheckout(input: { paymentServiceUrl: string; rail: CardRail; order: CardOrder; deps: CardCheckoutDeps }): Promise<CardCheckoutSession> {
-    const refreshed = await request(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${input.order.orderId}/checkout`, 'POST', {});
+    const refreshed = await cardRequest(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${input.order.orderId}/checkout`, 'POST', {});
     if (refreshed.status !== 200) throw new CheckoutError(errorCode(refreshed.value, 'checkout_unavailable'));
     sameOrder(refreshed.value, input.order);
     return parseCheckoutSession(refreshed.value.checkout, input.rail);
@@ -223,7 +223,7 @@ export async function waitForCardTicket(input: {
             continue;
         }
         await sleep(POLL_MS);
-        const read = await request(fetcher, `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}`, 'GET');
+        const read = await cardRequest(fetcher, `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}`, 'GET');
         if (read.status === 200) {
             order = sameOrder(read.value, input.order);
             input.onStatus?.(order.status);

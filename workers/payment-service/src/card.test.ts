@@ -32,11 +32,14 @@ interface ChainTicket { ticket_id: string; rail: string; status: string; card: {
 
 function harness(options: { price?: string; cardEnabled?: boolean; provider?: boolean } = {}) {
     const db = sqliteD1();
+    const jobs = new Map<string, Record<string, unknown>>();
     const tickets = new Map<string, ChainTicket>();
     const events: CardEvent[][] = [];
     let wakes = 0;
     let orderCount = 0;
     const view: View = async <T,>(_contract: string, method: string, args: Record<string, unknown>) => {
+        if (method === 'get_media_job') return (jobs.get(String(args.job_id)) ?? null) as T;
+        if (method === 'get_card_upload_fee') return '550' as T;
         if (method === 'get_publication') {
             return { ...STREAM_PROFILE, publication_id: 'lp-job', price_usdc: options.price ?? '5000000', availability: 'ACTIVE', creator_id: 'creator.testnet' } as T;
         }
@@ -45,7 +48,7 @@ function harness(options: { price?: string; cardEnabled?: boolean; provider?: bo
     };
     const provider: CardProvider = {
         name: 'test',
-        createOrder: async () => ({ providerOrderId: `po-${++orderCount}` }),
+        createOrder: async (input) => ({ providerOrderId: `po-${++orderCount}`, providerCustomerId: input.upload ? '2' : undefined }),
         parseWebhook: async (request) => {
             if (request.headers.get('x-test-signature') !== 'ok') throw new Error('invalid_webhook');
             return events.shift() ?? [];
@@ -60,7 +63,7 @@ function harness(options: { price?: string; cardEnabled?: boolean; provider?: bo
         CARD_OPERATOR: {} as DurableObjectNamespace,
     };
     const deps = {
-        view, now: () => NOW, cardProvider: options.provider === false ? undefined : provider,
+        uploadOperatorReady: async () => true, view, now: () => NOW, cardProvider: options.provider === false ? undefined : provider,
         wakeCardOperator: async () => { wakes += 1; },
     };
     const call = (path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) => handle(new Request(`https://pay.example${path}`, {
@@ -68,7 +71,7 @@ function harness(options: { price?: string; cardEnabled?: boolean; provider?: bo
         headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
     }), env, deps);
-    return { db, tickets, events, view, env, deps, call, wakes: () => wakes, orders: () => orderCount };
+    return { db, jobs, tickets, events, view, env, deps, call, wakes: () => wakes, orders: () => orderCount };
 }
 
 async function openOrder(h: ReturnType<typeof harness>, ticket = KeyPair.fromRandom('ed25519')) {
@@ -97,7 +100,12 @@ function chainSigner(h: ReturnType<typeof harness>, outcomes: SendOutcome[] = []
             sent.push({ method, args, deposit });
             const outcome = outcomes.shift() ?? 'success';
             if (outcome === 'failure' || outcome === 'reserve_exhausted') return outcome;
-            if (method === 'issue_card_ticket') {
+            if (method === 'issue_card_upload') {
+                const request = args.request as Record<string, string>;
+                h.jobs.set(request.job_id, { ...request, status: 'Authorized', fee_asset: 'CARD_USD', fee_amount: args.gross_minor, fee_quote_hash: args.payment_reference_hmac });
+            } else if (method === 'void_card_upload') {
+                h.jobs.get(String(args.job_id))!.status = 'Voided';
+            } else if (method === 'issue_card_ticket') {
                 const ticketId = await ticketIdOf(String(args.ticket_public_key));
                 h.tickets.set(ticketId, { ticket_id: ticketId, rail: 'card', status: 'purchased', card: { payment_reference_hmac: String(args.payment_reference_hmac) } });
             } else {
@@ -624,5 +632,108 @@ describe('card events and operator', () => {
         expect(orders[0]).toMatchObject({ consent_version: CONSENT });
         expect(orders[0]).not.toHaveProperty('ticket_public_key');
         expect(orders[0]).not.toHaveProperty('device_signature');
+    });
+});
+
+describe('creator card uploads', () => {
+    const path = '/v1/card-uploads';
+    const body = {
+        order_id: 'a'.repeat(32), creator_id: 'a'.repeat(64), job_id: 'lp-card', title: 'İstanbul',
+        price_usdc: '9000000', expected_source_bytes: '10500000000', profile_config_sha256: STREAM_PROFILE.profile_config_sha256,
+    };
+
+    it('quotes the upload, recovers the same order, then issues and reverses once with no ticket', async () => {
+        const h = harness();
+        const chain = chainSigner(h);
+        const response = await h.call(path, { body });
+        expect(response.status).toBe(201);
+        expect(await response.json()).toMatchObject({ order_id: body.order_id, gross_minor: '550', currency: 'USD', status: 'awaiting_payment' });
+        expect((await h.call(path, { body: { ...body, title: 'changed' } })).status).toBe(409);
+        expect((await h.call(path, { body: { ...body, order_id: 'b'.repeat(32) } })).status).toBe(409);
+        expect((await h.call('/v1/card-orders/' + body.order_id, { method: 'GET' })).status).toBe(404);
+        expect(h.orders()).toBe(1);
+        expect(await applyCardEvent(h.db, 'test', purchase('bad', 'po-1'), NOW)).toBe('amount_mismatch');
+        await operate(h, chain.sign);
+        expect(chain.sent).toHaveLength(0);
+        const sale = purchase('sale', 'po-1', 550);
+        expect(await applyCardEvent(h.db, 'test', sale, NOW)).toBe('applied');
+        expect(await applyCardEvent(h.db, 'test', sale, NOW)).toBe('duplicate');
+        expect(await (await h.call(path, { body })).json()).toMatchObject({ status: 'paid' });
+        await operate(h, chain.sign);
+        await operate(h, chain.sign);
+        expect(chain.sent).toHaveLength(1);
+        expect(chain.sent[0]).toMatchObject({ method: 'issue_card_upload', args: { request: { creator_id: body.creator_id, job_id: body.job_id }, gross_minor: '550' }, deposit: 0n });
+        expect(await status(h, body.order_id)).toMatchObject({ status: 'issued' });
+        expect(h.tickets.size).toBe(0);
+        expect(await applyCardEvent(h.db, 'test', { ...sale, providerEventId: 'refund', kind: 'refund' }, NOW)).toBe('applied');
+        await operate(h, chain.sign);
+        expect(chain.sent[1].method).toBe('void_card_upload');
+        expect(await status(h, body.order_id)).toMatchObject({ status: 'voided' });
+        expect(h.orders()).toBe(1);
+    });
+
+    it('does not repeat an uncertain upload submission or revoke a published work', async () => {
+        const h = harness();
+        await h.call(path, { body });
+        const event = purchase('sale', 'po-1', 550);
+        await applyCardEvent(h.db, 'test', event, NOW);
+        const sign: SignCall = async () => ({ hash: TX, send: async () => 'unknown' });
+        await operate(h, sign);
+        const chain = chainSigner(h);
+        await operate(h, chain.sign);
+        expect(chain.sent).toHaveLength(0);
+        const order = await (await h.call(path + '/' + body.order_id, { method: 'GET' })).json() as Record<string, string>;
+        h.jobs.set(body.job_id, { ...body, status: 'Published', fee_asset: 'CARD_USD', fee_amount: '550', fee_quote_hash: order.payment_reference_hmac });
+        await operate(h, chain.sign);
+        expect(await status(h, body.order_id)).toMatchObject({ status: 'issued' });
+        await applyCardEvent(h.db, 'test', { ...event, kind: 'chargeback_lost', providerEventId: 'lost' }, NOW);
+        await operate(h, chain.sign);
+        expect(await status(h, body.order_id)).toMatchObject({ status: 'void_pending', last_error: 'review_required' });
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('records one sale per Cleeng payment, including an extra payment for review', async () => {
+        const h = harness();
+        await h.call(path, { body });
+        for (const [delivery, payment] of [['a', '11'], ['b', '11'], ['c', '12']]) {
+            await applyCardEvent(h.db, 'test', { ...purchase(delivery, 'po-1', 550), providerCustomerId: '2', providerPaymentId: payment,
+                customerOrderId: body.order_id }, NOW);
+        }
+        expect((await h.db.prepare('SELECT kind FROM card_ledger').all()).results).toHaveLength(2);
+        const chain = chainSigner(h);
+        await operate(h, chain.sign);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('blocks a new session during the gap between payment binding and issuance', async () => {
+        const h = harness();
+        await h.call(path, { body });
+        await h.db.prepare("UPDATE card_orders SET provider_payment_id = '44' WHERE order_id = ?").bind(body.order_id).run();
+        const result = await h.call(path, { body });
+        expect(await result.json()).toMatchObject({ status: 'confirming' });
+        expect(h.orders()).toBe(1);
+    });
+
+    it('closes an unpaid upload without allowing a late payment to issue it', async () => {
+        const h = harness();
+        await h.call(path, { body });
+        const cancel = await h.call(path + '/' + body.order_id + '/cancel', { body: {} });
+        expect(await cancel.json()).toMatchObject({ status: 'cancelled' });
+        const late = { ...purchase('late', 'po-1', 550), providerPaymentId: '31', providerCustomerId: '2', customerOrderId: body.order_id };
+        expect(await applyCardEvent(h.db, 'test', late, NOW)).toBe('order_not_open');
+        expect(await h.db.prepare('SELECT kind, amount_minor FROM card_ledger WHERE order_id = ?').bind(body.order_id).first())
+            .toMatchObject({ kind: 'sale', amount_minor: 550 });
+        expect(await status(h, body.order_id)).toMatchObject({ status: 'cancelled' });
+    });
+
+    it('refuses client amounts, invalid sizes, fee drift and unavailable operator before checkout', async () => {
+        const h = harness();
+        for (const extra of [{ gross_minor: '500' }, { expected_source_bytes: '0' }, { expected_source_bytes: '20000000001' },
+            { expected_source_bytes: '10000000000' }, { price_usdc: '4999999' }, { profile_config_sha256: '0'.repeat(64) }]) {
+            expect((await h.call(path, { body: { ...body, ...extra } })).status).toBeGreaterThanOrEqual(400);
+        }
+        h.deps.uploadOperatorReady = async () => false;
+        expect((await h.call(path, { body })).status).toBe(503);
+        expect(h.orders()).toBe(0);
     });
 });

@@ -16,7 +16,7 @@ export interface CardProvider {
      * Makes the provider order for one publication at a fixed price. `country` is the buyer's
      * country from the request's IP (Cloudflare), used by the provider for tax and never stored.
      */
-    createOrder(input: { orderId: string; publicationId: string; grossMinor: number; currency: string; country: string | null }): Promise<{ providerOrderId: string; providerCustomerId?: string; checkout?: CheckoutSession }>;
+    createOrder(input: { upload?: boolean; orderId: string; publicationId: string; grossMinor: number; currency: string; country: string | null }): Promise<{ providerOrderId: string; providerCustomerId?: string; checkout?: CheckoutSession }>;
     /** A fresh checkout session for an order that is still open, when the provider's expires. */
     checkoutSession?(orderId: string, providerOrderId: string): Promise<CheckoutSession>;
     /**

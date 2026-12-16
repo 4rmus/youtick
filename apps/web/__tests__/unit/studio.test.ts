@@ -108,6 +108,26 @@ describe('Studio recovery', () => {
         expect(localStorage.length).toBe(0);
     });
 
+    it('requires the original card reference, job and amount after a closed tab', async () => {
+        await save('payment_pending');
+        const marker = { cardReference: 'f'.repeat(64), cardOrderId: 'a'.repeat(32) };
+        writeMediaUploadDraft(job.creator_id, { ...readStoredUploadDraft(job.creator_id)!, ...marker });
+        setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true);
+        sessionStorage.clear();
+        const paid = { ...job, fee_asset: 'CARD_USD', fee_amount: '500', fee_quote_hash: marker.cardReference, upload_public_key: '' };
+        const view = vi.fn().mockResolvedValue(paid);
+        const check = () => checkStudioUpload(view, 'market.testnet', job.creator_id, file);
+        for (const changed of [{ fee_asset: 'USDC' }, { fee_amount: '550' }, { fee_quote_hash: 'e'.repeat(64) }]) {
+            view.mockResolvedValueOnce({ ...paid, ...changed });
+            await expect(check()).rejects.toThrow('livepeer_paid_job_conflict');
+        }
+        view.mockResolvedValueOnce({ ...paid, status: 'Voided' });
+        await expect(check()).rejects.toThrow('card_upload_closed');
+        await expect(check()).resolves.toMatchObject({ state: 'paid', jobId: job.job_id, needsActivation: true });
+        expect(readStoredUploadDraft(job.creator_id)).toMatchObject(marker);
+        clearStudioUpload(job.creator_id, job.job_id);
+    });
+
     it('holds the payment when the recovery marker cannot be saved', async () => {
         await save('payment_pending');
         vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('storage unavailable'); });

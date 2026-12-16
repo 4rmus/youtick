@@ -129,3 +129,12 @@ test('D1 schema keeps final event identity, watermark and derived projections se
     assert.match(sql, /PRIMARY KEY \(network, contract_id, block_height, receipt_id, event_index\)/);
     assert.match(sql, /UNIQUE \(network, contract_id, event_name, idempotency_key\)/);
 });
+
+test('USD card fees are valid for uploads only and recorded in cents', () => {
+    const upload = structuredClone(events[0]);
+    Object.assign(upload.event.data[0], { asset: 'CARD_USD', amount: '500' });
+    assert.equal(rebuildMarketReadModel([upload]).media_jobs[0].fee_asset, 'CARD_USD');
+    const sale = structuredClone(events[2]);
+    sale.event.data[0].asset = 'CARD_USD';
+    assert.throws(() => rebuildMarketReadModel([events[0], events[1], sale]), /invalid_event_data/);
+});

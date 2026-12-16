@@ -383,13 +383,15 @@ export async function preflight(secrets, fetchImpl) {
     }
     if (registered !== secrets.vatPublicKey) fail('vat_key_not_registered');
     if (!secrets.cardOperatorPublicKey) return;
-    // The card key must be the E8.0 function-call key: Market V2 only, exactly the two card methods.
+    // Keep the ticket-only key valid. Uploads require both extra methods on the same restricted Market key.
     const card = await rpcQuery(fetchImpl, secrets.rpc, {
         request_type: 'view_access_key', account_id: PAYMENT_OPERATOR, public_key: secrets.cardOperatorPublicKey,
     });
     const call = card.result?.permission?.FunctionCall;
     if (!call) fail(card.result?.permission === 'FullAccess' ? 'card_operator_key_full_access' : 'card_operator_key_not_on_chain');
-    if (call.receiver_id !== MARKET_V2 || [...(call.method_names ?? [])].sort().join(',') !== [...CARD_OPERATOR_METHODS].sort().join(',')) {
+    const methods = [...(call.method_names ?? [])].sort().join(',');
+    const allowed = [CARD_OPERATOR_METHODS, [...CARD_OPERATOR_METHODS, 'issue_card_upload', 'void_card_upload']];
+    if (call.receiver_id !== MARKET_V2 || !allowed.some(scope => [...scope].sort().join(',') === methods)) {
         fail('card_operator_key_scope');
     }
 }

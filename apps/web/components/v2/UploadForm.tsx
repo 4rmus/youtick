@@ -25,6 +25,7 @@ import {
     parseMediaPriceUsdc,
     preflightMediaUpload,
     readStoredUploadDraft,
+    readUploadRecovery,
     requestMediaUploadIntent,
     setUploadDraftFlag,
     STREAM_PROFILE_HASH,
@@ -34,11 +35,15 @@ import {
     type MediaAdmissionReason,
     type MediaUploadIntent,
 } from '@/lib/media-upload';
+import { cardUploadRequest, type CardUpload } from '@/lib/v2/card-upload';
+import { cardPriceLabel } from '@/lib/v2/card-checkout';
+import { CARD_RAIL, displayPrice } from '@/lib/v2/ticket-offer';
+import { CleengWidget } from './CardCheckout';
 import { studioEnabled } from '@/lib/v2/config';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, STREAM_PROCESSING_WAIT_MS, PROFILE_ID,
-    MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, type ProcessingProbe,
+    requireStreamConfigured, MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, type ProcessingProbe,
 } from '@/lib/v2/upload';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
@@ -61,11 +66,15 @@ export function studioPrice(price: string): string | null {
 
 function fileSize(bytes: number, tr: boolean): string {
     if (bytes < 1000) return `${bytes} B`;
+    // Never round a billable fraction down to the previous GB on the summary.
+    if (bytes > 10_000_000_000) return (Math.ceil(bytes / 10_000_000) / 100).toLocaleString(tr ? 'tr-TR' : 'en-GB') + ' GB';
     const scale = bytes >= 1e9 ? 1e9 : bytes >= 1e6 ? 1e6 : 1e3;
     return `${Number((bytes / scale).toFixed(2)).toLocaleString(tr ? 'tr-TR' : 'en-GB', { useGrouping: false })} ${scale === 1e9 ? 'GB' : scale === 1e6 ? 'MB' : 'KB'}`;
 }
 
 const ERRORS = {
+    card_upload_unavailable: 'Card checkout is unavailable. Check this upload again before paying.',
+    card_upload_closed: 'This card order has been cancelled or reversed. No upload was started.',
     empty_file: 'This file is empty. Choose a video with content.',
     unsupported_video_type: 'This video format is not supported. Check the file type and extension.',
     source_limit_exceeded: 'This file is larger than the upload limit.',
@@ -106,6 +115,8 @@ const ERRORS = {
 };
 
 const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
+    card_upload_unavailable: 'Kartla ödeme şu anda kullanılamıyor. Ödeme yapmadan önce yüklemenin durumunu kontrol et.',
+    card_upload_closed: 'Kart siparişi iptal edildi veya ödeme geri alındı.',
     empty_file: 'Bu dosya boş. Başka bir video seç.',
     unsupported_video_type: 'Bu video biçimi desteklenmiyor. Dosya türünü ve uzantısını kontrol et.',
     source_limit_exceeded: 'Dosya boyutu yükleme sınırını aşıyor.',
@@ -251,8 +262,11 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const [progress, setProgress] = useState(0);
     const [error, setError] = useState('');
     const [jobId, setJobId] = useState<string | null>(null);
-    const [recovery, setRecovery] = useState<'new' | 'pending' | 'paid' | 'processing'>('new');
-    const resumable = recovery === 'paid' || recovery === 'processing';
+    const [recovery, setRecovery] = useState<'new' | 'pending' | 'activate' | 'paid' | 'processing'>('new');
+    const rail = config.paymentServiceUrl ? CARD_RAIL : null;
+    const [byCard, setByCard] = useState(!!rail);
+    const [card, setCard] = useState<CardUpload | null>(null);
+    const resumable = recovery === 'activate' || recovery === 'paid' || recovery === 'processing';
     const pending = recovery === 'pending';
     const discardDialog = useRef<HTMLDialogElement>(null);
     const [savedName, setSavedName] = useState(() => readStoredUploadDraft(session.accountId)?.sourceName);
@@ -271,12 +285,62 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const priceUsdc = studioPrice(price);
     const titleBytes = new TextEncoder().encode(title.trim()).length;
     const titleValid = validUploadTitle(title);
-    const ready = recovery === 'new' && enough && titleValid && priceUsdc !== null;
+    const cardPrice = fee && cardPriceLabel(fee);
+    const ready = recovery === 'new' && (byCard ? !!cardPrice : enough) && titleValid && priceUsdc !== null;
 
-    function fail(reason: unknown, feePaid = false) {
+    const fail = useCallback((reason: unknown, feePaid = false) => {
         setStep('error');
         setError(uploadErrorMessage(reason, feePaid, tr));
-    }
+    }, [tr]);
+
+    const closeOrder = useCallback((id: string) => {
+        clearStudioUpload(session.accountId, id);
+        setCard(null);
+        setRecovery('new');
+        setJobId(null);
+        setSavedName(undefined);
+        fail(new UploadError('card_upload_closed'));
+    }, [fail, session.accountId]);
+
+    // A checkout frame can never authorize an upload. Keep the same order until both
+    // the verified payment and its final, creator-bound Market job are present.
+    useEffect(() => {
+        const url = config.paymentServiceUrl;
+        if (!pending || !file || !card || !rail || !url || step === 'checking') return;
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        async function check() {
+            if (!card || !rail || !url || !file) return;
+            try {
+                const latest = await cardUploadRequest(url, rail, card, 'status');
+                if (!active) return;
+                if (['cancelled', 'voided'].includes(latest.status)) return closeOrder(card.jobId);
+                if (latest.status === 'issued') {
+                    const saved = await checkStudioUpload(view, config.marketContractId, session.accountId, file);
+                    if (!active) return;
+                    if (saved?.state === 'paid' && saved.jobId === card.jobId) {
+                        setCard(null);
+                        setRecovery(saved.needsActivation ? 'activate' : 'paid');
+                        setStep('idle');
+                        setError('');
+                        return;
+                    }
+                }
+                if (latest.status !== card.status) {
+                    setCard(latest);
+                    return;
+                }
+            } catch {
+                if (!active) return;
+                if (card.checkout) setCard({ ...card, checkout: null });
+                fail(new UploadError('upload_not_confirmed'));
+                return;
+            }
+            timer = setTimeout(check, 3500);
+        }
+        timer = setTimeout(check, 1800);
+        return () => { active = false; clearTimeout(timer); };
+    }, [card, closeOrder, fail, file, pending, rail, step, config.marketContractId, config.paymentServiceUrl, session.accountId, view]);
 
     async function selectFile(selected: File | null) {
         if (operation.current) return;
@@ -289,9 +353,29 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         operation.current = controller;
         setStep('checking');
         try {
+            const marker = readUploadRecovery(session.accountId);
+            if (marker?.cardOrderId && rail && config.paymentServiceUrl) {
+                if (await fingerprintMediaSource(selected) !== marker.sourceFingerprintSha256) throw new UploadError('livepeer_resume_file_mismatch');
+                const previous = await cardUploadRequest(config.paymentServiceUrl, rail, {
+                    id: marker.cardOrderId, reference: marker.cardReference, jobId: marker.jobId, accountId: session.accountId, bytes: selected.size,
+                }, 'status');
+                if (controller.signal.aborted) return;
+                if (['cancelled', 'voided'].includes(previous.status)) return closeOrder(marker.jobId);
+                setByCard(true);
+                if (previous.status !== 'issued') {
+                    setJobId(previous.jobId);
+                    setTitle(previous.title);
+                    setPrice(formatUsdc(previous.priceUsdc));
+                    setCard(previous);
+                    setRecovery('pending');
+                    setStep('idle');
+                    return;
+                }
+            }
             const saved = await checkStudioUpload(view, config.marketContractId, session.accountId, selected);
             if (controller.signal.aborted) return;
             if (saved) {
+                setByCard(!!marker?.cardOrderId);
                 setJobId(saved.jobId);
                 setTitle(saved.title);
                 setPrice(saved.price);
@@ -300,7 +384,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                     setStep('published');
                     return;
                 }
-                setRecovery(saved.state === 'pending' ? 'pending' : saved.processing ? 'processing' : 'paid');
+                setRecovery(saved.state === 'pending' ? 'pending' : saved.processing ? 'processing' : saved.needsActivation ? 'activate' : 'paid');
             } else if (pending) {
                 throw new UploadError('upload_not_confirmed');
             } else {
@@ -368,6 +452,49 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         advanceMediaUploadDraftStage(accountId, activeJobId, 'provider_processing');
         await awaitPublication(accountId, activeJobId, controller, waitMs, probe);
     }, [file, awaitPublication]);
+
+    async function cardAction(cancel = false) {
+        if (!file || !source?.ok || !rail || !config.paymentServiceUrl || !priceUsdc || operation.current || (!card && !ready)) return;
+        const controller = new AbortController();
+        operation.current = controller;
+        setError('');
+        setStep('checking');
+        const accountId = session.accountId;
+        try {
+            const id = card?.jobId ?? createMediaJobId();
+            const fingerprint = await fingerprintMediaSource(file);
+            const marker = readUploadRecovery(accountId);
+            if ((marker && (marker.jobId !== id || marker.sourceFingerprintSha256 !== fingerprint)) || (!card && readStoredUploadDraft(accountId)?.paymentAttempted)) {
+                throw new UploadError('livepeer_pending_upload_exists');
+            }
+            if (!cancel) {
+                await preflightMediaUpload({ accountId, jobId: id, generation: 1, expectedSourceBytes: file.size });
+                await requireStreamConfigured(fetch, config.bridgeUrl);
+            }
+            controller.signal.throwIfAborted();
+            const order = await cardUploadRequest(config.paymentServiceUrl, rail, card ?? {
+                id: crypto.randomUUID().replaceAll('-', ''), accountId, jobId: id, bytes: file.size,
+            }, cancel ? 'cancel' : { title: title.trim(), priceUsdc });
+            controller.signal.throwIfAborted();
+            if (['cancelled', 'voided'].includes(order.status)) return closeOrder(id);
+            // Persist the recovery reference before the provider frame can take payment.
+            writeMediaUploadDraft(accountId, {
+                schema: 'youtick.stream-ui-draft.v2', stage: 'payment_pending', jobId: id, title: order.title, price,
+                sourceBytes: file.size, sourceName: file.name, sourceLastModified: file.lastModified,
+                sourceFingerprintSha256: fingerprint, cardOrderId: order.id, cardReference: order.reference,
+            });
+            setUploadDraftFlag(accountId, id, 'paymentAttempted', true);
+            setJobId(id);
+            setRecovery('pending');
+            setCard(order);
+            setStep('idle');
+        } catch (reason) {
+            if (!controller.signal.aborted) fail(reason instanceof UploadError || reason instanceof MediaAdmissionDeniedError
+                ? reason : new UploadError('card_upload_unavailable'));
+        } finally {
+            if (operation.current === controller) operation.current = null;
+        }
+    }
 
     async function start() {
         if (!file || !source?.ok || !ready || !priceUsdc || operation.current) return;
@@ -495,6 +622,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             // the probe takes the hash from the chain job it reads.
             const waitMs = STREAM_PROCESSING_WAIT_MS;
             const probe = await probeFor(session.accountId, jobId, STREAM_PROFILE_HASH);
+            if (recovery === 'activate') setRecovery('paid');
             if ('state' in result) {
                 if (TERMINAL_UPLOAD_STATES.includes(result.state)) {
                     // Nothing more can happen on this job; the next attempt is a new job.
@@ -512,6 +640,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             if (!popup.closed) popup.close();
             // A resumed upload was paid for.
             if (controller.signal.aborted) return;
+            if (reason instanceof UploadError && reason.message === 'card_upload_closed') return closeOrder(jobId);
             if (reason instanceof UploadError && reason.message === 'livepeer_already_published') {
                 setRecovery('pending');
             }
@@ -581,21 +710,32 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             </div>
             <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:space-y-5 sm:p-7">
                 <h2 className="hidden text-xl font-semibold tracking-tight sm:block">{tr ? 'Yükleme özeti' : 'Upload summary'}</h2>
+                {rail && !locked && <fieldset className="flex gap-5">
+                    <legend className="mb-1 text-sm text-zinc-300">{tr ? 'Yükleme ücretini nasıl ödeyeceksin?' : 'Pay the upload fee with'}</legend>
+                    {([true, false] as const).map(choice => <label key={String(choice)} className="flex min-h-11 cursor-pointer items-center gap-2">
+                        <input type="radio" name="upload-method" checked={byCard === choice} onChange={() => { setByCard(choice); setError(''); }} />
+                        {choice ? (tr ? 'Kart' : 'Card') : 'USDC'}
+                    </label>)}
+                </fieldset>}
                 <dl className="space-y-2 text-sm text-zinc-300 sm:space-y-4">
                     <div className="flex flex-wrap justify-between gap-2">
                         <dt>{tr ? 'Bilet fiyatı' : 'Ticket price'}</dt><dd className="font-medium text-white">{priceUsdc ? `${usdc(priceUsdc)} USDC` : '—'}</dd>
                     </div>
-                    <div className="flex flex-wrap justify-between gap-2">
+                    {!byCard && <div className="flex flex-wrap justify-between gap-2">
                         <dt>{tr ? 'Bakiyen' : 'Your balance'}</dt><dd className="font-medium text-white">{availableBalance !== undefined ? `${usdc(availableBalance)} USDC` : balance.isError ? (tr ? 'Alınamadı' : 'Unavailable') : (tr ? 'Kontrol ediliyor…' : 'Checking…')}</dd>
-                    </div>
+                    </div>}
                     <div className="flex flex-wrap items-baseline justify-between gap-2 border-t border-white/15 pt-3 text-base font-medium text-white sm:pt-5">
-                        <dt>{tr ? 'Yükleme ücreti' : 'Upload fee'}</dt><dd className="text-xl font-semibold">{fee ? `${usdc(fee)} USDC` : '—'}</dd>
+                        <dt>{tr ? 'Yükleme ücreti' : 'Upload fee'}</dt><dd className="text-xl font-semibold">{resumable ? (tr ? 'Ödendi' : 'Paid') : byCard && cardPrice ? displayPrice(cardPrice, tr) : fee ? `${usdc(fee)} USDC` : '—'}</dd>
                     </div>
                 </dl>
-                {!locked && balance.isError && <p role="alert" className="text-sm text-amber-200">
+                {!resumable && <p className="text-sm text-zinc-300">{tr
+                    ? `İlk 10 GB için 5 ${byCard ? 'USD' : 'USDC'}. Sonrasında başlanan her GB için 0,50 ${byCard ? 'USD' : 'USDC'} eklenir.`
+                    : `5 ${byCard ? 'USD' : 'USDC'} covers the first 10 GB. Each additional GB or fraction costs 0.50 ${byCard ? 'USD' : 'USDC'}.`}</p>}
+                {byCard && !resumable && <p className="text-sm text-zinc-400">{tr ? 'Cleeng test ödemesi. Vergiler ödeme ekranında eklenebilir.' : 'Cleeng test payment. Taxes may be added at checkout.'}</p>}
+                {!byCard && !locked && balance.isError && <p role="alert" className="text-sm text-amber-200">
                     {tr ? 'Bakiye kontrol edilemedi.' : 'We couldn’t check your balance.'}{' '}<button className="min-h-11 underline" onClick={() => void balance.refetch()} disabled={balance.isFetching}>{tr ? 'Tekrar dene' : 'Try again'}</button>
                 </p>}
-                {!locked && fee && availableBalance !== undefined && !enough && <p role="alert" className="text-sm text-amber-200">
+                {!byCard && !locked && fee && availableBalance !== undefined && !enough && <p role="alert" className="text-sm text-amber-200">
                     {tr ? 'Eksik bakiye' : 'Your balance is short by'} {usdc(String(BigInt(fee) - BigInt(availableBalance)))} USDC.{' '}
                     {NEAR_NETWORK === 'testnet'
                         ? <>{tr ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.</>
@@ -604,8 +744,9 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 </p>}
                 {!locked && source?.ok && !title && <p className="text-sm text-zinc-300">{tr ? 'Devam etmek için eser adını gir.' : 'Enter a screening title to continue.'}</p>}
                 {step === 'error' && error && <p className="text-sm text-red-300" role="alert">{error}</p>}
-                {!pending && <p className="text-sm leading-relaxed text-zinc-400">{resumable
-                    ? (tr ? 'Ücret ödendi. Bu sekmeyi açık tut. Tekrar ödemeden devam edebilirsin.' : 'Fee paid. Keep this tab open. You can resume without paying again.')
+                {!pending && <p className="text-sm leading-relaxed text-zinc-400">{recovery === 'activate'
+                    ? (tr ? 'Yüklemeyi başlatmak için hesabından onay ver. Tekrar ödeme alınmayacak.' : 'Approve this upload with your account. You won’t be charged again.')
+                    : resumable ? (tr ? 'Ücret ödendi. Bu sekmeyi açık tut. Tekrar ödemeden devam edebilirsin.' : 'Fee paid. Keep this tab open. You can resume without paying again.')
                     : (tr ? 'Yükleme ücreti iade edilmez. Yükleme bitene kadar bu sekmeyi açık tut.' : 'The processing fee is non-refundable. Keep this tab open until the upload finishes.')}</p>}
                 {busy ? <div role="status" className="space-y-3">
                     <p className="flex items-center gap-2 font-medium"><Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
@@ -618,14 +759,26 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                         {step === 'discarding' && (tr ? 'Yükleme siliniyor…' : 'Discarding upload…')}
                     </p>
                     {step === 'uploading' && <progress className="block h-2 w-full appearance-none overflow-hidden rounded-full bg-zinc-700 [&::-moz-progress-bar]:bg-indigo-300 [&::-webkit-progress-bar]:bg-zinc-700 [&::-webkit-progress-value]:bg-indigo-300" value={progress} max={100} aria-label={tr ? 'Yükleme ilerlemesi' : 'Upload progress'} />}
-                </div> : pending ? <>
+                </div> : pending && card && rail ? <>
+                    {card.status === 'awaiting_payment' ? <>
+                        {card.checkout && <CleengWidget session={card.checkout} rail={rail} tr={tr} />}
+                        <Button className={action} variant="outline" onClick={() => void cardAction()}>{tr ? 'Ödeme formunu yenile' : 'Reload payment form'}</Button>
+                        <Button className={action} variant="ghost" onClick={() => void cardAction(true)}>{tr ? 'Ödenmemiş siparişi iptal et' : 'Cancel unpaid order'}</Button>
+                    </> : <p role="status">{card.status === 'void_pending'
+                        ? (tr ? 'İade inceleniyor.' : 'Reversal under review.')
+                        : card.status === 'confirming' ? (tr ? 'Ödeme doğrulanıyor…' : 'Verifying payment…')
+                        : (tr ? 'Ödeme alındı. Yükleme hakkın doğrulanıyor…' : 'Payment received. Confirming upload access…')}</p>}
+                    {error && <Button className={action} onClick={() => void selectFile(file)}>{tr ? 'Durumu kontrol et' : 'Check status'}</Button>}
+                </> : pending ? <>
                     {!error && <p role="status" className="text-sm text-amber-200">{tr ? 'Yükleme henüz doğrulanamadı. Bir dakika sonra tekrar kontrol et.' : 'The upload is still unconfirmed. Check again in a minute.'}</p>}
                     <Button className={action} onClick={() => void selectFile(file)}>{tr ? 'Yükleme durumunu kontrol et' : 'Check upload status'}</Button>
                     <p className="text-sm text-zinc-300">{tr ? 'Tekrar ödeme yapma. Durum değişmezse' : 'Don’t pay again. If the status doesn’t change,'}{' '}<a href="mailto:contact@youtick.net" className="underline">{tr ? 'destek al' : 'contact support'}</a>.</p>
                 </> : resumable ? <>
-                    <Button className={action} onClick={() => void resume()}>{recovery === 'processing' ? (tr ? 'İşlem durumunu kontrol et' : 'Check processing status') : (tr ? 'Yüklemeye devam et' : 'Resume this upload')}</Button>
+                    <Button className={action} onClick={() => void resume()}>{recovery === 'activate' ? (tr ? 'Yüklemeyi başlat' : 'Start upload') : recovery === 'processing' ? (tr ? 'İşlem durumunu kontrol et' : 'Check processing status') : (tr ? 'Yüklemeye devam et' : 'Resume this upload')}</Button>
                     {recovery === 'paid' && <Button variant="ghost" className="min-h-11 w-full text-zinc-300" onClick={() => discardDialog.current?.showModal()}>{tr ? 'Yüklemeyi sil' : 'Discard this upload'}</Button>}
-                </> : <Button className={action} disabled={!ready} onClick={() => void start()}>
+                </> : byCard ? <Button className={action} disabled={!ready} onClick={() => void cardAction()}>
+                    {tr ? 'Kartla öde' : 'Pay by card'}{cardPrice ? ' · ' + displayPrice(cardPrice, tr) : ''}
+                </Button> : <Button className={action} disabled={!ready} onClick={() => void start()}>
                     {fee ? (tr ? `${usdc(fee)} USDC öde ve yükle` : `Pay ${usdc(fee)} USDC and upload`) : (tr ? 'Öde ve yükle' : 'Pay and upload')}
                 </Button>}
                 <dialog ref={discardDialog} aria-labelledby="discard-title" className="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-2xl border border-white/15 bg-zinc-950 p-6 text-white backdrop:bg-black/75">

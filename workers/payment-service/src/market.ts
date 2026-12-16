@@ -11,7 +11,7 @@ export function rpcView(rpcUrl: string, fetcher: typeof fetch = (...args) => fet
                 body: JSON.stringify({ jsonrpc: '2.0', id: 'payment-service', method: 'query', params: {
                     request_type: 'call_function', ...(blockHash ? { block_id: blockHash } : { finality: 'final' }),
                     account_id: contractId, method_name: method,
-                    args_base64: btoa(JSON.stringify(args)),
+                    args_base64: btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(args)))),
                 } }),
             });
             body = response.ok ? await response.json() : null;

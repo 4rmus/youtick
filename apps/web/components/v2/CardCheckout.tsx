@@ -47,7 +47,7 @@ function loadCleeng(rail: CardRail): Promise<NonNullable<Window['cleeng']>> {
 }
 
 /** The card provider's hosted checkout for one order: Cleeng renders it in its own iframe. */
-function CleengWidget({ session, rail, tr }: { session: CardCheckoutSession; rail: CardRail; tr: boolean }) {
+export function CleengWidget({ session, rail, tr }: { session: CardCheckoutSession; rail: CardRail; tr: boolean }) {
     // The session whose tokens Cleeng holds; a new session waits for its own tokens.
     const [readyFor, setReadyFor] = useState<CardCheckoutSession | null>(null);
     const [failedFor, setFailedFor] = useState<CardCheckoutSession | null>(null);

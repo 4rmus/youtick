@@ -710,7 +710,7 @@ describe('NEAR Auth uploads', () => {
 
     async function upload(sub: string, overrides: { amount?: string; receiver?: string; msg?: string; tamper?: boolean } = {}) {
         const fields = {
-            args: { receiver_id: overrides.receiver ?? MARKET, amount: overrides.amount ?? '600000', msg: overrides.msg ?? uploadMessage() },
+            args: { receiver_id: overrides.receiver ?? MARKET, amount: overrides.amount ?? '5000000', msg: overrides.msg ?? uploadMessage() },
             nonce: '8', max_block_height: '1100',
         };
         const { uploadDelegate } = await import('./upload');
@@ -735,7 +735,7 @@ describe('NEAR Auth uploads', () => {
         return { body: { access_token: JSON.stringify({ sub, fatxn: Array.from(bytes) }), ...fields }, accountId, bytes };
     }
 
-    const authorizedJob = (creatorId: string, msg: Record<string, string>, amount = '600000') => ({
+    const authorizedJob = (creatorId: string, msg: Record<string, string>, amount = '5000000') => ({
         job_id: msg.job_id, creator_id: creatorId, profile_id: msg.profile_id, profile_config_sha256: msg.profile_config_sha256, title: msg.title,
         price_usdc: msg.price_usdc, expected_source_bytes: msg.expected_source_bytes, generation: 1, status: 'Authorized', created_at_ms: clock,
         published_at_ms: null, fee_asset: 'USDC', fee_amount: amount, fee_usd_micro: amount, upload_public_key: msg.upload_public_key,

@@ -14,6 +14,7 @@ import { fingerprintMediaSource, setUploadDraftFlag, writeMediaUploadDraft } fro
 
 async function screen() {
     if (location.pathname === '/studio') {
+        if (location.search === '?new') return <UploadForm />;
         // A fee was submitted in a previous tab. Only its recovery marker survives.
         const file = new File(['movie'], 'film.mp4', { type: 'video/mp4' });
         writeMediaUploadDraft('viewer.testnet', {

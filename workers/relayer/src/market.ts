@@ -1,3 +1,4 @@
+import { uploadFeeMicro } from '../../../protocol/youtick-market-v2/upload-fee';
 import { isStreamPublication, STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 // Checks a `buy_ticket_v2` message the way Market V2 does (contracts/market-v2 `buy_ticket_v2`),
 // before the relayer pays for a fast-auth signature and a relay. The Market refunds a message it
@@ -178,10 +179,9 @@ export async function checkPurchaseMessage(near: NearClient, input: {
 const UPLOAD_KEYS = 'action,job_id,title,price_usdc,expected_source_bytes,profile_id,profile_config_sha256,upload_public_key,upload_key_expires_at_ms';
 const UPLOAD_PROFILE_ID = 'paid-media-v1';
 const IDENTIFIER = /^[A-Za-z0-9._:-]{1,128}$/;
-/** Market V2: PAID_SOURCE_MAX_BYTES, title 1-200 bytes, fee 3/10,000 per byte, at least 0.5 USDC. */
+/** Market V2: PAID_SOURCE_MAX_BYTES, title 1-200 bytes, 5 USDC through 10 GB, then 0.50 per started GB. */
 const MAX_SOURCE_BYTES = 20_000_000_000n;
 const MAX_TITLE_BYTES = 200;
-const UPLOAD_FEE = { numerator: 3n, denominator: 10_000n, minimum: 500_000n };
 
 interface UploadMessage {
     action: string;
@@ -229,11 +229,8 @@ function parseUploadMessage(msg: string): UploadMessage {
     return body as unknown as UploadMessage;
 }
 
-/** The contract's fee formula: `max(ceil(bytes * 3 / 10,000), 500,000)` micro-USDC. */
 export function uploadFeeUsdcMicro(sourceBytes: string): string {
-    const bytes = BigInt(sourceBytes);
-    const fee = (bytes * UPLOAD_FEE.numerator + UPLOAD_FEE.denominator - 1n) / UPLOAD_FEE.denominator;
-    return `${fee > UPLOAD_FEE.minimum ? fee : UPLOAD_FEE.minimum}`;
+    return uploadFeeMicro(BigInt(sourceBytes)).toString();
 }
 
 function futureMs(value: string, nowMs: number, code: string): number {

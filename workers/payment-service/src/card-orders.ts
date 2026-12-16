@@ -202,7 +202,7 @@ export async function createCardOrder(context: Context, input: OrderRequest): Pr
  */
 export async function signCardOrder(context: Omit<Context, 'provider' | 'referenceSecret' | 'view' | 'country'> & { network: string }, orderId: string, device: DeviceInput): Promise<CardOrderRow> {
     if (!ORDER_ID.test(orderId)) fail('card_order_not_found');
-    const order = await context.db.prepare(`SELECT * FROM card_orders WHERE order_id = ?`).bind(orderId).first<CardOrderRow>();
+    const order = await context.db.prepare(`SELECT * FROM card_orders WHERE order_id = ? AND upload_request IS NULL`).bind(orderId).first<CardOrderRow>();
     if (!order) fail('card_order_not_found');
     if (!['created', 'awaiting_payment', 'paid'].includes(order.status) || order.pending_tx_hash) fail('card_order_closed');
     const expires = Number(device.expires_at_ms);

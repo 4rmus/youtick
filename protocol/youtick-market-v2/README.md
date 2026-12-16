@@ -159,8 +159,8 @@ steps need that signature; every other upload step is signed by the per-job uplo
 }
 ```
 
-- `fee = max(ceil(expected_source_bytes × 3 / 10,000), 500,000)` micro-USDC, the contract's
-  formula. `price_usdc` is at least 5,000,000; `expected_source_bytes` is 1 to 20,000,000,000;
+- `fee = max(10, ceil(expected_source_bytes / 1,000,000,000)) × 500,000` micro-USDC.
+  The first 10 decimal GB cost 5 USDC. Each started GB beyond that costs 0.50 USDC. `price_usdc` is at least 5,000,000; `expected_source_bytes` is 1 to 20,000,000,000;
   `title` is 1-200 UTF-8 bytes, not blank, without control characters.
 - The arguments are `{ receiver_id, amount, msg }` with no `memo`. There is no sponsor quote and
   no `playback_session`: the relayer sponsors gas, and Market V2 has no public beta or public
@@ -180,6 +180,25 @@ approves them, and the relayer rebuilds them from the submitted fields and refus
 that is not byte-equal. `upload_id = sha256(delegate bytes)` identifies the submission. The
 `upload` vector holds both delegates with fixed nonce, block height and keys; the relayer and
 web tests must reproduce `bytes_base64` exactly.
+
+## Card uploads
+
+`get_card_upload_fee(request, operator_id)` returns the same upload fee in USD cents.
+The request carries `creator_id`, `job_id`, `title`, `price_usdc` (future ticket price),
+`expected_source_bytes` and the current Stream `profile_config_sha256`. Amounts and byte counts
+are unsigned decimal strings. For 10,000,000,001 bytes the fee is 550 cents or 5,500,000 micro-USDC.
+
+After a verified provider sale the payment operator calls
+`issue_card_upload(request, payment_reference_hmac, gross_minor, currency)` with zero deposit and
+currency `USD`. The payment reference is unique across tickets and uploads. The new `CARD_USD`
+fee asset records cents in `fee_amount`, the equivalent micros in `fee_usd_micro` and the reference
+in `fee_quote_hash`. No USDC balance changes. The job starts with an empty upload key and expiry zero.
+The creator must approve `replace_upload_key` before Stream can accept the upload. Interrupted
+uploads use the original job and generation.
+
+`void_card_upload(job_id, payment_reference_hmac, reason)` accepts `refund` or `chargeback` only
+from the payment operator before publication. The job becomes `Voided` and the reference stays spent.
+The catalog retains `media_job_card_voided` as a raw event. Published jobs require manual review.
 
 ## Card tickets
 

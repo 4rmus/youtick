@@ -68,7 +68,7 @@ export const PROCESSING_PROBE_EVERY = 12;
  * A Stream-profile fee is paid only while the Bridge reports its Stream adapter configured
  * (`/__health` `streamConfigured`); anything else stops before the approval, so no fee is taken.
  */
-async function requireStreamConfigured(fetcher: typeof fetch, bridgeUrl: string): Promise<void> {
+export async function requireStreamConfigured(fetcher: typeof fetch, bridgeUrl: string): Promise<void> {
     let value: Record<string, unknown> = {};
     try {
         const response = await fetcher(`${bridgeUrl}/__health`, {
@@ -105,6 +105,8 @@ export interface MediaJobView {
     upload_public_key: string;
     upload_key_expires_at_ms: string;
     fee_asset: string;
+    fee_quote_hash?: string;
+    fee_amount?: string;
 }
 
 export interface UploadDeps {
@@ -274,6 +276,11 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
     const jobId = recovery?.jobId ?? stored?.jobId;
     if (!jobId) return null;
     const job = await view<MediaJobView | null>(contractId, 'get_media_job', { job_id: jobId });
+    const marker = recovery ?? stored;
+    if (job && marker?.cardOrderId && (job.fee_asset !== 'CARD_USD' || job.fee_quote_hash !== marker.cardReference
+        || job.fee_amount !== String(BigInt(mediaUploadFeeUsdc(file.size)) / 10_000n))) throw new UploadError('livepeer_paid_job_conflict');
+    const needsActivation = job?.fee_asset === 'CARD_USD' && job.upload_public_key === '';
+    if (job?.status === 'Voided') throw new UploadError('card_upload_closed');
     if (recovery && stored?.jobId !== jobId) {
         if (!job) throw new UploadError('upload_not_confirmed');
         if (job.job_id !== jobId || job.creator_id !== accountId) throw new UploadError('livepeer_paid_job_conflict');
@@ -291,8 +298,9 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
             schema: 'youtick.stream-ui-draft.v2', jobId, stage: 'authorized', paymentAttempted: true,
             sourceName: file.name, sourceBytes: file.size, sourceLastModified: file.lastModified,
             sourceFingerprintSha256: recovery.sourceFingerprintSha256, title: job.title, price,
+            cardOrderId: recovery.cardOrderId, cardReference: recovery.cardReference,
         });
-        return { state: 'paid', jobId, title: job.title, price, processing: false };
+        return { state: 'paid', jobId, title: job.title, price, processing: false, needsActivation };
     }
     if (!job && !recovery && stored?.stage === 'payment_pending' && !stored.paymentAttempted) return null;
     const draft = await readMediaUploadDraft(accountId, file);
@@ -307,7 +315,7 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
     }
     if (job) requireStreamJob(job);
     const state = job?.status === 'Published' ? 'published' : job?.status === 'Authorized' ? 'paid' : 'pending';
-    return { state, jobId: draft.jobId, title: draft.title, price: draft.price, processing: draft.stage === 'provider_processing' };
+    return { state, jobId: draft.jobId, title: draft.title, price: draft.price, processing: draft.stage === 'provider_processing', needsActivation };
 }
 
 /** Polls final state until the job carries `uploadPublicKey` for this creator. */
@@ -498,6 +506,7 @@ export async function prepareV2UploadResume(input: {
         const job = await readJob(deps, config.marketContractId, input.jobId);
         if (!job) throw new UploadError('livepeer_job_missing');
         if (job.creator_id !== session.accountId) throw new UploadError('livepeer_job_creator_mismatch');
+        if (job.status === 'Voided') throw new UploadError('card_upload_closed');
         if (job.status !== 'Authorized') throw new UploadError('livepeer_already_published');
         requireStreamJob(job);
         let current = loadMediaJobSessionKey(session.accountId, input.jobId);

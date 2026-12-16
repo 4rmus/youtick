@@ -18,7 +18,10 @@ Relayer -- account funding, USDC registration --> NEAR
 Relayer -- request_key --> ckd-gate --> NEAR MPC key derivation
 Browser -- derives ticket keys from the returned secret (never stored)
 
-Creator browser -- approved upload fee --> Relayer -- ft_transfer_call --> Market V2
+Creator browser -- approved USDC upload fee --> Relayer -- ft_transfer_call --> Market V2
+Creator browser -- upload order --> Payment service -- checkout --> Cleeng sandbox
+Cleeng -- verified sale --> Payment operator -- issue_card_upload --> Market V2
+Creator browser -- approved first upload key --> Relayer -- replace_upload_key --> Market V2
 Creator browser -- signed intent --> Bridge
 Creator browser -- TUS video bytes --> Cloudflare Stream
 Cloudflare Stream -- signed webhook --> Bridge
@@ -79,7 +82,9 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
 - Card checkout defaults off and supports the Cleeng sandbox only. The payment
   operator uses a separate restricted key for `issue_card_ticket` and
   `void_card_ticket` after verified provider events or imported reports.
-  No tokens move on chain for a card ticket.
+  A key that also includes both `issue_card_upload` and `void_card_upload`
+  enables card uploads after the Market upgrade. No tokens move on chain for
+  a card payment. Upload fees accrue to the platform outside ticket sales.
 - `ckd-gate` holds no access key. It has not been audited.
 - The catalog D1 in `read-model/` can be rebuilt from final events. The payment
   service's `REFUNDS` D1 holds original refund requests, decisions, card orders,
