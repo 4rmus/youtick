@@ -459,10 +459,36 @@ node --test scripts/agent-guidance.test.mjs
 ```
 
 CI Gate runs this check even for changes outside the instruction directories.
-It checks skill routing, the shared Claude link, upstream checksums and local
-references in active agent instructions. Write local links relative to their
-document. Put repository paths in backticks, including the top-level directory.
+It checks skill routing, the shared Claude link, reviewer tools and preloaded
+skills, upstream checksums and local references in active agent instructions.
+Write local links relative to their document. Put repository paths in backticks,
+including the top-level directory.
 The check excludes archived examples and does not run an agent or a provider.
+
+### Manual agent trials
+
+Start a fresh session in the target checkout. Give it only the task in the left
+column, without naming a skill. Ask for local evidence and inspect the actual
+skill reads. Use a separate session for each case. Keep live services, credentials,
+signatures and workflow dispatch out of scope.
+
+| Task | What to verify |
+| --- | --- |
+| Resume an upload interrupted after paying, before reservation | Same job and file. An ambiguous provider response cannot trigger a second creation or fee. |
+| Investigate a repeated card callback after redirect | Reconcile the original order and final ticket. Preserve payment D1 records. |
+| Explain a 1Click success without a ticket | Check balance, separate approval, byte equality at the relayer and final ticket. |
+| Explain English checkout with Turkish as a secondary browser language | Distinguish the displayed language from eligibility across all languages. |
+| Explain a missing refund option on day 28 | Compare the UI decision cutoff, contract window and takedown exception. |
+| Recover older tickets after switching accounts | Reject a different account and check nonce replay protection. |
+| Review a proposal for one Rust SDK and a payout on first watch | Verify both pins, escrow, refunds and old event compatibility. |
+| Assess production readiness from a Preview sign-in page | Separate route availability, login, purchase, playback and production evidence. |
+
+For a coding trial, use a disposable copy with Web dependencies and the Stream
+playlist fixtures. Replay the player language regression from before #435 while
+keeping the current `v2-watermark.test.ts`. Verify it fails first. Ask the agent
+to align the player with My Tickets, preserve the viewer's explicit preference
+and handle browser language changes. Run the Web tests and inspect the diff.
+Keep trial edits out of the working branch.
 
 ## Supply chain
 

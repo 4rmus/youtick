@@ -25,6 +25,19 @@ test('Codex and Claude share the skills routed from AGENTS.md', () => {
     }
 });
 
+test('the contract reviewer has read-only tools and both review skills available', () => {
+    const reviewer = readFileSync('.claude/agents/contract-reviewer.md', 'utf8');
+    const header = reviewer.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    assert.ok(header, 'Missing reviewer frontmatter');
+    const tools = header[1].match(/^tools: (.+)$/m)?.[1].split(',').map(tool => tool.trim());
+    assert.deepEqual(tools?.sort(), ['Glob', 'Grep', 'Read']);
+    const list = header[1].match(/^skills:((?:\r?\n +- [\w-]+)+)/m);
+    assert.ok(list, 'Missing reviewer skills');
+    const names = list[1].trim().split(/\r?\n/).map(line => line.trim().slice(2));
+    assert.deepEqual(names.sort(), ['near-contract-audit', 'youtick-contract-review']);
+    for (const name of names) assert.ok(skills.includes(`.agents/skills/${name}/SKILL.md`), name);
+});
+
 test('agent links and repository paths resolve in the checkout', () => {
     const missing = [];
     for (const file of guidance) {
