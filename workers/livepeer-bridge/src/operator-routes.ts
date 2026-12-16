@@ -123,7 +123,7 @@ export async function forwardOperatorOutboxStatus(
 // Closed testnet only. Keep the detailed admission route closed, including its creator and job IDs.
 export async function closedQueueStatus(request: Request, env: Env): Promise<Response> {
     const unavailable = () => json({ error: 'queue_unavailable' }, 503);
-    if (!env.LIVEPEER_CONTROL || !validOperatorStatusConfig(env)) return unavailable();
+    if (!env.LIVEPEER_CONTROL || !env.MARKET_READ_MODEL || !validOperatorStatusConfig(env)) return unavailable();
     try {
         const response = await forwardOperatorOutboxStatus(request, env);
         if (!response.ok) return response;
@@ -137,7 +137,16 @@ export async function closedQueueStatus(request: Request, env: Env): Promise<Res
         if (!admission.ok) return unavailable();
         const { activeUploads } = await admission.json<{ activeUploads: number }>();
         if (!Number.isSafeInteger(activeUploads) || activeUploads < 0) return unavailable();
-        return json({ market: env.MARKET_CONTRACT_ID!, epoch: env.NEAR_OPERATOR_KEY_EPOCH!,
+        // A job awaiting finalization may outlive its lease. Flag every unmatched job for review.
+        const catalog = await env.MARKET_READ_MODEL.prepare(`SELECT COUNT(*) AS jobs,
+            COUNT(CASE WHEN p.publication_id IS NULL THEN 1 END) AS unpublished
+            FROM media_jobs j LEFT JOIN publications p ON p.network = j.network AND p.contract_id = j.contract_id
+                AND p.publication_id = j.job_id AND p.generation = j.generation
+            WHERE j.network = ? AND j.contract_id = ?`).bind(env.NEAR_NETWORK, env.MARKET_CONTRACT_ID)
+            .first<{ jobs: number; unpublished: number }>();
+        if (!catalog || !Number.isSafeInteger(catalog.jobs) || catalog.jobs < 1 || !Number.isSafeInteger(catalog.unpublished)
+            || catalog.unpublished < 0 || catalog.unpublished > catalog.jobs) return unavailable();
+        return json({ market: env.MARKET_CONTRACT_ID!, epoch: env.NEAR_OPERATOR_KEY_EPOCH!, unpublished: catalog.unpublished,
             activeUploads, unconfirmed: totalRecords - confirmedRecords, invalid: invalidRecords });
     } catch {
         return unavailable();

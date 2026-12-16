@@ -759,6 +759,10 @@ describe('closed testnet queue check', () => {
             await h.db.prepare('UPDATE card_orders SET ' + change + ' WHERE order_id = ?').bind(orders[i].order.order_id).run();
         }
         expect(await (await read()).json()).toEqual({ market: MARKET, paid: 2, void_pending: 1 });
+        // A verified reversal may be in the ledger even if the status transition stopped.
+        await h.db.prepare(`INSERT INTO card_ledger (provider, provider_event_id, order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms)
+            VALUES ('test','refund-lost',?,'refund',-500,'USD','lp-job','creator.testnet',?)`).bind(orders[3].order.order_id, NOW).run();
+        expect(await (await read()).json()).toEqual({ market: MARKET, paid: 2, void_pending: 2 });
         expect(h.wakes()).toBe(0);
         expect((await h.call('/v1/card-uploads', { body: {} })).status).toBe(503);
         h.env.NEAR_NETWORK = 'mainnet';

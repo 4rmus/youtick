@@ -251,8 +251,9 @@ export class LivepeerControl {
                 const reservations = record?.reservations;
                 if (record?.schema !== 'youtick.livepeer-admission.v2' || !reservations || typeof reservations !== 'object'
                     || Array.isArray(reservations)) return json({ error: 'queue_unavailable' }, 503);
-                const active = new Set(Object.keys(reservations));
-                for (const id of Object.keys(record.stream?.reservations ?? {})) active.add(id);
+                const held = record.stream?.reservations;
+                if (record.stream && (!held || typeof held !== 'object' || Array.isArray(held))) return json({ error: 'queue_unavailable' }, 503);
+                const active = new Set([...Object.keys(reservations), ...Object.keys(held ?? {})]);
                 return json({ activeUploads: active.size });
             }
             if (request.method === 'GET' && url.pathname === '/internal/admission/status') {

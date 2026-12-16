@@ -1310,7 +1310,10 @@ describe('closed testnet queue check', () => {
     it('returns counts only and never enables admission or leaks job data', async () => {
         const admission = createState();
         const operator = createState();
+        const catalog = vi.fn().mockResolvedValue({ jobs: 1, unpublished: 0 });
+        const bind = vi.fn().mockReturnValue({ first: catalog });
         const env = createEnv({
+            MARKET_READ_MODEL: { prepare: () => ({ bind }) } as unknown as D1Database,
             VIDEO_ENVIRONMENT: 'v2-testnet', NEAR_OPERATOR_KEY_EPOCH: '2', NEAR_OPERATOR_ACCOUNT_ID: OPERATOR_ID,
             NEAR_OPERATOR_PRIVATE_KEY: OPERATOR_PRIVATE_KEY, LIVEPEER_PAID_MEDIA_OPERATOR_ID: OPERATOR_ID,
             LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: OPERATOR_TOKEN,
@@ -1325,11 +1328,16 @@ describe('closed testnet queue check', () => {
         admission.values.set('admission:v1', record);
         const empty = await handler.fetch(request(), env);
         expect(empty.headers.get('cache-control')).toBe('no-store');
-        expect(await empty.json()).toEqual({ market: CONTRACT_ID, epoch: '2', activeUploads: 0, unconfirmed: 0, invalid: 0 });
+        expect(await empty.json()).toEqual({ market: CONTRACT_ID, epoch: '2', unpublished: 0, activeUploads: 0, unconfirmed: 0, invalid: 0 });
+        expect(bind).toHaveBeenCalledWith('testnet', CONTRACT_ID);
+        catalog.mockResolvedValueOnce({ jobs: 2, unpublished: 1 });
+        expect(await (await handler.fetch(request(), env)).json()).toMatchObject({ unpublished: 1 });
+        catalog.mockRejectedValueOnce(new Error('D1 unavailable'));
+        expect((await handler.fetch(request(), env)).status).toBe(503);
         admission.values.set('admission:v1', { ...record, reservations: { privateJob: { creator: CREATOR } } });
         operator.values.set('outbox:privateJob', { unexpected: true });
         expect(await (await handler.fetch(request(), env)).json()).toEqual({
-            market: CONTRACT_ID, epoch: '2', activeUploads: 1, unconfirmed: 1, invalid: 1,
+            market: CONTRACT_ID, epoch: '2', unpublished: 0, activeUploads: 1, unconfirmed: 1, invalid: 1,
         });
         expect((await handler.fetch(new Request('https://bridge.test/v1/operations/admission-status'), env)).status).toBe(503);
         expect((await handler.fetch(request(OPERATOR_TOKEN, 'POST'), env)).ok).toBe(false);

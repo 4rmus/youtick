@@ -122,7 +122,9 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
         const counts = await env.REFUNDS.prepare(`SELECT
             COUNT(CASE WHEN status = 'paid' OR (status IN ('created','awaiting_payment') AND provider_payment_id IS NOT NULL)
                 OR (pending_tx_hash IS NOT NULL AND status != 'void_pending') THEN 1 END) AS paid,
-            COUNT(CASE WHEN status = 'void_pending' THEN 1 END) AS void_pending FROM card_orders`)
+            COUNT(CASE WHEN status = 'void_pending' OR (status = 'issued' AND EXISTS (
+                SELECT 1 FROM card_ledger l WHERE l.order_id = card_orders.order_id
+                    AND l.kind IN ('refund','chargeback') AND l.amount_minor < 0)) THEN 1 END) AS void_pending FROM card_orders`)
             .first<{ paid: number; void_pending: number }>().catch(() => null);
         if (!counts || ![counts.paid, counts.void_pending].every(n => Number.isSafeInteger(n) && n >= 0)) {
             return json({ error: 'queue_unavailable' }, 503);
