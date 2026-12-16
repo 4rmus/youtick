@@ -322,6 +322,23 @@ describe('card events and operator', () => {
         expect(next.sent).toHaveLength(1);
     });
 
+    it('keeps an issued refund queued if a final read temporarily misses the ticket', async () => {
+        const h = harness();
+        const { order } = await paidOrder(h);
+        const chain = chainSigner(h);
+        await operate(h, chain.sign);
+        await applyCardEvent(h.db, 'test', { ...purchase('evt-stale', 'po-1'), kind: 'refund' }, NOW);
+        const ticket = h.tickets.get(order.ticket_id)!;
+        h.tickets.delete(order.ticket_id);
+        expect(await operate(h, chain.sign, NOW + 61 * 60_000, async () => 'unknown', async () => true))
+            .toEqual({ processed: 1, waiting: 1 });
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', attempts: 0, issue_tx_hash: TX });
+        h.tickets.set(order.ticket_id, ticket);
+        await operate(h, chain.sign);
+        expect(chain.sent.map(c => c.method)).toEqual(['issue_card_ticket', 'void_card_ticket']);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'voided' });
+    });
+
     it('never replaces a pending void on a stale ticket view, even after the purchase signature expires', async () => {
         const h = harness();
         const { order } = await paidOrder(h);

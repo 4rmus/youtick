@@ -58,7 +58,7 @@ describe('card operator RPC', () => {
         expect(await call.send()).toBe('included');
         const sent = h.calls[1];
         expect(sent.method).toBe('send_tx');
-        expect(sent.params.wait_until).toBe('INCLUDED');
+        expect(sent.params.wait_until).toBe('INCLUDED_FINAL');
         const { transaction } = decodeSignedTransaction(base64Decode(sent.params.signed_tx_base64));
         expect(transaction.nonce).toBe(124n);
         expect(transaction.receiverId).toBe(MARKET);

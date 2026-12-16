@@ -72,7 +72,7 @@ interface ChainTicket {
 
 /** Fixed codes stored in `last_error`; never provider or RPC text. */
 export type OperatorError = 'device_signature_missing' | 'device_signature_expired' | 'ticket_conflict' | 'send_failed'
-    | 'outcome_unknown' | 'ticket_not_voidable' | 'reserve_exhausted' | 'nonce_pending' | 'review_required' | Pending | Rejection;
+    | 'outcome_unknown' | 'ticket_not_voidable' | 'issued_ticket_missing' | 'reserve_exhausted' | 'nonce_pending' | 'review_required' | Pending | Rejection;
 
 export function outcomeOf(response: unknown): SendOutcome {
     const result = response as { status?: unknown; final_execution_status?: unknown } | null;
@@ -148,7 +148,8 @@ export function nearSigner(input: { rpcUrl: string; operatorId: string; privateK
             // Inclusion is not settlement. Only a matching final Market view grants access.
             send: () => {
                 sentNonce = transaction.nonce;
-                return rpc('send_tx', hash, { signed_tx_base64: bytes, wait_until: 'INCLUDED' });
+                // A later alarm also starts from the final nonce, so request finalized inclusion.
+                return rpc('send_tx', hash, { signed_tx_base64: bytes, wait_until: 'INCLUDED_FINAL' });
             },
         };
     };
@@ -258,10 +259,12 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
         }
         return update(deps, order, { status: 'cancelled', pending_tx_hash: null, last_error: null });
     }
-    if (before?.status === 'voided' && ours(before, order)) {
+    // The issuance was confirmed earlier. A missing read cannot prove cancellation or spend a void attempt.
+    if (!before) return update(deps, order, { last_error: 'issued_ticket_missing' });
+    if (before.status === 'voided' && ours(before, order)) {
         return update(deps, order, { status: 'voided', void_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
     }
-    if (!ours(before, order) || !['purchased', 'watched'].includes(before!.status)) {
+    if (!ours(before, order) || !['purchased', 'watched'].includes(before.status)) {
         return update(deps, order, { last_error: 'ticket_not_voidable', attempts: MAX_SEND_ATTEMPTS });
     }
     if (order.pending_tx_hash) {
