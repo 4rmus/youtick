@@ -9,7 +9,9 @@ import type { View } from './market';
 
 // Neither call takes a deposit (gate E8.0): the ticket's storage comes from the Market's reserve
 // headroom, so the operator key is a function-call key that can sign nothing else.
-export const CARD_OPERATOR_GAS = 100_000_000_000_000n;
+// At 0.001 NEAR/Tgas upfront, both calls plus fees must fit the 0.05 test NEAR allowance.
+// The deployed Market WASM used under 4 Tgas for issue and under 3 Tgas for void in sandbox.
+export const CARD_OPERATOR_GAS = 20_000_000_000_000n;
 /** The contract's refusal when the Market account cannot pay for another ticket's storage. */
 export const RESERVE_HEADROOM_REFUSAL = 'Card ticket storage exceeds the operational reserve headroom';
 /** After this many sends an order stops and waits for the operator (README, "Card path"). */
@@ -19,7 +21,7 @@ const DEVICE_EXPIRY_MARGIN_MS = 2 * 60 * 1000;
 const BATCH = 10;
 
 /** `reserve_exhausted` is a confirmed failure that is the Market's to fix, not the order's. */
-type Rejection = 'invalid_nonce' | 'expired_transaction' | 'invalid_access_key' | 'insufficient_balance' | 'invalid_transaction';
+type Rejection = 'invalid_nonce' | 'expired_transaction' | 'invalid_access_key' | 'insufficient_allowance' | 'insufficient_balance' | 'invalid_transaction';
 type Pending = 'rpc_rate_limited' | 'rpc_timeout' | 'rpc_unavailable' | 'tx_not_found' | 'included';
 export type SendOutcome = 'success' | 'failure' | 'unknown' | 'reserve_exhausted' | Rejection | Pending;
 
@@ -86,7 +88,7 @@ export function outcomeOf(response: unknown): SendOutcome {
 }
 
 function failed(outcome: SendOutcome): boolean {
-    return ['failure', 'reserve_exhausted', 'invalid_nonce', 'expired_transaction', 'invalid_access_key',
+    return ['failure', 'reserve_exhausted', 'invalid_nonce', 'expired_transaction', 'invalid_access_key', 'insufficient_allowance',
         'insufficient_balance', 'invalid_transaction'].includes(outcome);
 }
 
@@ -116,7 +118,11 @@ export function nearSigner(input: { rpcUrl: string; operatorId: string; privateK
                 if (invalid === 'Expired') return 'expired_transaction';
                 if (invalid && typeof invalid === 'object') {
                     if ('InvalidNonce' in invalid) return 'invalid_nonce';
-                    if ('InvalidAccessKeyError' in invalid) return 'invalid_access_key';
+                    if ('InvalidAccessKeyError' in invalid) {
+                        const detail = invalid.InvalidAccessKeyError;
+                        return detail && typeof detail === 'object' && 'NotEnoughAllowance' in detail
+                            ? 'insufficient_allowance' : 'invalid_access_key';
+                    }
                     if ('NotEnoughBalance' in invalid) return 'insufficient_balance';
                 }
                 return 'invalid_transaction';
