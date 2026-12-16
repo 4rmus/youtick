@@ -129,7 +129,7 @@ sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
 - **Operator.** One Durable Object (`CardOperator`) sends `issue_card_ticket` and
   `void_card_ticket`, both without a deposit: the ticket's storage comes from the Market's reserve
   headroom (gate E8.0), so `PAYMENT_OPERATOR_PRIVATE_KEY` is a function-call key limited to these
-  two methods, never a full-access key. Each transaction hash is stored before sending.
+  two methods for tickets alone, or the four methods below when uploads are enabled. Each transaction hash is stored before sending.
   A final access-key read provides both the nonce and block hash. The sender requests
   `INCLUDED_FINAL`, checks the stored hash with `tx` using `NONE`, and confirms access from the
   matching final Market ticket. A timeout, rate limit, missing transaction or intermediate
@@ -150,6 +150,28 @@ sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
   No creator share is computed: the card split is an open owner decision (roadmap D4).
 - **Stored per order.** Publication, creator, ticket and device public keys, the device
   signature, amounts and transaction hashes. No e-mail, name, IP or card data.
+
+### Studio uploads (sandbox only)
+
+Migration `0005_card_uploads.sql` adds an optional upload request to the original order book.
+The shared provider payment, event and reference constraints apply to both purposes. An upload
+reserves the future publication ID and uses a domain-separated digest in the legacy ticket index.
+It has no ticket or device key. Treat order IDs as private recovery references.
+
+- `POST /v1/card-uploads` receives a random 32-hex order ID and the fields in the
+  [card upload protocol](../../protocol/youtick-market-v2/README.md#card-uploads). The service
+  checks the final Market quote and restricted operator permission before offering checkout.
+  An exact repeat returns the same order and can refresh an unpaid checkout.
+- `GET /v1/card-uploads/<id>` reads status. A bound payment awaiting its ledger update returns
+  `confirming` and cannot open another checkout. `POST /v1/card-uploads/<id>/cancel` only closes
+  an unpaid, unbound order. A late payment needs manual reconciliation.
+- The existing sandbox path uses a one-time Cleeng offer labelled video upload and processing.
+  The provider checkout may add tax. Creation and reversal require the ticket methods plus
+  `issue_card_upload` and `void_card_upload` on the same restricted Market key.
+  Reconciliation compares the final job and payment reference. An ambiguous send stays pending.
+- The monthly ledger groups upload revenue under `[platform uploads]` separately from creator sales.
+  Review late or extra payments, unresolved refunds and reversals after publication against provider
+  reports. Never infer a USD refund amount from an unknown currency or delete payment records.
 
 ### Cleeng adapter (E8.1)
 
