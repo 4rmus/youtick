@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { ChevronDown, Loader2, LogOut, Play, Ticket, X } from 'lucide-react';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
@@ -14,7 +14,7 @@ import { displayPrice } from '@/lib/v2/ticket-offer';
 import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
-import { findOwnedTickets, playableStatus, ticketPublications, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
+import { findOwnedTickets, playableStatus, readTicket, ticketPublications, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
 import { DeviceLink } from './DeviceLink';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
@@ -111,10 +111,14 @@ export function MyTickets() {
         return () => { active = false; };
     }, [signedIn, config]);
 
+    // The gates (never the secrets) are part of the key, so unlocking a retired gate rescans.
+    const client = useQueryClient();
+    const accountId = signedIn ? session.accountId : null;
+    const gateIds = signedIn ? session.gateKeys.map(key => key.gateAccountId).join(',') : '';
+    const queryKey = useMemo(() => ['v2Tickets', accountId, config.marketContractId, gateIds],
+        [accountId, config.marketContractId, gateIds]);
     const tickets = useQuery({
-        // The gates (never the secrets) are part of the key, so unlocking a retired gate rescans.
-        queryKey: ['v2Tickets', signedIn ? session.accountId : null, config.marketContractId,
-            signedIn ? session.gateKeys.map((key) => key.gateAccountId).join(',') : ''],
+        queryKey,
         queryFn: async () => {
             const found = await findOwnedTickets(view, config.marketContractId, signedIn ? session.gateKeys : []);
             const publications = await ticketPublications(view, config.marketContractId, found.tickets.map(({ ticket }) => ticket.publication_id));
@@ -125,6 +129,58 @@ export function MyTickets() {
         // The CKD key must not leave memory through the query cache's persistence or devtools.
         gcTime: 0,
     });
+
+    // A card refund can arrive outside this tab. Check the player first, otherwise rotate
+    // through known tickets. Never run the recovery scan or request a token on a timer.
+    const refreshPlayer = useRef<(() => void) | null>(null);
+    useEffect(() => {
+        const library = tickets.data;
+        if (!signedIn || !library) return;
+        const candidates = library.tickets.filter(({ ticket }) =>
+            playableStatus(ticket.status) || (ticket.status === 'refunded' && ticket.devices.length > 0));
+        if (!candidates.length) return;
+        const playing = candidates.find(({ ticket }) => ticket.ticket_id === open);
+        const others = candidates.filter(entry => entry !== playing);
+        let index = 0;
+        let ticks = 0;
+        let retryAfter = 0;
+        let busy = false;
+        let stopped = false;
+        async function refresh(checkOthers = false) {
+            if (busy || stopped || Date.now() < retryAfter || (!playing && document.hidden)) return;
+            const entry = playing && (!checkOthers || !others.length) ? playing : others[index++ % others.length];
+            const previous = entry.ticket;
+            busy = true;
+            try {
+                const next = await readTicket(view, config.marketContractId, previous.ticket_id);
+                if (stopped || !next || next.ticket_public_key !== previous.ticket_public_key
+                    || next.publication_id !== previous.publication_id || next.rail !== previous.rail) return;
+                if (next.status === previous.status && next.device_epoch === previous.device_epoch
+                    && JSON.stringify(next.devices) === JSON.stringify(previous.devices)) return;
+                client.setQueryData<typeof library>(queryKey, current => current && current === library ? {
+                    ...current, tickets: current.tickets.map(item => item === entry ? { ...item, ticket: next } : item),
+                } : undefined);
+                if (!playableStatus(next.status)) setOpen(id => id === next.ticket_id ? null : id);
+            } catch (error) {
+                // A failed read is not a refund. The Bridge still enforces token expiry and renewal.
+                retryAfter = Date.now() + (error instanceof Error && error.message === 'near_view_http_429' ? 10000 : 4000);
+            } finally {
+                busy = false;
+            }
+        }
+        if (playing) void refresh();
+        refreshPlayer.current = refresh;
+        // Share the proxy's 60 reads/minute with initial discovery and other tabs.
+        const timer = setInterval(() => void refresh(++ticks % 4 === 0), playing ? 2500 : 4000);
+        const resume = () => { if (!document.hidden) void refresh(); };
+        document.addEventListener('visibilitychange', resume);
+        return () => {
+            stopped = true;
+            refreshPlayer.current = null;
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', resume);
+        };
+    }, [client, config.marketContractId, open, queryKey, signedIn, tickets.data, view]);
 
     /**
      * Watch. A device in its last seven days is renewed first, silently: no confirmation, because a
@@ -216,7 +272,7 @@ export function MyTickets() {
                     {showingPlayer ? <Button variant="ghost" size="icon" className="size-11 rounded-full"
                         aria-label={turkish ? 'Oynatıcıyı kapat' : 'Close player'} onClick={() => setOpen(null)}>
                         <X aria-hidden="true" />
-                    </Button> : <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold before:size-1.5 before:rounded-full before:bg-current ${playable ? 'bg-spotlight/10 text-spotlight' : 'bg-secondary text-zinc-300'}`}>
+                    </Button> : <span role="status" className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold before:size-1.5 before:rounded-full before:bg-current ${playable ? 'bg-spotlight/10 text-spotlight' : 'bg-secondary text-zinc-300'}`}>
                         {ticket.status === 'refunded' && ticket.devices.length > 0 ? (turkish ? 'İade işleniyor' : 'Refund processing')
                             : takenDown && playableStatus(ticket.status)
                             ? (turkish ? 'Kaldırıldı' : 'Removed')
@@ -229,7 +285,7 @@ export function MyTickets() {
                         onWatch={() => void watch(ticket.ticket_id, key, plan)}
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
                             ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
-                            title={name} cover={<ScreeningCover item={item} />} onFirstPlay={() => void tickets.refetch()} />}
+                            title={name} cover={<ScreeningCover item={item} />} onTicketChange={() => refreshPlayer.current?.()} />}
                         link={(linkPlan) => <DeviceLink tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
