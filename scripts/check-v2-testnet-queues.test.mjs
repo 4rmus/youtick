@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { checkQueues, summary } from './check-v2-testnet-queues.mjs';
 
@@ -75,4 +79,20 @@ test('only protected manual main runs get the two operator credentials', async (
     assert.match(yaml, /persist-credentials: false/);
     assert.deepEqual([...yaml.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN', 'V2_REFUND_ADMIN_TOKEN']);
     assert.doesNotMatch(yaml, /: write|pull_request|wrangler|npm install|inputs\.|continue-on-error/);
+});
+
+test('a blocked CLI reports the exact counters in the failed step without publishing a signing report', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'testnet-queue-check-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const data = { market, epoch: '2', ...clear, paid: 2, invalid: 1, unconfirmed: 1, extra: 'private-field' };
+    const mock = `globalThis.fetch = async () => Response.json(${JSON.stringify(data)})`;
+    const run = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(mock),
+        fileURLToPath(new URL('./check-v2-testnet-queues.mjs', import.meta.url))], {
+        encoding: 'utf8', env: { ...env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md') },
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /::error::BLOCKED - unconfirmed=1, invalid=1, paid=2/);
+    assert.doesNotMatch(run.stdout + run.stderr, /private-field|a{40}|b{40}/);
+    assert.match(await readFile(join(dir, 'summary.md'), 'utf8'), /BLOCKED/);
+    await assert.rejects(readFile(join(dir, 'queue-check.json')), { code: 'ENOENT' });
 });
