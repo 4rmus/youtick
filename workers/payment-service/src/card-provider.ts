@@ -1,8 +1,6 @@
 // Card path (roadmap E8): the boundary to the card provider (merchant of record). An adapter makes
 // the provider order and turns an authenticated webhook into youtick events; nothing else in the
-// service knows the provider's API. The Cleeng adapter (src/cleeng.ts) is written from the public
-// documentation and has not met the sandbox (roadmap X1), so the card path stays disabled (README,
-// "Card path").
+// service knows the provider's API.
 import type { CardEvent } from './card-events';
 
 /** What the buyer's page needs to pay one order in the provider's checkout; never stored. */
@@ -18,7 +16,7 @@ export interface CardProvider {
      * Makes the provider order for one publication at a fixed price. `country` is the buyer's
      * country from the request's IP (Cloudflare), used by the provider for tax and never stored.
      */
-    createOrder(input: { orderId: string; publicationId: string; grossMinor: number; currency: string; country: string | null }): Promise<{ providerOrderId: string; checkout?: CheckoutSession }>;
+    createOrder(input: { orderId: string; publicationId: string; grossMinor: number; currency: string; country: string | null }): Promise<{ providerOrderId: string; providerCustomerId?: string; checkout?: CheckoutSession }>;
     /** A fresh checkout session for an order that is still open, when the provider's expires. */
     checkoutSession?(orderId: string, providerOrderId: string): Promise<CheckoutSession>;
     /**

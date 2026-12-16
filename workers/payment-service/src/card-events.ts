@@ -10,6 +10,12 @@ export interface CardEvent {
     providerEventId: string;
     kind: CardEventKind;
     providerOrderId: string;
+    /** Another exact spelling of the same offer from the authenticated provider adapter. */
+    alternateProviderOrderId?: string;
+    /** Provider's per-order customer reference, when present. */
+    customerOrderId?: string;
+    providerCustomerId?: string;
+    providerPaymentId?: string;
     /** What the provider charged or returned, in minor units; positive. */
     amountMinor: number;
     currency: string;
@@ -26,6 +32,8 @@ interface OrderRow {
     currency: string;
     status: string;
     pending_tx_hash: string | null;
+    provider_customer_id: string | null;
+    provider_payment_id: string | null;
 }
 
 const EVENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -69,8 +77,33 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
     const seen = await db.prepare(`SELECT outcome FROM card_events WHERE provider = ? AND provider_event_id = ?`)
         .bind(provider, event.providerEventId).first();
     if (seen) return 'duplicate';
-    const order = await db.prepare(`SELECT order_id, publication_id, creator_id, gross_minor, currency, status, pending_tx_hash FROM card_orders
-        WHERE provider = ? AND provider_order_id = ?`).bind(provider, event.providerOrderId).first<OrderRow>();
+    const matches = await db.prepare(`SELECT order_id, publication_id, creator_id, gross_minor, currency, status, pending_tx_hash,
+        provider_customer_id, provider_payment_id FROM card_orders
+        WHERE provider = ? AND provider_order_id IN (?, ?)`)
+        .bind(provider, event.providerOrderId, event.alternateProviderOrderId ?? null).all<OrderRow>();
+    // Never choose between two orders, even when one ID is an exact match.
+    let order = matches.results.length === 1 ? matches.results[0] : null;
+    if (order && event.providerPaymentId) {
+        if ((order.provider_customer_id && order.provider_customer_id !== event.providerCustomerId)
+            || (event.customerOrderId && event.customerOrderId !== order.order_id)
+            || (order.provider_payment_id && order.provider_payment_id !== event.providerPaymentId)) {
+            order = null;
+        } else if (!order.provider_payment_id && (event.kind !== 'purchase'
+            || (event.amountMinor === order.gross_minor && event.currency === order.currency))) {
+            // A refund can arrive before the sale. Pin one payment before either transition,
+            // without retroactively binding an issued legacy ticket to an unverified refund.
+            const bound = await db.prepare(`UPDATE OR IGNORE card_orders SET provider_payment_id = ? WHERE order_id = ?
+                AND status IN ('created', 'awaiting_payment') AND (provider_payment_id IS NULL OR provider_payment_id = ?)`)
+                .bind(event.providerPaymentId, order.order_id, event.providerPaymentId).run();
+            if (!bound.meta?.changes) {
+                // A matching sale may already have advanced to paid or issued.
+                const current = await db.prepare(`SELECT status, pending_tx_hash FROM card_orders
+                    WHERE order_id = ? AND provider_payment_id = ?`)
+                    .bind(order.order_id, event.providerPaymentId).first<Pick<OrderRow, 'status' | 'pending_tx_hash'>>();
+                order = current ? { ...order, ...current } : null;
+            }
+        }
+    }
     let outcome: EventOutcome;
     if (!order) {
         outcome = 'unknown_order';
