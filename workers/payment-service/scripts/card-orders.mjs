@@ -24,16 +24,20 @@ function fail(code) {
  * The ledger check: a sold order has exactly one sale; a closed one nets to zero or below.
  */
 export function reconcileOrder(order, ticket, ledger, nowMs) {
-    const ours = ticket?.rail === 'card' && ticket.card?.payment_reference_hmac === order.payment_reference_hmac;
+    const ours = order.is_upload
+        ? ticket?.fee_asset === 'CARD_USD' && ticket.job_id === order.publication_id && ticket.creator_id === order.creator_id
+            && ticket.fee_amount === String(order.gross_minor) && ticket.fee_quote_hash === order.payment_reference_hmac
+        : ticket?.rail === 'card' && ticket.card?.payment_reference_hmac === order.payment_reference_hmac;
     const findings = [];
     const add = (code) => findings.push({ order_id: order.order_id, code });
-    if (order.status === 'issued' && !(ours && ['purchased', 'watched'].includes(ticket.status))) add(`issued_but_chain_${ticket ? ticket.status : 'missing'}`);
-    if (order.status === 'voided' && !(ours && ticket.status === 'voided')) add(`voided_but_chain_${ticket ? ticket.status : 'missing'}`);
+    if (order.status === 'issued' && !(ours && (order.is_upload ? ['Authorized', 'Published'] : ['purchased', 'watched']).includes(ticket.status))) add(`issued_but_chain_${ticket ? ticket.status : 'missing'}`);
+    if (order.status === 'voided' && !(ours && ticket.status === (order.is_upload ? 'Voided' : 'voided'))) add(`voided_but_chain_${ticket ? ticket.status : 'missing'}`);
     if (['created', 'awaiting_payment', 'cancelled'].includes(order.status) && ours) add(`${order.status}_but_ticket_on_chain`);
     if (ticket && !ours) add('ticket_id_taken_by_other');
     if (['paid', 'void_pending'].includes(order.status) && nowMs - order.updated_at_ms > STUCK_AFTER_MS) {
         add(`stuck_${order.status}${order.last_error ? `_${order.last_error}` : ''}`);
     }
+    if (order.is_upload && order.last_error === 'review_required') add('upload_review_required');
     const sales = ledger.filter((entry) => entry.kind === 'sale').length;
     // A refund taken from both a webhook and a report would be counted twice.
     const returns = ledger.length - sales;
@@ -56,8 +60,9 @@ export function ledgerByCreator(entries, month) {
     const totals = new Map();
     for (const entry of entries) {
         if (entry.occurred_at_ms < start || entry.occurred_at_ms >= next.getTime()) continue;
-        const key = `${entry.creator_id}|${entry.currency}`;
-        const total = totals.get(key) ?? { creator_id: entry.creator_id, currency: entry.currency, sales_minor: 0, returns_minor: 0, sales: 0 };
+        const recipient = entry.is_upload ? '[platform uploads]' : entry.creator_id;
+        const key = `${recipient}|${entry.currency}`;
+        const total = totals.get(key) ?? { creator_id: recipient, currency: entry.currency, sales_minor: 0, returns_minor: 0, sales: 0 };
         if (entry.kind === 'sale') {
             total.sales_minor += entry.amount_minor;
             total.sales += 1;
@@ -104,7 +109,9 @@ export async function run(argv, deps = {}) {
         const { entries } = await service(cfg, fetcher, '/internal/card-ledger');
         const findings = [];
         for (const order of orders) {
-            const ticket = await view(cfg.market, 'get_ticket', { ticket_id: order.ticket_id });
+            const ticket = order.is_upload
+                ? await view(cfg.market, 'get_media_job', { job_id: order.publication_id })
+                : await view(cfg.market, 'get_ticket', { ticket_id: order.ticket_id });
             findings.push(...reconcileOrder(order, ticket, entries.filter((entry) => entry.order_id === order.order_id), now()));
         }
         out(`${orders.length} card order(s), ${findings.length} finding(s).`);

@@ -67,3 +67,11 @@ test('reconcile pages through every status and reads each ticket', async () => {
     assert.equal(paths.filter((path) => path.startsWith('/internal/card-orders')).length, 7);
     assert.equal(out[0], '1 card order(s), 0 finding(s).');
 });
+
+test('upload fees reconcile with jobs and stay out of creator sales', () => {
+    const row = order({ is_upload: 1, publication_id: 'lp-job', creator_id: 'owner.testnet' });
+    const job = { status: 'Published', fee_asset: 'CARD_USD', fee_quote_hash: HMAC, fee_amount: '500', creator_id: row.creator_id, job_id: 'lp-job' };
+    assert.deepEqual(reconcileOrder(row, job, [sale], NOW), []);
+    const entries = [0, 1].map(is_upload => ({ ...sale, is_upload, creator_id: row.creator_id, currency: 'USD', occurred_at_ms: Date.parse('2026-11-01T00:00:00Z') }));
+    assert.deepEqual(ledgerByCreator(entries, '2026-11').map(r => r.sales_minor), [500, 500]);
+});

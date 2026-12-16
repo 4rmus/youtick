@@ -1,6 +1,7 @@
 // Card path (roadmap E8) HTTP routes. Public: open an order, sign it, read its state. Provider:
 // one webhook endpoint the adapter authenticates. Internal (operator tool token): list orders and
 // the ledger, and apply an event taken from a provider report (chargebacks have no webhook).
+import { openUploadOrder, uploadOrderStatus } from './card-uploads';
 import { applyCardEvent, validCardEvent, type CardEvent } from './card-events';
 import { createCardOrder, parseDevice, parseOrderRequest, publicOrderView, signCardOrder, type CardOrderRow } from './card-orders';
 import type { CardProvider } from './card-provider';
@@ -17,11 +18,12 @@ export interface CardContext {
     /** The buyer's country from the request's IP (Cloudflare `cf.country`); passed to the provider only. */
     country: string | null;
     /** Wakes the card operator after an order became payable or voidable. */
+    uploadOperatorReady: () => Promise<boolean>;
     wake: () => Promise<void>;
 }
 
 const ERRORS: Record<string, number> = {
-    invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
+    upload_unavailable: 503, invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
     price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, purchase_pending: 409, card_order_closed: 409,
     invalid_webhook: 401, buyer_country_unknown: 403, rpc_unavailable: 503, provider_unavailable: 503,
@@ -39,12 +41,26 @@ export function cardError(error: unknown, headers: Record<string, string> = {}):
 }
 
 export function isCardPublicPath(pathname: string): boolean {
-    return pathname === '/v1/card-orders' || /^\/v1\/card-orders\/[0-9a-f]{32}(\/device|\/checkout)?$/.test(pathname);
+    return /^\/v1\/card-uploads(\/[0-9a-f]{32}(\/cancel)?)?$/.test(pathname)
+        || pathname === '/v1/card-orders' || /^\/v1\/card-orders\/[0-9a-f]{32}(\/device|\/checkout)?$/.test(pathname);
 }
 
 /** Public routes; origin, CORS and rate limit are checked by the caller. */
 export async function handleCardPublic(request: Request, url: URL, body: Record<string, unknown> | null, context: CardContext, cors: Record<string, string>): Promise<Response> {
     try {
+        if (request.method === 'POST' && url.pathname === '/v1/card-uploads') {
+            return json(await openUploadOrder(context, body ?? {}), 201, cors);
+        }
+        const cancel = /^\/v1\/card-uploads\/([0-9a-f]{32})\/cancel$/.exec(url.pathname);
+        if (cancel && request.method === 'POST') {
+            // Never abandon a sale already bound by a webhook, even before it moves to paid.
+            await context.db.prepare(`UPDATE card_orders SET status = 'cancelled', updated_at_ms = ?
+                WHERE order_id = ? AND upload_request IS NOT NULL AND status = 'awaiting_payment' AND provider_payment_id IS NULL`)
+                .bind(context.nowMs, cancel[1]).run();
+            return json(await uploadOrderStatus(context, cancel[1]), 200, cors);
+        }
+        const upload = /^\/v1\/card-uploads\/([0-9a-f]{32})$/.exec(url.pathname);
+        if (upload && request.method === 'GET') return json(await uploadOrderStatus(context, upload[1]), 200, cors);
         if (request.method === 'POST' && url.pathname === '/v1/card-orders') {
             const { order, checkout } = await createCardOrder({
                 db: context.db, view: context.view, provider: context.provider, contractId: context.config.marketContractId,
@@ -55,7 +71,7 @@ export async function handleCardPublic(request: Request, url: URL, body: Record<
         const match = /^\/v1\/card-orders\/([0-9a-f]{32})(\/device|\/checkout)?$/.exec(url.pathname);
         if (match && request.method === 'POST' && match[2] === '/checkout') {
             // The provider's session is short-lived; an open order gets a new one, never a stored one.
-            const order = await context.db.prepare(`SELECT * FROM card_orders WHERE order_id = ?`).bind(match[1]).first<CardOrderRow>();
+            const order = await context.db.prepare(`SELECT * FROM card_orders WHERE order_id = ? AND upload_request IS NULL`).bind(match[1]).first<CardOrderRow>();
             if (!order) throw new Error('card_order_not_found');
             if (!['created', 'awaiting_payment'].includes(order.status)) throw new Error('card_order_closed');
             if (!context.provider.checkoutSession) throw new Error('provider_unavailable');
@@ -70,7 +86,7 @@ export async function handleCardPublic(request: Request, url: URL, body: Record<
             return json(publicOrderView(order), 200, cors);
         }
         if (match && request.method === 'GET' && !match[2]) {
-            const order = await context.db.prepare(`SELECT * FROM card_orders WHERE order_id = ?`).bind(match[1]).first<CardOrderRow>();
+            const order = await context.db.prepare(`SELECT * FROM card_orders WHERE order_id = ? AND upload_request IS NULL`).bind(match[1]).first<CardOrderRow>();
             if (!order) throw new Error('card_order_not_found');
             return json(publicOrderView(order), 200, cors);
         }
@@ -129,13 +145,13 @@ export async function handleCardInternal(request: Request, url: URL, readBody: (
                 throw new Error('invalid_request');
             }
             const result = await context.db.prepare(`SELECT order_id, provider, provider_order_id, payment_reference_hmac, publication_id, creator_id,
-                ticket_id, consent_version, gross_minor, currency, status, void_reason, pending_tx_hash, issue_tx_hash, void_tx_hash, attempts, last_error,
+                upload_request IS NOT NULL AS is_upload, ticket_id, consent_version, gross_minor, currency, status, void_reason, pending_tx_hash, issue_tx_hash, void_tx_hash, attempts, last_error,
                 created_at_ms, updated_at_ms, paid_at_ms FROM card_orders WHERE status = ? AND created_at_ms > ? ORDER BY created_at_ms LIMIT 100`)
                 .bind(status, after).all();
             return json({ orders: result.results ?? [] });
         }
         if (request.method === 'GET' && url.pathname === '/internal/card-ledger') {
-            const result = await context.db.prepare(`SELECT * FROM card_ledger ORDER BY occurred_at_ms LIMIT 10001`).all();
+            const result = await context.db.prepare(`SELECT l.*, o.upload_request IS NOT NULL AS is_upload FROM card_ledger l JOIN card_orders o USING (order_id) ORDER BY l.occurred_at_ms LIMIT 10001`).all();
             const entries = result.results ?? [];
             // The operator tool refuses a partial ledger rather than reconcile against it.
             if (entries.length > 10_000) return json({ error: 'ledger_too_large' }, 507);

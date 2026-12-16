@@ -75,6 +75,14 @@ describe('Cleeng amounts', () => {
 });
 
 describe('Cleeng orders', () => {
+    it('identifies an upload service without publishing the file or issuing a viewer ticket', async () => {
+        const { sent, fetcher } = cleengFetch();
+        await cleengProvider(CONFIG, { fetcher }).createOrder({ upload: true, orderId: ORDER_ID, publicationId: 'lp-job', grossMinor: 500, currency: 'USD', country: 'GB' });
+        expect(sent[0].body).toMatchObject({ title: 'YouTick video upload and processing', price: { amount: 5, currency: 'USD' },
+            externalProperties: { purpose: 'upload', job_id: 'lp-job', order_id: ORDER_ID } });
+    });
+
+
     it('makes an offer, a per-order customer and a checkout session', async () => {
         const { sent, fetcher } = cleengFetch();
         const result = await cleengProvider(CONFIG, { fetcher }).createOrder({ orderId: ORDER_ID, publicationId: 'lp-job', grossMinor: 500, currency: 'USD', country: 'GB' });
