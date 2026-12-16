@@ -1,19 +1,15 @@
 ---
 name: youtick-payment-flow
-description: "Use for YouTick upload fees, ticket purchases, USDC settlement, multi-asset/1Click checkout, duplicate payments, refunds and entitlement reconciliation."
+description: "Trace YouTick V2 upload fees, USDC checkout, VAT, Cleeng card orders, escrow, refunds and duplicate or uncertain payments."
 ---
 
-# YouTick payment flow
+# V2 payments
 
-Read root `AGENTS.md`. Paths below are relative to the repository root. Identify which existing rail the task affects before proposing a change:
+Follow [project permissions](../../../AGENTS.md). Identify the rail, network, account, ticket or job ID and amount before tracing a payment. Preserve integer units. Reconcile the same operation after a timeout or lost response before considering a new submission.
 
-- Native USDC upload/ticket flow: `contracts/nft-ticket/src/lib.rs` (`ft_on_transfer`), `apps/web/lib/livepeer-upload.ts`, `apps/web/lib/near-auth-ticket-purchase.ts` and their callers.
-- Multi-asset/1Click: `apps/web/lib/multi-asset-payments.ts`, `workers/livepeer-bridge/src/payments.ts`, their tests and the contract settlement path. The default mode is `off`; read actual flags and do not infer live activation from source availability.
+- **USDC** — trace `apps/web/lib/v2/purchase.ts` and `workers/relayer/src/purchase.ts` for tickets, `apps/web/lib/v2/upload.ts` and `workers/relayer/src/upload.ts` for fees. Verify the approved delegate bytes, token, amount and purpose through `ft_on_transfer` in `contracts/market-v2/src/lib.rs`. Check ticket VAT against the final publication price and signed expiry. Confirm `get_ticket` or `get_media_job` in final state. For interrupted transfers use [Stream recovery](../youtick-stream/SKILL.md).
+- **Funding** — [1Click](../near-intents/SKILL.md) tops up the user's balance. Refresh USDC before the separate purchase approval.
+- **Cards** — follow `apps/web/lib/v2/card-checkout.ts` and `workers/payment-service/README.md`. Keep Cleeng sandbox-only and off by default. Match verified events or authorized reports to the order, amount and currency. Deduplicate deliveries. Ignore browser redirects as proof. Check `workers/payment-service/src/card-operator.ts` for pending hashes, issuance and voids after refunds or lost chargebacks.
+- **USDC refunds** — first watch leaves funds in escrow. Trace `apps/web/lib/v2/refunds.ts` to `workers/payment-service/src/refunds.ts`. Separate signed requests, decisions and confirmed refunds. Retry a failed status read without resubmitting the request. Check recipient, expiry, takedown, release and failed-transfer restoration. Preserve the original D1 records. The operator runs `workers/payment-service/scripts/refunds.mjs`.
 
-Trace quote → user authorization → deposit/swap → destination funds → contract settlement → final entitlement/job. Use the actual state names and transitions in code, not a new generic checkout state machine. A 1Click SUCCESS, redirect or signed transaction alone does not prove a settled YouTick purchase.
-
-Check token/network/account/purpose binding, quote deadlines, refund address, unit precision, minimum amounts and rounding against current contract code. Treat repeated notifications, timeout and unknown broadcast outcome separately from confirmed failure. Reconcile the same transaction/job/checkout before any new payment; never solve a provider failure by paying or uploading again.
-
-Preserve NEAR economic authority, existing duplicate protection and D1's derived role. Real funding, swap/deposit, refund or purchase needs the authorized exact scope/amount and user signature; this skill does not supply that permission. Never expose keys or payment credentials.
-
-Choose existing Web multi-asset, Bridge payment and Contracts checks from `docs/testing.md`; exercise invalid binding, duplicate processing, expiry, refund and ambiguous result paths relevant to the change. Use [near-intents](../near-intents/SKILL.md) for 1Click request/response, status and fee details, and current official `https://docs.near-intents.org/` documentation for anything it does not cover. Keep provider status and chain finality evidence separate from local mocks.
+Choose affected Web, Relayer, Payment service, Stream Bridge and Market v2 checks from `docs/testing.md`. Test replays, mismatched amounts, expiry and ambiguous outcomes with synthetic data.
