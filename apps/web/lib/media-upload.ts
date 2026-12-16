@@ -60,6 +60,8 @@ export type MediaUploadDraft = {
     schema: 'youtick.stream-ui-draft.v2';
     stage: UploadRecoveryStage;
     paymentAttempted?: boolean;
+    cardOrderId?: string;
+    cardReference?: string;
     keyReplacementPending?: boolean;
     keyReplacementFingerprint?: string;
     jobId: string;
@@ -144,10 +146,16 @@ function draftStorage(accountId: string) {
 }
 
 // Only the payment reference and file fingerprint survive a closed tab. Keys stay in sessionStorage.
-type UploadRecovery = Pick<MediaUploadDraft, 'jobId' | 'sourceFingerprintSha256'>;
+type UploadRecovery = Pick<MediaUploadDraft, 'jobId' | 'sourceFingerprintSha256' | 'cardOrderId' | 'cardReference'>;
 
 function recoveryKey(accountId: string): string {
     return `youtick:stream-recovery:${NEAR_NETWORK}:${NEAR_CONFIG.marketContractId}:${accountId}`;
+}
+
+function validCardMarker(value: Record<string, unknown>): boolean {
+    return (value.cardOrderId === undefined && value.cardReference === undefined)
+        || (typeof value.cardOrderId === 'string' && /^[0-9a-f]{32}$/.test(value.cardOrderId)
+            && typeof value.cardReference === 'string' && /^[0-9a-f]{64}$/.test(value.cardReference));
 }
 
 export function readUploadRecovery(accountId: string): UploadRecovery | null {
@@ -155,7 +163,7 @@ export function readUploadRecovery(accountId: string): UploadRecovery | null {
         const raw = localStorage.getItem(recoveryKey(accountId));
         if (raw === null) return null;
         const value = JSON.parse(raw);
-        if (typeof value?.jobId === 'string' && JOB_ID_PATTERN.test(value.jobId)
+        if (typeof value?.jobId === 'string' && JOB_ID_PATTERN.test(value.jobId) && validCardMarker(value)
             && typeof value.sourceFingerprintSha256 === 'string' && /^[0-9a-f]{64}$/.test(value.sourceFingerprintSha256)) {
             return value;
         }
@@ -203,6 +211,7 @@ export function writeMediaUploadDraft(accountId: string, draft: MediaUploadDraft
         ? existing.stage : draft.stage;
     // Persist only public job/file metadata. Never spread a caller's capabilities into localStorage.
     const encoded = JSON.stringify({
+        cardOrderId: draft.cardOrderId ?? existing?.cardOrderId, cardReference: draft.cardReference ?? existing?.cardReference,
         schema: draft.schema, stage, jobId: draft.jobId, title: draft.title, price: draft.price,
         sourceBytes: draft.sourceBytes, sourceName: draft.sourceName, sourceLastModified: draft.sourceLastModified,
         sourceFingerprintSha256: draft.sourceFingerprintSha256,
@@ -246,7 +255,7 @@ export function setUploadDraftFlag(accountId: string, jobId: string, flag: 'paym
     try {
         if (createMarker) {
             writeCheckedUploadStorage(localStorage, recoveryKey(accountId), JSON.stringify({
-                jobId, sourceFingerprintSha256: draft.sourceFingerprintSha256,
+                jobId, sourceFingerprintSha256: draft.sourceFingerprintSha256, cardOrderId: draft.cardOrderId, cardReference: draft.cardReference,
             }));
         }
         writeMediaUploadDraft(accountId, { ...draft, [flag]: value });
@@ -289,7 +298,7 @@ export async function fingerprintMediaSource(file: File): Promise<string> {
 function isMediaUploadDraft(value: unknown): value is MediaUploadDraft {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const draft = value as Record<string, unknown>;
-    return draft.schema === 'youtick.stream-ui-draft.v2'
+    return draft.schema === 'youtick.stream-ui-draft.v2' && validCardMarker(draft)
         && (draft.paymentAttempted === undefined || typeof draft.paymentAttempted === 'boolean')
         && (draft.keyReplacementPending === undefined || typeof draft.keyReplacementPending === 'boolean')
         && (draft.keyReplacementFingerprint === undefined || (typeof draft.keyReplacementFingerprint === 'string'

@@ -46,7 +46,7 @@ beforeAll(async () => {
             b.onLoad({ filter: /near-auth\/ckd-sign-in\.ts$/ }, () => ({ contents: `
                 export async function signInWithCkd({popup, gateAccountId}) {
                     popup.close();
-                    return {accountId: 'viewer.testnet', publicKey: 'ed25519:11111111111111111111111111111112',
+                    return {accountId: location.search === '?new' ? 'a'.repeat(64) : 'viewer.testnet', publicKey: 'ed25519:11111111111111111111111111111112',
                         ckdKey: new Uint8Array(32), gateAccountId};
                 }` }));
             b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
@@ -356,6 +356,55 @@ it('checks for a refund receipt after a lost response without resubmitting', asy
     await check(send).toHaveCount(0);
     expect(requests).toEqual(['/v1/refund-requests/status', '/v1/refund-requests', '/v1/refund-requests/status']);
 });
+
+it.each([360, 1280])('pays for an upload by card at zero balance, then activates only the paid job at %i px', async width => {
+    balance = '0';
+    await page.setViewportSize({ width, height: 800 });
+    await page.addInitScript(() => {
+        window.cleeng = { setAuthTokens: () => undefined };
+        if (window.innerWidth > 600) Object.defineProperty(navigator, 'languages', { value: ['tr-TR'] });
+    });
+    const tr = width > 600;
+    let order: Record<string, string> | undefined;
+    let issued = false;
+    await page.route('**/__health', route => route.fulfill({ json: { streamConfigured: true, newUploadReady: true } }));
+    await page.route('**/v1/upload-preflight', route => route.fulfill({ json: { available: true } }));
+    await page.route('**/v1/card-uploads**', route => {
+        if (route.request().method() === 'POST') {
+            requests.push('/v1/card-uploads');
+            order = { ...route.request().postDataJSON(), gross_minor: '500', currency: 'USD', payment_reference_hmac: 'b'.repeat(64) };
+        }
+        return route.fulfill({ json: { ...order, status: issued ? 'issued' : 'awaiting_payment', checkout: { provider: 'cleeng',
+            environment: 'sandbox', publisher_id: '123', offer_id: 'S123456_US', jwt: 'fixture', refresh_token: 'fixture' } } });
+    });
+    await page.route('**/api/near-rpc', route => {
+        if (route.request().postDataJSON().params.method_name !== 'get_media_job') return route.fallback();
+        const job = issued ? { ...STREAM_PROFILE, ...order, status: 'Authorized', fee_asset: 'CARD_USD', fee_amount: '500',
+            fee_quote_hash: 'b'.repeat(64), upload_public_key: '', upload_key_expires_at_ms: '0' } : null;
+        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(job))] } } });
+    });
+    await open('/studio?new');
+    await button(/Google/).click();
+    await page.locator('input[type=file]').setInputFiles({ name: 'film.mp4', mimeType: 'video/mp4', buffer: Buffer.from('movie') });
+    await page.locator('#studio-title').fill('İstanbul');
+    await button(tr ? /Kartla öde/ : /Pay by card/).click();
+    await check(page.locator('[data-cleeng-widget]')).toHaveCount(1);
+    expect(order).toMatchObject({ expected_source_bytes: '5', title: 'İstanbul', creator_id: 'a'.repeat(64) });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('fixture');
+    if (tr) {
+        await page.evaluate(() => sessionStorage.clear());
+        await open('/studio?new');
+        await button(/Google/).click();
+        await page.locator('input[type=file]').setInputFiles({ name: 'film.mp4', mimeType: 'video/mp4', buffer: Buffer.from('movie') });
+        await check(button(/Ödeme formunu yenile/)).toBeVisible();
+        await check(page.locator('[data-cleeng-widget]')).toHaveCount(0);
+    }
+    issued = true;
+    await button(tr ? /Yüklemeyi başlat/ : /Start upload/).click();
+    await check(page.getByRole('alert')).toContainText(tr ? 'Önceki ödemen geçerli' : 'earlier payment still applies');
+    expect(requests).toEqual(['/v1/card-uploads', '/v1/upload-keys']);
+}, 15_000);
 
 it('resumes the paid file after closing a tab without charging again when approval is declined', async () => {
     await open('/studio');
