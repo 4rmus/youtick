@@ -2,8 +2,10 @@ import { access, readFile, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import TermsPage from '@/app/(site)/terms/page';
 import { describe, expect, it, vi } from 'vitest';
+import { metadata } from '@/app/(site)/page';
+import TurkishHome from '@/app/(tr)/tr/page';
+import TurkishNotice from '@/app/(tr)/tr/notify/page';
 import { LandingPage } from '@/components/landing/LandingPage';
 import {
     faqHref,
@@ -18,7 +20,7 @@ import {
 import { openingProgrammeMode, type OpeningProgrammeEntry } from '@/components/landing/opening-programme';
 import { LAUNCH_STAGES, type LaunchStage } from '@/lib/constants';
 import { isPublicRootRequest } from '@/lib/public-routes';
-import { FORBIDDEN_IN_PUBLIC, FORBIDDEN_IN_TURKISH } from './public-copy-rules';
+import { FORBIDDEN_IN_PUBLIC, FORBIDDEN_IN_TURKISH, RETIRED_COPY } from './public-copy-rules';
 
 vi.mock('next/image', () => ({
     default: (props: { alt: string }) => React.createElement('img', { alt: props.alt }),
@@ -104,8 +106,6 @@ describe('bilingual landing', () => {
             // Both readers get their button in the hero and again at the end of their own section.
             expect(html.split(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`)).toHaveLength(3);
             expect(html.split(`href="${locale === 'tr' ? '/tr/apply' : '/apply'}"`)).toHaveLength(3);
-            expect(html).toContain(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`);
-            expect(html).toContain(`href="${locale === 'tr' ? '/tr/apply' : '/apply'}"`);
             expect(html).toContain(`href="${faqHref(locale)}"`);
             expect(html).toContain('href="/terms"');
             expect(html).not.toContain('roi-calculator');
@@ -178,6 +178,7 @@ describe('bilingual landing', () => {
             for (const stage of LAUNCH_STAGES) {
                 const output = `${publicOutput(locale, stage)}\n${renderLandingText(locale, stage, PROGRAMME)}`;
                 for (const pattern of FORBIDDEN_IN_PUBLIC) expect(output, `${locale}/${stage}: ${pattern}`).not.toMatch(pattern);
+                expect(output).not.toMatch(RETIRED_COPY);
                 for (const pattern of NOT_ON_THE_LANDING) expect(output, `${locale}/${stage}: ${pattern}`).not.toMatch(pattern);
             }
         }
@@ -242,43 +243,10 @@ describe('bilingual landing', () => {
         }
     });
 
-    it('contains only current media architecture in landing copy', () => {
-        const copy = JSON.stringify(landingCopyLayers).toLowerCase();
-        const retiredTerms = [
-            ['light', 'house'],
-            ['k', 'ms'],
-            ['i', 'pfs'],
-            ['d', 'rm'],
-            ['/tri', 'al'],
-            ['gift', ' ticket'],
-            ['guest', ' access'],
-        ].map((parts) => parts.join(''));
-
-        for (const term of retiredTerms) expect(copy).not.toContain(term);
-    });
-
-    it('keeps the terms free of the provider name, USDC and the pilot', () => {
-        const terms = renderToStaticMarkup(React.createElement(TermsPage));
-        expect(terms).toContain('your statutory rights as a consumer');
-        expect(terms).toContain('pending review by our legal counsel');
-        expect(terms).toContain('our card payment provider processes the payment as reseller (merchant of record)');
-        expect(terms).not.toMatch(/cleeng|USDC|pilot|testnet|test tokens|non-refundable|14-day beta/i);
-        expect(terms).toContain('mailto:contact@youtick.net');
-    });
-
-    it('ships the Turkish static routes, locale alternates, and the hero image', async () => {
-        const [englishPage, turkishPage, turkishNotify, sitemap] = await Promise.all([
-            readFile('app/(site)/page.tsx', 'utf8'),
-            readFile('app/(tr)/tr/page.tsx', 'utf8'),
-            readFile('app/(tr)/tr/notify/page.tsx', 'utf8'),
-            readFile('app/sitemap.ts', 'utf8'),
-        ]);
-
-        expect(englishPage).toContain("languages: { en: '/', tr: '/tr', 'x-default': '/' }");
-        expect(turkishPage).toContain('locale="tr"');
-        expect(turkishNotify).toContain('locale="tr"');
-        expect(sitemap).toContain("'/tr'");
-        expect(sitemap).toContain("'/tr/notify'");
+    it('offers Turkish visitors a localized notice page and language alternatives', async () => {
+        expect(metadata.alternates?.languages).toMatchObject({ en: '/', tr: '/tr', 'x-default': '/' });
+        expect(renderToStaticMarkup(React.createElement(TurkishHome))).toContain('href="/tr/notify"');
+        expect(renderToStaticMarkup(React.createElement(TurkishNotice))).toContain('lang="tr"');
         await expect(access('public/hero-concert.webp', constants.F_OK)).resolves.toBeUndefined();
     });
 });

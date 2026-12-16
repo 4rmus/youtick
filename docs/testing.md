@@ -7,10 +7,28 @@ cd apps/web
 npm ci
 export NEXT_PUBLIC_NEAR_NETWORK=testnet NEXT_PUBLIC_MARKET_CONTRACT_ID=market.testnet
 npm test -- --run
-# Local Brave with a synthetic Stream ticket and FFmpeg media.
+# Optional full-HD run with fresh synthetic media (requires FFmpeg).
 node scripts/player-browser-check.mjs --full-hd
 npm run lint
 npm run build
+```
+
+The regular Web command above includes the browser journeys and player in
+`__tests__/integration`. It requires a local H.264-capable browser (Brave on
+macOS, Playwright Chromium if installed, or Chrome). To run only these checks,
+use `npm test -- --run __tests__/integration`. The Web CI job uses the same suite.
+
+These are LOCAL_TEST checks. They render the real React screens, intercept
+requests locally, and simulate identity approvals, balances and order outcomes.
+They do not contact a provider, sign a live transaction or need credentials.
+The player uses a checked-in 30-second test pattern so CI needs no encoder.
+To regenerate the clip from `apps/web` with FFmpeg, run
+
+```bash
+cd __tests__/fixtures/player
+ffmpeg -f lavfi -i 'testsrc=size=160x90:rate=5' -t 30 -an -c:v libx264 -crf 35 \
+  -pix_fmt yuv420p -g 10 -f hls -hls_segment_type fmp4 -hls_time 30 \
+  -hls_playlist_type vod -hls_segment_filename 'part%d.mp4' video.m3u8
 ```
 
 Catalogue freshness/read-budget regressions are in `catalog-refresh.test.ts`

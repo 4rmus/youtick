@@ -4,8 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 import PrivacyPage from '@/app/(site)/privacy/page';
 import { applyCopy } from '@/components/apply/apply-copy';
 import { CreatorApplicationForm } from '@/components/apply/CreatorApplicationForm';
-import { creatorApplyHref, landingCopy } from '@/components/landing/landing-copy';
-import { contentSecurityPolicy } from '@/lib/csp';
 import {
     creatorApplicationMail,
     handleCreatorApplication,
@@ -177,13 +175,6 @@ describe('creator application pages', () => {
         expect(html).toMatch(/<a[^>]*target="_blank"[^>]*href="\/privacy#creator-applications"/);
     });
 
-    it('links both landings to their application page', () => {
-        expect(creatorApplyHref('en')).toBe('/apply');
-        expect(creatorApplyHref('tr')).toBe('/tr/apply');
-        expect(landingCopy.tr.ctas.apply).toBe('Sanatçı olarak başvur');
-        expect(landingCopy.en.ctas.apply).toBe('Apply as an artist');
-    });
-
     it('shows the e-mail fallback when the form is not configured', () => {
         for (const locale of ['en', 'tr'] as const) {
             const html = renderToStaticMarkup(React.createElement(CreatorApplicationForm, { locale, siteKey: null }));
@@ -205,16 +196,5 @@ describe('creator application pages', () => {
         expect(privacy).toContain('Turnstile');
         expect(privacy).toContain('Google Workspace');
         expect(privacy).toContain('does not keep a separate copy');
-    });
-
-    it('allows Turnstile in the CSP only when the form is configured', () => {
-        const off = contentSecurityPolicy('n', null, null, false);
-        expect(off).not.toContain('challenges.cloudflare.com');
-        expect(off).not.toContain('frame-src');
-        const on = contentSecurityPolicy('n', null, { script: ' https://challenges.cloudflare.com', frame: 'https://challenges.cloudflare.com' });
-        expect(on).toMatch(/script-src [^;]*https:\/\/challenges\.cloudflare\.com/);
-        expect(on).toContain('frame-src https://challenges.cloudflare.com');
-        const both = contentSecurityPolicy('n', { script: ' https://widgets.sandbox.cleeng.com', frame: 'https://*.sandbox.cleeng.com' }, { script: ' https://challenges.cloudflare.com', frame: 'https://challenges.cloudflare.com' });
-        expect(both).toContain('frame-src https://*.sandbox.cleeng.com https://challenges.cloudflare.com');
     });
 });

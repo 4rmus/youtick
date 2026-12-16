@@ -1762,58 +1762,34 @@ test('target allowlist and guarded release flags are fail closed', async (t) => 
     });
 });
 
-test('post-promotion smoke retries transient stable Web asset propagation', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, {
-        workers: {
-            [TARGETS.preview.web.worker]: {
-                traffic: [{ version_id: 'web-old', percentage: 100 }],
+for (const [scenario, failure] of [
+    ['transient stable Web asset propagation', transientWebPropagationError],
+    ['asset 404s that Chrome reports as MIME refusals', transientAssetMimeRefusalError],
+    ['a standalone transient asset 404', transientAsset404Error],
+]) {
+    test(`post-promotion smoke retries ${scenario}`, async (t) => {
+        const release = makeRelease(t);
+        const fake = makeFakeWrangler(release, {
+            workers: {
+                [TARGETS.preview.web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
+                [TARGETS.preview.bridge.worker]: { traffic: [{ version_id: 'bridge-old', percentage: 100 }] },
             },
-            [TARGETS.preview.bridge.worker]: {
-                traffic: [{ version_id: 'bridge-old', percentage: 100 }],
-            },
-        },
-        uploadFailures: {},
+            uploadFailures: {},
+        });
+        const delays = [];
+        let smokeCalls = 0;
+        const receipt = await deployFixture(release, fake, async () => {
+            if (++smokeCalls === 3) throw failure();
+            return { ok: true };
+        }, { sleepFn: async (delay) => delays.push(delay) });
+
+        assert.equal(smokeCalls, 4);
+        assert.deepEqual(delays, [1_000]);
+        assert.equal(receipt.web.versionId, 'web-new');
     });
-    const delays = [];
-    let smokeCalls = 0;
-    const receipt = await deployFixture(release, fake, async () => {
-        smokeCalls += 1;
-        if (smokeCalls === 3) throw transientWebPropagationError();
-        return { ok: true };
-    }, { sleepFn: async (delay) => delays.push(delay) });
+}
 
-    assert.equal(smokeCalls, 4);
-    assert.deepEqual(delays, [1_000]);
-    assert.equal(receipt.web.versionId, 'web-new');
-});
-
-test('post-promotion smoke retries asset 404s that Chrome reports as MIME refusals', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, {
-        workers: {
-            [TARGETS.preview.web.worker]: {
-                traffic: [{ version_id: 'web-old', percentage: 100 }],
-            },
-            [TARGETS.preview.bridge.worker]: {
-                traffic: [{ version_id: 'bridge-old', percentage: 100 }],
-            },
-        },
-        uploadFailures: {},
-    });
-    const delays = [];
-    let smokeCalls = 0;
-    const receipt = await deployFixture(release, fake, async () => {
-        smokeCalls += 1;
-        if (smokeCalls === 3) throw transientAssetMimeRefusalError();
-        return { ok: true };
-    }, { sleepFn: async (delay) => delays.push(delay) });
-
-    assert.equal(smokeCalls, 4);
-    assert.deepEqual(delays, [1_000]);
-    assert.equal(receipt.web.versionId, 'web-new');
-
-    // A refusal for anything outside the stable asset path is still a real failure.
+test('post-promotion smoke does not retry a MIME refusal outside the stable asset path', async (t) => {
     const foreign = makeFakeWrangler(makeRelease(t), {
         workers: {
             [TARGETS.preview.web.worker]: { traffic: [{ version_id: 'web-old', percentage: 100 }] },
@@ -1864,32 +1840,6 @@ test('post-promotion smoke retries an HTML chunk refusal only with a matching lo
             assert.equal(calls, retry ? 4 : 3);
         });
     }
-});
-
-test('post-promotion smoke retries a standalone transient asset 404', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, {
-        workers: {
-            [TARGETS.preview.web.worker]: {
-                traffic: [{ version_id: 'web-old', percentage: 100 }],
-            },
-            [TARGETS.preview.bridge.worker]: {
-                traffic: [{ version_id: 'bridge-old', percentage: 100 }],
-            },
-        },
-        uploadFailures: {},
-    });
-    const delays = [];
-    let smokeCalls = 0;
-    const receipt = await deployFixture(release, fake, async () => {
-        smokeCalls += 1;
-        if (smokeCalls === 3) throw transientAsset404Error();
-        return { ok: true };
-    }, { sleepFn: async (delay) => delays.push(delay) });
-
-    assert.equal(smokeCalls, 4);
-    assert.deepEqual(delays, [1_000]);
-    assert.equal(receipt.web.versionId, 'web-new');
 });
 
 test('post-promotion smoke does not retry a non-transient browser error', async (t) => {
@@ -2130,29 +2080,18 @@ test('an existing Worker with no domain uses workers.dev until safe attach compl
     assert.equal(state.domains[TARGETS.preview.bridge.domain].service, TARGETS.preview.bridge.worker);
 });
 
-test('bootstrap fails before attach when Web v2 has no preview URL', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, {
-        workers: {},
-        uploadFailures: {},
-        omitWebPreview: true,
+for (const [scenario, preview] of [
+    ['absent', { omitWebPreview: true }],
+    ['for another worker', { badWebPreview: 'https://web-new-another-worker.account.workers.dev' }],
+]) {
+    test(`bootstrap fails before attach when the Web preview URL is ${scenario}`, async (t) => {
+        const release = makeRelease(t);
+        const fake = makeFakeWrangler(release, { workers: {}, uploadFailures: {}, ...preview });
+        await assert.rejects(deployFixture(release, fake), /web_preview_url_invalid/);
+        assert.equal(fake.apiCalls.filter((call) => call.method === 'PUT').length, 0);
+        assert.equal(existsSync(release.receipt), false);
     });
-    await assert.rejects(deployFixture(release, fake), /web_preview_url_invalid/);
-    assert.equal(fake.apiCalls.filter((call) => call.method === 'PUT').length, 0);
-    assert.equal(existsSync(release.receipt), false);
-});
-
-test('Web v2 preview URL must match the candidate, worker, and account', async (t) => {
-    const release = makeRelease(t);
-    const fake = makeFakeWrangler(release, {
-        workers: {},
-        uploadFailures: {},
-        badWebPreview: 'https://web-new-another-worker.account.workers.dev',
-    });
-    await assert.rejects(deployFixture(release, fake), /web_preview_url_invalid/);
-    assert.equal(fake.apiCalls.filter((call) => call.method === 'PUT').length, 0);
-    assert.equal(existsSync(release.receipt), false);
-});
+}
 
 test('Cloudflare governance preflight fails before any Wrangler mutation', async (t) => {
     await t.test('invalid zone id', async (subtest) => {

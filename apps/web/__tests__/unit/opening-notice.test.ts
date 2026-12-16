@@ -1,5 +1,5 @@
 import React from 'react';
-import { readFile } from 'node:fs/promises';
+import { POST } from '@/app/api/opening-notices/route';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NotifyPage } from '@/components/notify/NotifyPage';
@@ -16,6 +16,9 @@ import {
     type OpeningNoticeMail,
 } from '@/lib/opening-notice';
 import { isPublicRootRequest } from '@/lib/public-routes';
+
+const cloudflare = vi.hoisted(() => ({ env: {} }));
+vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: async () => cloudflare }));
 
 const valid = { locale: 'tr', email: 'deniz@example.com', consent: true, turnstileToken: 'token-1' };
 
@@ -138,11 +141,10 @@ describe('opening notice page', () => {
         expect(copy).not.toMatch(/cleeng|USDC|crypto|kripto|rehearsal|prova|beta|invit|davet|soon|yakında/i);
     });
 
-    it('allows Turnstile in the CSP when only the opening-notice form is configured', async () => {
+    it('allows Turnstile in the CSP when only the opening-notice form is configured', () => {
         expect(turnstileSources(undefined, undefined, 'key')).toEqual({ script: ' https://challenges.cloudflare.com', frame: 'https://challenges.cloudflare.com' });
         expect(turnstileSources(undefined, undefined, undefined)).toBeNull();
         expect(contentSecurityPolicy('n', null, turnstileSources(undefined, undefined, 'key'))).toContain('frame-src https://challenges.cloudflare.com');
-        expect(await readFile('app/api/opening-notices/route.ts', 'utf8')).toContain('openingNoticeDeps(env)');
     });
 
     it('sends mail only when the binding, both addresses and the rate limiter are configured', async () => {
@@ -158,9 +160,17 @@ describe('opening notice page', () => {
         };
         const configured = openingNoticeDeps(complete);
         expect(configured.turnstileSecret).toBe('secret');
-        await configured.send!({ subject: 'Opening notice (en)', text: 'Email: a@example.com' });
-        expect(send).toHaveBeenCalledWith({ to: 'inbox@youtick.net', from: 'notices@youtick.net', subject: 'Opening notice (en)', text: 'Email: a@example.com' });
-        expect(await configured.limit('k')).toBe(true);
+        cloudflare.env = complete;
+        vi.stubGlobal('fetch', turnstile({ success: true, action: 'opening_notice' }));
+        try {
+            expect((await POST(request(valid))).status).toBe(200);
+            expect(limit).toHaveBeenCalledOnce();
+            expect(send).toHaveBeenCalledWith({ to: 'inbox@youtick.net', from: 'notices@youtick.net',
+                subject: 'Opening notice (tr)', text: expect.stringContaining('Email: deniz@example.com') });
+        } finally {
+            vi.unstubAllGlobals();
+            cloudflare.env = {};
+        }
 
         for (const missing of ['OPENING_NOTICE_EMAIL', 'OPENING_NOTICE_FROM', 'OPENING_NOTICE_TO', 'OPENING_NOTICE_RATE_LIMITER'] as const) {
             expect(openingNoticeDeps({ ...complete, [missing]: undefined }).send, missing).toBeNull();
