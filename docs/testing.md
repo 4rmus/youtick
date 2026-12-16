@@ -94,7 +94,8 @@ evidence):
    `admission_closed`. Expected chain: relayer `/v1/uploads` → `get_media_job` shows the job →
    tus upload → Bridge finalization → the publication appears on `/discover`.
 3. A second account (passkey) buys the ticket on `/tickets/buy?publication=<job id>` and plays
-   it from `/tickets`.
+   it from `/tickets`. For a new USDC ticket, check `watched_in_escrow` and unchanged escrow.
+   Confirm actual playback separately. The first watch precedes token issuance.
 4. Resume: close the tab after the fee is paid, reopen `/studio` with the same file and use
    *Resume this upload*; the relayer replaces the upload key (`/v1/upload-keys`) before the
    Bridge resumes.
@@ -102,7 +103,8 @@ evidence):
 The unit coverage is `__tests__/unit/v2-upload.test.ts` (delegates byte-equal to the protocol
 `upload` vector, relayer approval flow, key replacement; LOCAL_TEST).
 
-Walked on 2026-10-13 (PROVIDER, testnet; details in `docs/v2-testnet-runbook.md`, Evidence):
+The 2026-10-13 testnet run (PROVIDER) predates the [refund rule change](v2-testnet-runbook.md#refund-rule-2026-10-14).
+Its first-play payout no longer applies to new tickets.
 Google creator upload published in 4.5 minutes after the fee approval, passkey buyer paid
 5 USDC, played the screening and the creator received the 3.958333 USDC share on first play.
 Two things to expect: a passkey's first sign-in can end with "Sign-in did not complete" while

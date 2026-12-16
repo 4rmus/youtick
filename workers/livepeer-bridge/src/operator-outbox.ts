@@ -73,7 +73,7 @@ type ReleaseExpiredInput = {
     ticketIds: string[];
 };
 const FINALIZE_GAS = 15_000_000_000_000n;
-// mark_watched settles escrow and pushes the creator share (20 TGas transfer + 15 TGas callback).
+// mark_watched records the watch. USDC stays in escrow until release or refund.
 const MARK_WATCHED_GAS = 100_000_000_000_000n;
 // Up to 25 tickets: per-ticket state updates and events, no transfers.
 const RELEASE_EXPIRED_GAS = 150_000_000_000_000n;

@@ -17,8 +17,8 @@ import {
 import { nearPlaybackView } from './near-rpc';
 import { mediaProvider, publicationProfileHash } from './provider-registry';
 import { forwardMarkWatched } from './operator-outbox';
-// V2 Market playback: the device session key signs the protocol request; the final ticket view
-// authorizes; the first play finalizes mark_watched (escrow settlement) before any token.
+// The device key signs the request. Final ticket and publication views authorize playback.
+// First play confirms mark_watched before token issuance and moves no funds.
 export async function issueTicketPlaybackToken(request: Request, env: Env): Promise<Response> {
     const startedAtMs = performance.now();
     try {

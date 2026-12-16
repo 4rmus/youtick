@@ -1,4 +1,4 @@
-// `/v3/playback-tokens`: a device-signed request per token. The Bridge settles the ticket
+// `/v3/playback-tokens`: a device-signed request per token. The Bridge records the first watch
 // (`mark_watched`) before the first token, so `playback_pending` is retried briefly.
 // A Stream answer (`provider: 'cloudflare-stream'`) carries the token in the HLS URL path; that URL
 // must be exactly the one the configured customer code and the answered token give.
