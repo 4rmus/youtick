@@ -203,7 +203,7 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
     const nowMs = (deps.now ?? Date.now)();
     try {
         await assertKeyRegistered(view, config, nowMs);
-        const gross = await readPurchasablePublication(view, config.marketContractId, body.publication_id);
+        const { price: gross } = await readPurchasablePublication(view, config.marketContractId, body.publication_id);
         // An existing ticket_id would be refunded by the contract; do not attest it.
         if (await view<unknown>(config.marketContractId, 'get_ticket', { ticket_id: body.ticket_id }) !== null) {
             return json({ error: 'ticket_exists' }, 409, cors);
