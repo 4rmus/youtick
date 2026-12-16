@@ -39,6 +39,7 @@ Proceed through gates unless asked to pause after each one. Stop for missing aut
 
 ## Delivery
 
-- One milestone per branch and PR. Commit gates separately, group acceptance fixes and docs with the milestone, push once when ready. Avoid stacked PRs. Split out only main emergencies or fixes blocking a required deployment. Defer standalone notes until the next milestone.
+- Use one branch and one PR for all work toward the same goal, including small fixes, tests, acceptance fixes and docs. Test and commit each gate locally. Push once and open the PR only when the whole milestone is ready.
+- Avoid stacked PRs. Split out only emergencies on `main` or fixes blocking a required deployment. Keep standalone notes and minor agent guidance edits local and include them in the next development PR.
 - CI selects checks by path and skips drafts. Mark completed work ready for review and enable squash auto-merge. Update open PRs only for conflicts or required fixes. Respond to failure notifications without polling CI.
 - Report changes, checks, gaps, blockers and the next step if needed. Use `PASS`, `COMPLETED_WITH_WARNINGS`, `BLOCKED` or `FAILED`. Distinguish `LOCAL_STATIC`, `LOCAL_TEST`, `CI`, `PROVIDER`, `PREVIEW`, `PRODUCTION`, `EXTERNAL_NOT_RUN` and `UNPROVEN`.

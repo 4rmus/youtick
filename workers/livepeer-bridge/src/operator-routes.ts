@@ -1,3 +1,4 @@
+import { DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
 import { KeyPairSigner } from 'near-api-js';
 import type { Env } from './env';
 import type { JsonObject, AdmissionReopenInput } from './types';
@@ -116,6 +117,30 @@ export async function forwardOperatorOutboxStatus(
         const code = safeErrorCode(error);
         console.error(formatLog('livepeer_operator_outbox_status_failed', { code }));
         return json({ error: code }, errorStatus(code));
+    }
+}
+
+// Closed testnet only. Keep the detailed admission route closed, including its creator and job IDs.
+export async function closedQueueStatus(request: Request, env: Env): Promise<Response> {
+    const unavailable = () => json({ error: 'queue_unavailable' }, 503);
+    if (!env.LIVEPEER_CONTROL || !validOperatorStatusConfig(env)) return unavailable();
+    try {
+        const response = await forwardOperatorOutboxStatus(request, env);
+        if (!response.ok) return response;
+        const outbox = await response.json<{ schema: string; totalRecords: number; confirmedRecords: number; invalidRecords: number; scanActive: boolean }>();
+        const { totalRecords, confirmedRecords, invalidRecords } = outbox;
+        if (outbox.schema !== 'youtick.livepeer-operator-outbox-status.v1' || outbox.scanActive !== false
+            || ![totalRecords, confirmedRecords, invalidRecords].every(n => Number.isSafeInteger(n) && n >= 0)
+            || totalRecords >= DURABLE_OBJECT_MAX_PERSISTENT_RECORDS || confirmedRecords + invalidRecords > totalRecords) return unavailable();
+        const id = env.LIVEPEER_CONTROL.idFromName(admissionObjectName(env.NEAR_NETWORK!, env.MARKET_CONTRACT_ID!));
+        const admission = await env.LIVEPEER_CONTROL.get(id).fetch(new Request('https://object/internal/admission/queue-count'));
+        if (!admission.ok) return unavailable();
+        const { activeUploads } = await admission.json<{ activeUploads: number }>();
+        if (!Number.isSafeInteger(activeUploads) || activeUploads < 0) return unavailable();
+        return json({ market: env.MARKET_CONTRACT_ID!, epoch: env.NEAR_OPERATOR_KEY_EPOCH!,
+            activeUploads, unconfirmed: totalRecords - confirmedRecords, invalid: invalidRecords });
+    } catch {
+        return unavailable();
     }
 }
 
