@@ -6,14 +6,14 @@ Shared by Codex and Claude Code. Keep this as the root instruction file. Do not 
 
 - Follow [V2 architecture](docs/architecture/README.md) for ownership and [testing](docs/testing.md) for commands. Check the affected callers, manifests, locks and installed APIs. Preserve disabled defaults. Source and historical records do not establish live state.
 - Market V2 decides payments and access. Cloudflare Stream handles video. Only the catalog D1 is rebuildable from chain events. Preserve payment records and keep relayer, Bridge and payment operator permissions separate.
-- Use one relevant entrypoint under `.agents/skills/`, adding others only for affected boundaries. Claude uses the same files through `.claude/skills`. See [sources](.agents/skills/SOURCES.md) for updates.
+- Choose a skill in this checkout’s `.agents/skills/` by task. Read additional skills only for affected areas. Claude uses the same files through `.claude/skills`. See [sources](.agents/skills/SOURCES.md) for updates.
 
 | Task | Skill |
 | --- | --- |
 | Viewer and Studio UI, mobile, Turkish and English | [youtick-web-ux](.agents/skills/youtick-web-ux/SKILL.md) |
 | Google/passkey, CKD and ticket keys | [youtick-near-auth](.agents/skills/youtick-near-auth/SKILL.md) |
-| Stream upload, recovery, webhooks and playback | [youtick-stream](.agents/skills/youtick-stream/SKILL.md) |
-| Fees, USDC, cards, refunds and reconciliation | [youtick-payment-flow](.agents/skills/youtick-payment-flow/SKILL.md) |
+| Stream upload and resume, webhooks and playback authorization | [youtick-stream](.agents/skills/youtick-stream/SKILL.md) |
+| Fees, USDC, cards, escrow, refunds and reconciliation | [youtick-payment-flow](.agents/skills/youtick-payment-flow/SKILL.md) |
 | 1Click funding API | [near-intents](.agents/skills/near-intents/SKILL.md) |
 | JS RPC and transaction encoding | [near-api-js](.agents/skills/near-api-js/SKILL.md) |
 | Rust implementation | [near-smart-contracts](.agents/skills/near-smart-contracts/SKILL.md) |

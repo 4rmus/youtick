@@ -5,7 +5,7 @@ description: "Use for near-api-js v7 RPC, reads, delegate actions, signatures, t
 
 # near-api-js
 
-Check the calling package's manifest, lockfile and installed exports. Web and Workers can resolve different versions. Follow `apps/web/lib/near.ts` for reads and compare `apps/web/lib/v2/purchase.ts` with `workers/relayer/src/purchase.ts` for delegated actions.
+Check the calling package's manifest, lockfile and installed exports. Web and Workers can resolve different versions. Follow `apps/web/lib/near.ts` for reads and compare `apps/web/lib/v2/purchase.ts` with `workers/relayer/src/purchase.ts` for delegated actions. Follow `approvedDelegate` in `workers/relayer/src/index.ts` and the tampered approval case in `workers/relayer/src/relayer.test.ts`.
 
 Distinguish [sign-in](../youtick-near-auth/SKILL.md), message proof, approval of exact bytes, broadcast and final receipts. Check signer, network, nonce, expiry, replay protection and integer precision. Reconcile uncertain submissions before retrying.
 
