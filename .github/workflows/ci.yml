@@ -210,7 +210,7 @@ jobs:
                 scripts/cloudflare-release.mjs|scripts/cloudflare-release.test.mjs|scripts/v2-testnet-release.mjs|scripts/v2-testnet-release.test.mjs|scripts/v2-testnet-bridge-release.mjs|scripts/v2-testnet-bridge-release.test.mjs|scripts/release-metadata.mjs|scripts/release-metadata.test.mjs|scripts/release-smoke.mjs|scripts/release-smoke.test.mjs)
                   : # Release tooling is tested by the required CI Gate.
                   ;;
-                .claude/*|.agents/*|claudedocs/*|AGENTS.md|README.md|CHANGELOG.md|CONTRIBUTING.md|SECURITY.md|.github/pull_request_template.md)
+                .claude/*|.agents/*|scripts/agent-guidance.test.mjs|claudedocs/*|AGENTS.md|README.md|CHANGELOG.md|CONTRIBUTING.md|SECURITY.md|.github/pull_request_template.md)
                   : # Agent instructions and repository prose; CI Gate still runs.
                   ;;
                 .github/workflows/*)
@@ -642,6 +642,8 @@ jobs:
                 ;;
             esac
           done
+      - name: Check shared agent guidance
+        run: node --test scripts/agent-guidance.test.mjs
       - name: Test release tooling
         run: >
           node --test

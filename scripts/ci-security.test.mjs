@@ -78,6 +78,8 @@ printf '%s %s %s %s %s' "$web" "$bridge" "$contracts" "$protocol" "$docs"`;
         ['docs/testing.md', 'false false false false true'],
         ['.claude/rules/web.md', 'false false false false false'],
         ['AGENTS.md', 'false false false false false'],
+        ['.agents/skills/youtick-stream/SKILL.md', 'false false false false false'],
+        ['scripts/agent-guidance.test.mjs', 'false false false false false'],
         ['.github/workflows/ci.yml', 'true true true true true'],
         ['read-model/schema.sql', 'true true true true true'],
     ]) {
@@ -132,6 +134,7 @@ test('required CI Gate waits for the reusable CodeQL workflow', async () => {
     assert.match(codeqlJob, /uses: \.\/\.github\/workflows\/codeql\.yml/);
     assert.match(codeqlJob, /security-events: write/);
     assert.match(ciGate, /\n      - codeql\n/);
+    assert.match(ciGate, /node --test scripts\/agent-guidance\.test\.mjs/);
     assert.match(ciGate, /scripts\/apply-market-read-model-d1\.test\.mjs/);
     assert.match(ciGate, /scripts\/fastnear-dev\.test\.mjs/);
     assert.match(ciGate, /scripts\/fetch-neardata-market-block\.test\.mjs/);

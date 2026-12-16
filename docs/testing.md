@@ -448,6 +448,20 @@ npm ci
 npm run build
 ```
 
+## Agent guidance
+
+From the repository root, after staging new files, run
+
+```bash
+node --test scripts/agent-guidance.test.mjs
+```
+
+CI Gate runs this check even for changes outside the instruction directories.
+It checks skill routing, the shared Claude link, upstream checksums and local
+references in active agent instructions. Write local links relative to their
+document. Put repository paths in backticks, including the top-level directory.
+The check excludes archived examples and does not run an agent or a provider.
+
 ## Supply chain
 
 ```bash
