@@ -582,7 +582,11 @@ jobs:
       - name: Build ckd-gate reproducibly
         working-directory: contracts/ckd-gate
         # The image and its digest come from [package.metadata.near.reproducible_build] in Cargo.toml.
-        run: cargo near build reproducible-wasm
+        # Both images are public. Keep the runner's Docker Hub login out of these pulls.
+        run: |
+          export DOCKER_CONFIG="${RUNNER_TEMP}/ckd-docker"
+          mkdir -m 700 "${DOCKER_CONFIG}"
+          cargo near build reproducible-wasm
       - name: Record the build
         run: |
           out="${RUNNER_TEMP}/ckd-gate-reproducible"
