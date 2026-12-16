@@ -1,0 +1,273 @@
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+import { expect as check, type Browser, type Page } from '@playwright/test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
+import { deriveRootKey, ticketKey } from '@/lib/ticket-keys/keys';
+import { ckdGates } from '@/lib/ticket-keys/ckd';
+import { INSTANT_ACCESS_CONSENT_VERSION_TR } from '@/components/v2/instant-access-consent';
+import { RETIRED_COPY } from '../unit/public-copy-rules';
+import { appStyles, launchBrowser } from '../../scripts/test-browser.mjs';
+
+vi.unmock('near-api-js');
+const origin = 'https://app.test';
+let browser: Browser;
+let page: Page;
+let css: string;
+let script: string;
+let balance: string;
+let price: string;
+let requests: string[];
+let errors: Error[];
+let confirmPurchase: boolean;
+let ownsTicket: boolean;
+const key = ticketKey(deriveRootKey(new Uint8Array(32)), 0);
+
+beforeAll(async () => {
+    const bundle = await build({
+        entryPoints: ['__tests__/integration/screens.tsx'], bundle: true, write: false, jsx: 'automatic',
+        alias: { util: createRequire(import.meta.url).resolve('next/dist/compiled/util') },
+        define: {
+            global: 'globalThis', __dirname: '"/"', 'process.env': JSON.stringify({
+                NODE_ENV: 'production', NEXT_PUBLIC_NEAR_NETWORK: 'testnet', NEXT_PUBLIC_MARKET_CONTRACT_ID: 'market.testnet',
+                NEXT_PUBLIC_MARKET_V2_CONTRACT_ID: 'market.testnet', NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2: 'true',
+                NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID: ckdGates('testnet').current!.gateAccountId, NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID: 'test',
+                NEXT_PUBLIC_RELAYER_URL: origin, NEXT_PUBLIC_PAYMENT_SERVICE_URL: origin, NEXT_PUBLIC_MEDIA_BRIDGE_URL: origin,
+                NEXT_PUBLIC_V2_CARD_RAIL: 'sandbox', NEXT_PUBLIC_V2_MEDIA_PROFILE: 'stream', NEXT_PUBLIC_STREAM_CUSTOMER_CODE: 'fixture1',
+            }),
+        },
+        // No Next server or identity provider runs in the local browser.
+        plugins: [{ name: 'local-approvals', setup(b) {
+            b.onLoad({ filter: /next\/navigation\.js$/ }, () => ({ contents: `
+                export const usePathname = () => location.pathname;
+                export function notFound() { throw new Error('Unexpected 404'); }` }));
+            b.onLoad({ filter: /\.jpg$/ }, () => ({ contents: 'export default { src: "/artist.jpg", width: 640, height: 360 }' }));
+            b.onLoad({ filter: /near-auth\/ckd-sign-in\.ts$/ }, () => ({ contents: `
+                export async function signInWithCkd({popup, gateAccountId}) {
+                    popup.close();
+                    return {accountId: 'viewer.testnet', publicKey: 'ed25519:11111111111111111111111111111112',
+                        ckdKey: new Uint8Array(32), gateAccountId};
+                }` }));
+            b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
+                export function loginWithNonce() { throw new Error('Unexpected login'); }
+                export async function requestDelegateApproval(popup) { popup.close(); return 'local'; }` }));
+        } }],
+    });
+    script = bundle.outputFiles[0].text;
+    css = await appStyles();
+    browser = await launchBrowser();
+}, 30_000);
+
+beforeEach(async () => {
+    balance = '5000000';
+    price = '5000000';
+    requests = [];
+    errors = [];
+    confirmPurchase = false;
+    ownsTicket = false;
+    const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
+        gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'purchased', rail: 'crypto',
+        device_epoch: 0, devices: [], purchased_at_ms: String(Date.now()) };
+    page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 780 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error));
+    await page.context().route('**/*', async route => {
+        const request = route.request();
+        const { origin: host, pathname } = new URL(request.url());
+        if (host !== origin) return route.abort();
+        if (request.isNavigationRequest()) return route.fulfill({ contentType: 'text/html',
+            body: '<!doctype html><meta name="viewport" content="width=device-width"><div id="root"></div>' });
+        if (pathname === '/api/near-rpc') {
+            const { params } = request.postDataJSON();
+            if (params.request_type === 'view_access_key') return route.fulfill({ json: { result: {
+                nonce: 7, block_height: 1000, permission: 'FullAccess',
+            } } });
+            const publication = { ...STREAM_PROFILE, publication_id: 'lp-saved', creator_id: 'artist.testnet', title: 'Encore',
+                playback_id: 'screening', published_at_ms: 1791360000000, generation: 1, price_usdc: price, availability: 'ACTIVE' };
+            const views: Record<string, unknown> = {
+                get_publication: publication, get_publications_count: 1, get_publications: [publication],
+                get_ticket: ownsTicket && JSON.parse(atob(params.args_base64)).ticket_id === key.ticketId ? ticket : null,
+                ft_balance_of: balance,
+                get_media_job: { ...STREAM_PROFILE, job_id: 'lp-saved', creator_id: 'viewer.testnet', title: 'Encore',
+                    price_usdc: '5000000', expected_source_bytes: '5', status: 'Authorized', upload_key_expires_at_ms: '1' },
+            };
+            if (!(params.method_name in views)) return route.abort();
+            return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(views[params.method_name]))] } } });
+        }
+        if (pathname === '/v1/funnel') return route.fulfill({ status: 204 });
+        if (request.method() !== 'POST') return route.abort();
+        requests.push(pathname);
+        if (pathname === '/v1/vat-attestations') {
+            return route.fulfill({ json: {
+                gross_usdc_micro: '5000000', vat_usdc_micro: '833334', expires_at_ms: String(Date.now() + 60000),
+                key_version: '1', signature: 'fixture',
+            } });
+        }
+        if (pathname === '/v1/purchases' && confirmPurchase) {
+            const { amount, msg } = request.postDataJSON().args;
+            const { publication_id, ticket_public_key } = JSON.parse(msg);
+            ownsTicket = amount === ticket.gross_usdc_micro && publication_id === ticket.publication_id && ticket_public_key === key.publicKey;
+            return route.fulfill({ json: { state: 'submitted' } });
+        }
+        if (pathname === '/v1/card-orders') return route.fulfill({ status: 403, json: { error: 'buyer_country_unknown' } });
+        if (pathname === '/v1/upload-keys') return route.fulfill({ status: 409, json: { error: 'approval_rejected' } });
+        if (pathname === '/v1/refund-requests/status') return route.fulfill({ json: requests.includes('/v1/refund-requests')
+            ? { status: 'pending', request_id: 'a'.repeat(32), answer_by_ms: String(Date.now() + 60000) } : { status: 'none' } });
+        // Drop purchase and refund responses after submission.
+        return route.abort();
+    });
+});
+
+afterEach(async () => {
+    await page?.close();
+    expect(errors).toEqual([]);
+});
+afterAll(async () => { await browser?.close(); });
+
+async function open(path: string) {
+    await page.goto(origin + path);
+    await page.addStyleTag({ content: css });
+    await page.addScriptTag({ content: script });
+}
+
+const button = (name: RegExp) => page.getByRole('button', { name });
+
+it('lets a keyboard user sign in and reach their confirmed ticket from mobile checkout', async () => {
+    confirmPurchase = true;
+    await open('/tickets/buy');
+    const signIn = button(/Sign in with Google/);
+    await check(signIn).toBeVisible();
+    expect((await signIn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await signIn.press('Enter');
+    const consent = page.getByRole('checkbox');
+    await consent.press('Space');
+    const buy = button(/Buy for 5 USDC/);
+    await check(buy).toBeEnabled();
+    await page.getByRole('link', { name: 'Refund policy' }).focus();
+    await page.keyboard.press('Tab');
+    await check(buy).toBeFocused();
+    expect(await buy.evaluate(el => parseFloat(getComputedStyle(el).outlineWidth))).toBeGreaterThan(0);
+    await page.keyboard.press('Enter');
+    await check(page.getByRole('status')).toContainText('Your ticket is ready');
+    await check(page.getByRole('link', { name: /Go to My tickets/ })).toHaveAttribute('href', '/tickets');
+    expect(requests).toEqual(['/v1/vat-attestations', '/v1/purchases']);
+});
+
+it('refreshes a low balance, requires consent and stops after a lost purchase response', async () => {
+    balance = '1000000';
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    const buy = button(/Buy for 5 USDC/);
+    const consent = page.getByRole('checkbox');
+    await check(consent).not.toBeChecked();
+    await check(buy).toBeDisabled();
+    await check(button(/Refresh balance/)).toBeVisible();
+    balance = '5000000';
+    await button(/Refresh balance/).click();
+    await check(page.getByText(/After payment/)).toBeVisible();
+    await check(buy).toBeDisabled();
+    expect(requests).toEqual([]);
+    await consent.check();
+    await buy.click();
+    await check(page.getByText(/Do not pay again/)).toBeVisible();
+    await check(buy).toHaveCount(0);
+    expect(requests).toEqual(['/v1/vat-attestations', '/v1/purchases']);
+});
+
+it('requires fresh consent if the price changes while the viewer is away', async () => {
+    balance = '9000000';
+    await page.clock.install();
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    const consent = page.getByRole('checkbox');
+    await consent.check();
+    await check(button(/Buy for 5 USDC/)).toBeEnabled();
+    price = '6000000';
+    await page.clock.fastForward(61_000);
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await check(button(/Buy for 6 USDC/)).toBeDisabled();
+    await check(consent).not.toBeChecked();
+    expect(requests).toEqual([]);
+});
+
+it('resets consent on payment method and language changes before opening the card order', async () => {
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    const consent = page.getByRole('checkbox');
+    await consent.check();
+    await page.getByText('Card', { exact: true }).click();
+    const card = button(/Continue to card payment/);
+    await check(consent).not.toBeChecked();
+    await check(card).toBeDisabled();
+    await consent.check();
+    // A consent given in English cannot be reused for a different version of the terms.
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'languages', { value: ['tr-TR'] });
+        window.dispatchEvent(new Event('languagechange'));
+    });
+    const pay = button(/Kartla ödemeye geç/);
+    await check(consent).not.toBeChecked();
+    await check(pay).toBeDisabled();
+    await consent.check();
+    expect(requests).toEqual([]);
+    const [request] = await Promise.all([page.waitForRequest(origin + '/v1/card-orders'), pay.click()]);
+    await check(page.getByRole('alert')).toContainText(/kart ödemesi/i);
+    expect(request.postDataJSON()).toMatchObject({ publication_id: 'lp-saved', consent_version: INSTANT_ACCESS_CONSENT_VERSION_TR });
+    expect(requests).toEqual(['/v1/card-orders']);
+});
+
+it('checks for a refund receipt after a lost response without resubmitting', async () => {
+    ownsTicket = true;
+    await open('/tickets');
+    await button(/Sign in with Google/).click();
+    await button(/Refunds and request status/).click();
+    const send = button(/Send refund request/);
+    const reason = page.getByRole('textbox', { name: /Reason for request/ });
+    await reason.fill('Short');
+    expect(await reason.evaluate(field => parseFloat(getComputedStyle(field).fontSize))).toBeGreaterThanOrEqual(16);
+    await check(send).toBeDisabled();
+    await reason.fill('The film stops after ten minutes.');
+    await send.click();
+    await check(page.getByText('Request received', { exact: true })).toBeVisible();
+    await check(send).toHaveCount(0);
+    expect(requests).toEqual(['/v1/refund-requests/status', '/v1/refund-requests', '/v1/refund-requests/status']);
+});
+
+it('resumes the paid file after closing a tab without charging again when approval is declined', async () => {
+    await open('/studio');
+    await button(/Sign in with Google/).click();
+    await page.getByLabel('Video file').setInputFiles({ name: 'film.mp4', mimeType: 'video/mp4', buffer: Buffer.from('movie') });
+    await button(/Resume this upload/).click();
+    await check(page.getByRole('alert')).toContainText('earlier payment still applies');
+    expect(requests).toEqual(['/v1/upload-keys']);
+});
+
+it('links a public screening to checkout before sign-in', async () => {
+    await open('/discover');
+    await check(page.getByRole('link', { name: /Encore/ })).toHaveAttribute('href', '/tickets/buy?publication=lp-saved');
+    await check(page.locator('body')).not.toContainText(RETIRED_COPY);
+});
+
+it.each([
+    ['/apply', 'Menu', 'FAQ', '/faq', 'TR', '/tr/apply'],
+    ['/tr/apply', 'Menü', 'SSS', '/tr/faq', 'EN', '/apply'],
+])('opens and dismisses the mobile menu on %s', async (path, menu, label, target, language, other) => {
+    await open(path);
+    const toggle = button(new RegExp(menu));
+    const faq = page.getByRole('link', { name: label });
+    await check(toggle).toBeVisible();
+    await check(page.locator('body')).not.toContainText(RETIRED_COPY);
+    await check(page.getByRole('link', { name: /Notify me when it opens|Açılıştan haberdar ol/ })).toHaveCount(0);
+    await check(page.getByRole('link', { name: new RegExp(language) })).toHaveAttribute('href', other);
+    await check(faq).toBeHidden();
+    await toggle.click();
+    await check(faq).toBeVisible();
+    await check(faq).toHaveAttribute('href', target);
+    await check(page.getByRole('link', { name: /The works|Eserler/ })).toHaveAttribute('href', path.startsWith('/tr') ? '/tr#works' : '/#works');
+    await page.keyboard.press('Escape');
+    await check(faq).toBeHidden();
+    await check(toggle).toBeFocused();
+    const report = page.getByRole('contentinfo').getByRole('link', { name: /Report content|İçerik bildir/ });
+    expect((await report.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

@@ -216,12 +216,14 @@ describe('root-host robots and sitemap', () => {
         expect(result.sitemap).toBe('https://youtick.net/sitemap.xml');
     });
 
-    it('keeps the earlier robots rules on other hosts', async () => {
+    it('keeps testnet pages out of search results on other hosts', async () => {
         vi.stubEnv('PUBLIC_ROOT_HOSTS', ROOT_HOSTS);
         requestHost.value = 'preview.youtick.net';
         const { default: robots } = await import('@/app/robots');
         const rules = (await robots()).rules;
-        expect(JSON.stringify(rules)).not.toContain('/apply$');
+        expect(rules).toMatchObject({ userAgent: '*', disallow: '/' });
+        const { siteMetadata } = await import('@/lib/site-metadata');
+        expect(siteMetadata.robots).toMatchObject({ index: false, follow: false });
     });
 
     it('lists only the public pages in the root sitemap and the full list elsewhere', async () => {

@@ -11,7 +11,6 @@ vi.mock('next/image', () => ({ default: ({ src }: { src: string }) => createElem
 const state = vi.hoisted(() => ({
     signedIn: false,
     balanceError: false,
-    balance: '8000000',
     ownership: 'none' as 'none' | 'owned' | 'checking' | 'error',
     publication: { profile_id: 'paid-media-v1', profile_config_sha256: '1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64', publication_id: 'job-abc', title: 'The Last Encore', price_usdc: '5000000', availability: 'ACTIVE', generation: 3 },
 }));
@@ -29,7 +28,7 @@ vi.mock('@tanstack/react-query', () => ({
             data: { owned: state.ownership === 'owned' },
             isFetching: state.ownership === 'checking', isError: state.ownership === 'error',
         };
-        if (queryKey[0] === 'v2UsdcBalance') return { data: state.balanceError ? '1000000' : state.balance, isError: state.balanceError };
+        if (queryKey[0] === 'v2UsdcBalance') return { data: state.balanceError ? '1000000' : '8000000', isError: state.balanceError };
         return { data: {
             tickets: [{ ticket: { ticket_id: 'a'.repeat(64), publication_id: 'job-abc', status: 'purchased', rail: 'card', gross_usdc_micro: '0', card: { currency: 'USD', gross_minor: '1234' }, purchased_at_ms: '1791360000000' } }],
             publications: new Map([['job-abc', state.publication]]),
@@ -44,7 +43,6 @@ vi.mock('react', async (original) => ({
 afterEach(() => {
     state.signedIn = false;
     state.balanceError = false;
-    state.balance = '8000000';
     state.ownership = 'none';
     state.publication.availability = 'ACTIVE';
     vi.unstubAllGlobals();
@@ -143,17 +141,6 @@ it('keeps the Turkish library reachable even when no new ticket is available', (
     expect(html).toContain('Biletlerim');
     expect(html).toContain('Google');
     expect(html).not.toContain('Connect');
-});
-
-it.each([['en', 'Refresh balance'], ['tr-TR', 'Bakiyeyi yenile']])('lets a viewer check an external testnet deposit without signing in again (%s)', (locale, label) => {
-    state.signedIn = true;
-    state.balance = '1558333';
-    vi.stubGlobal('navigator', { languages: [locale] });
-    vi.spyOn(offers, 'ticketOffer').mockReturnValue({ cryptoRail: true, cardPrice: null, price: '5 USDC' });
-    const render = () => renderToStaticMarkup(createElement(BuyTicket, { publicationId: 'job-abc' }));
-    expect(render()).toContain(label);
-    state.balance = '5000000';
-    expect(render()).not.toContain(label);
 });
 
 it('does not ask for funding based on a stale balance after a failed refresh', () => {

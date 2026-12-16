@@ -1,6 +1,12 @@
 import { access, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import ViewerLayout from '@/app/(site)/(viewer)/layout';
+import V2Layout from '@/app/(site)/(viewer)/(v2)/layout';
+import MissingPage from '@/app/(site)/[...missing]/page';
+
+vi.mock('@/lib/v2/config', () => ({ v2Config: () => null }));
+vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('404'); } }));
 
 async function exists(path: string): Promise<boolean> {
     try { await access(path, constants.F_OK); return true; } catch { return false; }
@@ -25,26 +31,17 @@ describe('Stream-only routes', () => {
         const { dependencies } = JSON.parse(await readFile('package.json', 'utf8'));
         expect(dependencies).not.toHaveProperty('@livepeer/react');
         expect(dependencies).not.toHaveProperty('@hot-labs/near-connect');
-        const shell = await readFile('components/RootShell.tsx', 'utf8');
-        expect(shell).not.toContain('WalletProvider');
     });
 
-    it('shares one in-memory session across Discover and V2 without gating public discovery', async () => {
-        const root = 'app/(site)/(viewer)';
-        const shared = await readFile(root + '/layout.tsx', 'utf8');
-        expect(shared).toContain('<NearAuthV2Provider>{children}</NearAuthV2Provider>');
-        expect(shared).not.toContain('notFound(');
-        const gated = await readFile(root + '/(v2)/layout.tsx', 'utf8');
-        expect(gated).toContain('if (!v2Config()) notFound()');
-        expect(gated).not.toContain('NearAuthV2Provider');
+    it('keeps public discovery open when V2 pages are unavailable', () => {
+        expect(ViewerLayout({ children: 'Discover' })).toBe('Discover');
+        expect(() => V2Layout({ children: 'Studio' })).toThrow('404');
+        expect(MissingPage).toThrow('404');
+    });
+
+    it('ships all four ticket and creator entry points', async () => {
         for (const path of ['invite', 'studio', 'tickets', 'tickets/buy']) {
-            expect(await exists(root + '/(v2)/' + path + '/page.tsx')).toBe(true);
+            expect(await exists('app/(site)/(viewer)/(v2)/' + path + '/page.tsx')).toBe(true);
         }
-    });
-
-    it('links Discover cards only to V2 screening pages', async () => {
-        const card = await readFile('components/VideoCard.tsx', 'utf8');
-        expect(card).toContain('/tickets/buy?publication=');
-        expect(card).not.toContain('/watch?');
     });
 });

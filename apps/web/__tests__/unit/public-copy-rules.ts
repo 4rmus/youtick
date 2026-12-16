@@ -1,4 +1,4 @@
-// Wording rules every public page is tested against (landing, FAQ). Not a test file: vitest collects *.test.ts only.
+// Wording rules every public page is tested against (landing, FAQ). Shared with the browser checks.
 
 // Owner brief 2026-10-19: no rehearsal, beta, test or invitation phase, no payment provider name, no
 // USDC or crypto, no exact opening day, and the never-used list of the claim register.
@@ -20,3 +20,5 @@ export const FORBIDDEN_IN_TURKISH: readonly RegExp[] = [
     /\bkart/i, /\bcard/i, /öde/i, /ödeme/i, /banka/i, /fiyat/i, /ücret/i, /\bpara\b/i, /satın/i, /satış/i,
     /\bTL\b/, /dolar/i, /\$/, /%/, /Apple Pay/i, /Google Pay/i, /[iİ]ade/i, /vergi/i, /KDV/i,
 ];
+
+export const RETIRED_COPY = /\b(?:lighthouse|kms|ipfs|web4|drm)\b|\/trial|gift ticket|guest access|protected playback|release gates|playback entitlement/i;

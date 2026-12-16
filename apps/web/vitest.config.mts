@@ -7,8 +7,8 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['__tests__/setup.ts'],
     include: [
-      '__tests__/unit/**/*.test.ts',
-      '__tests__/integration/**/*.test.ts'
+      '__tests__/unit/**/*.test.{ts,tsx}',
+      '__tests__/integration/**/*.test.{ts,tsx}'
     ],
     exclude: [
       'node_modules',
