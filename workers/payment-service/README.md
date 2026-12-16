@@ -129,10 +129,17 @@ sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
 - **Operator.** One Durable Object (`CardOperator`) sends `issue_card_ticket` and
   `void_card_ticket`, both without a deposit: the ticket's storage comes from the Market's reserve
   headroom (gate E8.0), so `PAYMENT_OPERATOR_PRIVATE_KEY` is a function-call key limited to these
-  two methods, never a full-access key. Each transaction hash is stored before sending; an unknown
-  outcome is settled by reading the ticket, not by resending. An order stops after 5 sends and
-  waits for the operator. After an unknown outcome nothing is resent and no order is cancelled
-  until the transaction status reads failed; the cron re-checks such orders. When the Market
+  two methods, never a full-access key. Each transaction hash is stored before sending.
+  A final access-key read provides both the nonce and block hash. The sender requests
+  `INCLUDED`, checks the stored hash with `tx` using `NONE`, and confirms access from the
+  matching final Market ticket. A timeout, rate limit, missing transaction or intermediate
+  response never permits a fresh send. Only fixed outcome codes are logged.
+  The five-send cap still allows read-only reconciliation of the last pending hash.
+  After an unknown issuance, the operator can retire the hash when a finalized block at or
+  beyond device signature expiry also shows no ticket at that exact block hash. A paid order
+  then waits for a new signature (or review at the cap). Cancellation requires a recorded
+  refund or chargeback. An outstanding void is checked separately from issuance and the
+  original signature expiry cannot authorize a second void. When the Market
   refuses because its headroom cannot pay for the storage, the order keeps `reserve_exhausted`
   without using up an attempt and the cron retries it (each retry costs the operator gas);
   `card-orders.mjs reconcile` reports it as `stuck_paid_reserve_exhausted` after 15 minutes, and
