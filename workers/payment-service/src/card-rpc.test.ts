@@ -86,4 +86,28 @@ describe('card operator RPC', () => {
             expect(await rpc(() => Response.json({ result: { ...result, final_execution_status: phase } })).txStatus(call.hash)).toBe('included');
         }
     });
+
+    it('fits issue and void in the 50 mNEAR test allowance at the protocol 89 gas purchase floor', async () => {
+        const floor = 1_000_000_000n;
+        const allowance = 50_000_000_000_000_000_000_000n;
+        const overhead = 2_000_000_000_000n; // 2 Tgas per call for transaction and receipt fees
+        let budget = 0n;
+        for (const method of ['issue_card_ticket', 'void_card_ticket'] as const) {
+            const h = rpc(() => Response.json({ result: { final_execution_status: 'INCLUDED_FINAL' } }));
+            await (await h.sign(method, {}, 0n)).send();
+            const { transaction } = decodeSignedTransaction(base64Decode(h.calls[1].params.signed_tx_base64));
+            const action = transaction.actions[0].functionCall!;
+            expect(action.methodName).toBe(method);
+            expect(action.deposit).toBe(0n);
+            expect(action.gas).toBeGreaterThanOrEqual(10_000_000_000_000n);
+            budget += (action.gas + overhead) * floor;
+        }
+        expect(budget).toBeLessThan(allowance);
+    });
+
+    it('reports allowance exhaustion separately from a permission mismatch', async () => {
+        const h = rpc(() => Response.json({ error: { cause: { name: 'INVALID_TRANSACTION' },
+            data: { TxExecutionError: { InvalidTxError: { InvalidAccessKeyError: { NotEnoughAllowance: {} } } } } } }));
+        expect(await (await h.sign('issue_card_ticket', {}, 0n)).send()).toBe('insufficient_allowance');
+    });
 });
