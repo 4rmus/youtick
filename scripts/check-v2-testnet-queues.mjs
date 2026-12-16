@@ -66,6 +66,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (report) {
         await appendFile(process.env.GITHUB_STEP_SUMMARY, summary(report));
         if (report.status !== 'PASS') {
+            const pending = Object.entries(report.counts).filter(([, n]) => n > 0).map(([name, n]) => name + '=' + n);
+            console.error('::error::BLOCKED - ' + pending.join(', '));
             process.exitCode = 1;
         } else {
             const { GITHUB_SHA: sha, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = process.env;
