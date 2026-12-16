@@ -8,7 +8,7 @@ import { MAX_SEND_ATTEMPTS, RESERVE_HEADROOM_REFUSAL, outcomeOf, runCardOperator
 import { cardPurchaseMessage, paymentReferenceHmac, ticketIdOf } from './card-orders';
 import { verifyCleengSignature, type CardProvider } from './card-provider';
 import { handle, type Env } from './index';
-import type { View } from './market';
+import { rpcView, type View } from './market';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
 
 const MARKET = 'v2-market-261007.youtick-dev-v3.testnet';
@@ -68,7 +68,7 @@ function harness(options: { price?: string; cardEnabled?: boolean; provider?: bo
         headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
     }), env, deps);
-    return { db, tickets, events, view, env, deps, call, wakes: () => wakes };
+    return { db, tickets, events, view, env, deps, call, wakes: () => wakes, orders: () => orderCount };
 }
 
 async function openOrder(h: ReturnType<typeof harness>, ticket = KeyPair.fromRandom('ed25519')) {
@@ -143,6 +143,101 @@ describe('card path protocol', () => {
 });
 
 describe('card orders', () => {
+    it('uses one final publication for both price and creator', async () => {
+        const h = harness();
+        const reads: string[] = [];
+        h.deps.view = async (...args) => {
+            reads.push(args[1]);
+            return h.view(...args);
+        };
+        const { response, order } = await openOrder(h);
+        expect(response.status).toBe(201);
+        expect(reads).toEqual(['get_publication', 'get_ticket']);
+        expect(h.orders()).toBe(1);
+        expect(await h.db.prepare('SELECT creator_id, gross_minor FROM card_orders WHERE order_id = ?')
+            .bind(order.order_id).first()).toMatchObject({ creator_id: 'creator.testnet', gross_minor: 500 });
+    });
+
+    it.each(['get_publication', 'get_ticket'])('retries only the unavailable %s before opening a single order', async method => {
+        const h = harness();
+        const reads: string[] = [];
+        h.deps.view = rpcView('https://rpc.example', async (_url, init) => {
+            const { params } = JSON.parse(String(init?.body));
+            reads.push(params.method_name);
+            if (params.finality !== 'final') return new Response(null, { status: 400 });
+            if (params.method_name === method && reads.indexOf(method) === reads.length - 1) {
+                return method === 'get_publication' ? new Response(null, { status: 429 })
+                    : Response.json({ error: { name: 'INTERNAL_ERROR' } });
+            }
+            const value = await h.view(MARKET, params.method_name, JSON.parse(atob(params.args_base64)));
+            return Response.json({ result: { result: [...new TextEncoder().encode(JSON.stringify(value))] } });
+        });
+        const { response, order } = await openOrder(h);
+        expect(response.status).toBe(201);
+        expect(reads).toEqual(['get_publication', method, 'get_ticket']);
+        expect(order.gross_minor).toBe('500');
+        expect(h.orders()).toBe(1);
+    });
+
+    it('stops after two failed reads without opening a provider or local order', async () => {
+        const h = harness();
+        let reads = 0;
+        h.deps.view = rpcView('https://rpc.example', async () => {
+            reads++;
+            return new Response(null, { status: 503 });
+        });
+        const { response, order } = await openOrder(h);
+        expect(response.status).toBe(503);
+        expect(order).toEqual({ error: 'rpc_unavailable' });
+        expect(reads).toBe(2);
+        expect(h.orders()).toBe(0);
+        expect(await h.db.prepare('SELECT order_id FROM card_orders').first()).toBeNull();
+    });
+
+    it('refuses a ticket found on the second read before calling the provider', async () => {
+        const h = harness();
+        let attempts = 0;
+        h.deps.view = async (...args) => {
+            if (args[1] !== 'get_ticket') return h.view(...args);
+            if (++attempts === 1) throw new Error('rpc_unavailable');
+            return { ticket_id: args[2].ticket_id } as never;
+        };
+        const { response, order } = await openOrder(h);
+        expect(response.status).toBe(409);
+        expect(order).toEqual({ error: 'ticket_exists' });
+        expect(attempts).toBe(2);
+        expect(h.orders()).toBe(0);
+    });
+
+    it.each(['paid', 'issued', 'void_pending'])('blocks another checkout for a %s order awaiting final reads', async status => {
+        const h = harness();
+        const { ticket, order } = await openOrder(h);
+        await h.db.prepare('UPDATE card_orders SET status = ? WHERE order_id = ?').bind(status, order.order_id).run();
+        const repeated = await openOrder(h, ticket);
+        expect(repeated.response.status).toBe(409);
+        expect(repeated.order).toEqual({ error: 'purchase_pending' });
+        expect(h.orders()).toBe(1);
+    });
+
+    it('never suggests another key after a provider reference collision', async () => {
+        const h = harness();
+        await openOrder(h);
+        h.deps.cardProvider!.createOrder = async () => ({ providerOrderId: 'po-1' });
+        expect((await openOrder(h)).order).toEqual({ error: 'purchase_pending' });
+    });
+
+    it('never retries a provider call after an uncertain response', async () => {
+        const h = harness();
+        let attempts = 0;
+        h.deps.cardProvider!.createOrder = async () => {
+            attempts++;
+            throw new Error('provider_unavailable');
+        };
+        expect((await openOrder(h)).order).toEqual({ error: 'provider_unavailable' });
+        expect(attempts).toBe(1);
+        expect(await h.db.prepare('SELECT order_id FROM card_orders').first()).toBeNull();
+    });
+
     it('stays off without the flag or a provider adapter', async () => {
         for (const h of [harness({ cardEnabled: false }), harness({ provider: false })]) {
             expect((await openOrder(h)).response.status).toBe(503);

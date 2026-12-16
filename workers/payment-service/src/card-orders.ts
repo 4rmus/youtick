@@ -148,12 +148,25 @@ interface Context {
  */
 export async function createCardOrder(context: Context, input: OrderRequest): Promise<{ order: CardOrderRow; checkout?: CheckoutSession }> {
     const ticketId = await ticketIdOf(input.ticket_public_key);
-    const price = await readPurchasablePublication(context.view, context.contractId, input.publication_id);
-    const publication = await context.view<{ creator_id?: string } | null>(context.contractId, 'get_publication', { publication_id: input.publication_id });
-    if (typeof publication?.creator_id !== 'string') fail('rpc_unavailable');
-    if (await context.view<unknown>(context.contractId, 'get_ticket', { ticket_id: ticketId }) !== null) fail('ticket_exists');
-    const existing = await context.db.prepare(`SELECT order_id FROM card_orders WHERE ticket_id = ?`).bind(ticketId).first();
-    // A ticket key belongs to one order; the web makes a new key for a new attempt.
+    // Only final Market reads are safe to repeat. Never retry provider or database writes here.
+    const read: View = async <T>(...args: Parameters<View>) => {
+        try {
+            return await context.view<T>(...args);
+        } catch (error) {
+            if (!(error instanceof Error) || error.message !== 'rpc_unavailable') throw error;
+            await new Promise(resolve => setTimeout(resolve, 500));
+            return context.view<T>(...args);
+        }
+    };
+    const { price, creatorId } = await readPurchasablePublication(read, context.contractId, input.publication_id);
+    if (typeof creatorId !== 'string' || !creatorId) fail('rpc_unavailable');
+    if (await read(context.contractId, 'get_ticket', { ticket_id: ticketId }) !== null) fail('ticket_exists');
+    const existing = await context.db.prepare(`SELECT publication_id, status FROM card_orders WHERE ticket_id = ?`)
+        .bind(ticketId).first<{ publication_id: string; status: string }>();
+    // A paid order can precede the final ticket. Never suggest a second payment for it.
+    if (existing?.publication_id === input.publication_id && ['paid', 'issued', 'void_pending'].includes(existing.status)) {
+        fail('purchase_pending');
+    }
     if (existing) fail('ticket_key_used');
     const grossMinor = grossMinorOf(price);
     const orderId = randomId();
@@ -162,7 +175,7 @@ export async function createCardOrder(context: Context, input: OrderRequest): Pr
     const row: CardOrderRow = {
         order_id: orderId, provider: context.provider.name, provider_order_id: providerOrder.providerOrderId,
         payment_reference_hmac: await paymentReferenceHmac(context.referenceSecret, providerOrder.providerOrderId),
-        publication_id: input.publication_id, creator_id: publication.creator_id, ticket_id: ticketId, ticket_public_key: input.ticket_public_key,
+        publication_id: input.publication_id, creator_id: creatorId, ticket_id: ticketId, ticket_public_key: input.ticket_public_key,
         consent_version: input.consent_version, gross_minor: grossMinor, currency: 'USD', session_public_key: null, certificate_sha256: null, device_expires_at_ms: null,
         device_signature: null, status: 'created', void_reason: null, pending_tx_hash: null, issue_tx_hash: null, void_tx_hash: null,
         attempts: 0, last_error: null, created_at_ms: context.nowMs, updated_at_ms: context.nowMs, paid_at_ms: null,
@@ -175,7 +188,8 @@ export async function createCardOrder(context: Context, input: OrderRequest): Pr
                 row.ticket_id, row.ticket_public_key, row.consent_version, row.gross_minor, row.currency, context.nowMs, context.nowMs,
                 providerOrder.providerCustomerId ?? null).run();
     } catch (error) {
-        if (error instanceof Error && /UNIQUE/i.test(error.message)) fail('ticket_key_used');
+        // The provider already created an offer. A collision here must stop automatic key selection.
+        if (error instanceof Error && /UNIQUE/i.test(error.message)) fail('purchase_pending');
         throw error;
     }
     return { order: row, checkout: providerOrder.checkout };

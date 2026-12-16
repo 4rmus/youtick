@@ -43,16 +43,17 @@ export async function expiredWithoutTicket(rpcUrl: string, contractId: string, t
 
 export interface PublicationView {
     publication_id: string;
+    creator_id?: string;
     price_usdc: string;
     profile_id: string;
     profile_config_sha256: string;
     availability: string;
 }
 
-export async function readPurchasablePublication(view: View, contractId: string, publicationId: string): Promise<bigint> {
+export async function readPurchasablePublication(view: View, contractId: string, publicationId: string) {
     const publication = await view<PublicationView | null>(contractId, 'get_publication', { publication_id: publicationId });
     if (!publication || publication.publication_id !== publicationId) throw new Error('publication_not_found');
     if (!isStreamPublication(publication) || publication.availability !== 'ACTIVE') throw new Error('publication_not_available');
     if (typeof publication.price_usdc !== 'string' || !/^[1-9][0-9]{0,30}$/.test(publication.price_usdc)) throw new Error('rpc_unavailable');
-    return BigInt(publication.price_usdc);
+    return { price: BigInt(publication.price_usdc), creatorId: publication.creator_id };
 }

@@ -6,7 +6,7 @@ import { deriveRootKey, ticketKey } from '@/lib/ticket-keys/keys';
 import { PublicKey } from 'near-api-js';
 import { ticketMessage } from '@/lib/ticket-keys/messages';
 import { INSTANT_ACCESS_CONSENT_VERSION } from '@/components/v2/instant-access-consent';
-import { cardPriceLabel, cardRailFromEnv, openCardOrder, waitForCardTicket, type CardOrder } from '@/lib/v2/card-checkout';
+import { cardPriceLabel, cardRailFromEnv, MAX_KEY_ATTEMPTS, openCardOrder, waitForCardTicket, type CardOrder } from '@/lib/v2/card-checkout';
 import type { V2Config } from '@/lib/v2/config';
 import type { DeviceKey } from '@/lib/v2/device-key';
 
@@ -63,6 +63,48 @@ describe('card rail flag', () => {
 });
 
 describe('card order', () => {
+    it.each(['ticket_exists', 'purchase_pending'])('does not try a new key or sign on %s', async error => {
+        const { calls, fetcher } = service(() => Response.json({ error }, { status: 409 }));
+        await expect(openCardOrder({
+            config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job',
+            expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+            deps: { view: async () => null as never, fetch: fetcher },
+        })).rejects.toThrow(error);
+        expect(calls.map(call => call.url)).toEqual([SERVICE + '/v1/card-orders']);
+    });
+
+    it('keeps earlier conflicts reserved and releases only the unused keys on a failed Market check', async () => {
+        const released: number[] = [];
+        const { calls, fetcher } = service((_url, _method, body) => body?.ticket_public_key === ticketKey(root, 3).publicKey
+            ? Response.json({ error: 'ticket_key_used' }, { status: 409 })
+            : Response.json({ error: 'rpc_unavailable' }, { status: 503 }));
+        await expect(openCardOrder({
+            config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 3, publicationId: 'lp-job',
+            expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+            deps: { view: async () => null as never, fetch: fetcher, releaseUnusedIndex: index => released.push(index) },
+        })).rejects.toThrow('card_check_unavailable');
+        expect(calls).toHaveLength(2);
+        expect(released).toEqual(Array.from({ length: MAX_KEY_ATTEMPTS - 1 }, (_, i) => 4 + i));
+    });
+
+    it('keeps all keys reserved on a lost response or a failure after creation, without replaying writes', async () => {
+        for (const lost of [true, false]) {
+            const releaseUnusedIndex = vi.fn();
+            const { calls, fetcher } = service(url => {
+                if (lost) throw new Error('connection closed');
+                if (url.endsWith('/device')) return Response.json({ error: 'rpc_unavailable' }, { status: 503 });
+                return Response.json({ ...orderBody(ticketKey(root, 0).ticketId), checkout }, { status: 201 });
+            });
+            await expect(openCardOrder({
+                config, paymentServiceUrl: SERVICE, rail: 'sandbox', ckdKey, startIndex: 0, publicationId: 'lp-job',
+                expectedPrice: '$5.00', device, consentVersion: INSTANT_ACCESS_CONSENT_VERSION,
+                deps: { view: async () => null as never, fetch: fetcher, releaseUnusedIndex, now: () => NOW },
+            })).rejects.toThrow(lost ? 'checkout_unavailable' : 'rpc_unavailable');
+            expect(releaseUnusedIndex).not.toHaveBeenCalled();
+            expect(calls).toHaveLength(lost ? 1 : 2);
+        }
+    });
+
     it('skips a ticket key an unpaid order holds and signs card_purchase with the next one', async () => {
         const second = ticketKey(root, 4);
         const { calls, fetcher } = service((url, _method, body) => {

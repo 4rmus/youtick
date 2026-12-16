@@ -23,7 +23,7 @@ export interface CardContext {
 const ERRORS: Record<string, number> = {
     invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
-    price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, card_order_closed: 409,
+    price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, purchase_pending: 409, card_order_closed: 409,
     invalid_webhook: 401, buyer_country_unknown: 403, rpc_unavailable: 503, provider_unavailable: 503,
 };
 

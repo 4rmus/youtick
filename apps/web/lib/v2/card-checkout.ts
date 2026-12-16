@@ -56,6 +56,7 @@ export interface CardOrder {
 
 export interface CardCheckoutDeps {
     view: ViewContract;
+    releaseUnusedIndex?: (index: number) => void;
     fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
@@ -70,11 +71,11 @@ function fetcherOf(deps: CardCheckoutDeps): typeof fetch {
     return deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 }
 
-async function request(fetcher: typeof fetch, url: string, method: 'GET' | 'POST', body?: unknown): Promise<{ status: number; value: Record<string, unknown> }> {
+async function request(fetcher: typeof fetch, url: string, method: 'GET' | 'POST', body?: unknown, timeoutMs = 30_000): Promise<{ status: number; value: Record<string, unknown> }> {
     let response: Response;
     try {
         response = await fetcher(url, {
-            method, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(30_000),
+            method, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs),
             ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
         });
     } catch {
@@ -159,10 +160,18 @@ export async function openCardOrder(input: {
     for (let attempt = 0; attempt < MAX_KEY_ATTEMPTS; attempt += 1) {
         const ticketIndex = input.startIndex + attempt;
         const ticket = ticketKey(root, ticketIndex);
+        // Allow for two Market reads with one retry each, then three Cleeng calls. Never replay a lost POST.
         const created = await request(fetcher, `${input.paymentServiceUrl}/v1/card-orders`, 'POST', {
             publication_id: input.publicationId, ticket_public_key: ticket.publicKey, consent_version: input.consentVersion,
-        });
-        if (created.status === 409 && (created.value.error === 'ticket_key_used' || created.value.error === 'ticket_exists')) continue;
+        }, 60_000);
+        if (created.status === 409 && created.value?.error === 'ticket_key_used') continue;
+        if (created.status === 503 && created.value?.error === 'rpc_unavailable' && Object.keys(created.value).length === 1) {
+            // The service stopped before creating an order. Earlier conflicts still hold their keys.
+            for (let index = ticketIndex; index < input.startIndex + MAX_KEY_ATTEMPTS; index++) {
+                input.deps.releaseUnusedIndex?.(index);
+            }
+            throw new CheckoutError('card_check_unavailable');
+        }
         if (created.status !== 201) throw new CheckoutError(errorCode(created.value, 'checkout_unavailable'));
         const checkout = parseCheckoutSession(created.value.checkout, input.rail);
         const draft = parseCardOrder(created.value);
