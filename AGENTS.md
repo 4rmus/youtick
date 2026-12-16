@@ -1,47 +1,42 @@
-# YouTick Agent Sözleşmesi
+# YouTick V2
 
-Bu dosya Codex ve Claude Code için ortak proje sözleşmesidir. Kök dizine `CLAUDE.md` ekleme: Claude Code o durumda bu dosyayı okumayı keser. Claude'a özel, yola bağlı kurallar `.claude/rules/` altındadır; Codex onları okumaz, bu yüzden sınırlar burada özet olarak kalır.
+Shared by Codex and Claude Code. Keep this as the root instruction file. Do not add a competing `CLAUDE.md`. Reply in Turkish. Keep code, comments, repository docs, commits and PRs in English.
 
-## Yerleşim ve komutlar
+## Start here
 
-- `apps/web` Next.js uygulaması · `contracts/nft-ticket`, `contracts/access-control` Rust NEAR kontratları · `workers/livepeer-bridge` Cloudflare Worker · `workers/relayer` V2 NEAR Auth relayer'ı (hesap, CKD, davet kredisi) · `workers/payment-service` V2 KDV beyanı (E8'de kart yolu) · `read-model` D1 şeması · `protocol/paid-media-livepeer-v1` şema ve golden vektörler · `docs` VitePress.
-- Test ve kontrol komutlarının tek kaynağı `docs/testing.md`; dokunulan yola göre oradan seç. Kontratlar `cargo +1.86.0` ve `cargo-near 0.17.0` ile çalışır; `near-sdk =5.5.0` (`legacy`) sabittir.
-- Sürüm ve release: `docs/release-runbook.md`, `docs/cloudflare-release.md`. Gerçek deploy yalnız korumalı GitHub workflow'larından yürür.
+- Follow [V2 architecture](docs/architecture/README.md) for ownership and [testing](docs/testing.md) for commands. Check the affected callers, manifests, locks and installed APIs. Preserve disabled defaults. Source and historical records do not establish live state.
+- Market V2 decides payments and access. Cloudflare Stream handles video. Only the catalog D1 is rebuildable from chain events. Preserve payment records and keep relayer, Bridge and payment operator permissions separate.
+- Use one relevant entrypoint under `.agents/skills/`, adding others only for affected boundaries. Claude uses the same files through `.claude/skills`. See [sources](.agents/skills/SOURCES.md) for updates.
 
-## Gate ve kapsam
+| Task | Skill |
+| --- | --- |
+| Viewer and Studio UI, mobile, Turkish and English | [youtick-web-ux](.agents/skills/youtick-web-ux/SKILL.md) |
+| Google/passkey, CKD and ticket keys | [youtick-near-auth](.agents/skills/youtick-near-auth/SKILL.md) |
+| Stream upload, recovery, webhooks and playback | [youtick-stream](.agents/skills/youtick-stream/SKILL.md) |
+| Fees, USDC, cards, refunds and reconciliation | [youtick-payment-flow](.agents/skills/youtick-payment-flow/SKILL.md) |
+| 1Click funding API | [near-intents](.agents/skills/near-intents/SKILL.md) |
+| JS RPC and transaction encoding | [near-api-js](.agents/skills/near-api-js/SKILL.md) |
+| Rust implementation | [near-smart-contracts](.agents/skills/near-smart-contracts/SKILL.md) |
+| Contract and consumer consistency | [youtick-contract-review](.agents/skills/youtick-contract-review/SKILL.md) |
+| Contract security review | [near-contract-audit](.agents/skills/near-contract-audit/SKILL.md) |
+| Testnet, Preview, Production and rollback | [youtick-release](.agents/skills/youtick-release/SKILL.md) |
 
-- İşi gate'lere böl; her gate'in başında amaç, değiştirilebilecek dosyalar, yasak dosyalar, kabul kriterleri ve hedef doğrulamaları yaz.
-- Varsayılan otonomdur: gate'leri sırayla sürdür, sonunda tek rapor ver. Yalnız onay gerektiren bir işlemde, çıktıyı değiştirecek bir belirsizlikte veya teşhis edilemeyen bir hatada dur. Kullanıcı "adım adım" derse her gate sonunda dur.
-- Bir milestone, bir dal, bir PR. Milestone, yol haritasındaki bir adım (ör. E3) veya kullanıcının tek seferde verdiği iştir; gate değildir. Gate'ler aynı dalda ayrı commit olur. Dalı ara gate'lerde push'lama; milestone bitince bir kez push'la ve PR'ı aç, çünkü her PR push'u ve her merge tam CI çalıştırır. Main'i kıran acil düzeltme ayrı PR olabilir. PR'ları birbirine yığma (stacked PR açma). `main` için up-to-date zorunluluğu kapalıdır: açık PR'ı yalnız çakışma varsa güncelle, çünkü her güncelleme çalışan CI'ı iptal edip baştan başlatır. PR açıldığında squash auto-merge'ü etkinleştir; CI'ı oturumdan yoklama, başarısız kontrol bildirimi gelince düzelt.
-- Alt-gate'ler (ör. W3.4, W3.5) ve testnet kabul turunda bulunan düzeltmeler milestone dalında commit olur; ayrı PR yalnız testnet veya Preview deploy'u o düzeltme olmadan ilerleyemiyorsa açılır. Kalan düzeltmeler tur sonunda tek PR'da toplanır.
-- Docs, runbook ve kanıt notları kendi PR'ını açmaz: açık milestone dalına commit olarak girer, açık dal yoksa sonraki milestone PR'ına biner. Deploy'u bloklayan runbook düzeltmesi yukarıdaki istisnaya tabidir. Docs-only merge de main'de tam push CI (CodeQL dahil) çalıştırır.
+## Match the process to the risk
 
-## Sorumluluk ve katılımcılar
+- **Small edits** — change only the requested copy or styles, verify the result and report briefly. Reviews stay read-only unless fixes were requested.
+- **Features and fixes** — state assumptions and a short plan, reproduce bugs with a test, implement and run focused checks.
+- **Money, contracts, security or releases** — define the goal, allowed and excluded paths, acceptance criteria and checks for each gate. Seek independent read-only review when available and permitted. Disclose any review gap.
 
-- Ana ajan kapsam, entegrasyon, çakışma çözümü ve final doğrulamadan sorumludur.
-- Aynı gate'te yalnız bir write-capable katılımcı olabilir; toplam en fazla üç subagent, bunlardan biri write-capable ise en fazla iki salt-okunur. Bu üst sınırdır, hedef değil; basit işi ana ajan kendisi yapar.
-- Roller: araştırmacı kaynak ve sürüm farkını salt-okunur inceler; inceleyici değişiklikteki hata ve güvenlik etkisini salt-okunur değerlendirir (Claude Code'da `contract-reviewer` subagent'ı). Alt göreve dosya kapsamı, beklenen çıktı ve yasak işlemleri ver. Yazmayı devredersen ana ajan aynı anda dosya düzenlemez.
+Proceed through gates unless asked to pause after each one. Stop for missing authorization, a decision affecting the outcome or an unresolved blocker. The lead owns integration and verification. Use one writer at a time, at most three subagents, each with explicit scope, limits and output.
 
-## Skill seçimi
+## Permissions
 
-- Proje skill'leri `.agents/skills/` altındadır; Claude Code aynı dizini `.claude/skills` symlink'i üzerinden görür. Yalnız ilgili skill'i ve gerektiği referansı oku; kataloğun tamamını yükleme.
-- NEAR JS/RPC/işlem biçimi: `near-api-js` · mevcut cüzdan bağlantısı ve oturum arayüzü: `near-dapp` · Rust kontrat uygulaması: `near-smart-contracts` · güvenlik incelemesi: `near-contract-audit` · kontrat/ABI ve tüketici tutarlılığı: `youtick-contract-review` · USDC, iade ve ödeme uzlaştırması: `youtick-payment-flow` · 1Click/NEAR Intents API ayrıntısı: `near-intents`. V2 Google/passkey girişi, `ckd-gate` CKD ve bilet anahtarları: `youtick-near-auth`. V1 akışı cüzdan-only kalır.
-- Önce ilgili manifest, lockfile, kurulu API ve çağıran kodu karşılaştır. Skill örnekleri mevcut SDK sürümünü, ağ seçimini veya mimariyi değiştirme yetkisi vermez: paket/toolchain yükseltme, ikinci cüzdan katmanı, state migration veya yeniden iskeletleme yapma.
-- Kaynak sürümü ve güncelleme yöntemi `.agents/skills/SOURCES.md` içindedir. Kullanıcı genelindeki skill veya agent ayarlarını bu repo görevi kapsamında değiştirme.
+- **Routine** — local inspection, synthetic tests, scoped edits, commits, feature branch pushes, PRs and squash auto-merge. Preserve user changes and stage explicit paths only.
+- **Explicit approval** — protected GitHub releases, provider or live data writes, remote D1 access, NEAR transactions or signatures, dependency changes beyond locks, toolchain upgrades and CI reruns. Confirm target, scope and amounts where applicable. Users perform real signatures and owner-only steps.
+- **Never** — local deployments, direct writes to main, force pushes, broad reset/restore/clean/stash, global agent changes, reading or writing credentials (`.env*`, `.dev.vars`, `~/.near-credentials`, key files), logging tokens, cookies or private data. Never bypass a tool restriction.
 
-## Güvenli çalışma
+## Delivery
 
-- Dirty çalışma alanını ve mevcut kullanıcı değişikliklerini koru; broad reset/restore/clean/stash ve geniş staging kullanma. Yalnız explicit-path değişiklik yap.
-- Onay gerektirenler: deploy ve release, NEAR işlemi veya imza, provider ve canlı veri yazımı (D1 dahil), secret/credential, lockfile dışına çıkan bağımlılık veya toolchain yükseltmesi, CI tekrar çalıştırma, main'e doğrudan yazma. Commit, feature dalına push, PR açma ve auto-merge onay istemez; kilitler (deploy, force push, main'e push, secret okuma) talimattan bağımsız kapalıdır.
-- `.env*`, `.dev.vars`, `~/.near-credentials` ve anahtar dosyalarını okuma veya yazma; JWT, cookie, özel anahtar loglama.
-
-## Mimari sınırlar
-
-- NEAR ekonomik ve entitlement otoritesidir; Livepeer medya katmanıdır; Bridge yalnız kontrol katmanıdır; D1 türetilmiş read model'dir. Bu sınırları bozma.
-- Feature flag'lerin kapalı varsayımını değiştirme; kaynakta bulunması canlı aktivasyon kanıtı değildir.
-- Kontratlarda storage prefix'leri, serileştirilmiş layout, ABI ve mevcut event'leri kapsam dışıysa koru; spekülatif migration ekleme.
-
-## Kanıt ve sonuç
-
-- Kanıt sınıfları: LOCAL_STATIC, LOCAL_TEST, CI, PROVIDER, PREVIEW, PRODUCTION, EXTERNAL_NOT_RUN, UNPROVEN. Yerel/mock/CI sonucunu provider, Preview, Production veya canlı runtime kanıtı sayma.
-- Final sonuç: PASS / COMPLETED_WITH_WARNINGS / BLOCKED / FAILED; değişen dosyalar, doğrulananlar, çalıştırılmayanlar, blocker ve tek sonraki gate.
+- One milestone per branch and PR. Commit gates separately, group acceptance fixes and docs with the milestone, push once when ready. Avoid stacked PRs. Split out only main emergencies or fixes blocking a required deployment. Defer standalone notes until the next milestone.
+- CI selects checks by path and skips drafts. Mark completed work ready for review and enable squash auto-merge. Update open PRs only for conflicts or required fixes. Respond to failure notifications without polling CI.
+- Report changes, checks, gaps, blockers and the next step if needed. Use `PASS`, `COMPLETED_WITH_WARNINGS`, `BLOCKED` or `FAILED`. Distinguish `LOCAL_STATIC`, `LOCAL_TEST`, `CI`, `PROVIDER`, `PREVIEW`, `PRODUCTION`, `EXTERNAL_NOT_RUN` and `UNPROVEN`.

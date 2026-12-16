@@ -1,13 +1,15 @@
 ---
 name: near-api-js
-description: "Use for near-api-js v7 TypeScript/JavaScript RPC, transaction encoding, signatures, relayers and FT/NFT calls. Not a generic trigger for Rust-only or media-only tasks."
+description: "Use for near-api-js v7 RPC, reads, delegate actions, signatures, transaction encoding and relaying in YouTick Web and Workers."
 ---
 
-# near-api-js — YouTick
+# near-api-js
 
-Read root `AGENTS.md` first. Check `apps/web/package.json`, its lockfile and the installed exports/types before using an example; a v7 label alone does not establish compatibility with another SDK.
+Check the calling package's manifest, lockfile and installed exports. Web and Workers can resolve different versions. Follow `apps/web/lib/near.ts` for reads and compare `apps/web/lib/v2/purchase.ts` with `workers/relayer/src/purchase.ts` for delegated actions.
 
-Trace the caller, encoded bytes, signer output and consuming provider. Keep login, NEP-413 message proof, transaction signature and finalized receipts distinct. Use existing `apps/web/lib/near.ts` and wallet adapters before adding helpers. For wallet connection and session UI use [near-dapp](../near-dapp/SKILL.md).
+Distinguish [sign-in](../youtick-near-auth/SKILL.md), message proof, approval of exact bytes, broadcast and final receipts. Check signer, network, nonce, expiry, replay protection and integer precision. Reconcile uncertain submissions before retrying.
+
+Choose affected Web or Worker checks in `docs/testing.md`. Use synthetic keys. Examples do not authorize network changes, real signatures or dependency upgrades.
 
 Read only the reference relevant to the change:
 
@@ -18,8 +20,4 @@ Read only the reference relevant to the change:
 - [Meta-transactions and relayers](references/meta_transactions.md)
 - [NEP-413](references/nep413.md)
 
-Upstream examples are API illustrations, not permission to read real keys, send transactions or change network. Preserve integer precision and current network configuration. Do not copy a zero-filled example nonce into authentication; validate replay/domain/account binding against the actual protocol. Reconcile an ambiguous broadcast before considering another submission.
-
-Choose focused Web/Bridge checks from `docs/testing.md`; use synthetic keys and inputs for local checks. Verify new API assumptions against the installed version and official documentation. Report missing compatibility evidence rather than upgrading dependencies to fit an example.
-
-[Original upstream guide](UPSTREAM.md) is retained for provenance and optional examples; use this scoped entrypoint for YouTick. Source and update policy: [sources](../SOURCES.md).
+[Original examples](UPSTREAM.md) · [Source policy](../SOURCES.md)

@@ -1,17 +1,14 @@
 ---
 name: youtick-contract-review
-description: "Use to review YouTick Market/access-control contract changes and their Web/Bridge/protocol consumers, especially ABI, entitlement, payment and callback invariants."
+description: "Review Market V2, ckd-gate and protocol changes for compatibility with Web, relayer, Bridge, payment service and read model consumers."
 ---
 
-# YouTick contract review
+# Contract and consumer review
 
-Repository-relative entrypoints: `contracts/nft-ticket/src/lib.rs`, `contracts/access-control/src/lib.rs`, their manifests/tests, and `protocol/paid-media-livepeer-v1/`. Inspect the actual diff and every consumer of the changed method; do not copy a historical deployment state from a document.
+Start with the requested diff and [V2 boundaries](../../../docs/architecture/README.md). Trace changed methods, serialized fields and events to their actual callers and tests. Stay read-only for review requests.
 
-For a security review use [near-contract-audit](../near-contract-audit/SKILL.md) as the general checklist. Check these project boundaries:
+- **Market** — follow `contracts/market-v2/src/lib.rs` through `protocol/youtick-market-v2/`, `apps/web/lib/v2/` and the affected Workers. Check predecessor and signer, token, sender where required, exact units, purpose, expiry and duplicates. Follow callbacks through success and failure, including restoration of tickets, balances and liabilities. Use [payments](../youtick-payment-flow/SKILL.md) for settlement.
+- **Access** — compare `contracts/ckd-gate/src/lib.rs` with [NEAR Auth](../youtick-near-auth/SKILL.md) for nonce and key binding. Check device authorization and final ticket and publication status for playback. Match Stream descriptors in `protocol/paid-media-v1/` to the Bridge and contract.
+- **Compatibility** — preserve storage prefixes, serialized layouts, ABI and events unless explicitly changing them. Check `read-model/` event consumers, rounding, bounded work and pause guards. For security findings use [contract audit](../near-contract-audit/SKILL.md).
 
-- `ft_on_transfer` verifies the configured token predecessor, sender, exact units, requested purpose and duplicate job/purchase behavior. A UI/provider success is not entitlement authority.
-- Private callbacks distinguish promise success/failure and restore liabilities correctly; trace withdrawals, refunds and final events without inventing a platform-withdrawal success event.
-- Publication/entitlement/device checks remain consistent with Web and Bridge. D1 is a derived read model. Livepeer readiness alone cannot authorize a sale or playback.
-- Preserve storage layout/prefixes, maintenance guards, expiry and bounded work. Compare compact/readable payloads and ABI fixtures if transaction formats change.
-
-Choose Contracts checks from `docs/testing.md`, plus ABI/protocol and affected Web/Bridge tests when interfaces change. A review-only task reports findings; it does not apply a migration, build a new agent platform or change contract code. Give location, concrete failure condition, financial/access effect and test evidence for each finding. Local checks cannot establish deployed contract behavior.
+Select affected Market v2, ckd-gate, protocol, media descriptor and consumer checks from `docs/testing.md`. Report file and line, trigger, impact, existing guard, smallest fix and test evidence. Identify unexamined paths.

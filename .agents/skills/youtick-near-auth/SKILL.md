@@ -1,16 +1,14 @@
 ---
 name: youtick-near-auth
-description: "Use for the V2 NEAR Auth sign-in (Google/passkey through fast-auth), the ckd-gate CKD request, ticket-key derivation and recovery in apps/web/lib/near-auth and apps/web/lib/ticket-keys. Not for the V1 wallet flow (near-dapp)."
+description: "Use for YouTick Google or passkey sign-in, relayer identity checks, CKD, ticket-key derivation and recovery across gates."
 ---
 
-# YouTick NEAR Auth (V2)
+# NEAR Auth and ticket keys
 
-Read root `AGENTS.md`. Paths are relative to the repository root.
+Trace `apps/web/components/v2/NearAuthV2Provider.tsx` through `apps/web/lib/near-auth/`, `workers/relayer/` and `contracts/ckd-gate/src/lib.rs`. Inspect `apps/web/lib/v2/config.ts` before changing availability.
 
-1. Sources: `apps/web/lib/near-auth/` (`config.ts` flag and pinned providers, `oidc.ts` PKCE popup login with our own nonce, `id-token.ts` pre-submission checks, `account.ts` fast-auth implicit account, `ckd-sign-in.ts` the C2 flow), `apps/web/lib/ticket-keys/` (CKD decryption with `CKD_TRUST_ROOTS`, HKDF ticket keys, protocol messages, recovery scan), the V2 pages (`apps/web/app/(site)/(v2)/`, `components/v2/`, `lib/v2/`: relayer client, device key, tickets, playback v3, and `upload.ts` for the creator upload through the relayer: `create_paid_job` fee and `replace_upload_key` as NEAR Auth approvals, byte-equal to the protocol `upload` vector), `workers/relayer`, `contracts/ckd-gate` and `protocol/youtick-market-v2`.
-2. The id_token nonce must equal `b64url(sha256("ckd-gate|<gate>|<pk1>|<pk2>"))` for a fresh ephemeral key per request. Never reuse an ephemeral key, never accept a token whose nonce, issuer, audience or expiry does not match, and never treat the id_token as a session elsewhere.
-3. Trust roots are code, not data: providers in `NEAR_AUTH_PROVIDERS` and gates/MPC keys in `CKD_TRUST_ROOTS` change only in a reviewed PR after the on-chain values are read. An empty entry means the feature is unavailable on that network.
-4. Keep the id_token, ephemeral scalar, CKD key and ticket seeds in memory; never store or log them, nor JWTs, cookies or subject identifiers. `NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2` is off by default.
-5. Tests: `apps/web/__tests__/unit/near-auth-v2.test.ts`, `ticket-keys.test.ts`, `v2-checkout.test.ts` and `v2-upload.test.ts` against the protocol golden vectors (`docs/testing.md`, Web). Mock and simulated MPC results are LOCAL_TEST; a real Google/passkey login, relayer submission or MPC response is PROVIDER evidence on testnet only, and needs its own authorized run.
+- Keep the session in memory. Check issuer, audience, expiry and nonce before submission. Bind each CKD request to a fresh ephemeral key using `b64url(sha256("ckd-gate|<gate>|<pk1>|<pk2>"))`. Never log or persist ID tokens, subjects, ephemeral secrets, CKD keys or ticket seeds.
+- Change `NEAR_AUTH_PROVIDERS` and `CKD_TRUST_ROOTS` only by reviewed changes against verified provider and chain values. Never trust runtime URLs or RPC responses as new roots. Load BLS code only for CKD.
+- Follow `apps/web/lib/ticket-keys/` and `protocol/youtick-market-v2/` for key derivation, signatures and recovery. In `apps/web/lib/v2/gates.ts` an extra sign-in for a retired gate must match the current account. A session alone cannot authorize a payment.
 
-Check `https://docs.auth.near.org/` and the fast-auth source for provider behaviour; `docs/architecture/near-auth-*.md` are V1 lab records, not current instructions.
+Use Web and Relayer checks in `docs/testing.md`, especially `apps/web/__tests__/unit/near-auth-v2.test.ts` and `apps/web/__tests__/unit/ticket-keys.test.ts`. Check nonce reuse, token rejection, logout, reload and account changes. Simulated MPC is LOCAL_TEST. Follow [project permissions](../../../AGENTS.md) for real sign-ins and submissions.
