@@ -4651,3 +4651,56 @@ fn card_upload_is_paid_once_and_only_the_creator_can_activate_it() {
         publish(&mut market);
     });
 }
+
+#[test]
+fn card_upload_keeps_catalog_keys_bounded_and_protects_published_content() {
+    let mut market = contract();
+    let id = "x".repeat(128);
+    let reference = "f".repeat(64);
+    let request = youtick_market_v2::CardUploadRequest {
+        creator_id: account("creator.testnet"),
+        job_id: id.clone(),
+        title: "Film".into(),
+        price_usdc: U128(5_000_000),
+        expected_source_bytes: U128(1_000_000),
+        profile_config_sha256: PROFILE_HASH.into(),
+    };
+    testing_env!(context("payments.testnet").build());
+    market.issue_card_upload(request, reference.clone(), U128(500), "USD".into());
+    testing_env!(context("creator.testnet").build());
+    must_fail(|| {
+        market.restart_paid_job(
+            id.clone(),
+            U128(1_000_000),
+            PROFILE.into(),
+            PROFILE_HASH.into(),
+        );
+    });
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        market.replace_upload_key(id.clone(), UPLOAD_KEY.into(), U64(1_785_589_900_000));
+        let event: serde_json::Value = serde_json::from_str(
+            get_logs()
+                .last()
+                .unwrap()
+                .strip_prefix("EVENT_JSON:")
+                .unwrap(),
+        )
+        .unwrap();
+        let key = event["data"][0]["idempotency_key"].as_str().unwrap();
+        assert!(key.len() <= 192);
+        keys.push(key.to_owned());
+    }
+    assert_ne!(keys[0], keys[1]);
+    testing_env!(context("bridge.testnet").build());
+    market.finalize_publication(submission(
+        &id,
+        1,
+        "creator.testnet",
+        ASSET_HASH,
+        "video_card",
+    ));
+    testing_env!(context("payments.testnet").build());
+    must_fail(|| market.void_card_upload(id.clone(), reference, "chargeback".into()));
+    assert!(market.get_publication(id).is_some());
+}

@@ -43,6 +43,7 @@ const PLAYBACK_DEVICE_LIFETIME_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const PLAYBACK_DEVICE_PREFIX: &[u8] = b"youtick:market:playback-devices:v1:";
 // Kept outside Contract so an emergency purchase control does not change the
 // deployed Market v2 Borsh layout or require a state migration.
+const CARD_UPLOAD_KEY_SEQUENCE: &[u8] = b"market-v2:card-upload-key-sequence";
 const NEW_PURCHASES_PAUSED_KEY: &[u8] = b"youtick:market:control:new-purchases-paused:v1";
 const PUBLIC_TESTNET_BETA_STATE_KEY: &[u8] = b"youtick:market:public-testnet-beta:state:v1";
 const PUBLIC_TESTNET_BETA_JOB_PREFIX: &[u8] = b"youtick:market:public-testnet-beta:job:v1:";
@@ -1404,12 +1405,23 @@ impl Contract {
         job.upload_key_expires_at_ms = expires_at_ms;
         self.media_jobs.insert(&job_id, &job);
         let upload_public_key_sha256 = hex_sha256(job.upload_public_key.as_bytes());
-        emit_market_event(
-            "media_job_upload_key_replaced",
-            &format!(
+        let event_id = if job.fee_asset == FeeAsset::CardUsd {
+            // Even repeated installations of the same key need distinct, bounded catalog IDs.
+            let next = read_raw::<u64>(CARD_UPLOAD_KEY_SEQUENCE)
+                .unwrap_or(0)
+                .checked_add(1)
+                .expect("Key sequence overflow");
+            write_raw(CARD_UPLOAD_KEY_SEQUENCE, &next);
+            format!("card-upload-key:{next}")
+        } else {
+            format!(
                 "job:{}:{}:upload-key:{}",
                 job.job_id, job.generation, upload_public_key_sha256
-            ),
+            )
+        };
+        emit_market_event(
+            "media_job_upload_key_replaced",
+            &event_id,
             near_sdk::serde_json::json!({
                 "account_id": job.creator_id,
                 "job_id": job.job_id,
@@ -1456,6 +1468,10 @@ impl Contract {
         profile_config_sha256: String,
     ) -> MediaJob {
         let mut job = self.media_jobs.get(&job_id).expect("Media job not found");
+        require!(
+            job.fee_asset != FeeAsset::CardUsd,
+            "Resume the existing card upload"
+        );
         require!(
             self.public_testnet_beta_job(&job_id).is_none(),
             "Public beta jobs cannot restart"
