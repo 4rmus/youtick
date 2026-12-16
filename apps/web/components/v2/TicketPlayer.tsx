@@ -38,7 +38,7 @@ const ticketCopy = {
 /** Only an explicit Play can request the first token, which marks the ticket watched. */
 export function TicketPlayer(props: {
     bridgeUrl: string; network: string; contractId: string; ticketId: string; device: DeviceKey; firstPlay: boolean;
-    title?: string; cover?: ReactNode; onFirstPlay?: () => void;
+    title?: string; cover?: ReactNode; onTicketChange?: () => void;
 }) {
     const language = useSyncExternalStore(subscribePlayerLanguage, playerLanguage, () => 'en' as const);
     const copy = playerCopy[language];
@@ -139,6 +139,9 @@ export function TicketPlayer(props: {
         const request = () => requestPlaybackV3Token({
             bridgeUrl: props.bridgeUrl, network: props.network, contractId: props.contractId, ticketId: props.ticketId,
             origin: window.location.origin, device: props.device, signal: events.signal,
+        }).catch(error => {
+            if (!stale() && error instanceof Error && error.message === 'playback_denied') props.onTicketChange?.();
+            throw error;
         });
         try {
             // Check the browser before spending the first play.
@@ -149,7 +152,7 @@ export function TicketPlayer(props: {
             const access: PlaybackV3Token = await request();
             if (stale()) return;
             // The first token follows mark_watched. Refresh the library from Market, not on Watch.
-            if (firstPlay) props.onFirstPlay?.();
+            if (firstPlay) props.onTicketChange?.();
             setStarted(true);
             const hls = native ? null : new Hls(createStreamHlsConfig(V2_MEDIA_CONFIG.streamCustomerCode));
             const play = () => void video.play().catch((reason) => {

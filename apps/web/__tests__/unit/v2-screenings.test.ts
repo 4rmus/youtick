@@ -22,6 +22,7 @@ vi.mock('@/components/v2/NearAuthV2Provider', () => ({
     }),
 }));
 vi.mock('@tanstack/react-query', () => ({
+    useQueryClient: () => ({}),
     useQuery: ({ queryKey }: { queryKey: string[] }) => {
         if (queryKey[0] === 'v2Publication') return { data: state.publication };
         if (queryKey[0] === 'v2CheckoutTickets') return {

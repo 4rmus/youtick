@@ -8,6 +8,7 @@ import { Navbar } from '@/components/Navbar';
 import { LegalFooter } from '@/components/legal/LegalFooter';
 import { BuyTicket } from '@/components/v2/BuyTicket';
 import { MyTickets } from '@/components/v2/MyTickets';
+import { loadDeviceKey } from '@/lib/v2/device-key';
 import { UploadForm } from '@/components/v2/UploadForm';
 import { fingerprintMediaSource, setUploadDraftFlag, writeMediaUploadDraft } from '@/lib/media-upload';
 
@@ -24,7 +25,13 @@ async function screen() {
         sessionStorage.clear();
         return <UploadForm />;
     }
-    if (location.pathname === '/tickets') return <MyTickets />;
+    if (location.pathname === '/tickets') {
+        if (location.search === '?card') {
+            const device = await loadDeviceKey({ network: 'testnet', contractId: 'market.testnet', origin: location.origin });
+            document.documentElement.dataset.device = device.sessionPublicKey;
+        }
+        return <MyTickets />;
+    }
     return <BuyTicket publicationId="lp-saved" />;
 }
 

@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { expect as check, type Browser, type Page } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -215,6 +216,91 @@ it('resets consent on payment method and language changes before opening the car
     expect(request.postDataJSON()).toMatchObject({ publication_id: 'lp-saved', consent_version: INSTANT_ACCESS_CONSENT_VERSION_TR });
     expect(requests).toEqual(['/v1/card-orders']);
 });
+
+async function openCardLibrary() {
+    await open('/tickets?card');
+    await check(button(/Sign in with Google/)).toBeVisible();
+    const device = await page.evaluate(() => document.documentElement.dataset.device);
+    const ticket = {
+        ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
+        gross_usdc_micro: '0', creator_id: 'artist.testnet', status: 'watched', rail: 'card',
+        card: { currency: 'USD', gross_minor: '500' }, device_epoch: 0, purchased_at_ms: String(Date.now()),
+        devices: [{ session_public_key: device, authorized_at_ms: '1', expires_at_ms: String(Date.now() + 864000000) }],
+    };
+    let otherReads = 0;
+    await page.route('**/api/near-rpc', route => {
+        const { params } = route.request().postDataJSON();
+        if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) {
+            otherReads++;
+            return route.fallback();
+        }
+        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
+    });
+    await button(/Sign in with Google/).click();
+    await check(button(/^Watch$/)).toBeVisible();
+    const initial = otherReads;
+    return {
+        cancel() { ticket.status = 'voided'; ticket.devices = []; },
+        async checkCancelled() {
+            await check(page.getByText('Cancelled', { exact: true })).toBeVisible({ timeout: 7000 });
+            await check(button(/^Watch$/)).toHaveCount(0);
+            expect(otherReads).toBe(initial);
+        },
+    };
+}
+
+it('removes Watch when a card refund finalizes without scanning the library again', async () => {
+    const library = await openCardLibrary();
+    library.cancel();
+    await library.checkCancelled();
+    expect(requests).toEqual([]);
+}, 12000);
+
+it('backs off on read limits without reporting a false cancellation', async () => {
+    await page.clock.install();
+    const library = await openCardLibrary();
+    let reads = 0;
+    await page.route('**/api/near-rpc', route => ++reads === 1 ? route.fulfill({ status: 429 }) : route.fallback());
+    const limited = page.waitForResponse(response => response.status() === 429);
+    await page.clock.fastForward(4100);
+    await limited;
+    await check(button(/^Watch$/)).toBeVisible();
+    await page.clock.fastForward(4100);
+    expect(reads).toBe(1);
+    library.cancel();
+    await page.clock.fastForward(12000);
+    await library.checkCancelled();
+    expect(reads).toBe(2);
+}, 12000);
+
+it('stops a playing video and clears its source when the ticket is voided', async () => {
+    const library = await openCardLibrary();
+    const host = 'https://customer-fixture1.cloudflarestream.com';
+    await page.route('**/v3/playback-tokens', route => route.fulfill({ json: {
+        schema: 'youtick.livepeer-playback-token.v3', provider: 'cloudflare-stream', playback_id: 'screening',
+        token: 'eyJabc.bbb.ccc', expires_at_ms: String(Date.now() + 180000),
+        hls_url: host + '/eyJabc.bbb.ccc/manifest/video.m3u8',
+    } }));
+    await page.route(host + '/**', async route => {
+        const file = new URL(route.request().url()).pathname.split('/').at(-1)!;
+        if (!['video.m3u8', 'init.mp4', 'part0.mp4'].includes(file)) return route.abort();
+        const body = await readFile('__tests__/fixtures/player/' + file);
+        const playlist = file === 'video.m3u8';
+        return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
+            contentType: playlist ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+            body: playlist ? body.toString().replace(/(init|part0)\.mp4/g, '../../0123456789abcdef0123456789abcdef/video/720/$1.mp4?p=test&s=test') : body });
+    });
+    await button(/^Watch$/).click();
+    await button(/^Play$/).click();
+    const video = await page.waitForFunction(() => {
+        const player = document.querySelector('video');
+        return player && !player.paused && player.currentTime > 0 ? player : null;
+    });
+    library.cancel();
+    await library.checkCancelled();
+    await check(page.locator('video')).toHaveCount(0);
+    await check.poll(() => video.evaluate(player => player?.paused && !player.hasAttribute('src'))).toBe(true);
+}, 15000);
 
 it('checks for a refund receipt after a lost response without resubmitting', async () => {
     ownsTicket = true;

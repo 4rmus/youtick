@@ -22,7 +22,7 @@ vi.mock('@/components/v2/NearAuthV2Provider', () => ({
         session: { status: ui.status, accountId: 'artist.testnet', gateKeys: [], error: 'popup_blocked' },
     }),
 }));
-vi.mock('@tanstack/react-query', () => ({ useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === 'v2Tickets' ? { tickets: [] } : '7500000' }) }));
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}), useQuery: ({ queryKey }: { queryKey: string[] }) => ({ data: queryKey[0] === 'v2Tickets' ? { tickets: [] } : '7500000' }) }));
 
 beforeEach(() => { ui.tr = true; ui.market = 'market.testnet'; ui.uploads = true; ui.status = 'signed_out'; ui.invite = null; });
 

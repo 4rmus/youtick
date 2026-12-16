@@ -17,6 +17,27 @@ import {
 import { nearPlaybackView } from './near-rpc';
 import { mediaProvider, publicationProfileHash } from './provider-registry';
 import { forwardMarkWatched } from './operator-outbox';
+// Retry only the final reads. A new final block requires a new ticket check too.
+async function playbackViews(env: Env, ticketId: string, retry = true): Promise<{
+    ticket: Record<string, unknown>;
+    publication: unknown;
+}> {
+    try {
+        const view = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
+        if (view.value === null) throw new Error('playback_denied');
+        const ticket = requireObject(view.value, 'playback_authorization_unavailable');
+        if (ticket.status === 'voided' || ticket.status === 'refunded') throw new Error('playback_denied');
+        const publication = await nearPlaybackView(
+            env, env.MARKET_CONTRACT_ID!, 'get_publication', { publication_id: ticket.publication_id }, view.blockHash,
+        );
+        return { ticket, publication: publication.value };
+    } catch (error) {
+        if (!retry || safeErrorCode(error) !== 'playback_authorization_unavailable') throw error;
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return playbackViews(env, ticketId, false);
+    }
+}
+
 // The device key signs the request. Final ticket and publication views authorize playback.
 // First play confirms mark_watched before token issuance and moves no funds.
 export async function issueTicketPlaybackToken(request: Request, env: Env): Promise<Response> {
@@ -33,24 +54,15 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
             input.signature,
             canonicalPlaybackV3Message(input.request),
         );
-        const ticket = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', {
-            ticket_id: input.request.ticket_id,
-        });
-        const ticketValue = ticket.value === null ? null : requireObject(ticket.value, 'playback_authorization_unavailable');
-        const publication = ticketValue === null ? { value: null } : await nearPlaybackView(
-            env,
-            env.MARKET_CONTRACT_ID!,
-            'get_publication',
-            { publication_id: ticketValue.publication_id },
-            ticket.blockHash,
-        );
-        if ((publication.value as { availability?: unknown } | null)?.availability === 'TAKEDOWN') {
+        const { ticket, publication } = await playbackViews(env, input.request.ticket_id);
+        if (Number(input.request.expires_at_ms) <= Date.now()) throw new Error('control_request_expired');
+        if ((publication as { availability?: unknown } | null)?.availability === 'TAKEDOWN') {
             console.warn(formatLog('takedown_playback_token_attempted', { protocol: 'MARKET_V2' }));
         }
-        const decision = decideTicketPlayback(ticketValue, publication.value, input.request, Date.now());
-        const profileConfigSha256 = publicationProfileHash(publication.value);
+        const decision = decideTicketPlayback(ticket, publication, input.request, Date.now());
+        const profileConfigSha256 = publicationProfileHash(publication);
         if (!streamSupportsProfile(profileConfigSha256)
-            || (publication.value as Record<string, unknown>).profile_id !== 'paid-media-v1') {
+            || (publication as Record<string, unknown>).profile_id !== 'paid-media-v1') {
             throw new Error('playback_denied');
         }
         let markWatchedRequired = false;
