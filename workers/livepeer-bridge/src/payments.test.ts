@@ -237,7 +237,7 @@ describe('multi-asset payment routes', () => {
         const payload = await response.json() as Record<string, unknown>;
 
         expect(response.status).toBe(200);
-        expect(payload.amount_out_usdc).toBe('500000');
+        expect(payload.amount_out_usdc).toBe('5000000');
         expect(payload.destination_asset_id).toBe(DESTINATION_USDC);
         const upstreamCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/v0/quote'))!;
         const upstreamInit = upstreamCall[1] as RequestInit;
@@ -254,7 +254,7 @@ describe('multi-asset payment routes', () => {
             originAsset: BASE_USDC,
             depositType: 'ORIGIN_CHAIN',
             destinationAsset: DESTINATION_USDC,
-            amount: '500000',
+            amount: '5000000',
             refundTo: REFUND_ADDRESS,
             refundType: 'ORIGIN_CHAIN',
             recipient: 'buyer.near',

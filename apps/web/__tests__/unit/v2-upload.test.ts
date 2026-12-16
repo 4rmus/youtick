@@ -27,12 +27,19 @@ vi.mock('@/lib/media-upload', async (importOriginal) => {
     return { ...actual, requestMediaUploadIntent: intent.request };
 });
 
-import { fingerprintMediaSource, loadMediaJobSessionKey, persistMediaJobSessionKey, writeMediaUploadDraft } from '@/lib/media-upload';
+import { mediaUploadFeeUsdc, fingerprintMediaSource, loadMediaJobSessionKey, persistMediaJobSessionKey, writeMediaUploadDraft } from '@/lib/media-upload';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, buildUploadMessage, prepareV2UploadResume, PROCESSING_POLL_MS, PROCESSING_PROBE_EVERY,
     PROFILE_ID, UPLOAD_GAS, UPLOAD_KEY_DEPOSIT, UploadError, uploadDelegateBytes, uploadKeyDelegateBytes, STREAM_PROCESSING_WAIT_MS,
 } from '@/lib/v2/upload';
 import { KeyPair } from 'near-api-js';
+
+it.each([
+    [1, '5000000'], [10_000_000_000, '5000000'], [10_000_000_001, '5500000'],
+    [10_500_000_000, '5500000'], [11_000_000_000, '5500000'], [11_000_000_001, '6000000'], [20_000_000_000, '10000000'],
+])('charges each started GB beyond ten for %i bytes', (bytes, fee) => {
+    expect(mediaUploadFeeUsdc(bytes)).toBe(fee);
+});
 
 const upload = vectors.upload;
 const MARKET = vectors.fixture.contract_id;
@@ -166,7 +173,7 @@ describe('NEAR Auth upload fee', () => {
         const relay = h.requests.find((request) => request.url === 'https://relayer.test/v1/uploads')!;
         const args = relay.body.args as { receiver_id: string; amount: string; msg: string };
         expect(args.receiver_id).toBe(MARKET);
-        expect(args.amount).toBe('600000');
+        expect(args.amount).toBe('5000000');
         expect(JSON.parse(args.msg)).toMatchObject({ action: 'create_paid_job', job_id: JOB, title: 'Stüdyo kaydı', price_usdc: '5000000', upload_public_key: uploadKey });
         expect(relay.body).toMatchObject({ nonce: '8', max_block_height: '1600' });
         // The approval carried exactly the bytes the relayer rebuilds.

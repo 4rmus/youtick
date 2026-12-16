@@ -2,7 +2,7 @@ import type { OutboxMethod } from './types';
 
 export const MAX_CONTROL_BODY_BYTES = 64 * 1024;
 export const MAX_SOURCE_BYTES = 20_000_000_000n;
-export const MIN_CREATOR_UPLOAD_FEE_USD_MICROS = 500_000n;
+export const MIN_CREATOR_UPLOAD_FEE_USD_MICROS = 5_000_000n;
 export const CONTROL_MAX_FUTURE_MS = 5 * 60 * 1000;
 export const LIFECYCLE_DELETE_BATCH = 128;
 export const PLAYBACK_MIN_TTL_SECONDS = 120;

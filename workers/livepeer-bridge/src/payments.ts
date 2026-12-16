@@ -1,3 +1,4 @@
+import { uploadFeeMicro } from '../../../protocol/youtick-market-v2/upload-fee';
 import { isStreamPublication } from '../../../protocol/paid-media-v1/stream';
 import {
     QuoteRequest,
@@ -44,7 +45,6 @@ const DEFAULT_ALLOWED_ORIGINS = 'https://youtick.net,https://www.youtick.net';
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 20_000_000_000n;
 const MIN_TICKET_PRICE_USDC = 2_000_000n;
-const MIN_UPLOAD_FEE_USDC = 500_000n;
 const QUOTE_DEADLINE_MS = 2 * 60 * 60 * 1000;
 const QUOTE_RATE_LIMIT = 5;
 const QUOTE_RATE_WINDOW_MS = 60_000;
@@ -364,9 +364,7 @@ async function derivePaymentAmount(env: PaymentEnv, purpose: PaymentPurpose): Pr
     ]);
     if (binding !== MAINNET_USDC_CONTRACT_ID) throw new Error('payment_contract_mismatch');
     if (purpose.type === 'upload') {
-        const sourceBytes = BigInt(purpose.expected_source_bytes);
-        const byteFee = (sourceBytes * 3n + 9_999n) / 10_000n;
-        return (byteFee < MIN_UPLOAD_FEE_USDC ? MIN_UPLOAD_FEE_USDC : byteFee).toString();
+        return uploadFeeMicro(BigInt(purpose.expected_source_bytes)).toString();
     }
     const publication = requireObject(publicationValue, 'payment_publication_unavailable');
     if (publication.publication_id !== purpose.publication_id

@@ -250,7 +250,7 @@ async fn exact_publication_publishes_once() -> anyhow::Result<()> {
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "memo": "paid-media-v1 sandbox",
             "msg": create_message,
         }))
@@ -277,14 +277,14 @@ async fn exact_publication_publishes_once() -> anyhow::Result<()> {
         .args_json(json!({ "account_id": contract.id() }))
         .await?
         .json()?;
-    assert_eq!(creator_after_create, "19500000");
-    assert_eq!(market_after_create, "500000");
+    assert_eq!(creator_after_create, "15000000");
+    assert_eq!(market_after_create, "5000000");
 
     creator
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "memo": "paid-media-v1 replay",
             "msg": json!({
                 "action": "create_paid_job",
@@ -326,7 +326,7 @@ async fn exact_publication_publishes_once() -> anyhow::Result<()> {
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "memo": "paid-media-v1 paused",
             "msg": json!({
                 "action": "create_paid_job",
@@ -507,7 +507,7 @@ async fn ticket_purchase_escrows_usdc_on_chain_and_credits_no_balance() -> anyho
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "msg": json!({
                 "action": "create_paid_job",
                 "job_id": "job-exit",
@@ -839,7 +839,7 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
         .call(usdc.id(), "ft_transfer_call")
         .args_json(json!({
             "receiver_id": contract.id(),
-            "amount": "500000",
+            "amount": "5000000",
             "msg": json!({
                 "action": "create_paid_job",
                 "job_id": "job-settle",

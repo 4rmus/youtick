@@ -27,9 +27,8 @@ const ESCROW_RELEASE_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const MAX_RELEASE_BATCH: usize = 25;
 // Ticket callbacks restore liabilities on failure; keep headroom above the withdraw callbacks.
 const TICKET_CALLBACK_GAS: Gas = Gas::from_tgas(15);
-const MIN_UPLOAD_FEE_USDC: u128 = 500_000;
-const UPLOAD_FEE_NUMERATOR: u128 = 3;
-const UPLOAD_FEE_DENOMINATOR: u128 = 10_000;
+const MIN_UPLOAD_FEE_USDC: u128 = 5_000_000;
+const UPLOAD_FEE_PER_GB_USDC: u128 = 500_000;
 const FT_TRANSFER_GAS: Gas = Gas::from_tgas(20);
 const WITHDRAW_CALLBACK_GAS: Gas = Gas::from_tgas(10);
 const QUOTE_MAX_SOURCE_AGE_MS: u64 = 60_000;
@@ -3691,13 +3690,7 @@ fn assert_source_bytes(value: u128) {
 
 fn upload_fee_usdc(source_bytes: u128) -> u128 {
     assert_source_bytes(source_bytes);
-    div_ceil(
-        source_bytes
-            .checked_mul(UPLOAD_FEE_NUMERATOR)
-            .expect("Upload fee overflow"),
-        UPLOAD_FEE_DENOMINATOR,
-    )
-    .max(MIN_UPLOAD_FEE_USDC)
+    (source_bytes.div_ceil(1_000_000_000) * UPLOAD_FEE_PER_GB_USDC).max(MIN_UPLOAD_FEE_USDC)
 }
 
 fn div_ceil(numerator: u128, denominator: u128) -> u128 {

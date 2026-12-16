@@ -159,8 +159,8 @@ steps need that signature; every other upload step is signed by the per-job uplo
 }
 ```
 
-- `fee = max(ceil(expected_source_bytes × 3 / 10,000), 500,000)` micro-USDC, the contract's
-  formula. `price_usdc` is at least 5,000,000; `expected_source_bytes` is 1 to 20,000,000,000;
+- `fee = max(10, ceil(expected_source_bytes / 1,000,000,000)) × 500,000` micro-USDC.
+  The first 10 decimal GB cost 5 USDC. Each started GB beyond that costs 0.50 USDC. `price_usdc` is at least 5,000,000; `expected_source_bytes` is 1 to 20,000,000,000;
   `title` is 1-200 UTF-8 bytes, not blank, without control characters.
 - The arguments are `{ receiver_id, amount, msg }` with no `memo`. There is no sponsor quote and
   no `playback_session`: the relayer sponsors gas, and Market V2 has no public beta or public

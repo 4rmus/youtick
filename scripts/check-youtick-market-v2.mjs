@@ -29,10 +29,9 @@ export const MAX_REFUND_SIGNATURE_TTL_MS = 604_800_000n;
 // Upload through NEAR Auth (roadmap E5b.1): the creator's implicit account calls USDC
 // `ft_transfer_call` to the Market with a plain `create_paid_job` message. No sponsor quote and
 // no playback session: the relayer sponsors gas, and Market V2 has no public beta or public
-// upload policy. Values mirror contracts/market-v2 (fee 3/10,000 per byte, minimum 0.5 USDC).
+// upload policy. Values mirror contracts/market-v2 (0.50 USDC per started GB, minimum 5 USDC).
 export const UPLOAD_ACTION = "create_paid_job";
 export const UPLOAD_PROFILE_ID = "paid-media-v1";
-export const UPLOAD_FEE = { numerator: 3n, denominator: 10_000n, minimum_usdc_micro: 500_000n };
 export const MAX_SOURCE_BYTES = 20_000_000_000n;
 export const MAX_TITLE_BYTES = 200;
 export const MIN_TICKET_PRICE_USDC_MICRO = 5_000_000n;
@@ -145,8 +144,8 @@ function decimal(value, max) {
 export function uploadFeeUsdcMicro(sourceBytes) {
   const bytes = BigInt(decimal(sourceBytes, MAX_SOURCE_BYTES));
   assert(bytes >= 1n, "expected_source_bytes must be at least 1");
-  const fee = (bytes * UPLOAD_FEE.numerator + UPLOAD_FEE.denominator - 1n) / UPLOAD_FEE.denominator;
-  return `${fee > UPLOAD_FEE.minimum_usdc_micro ? fee : UPLOAD_FEE.minimum_usdc_micro}`;
+  const gb = (bytes + 999_999_999n) / 1_000_000_000n;
+  return ((gb > 10n ? gb : 10n) * 500_000n).toString();
 }
 
 // The `create_paid_job` message, with its keys in this exact order: the relayer rebuilds the
@@ -700,10 +699,10 @@ function checkUpload(upload) {
   rejects(() => uploadMessage({ ...upload.msg, job_id: "job/1" }), "slash in job_id");
   rejects(() => uploadMessage({ ...upload.msg, upload_public_key: "ed25519:11111111" }), "short upload key");
   rejects(() => replaceUploadKeyArgs({ ...upload.replace_upload_key.args, expires_at_ms: "01" }), "non-canonical expiry");
-  assert(uploadFeeUsdcMicro("1") === "500000", "minimum upload fee");
-  assert(uploadFeeUsdcMicro("10000") === "500000", "fee below the minimum rounds up to it");
-  assert(uploadFeeUsdcMicro("2000000000") === "600000", "fee is 3 micro-USDC per 10,000 bytes, rounded up");
-  assert(uploadFeeUsdcMicro("2000000001") === "600001", "fee rounds up");
+  assert(uploadFeeUsdcMicro("1") === "5000000", "minimum upload fee");
+  assert(uploadFeeUsdcMicro("10000000000") === "5000000", "10 GB included");
+  assert(uploadFeeUsdcMicro("10000000001") === "5500000", "each started GB costs 0.50");
+  assert(uploadFeeUsdcMicro("20000000000") === "10000000", "maximum upload fee");
 }
 
 function rejects(fn, label) {
