@@ -655,6 +655,7 @@ jobs:
           scripts/release-smoke.test.mjs
           scripts/cloudflare-release.test.mjs
           scripts/v2-testnet-release.test.mjs
+          scripts/check-v2-testnet-queues.test.mjs
           scripts/v2-testnet-bridge-release.test.mjs
           scripts/verify-ckd-gate.test.mjs
           scripts/ci-security.test.mjs

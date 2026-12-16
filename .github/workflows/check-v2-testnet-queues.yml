@@ -1,0 +1,42 @@
+name: V2 Testnet Queue Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    if: github.repository == '4rmus/youtick' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: v2-testnet
+    timeout-minutes: 5
+    steps:
+      - name: Verify main and the protected testnet environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)" = "${GITHUB_SHA}"
+          gh api "repos/${GITHUB_REPOSITORY}/environments/v2-testnet" --jq '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length) > 0)' | grep -Fx true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Read closed testnet queue counts
+        id: queues
+        env:
+          OPERATOR_TOKEN: ${{ secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN }}
+          REFUND_ADMIN_TOKEN: ${{ secrets.V2_REFUND_ADMIN_TOKEN }}
+        run: node scripts/check-v2-testnet-queues.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.queues.outcome == 'success'
+        with:
+          name: v2-queue-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/queue-check.json
+          if-no-files-found: error
+          retention-days: 1

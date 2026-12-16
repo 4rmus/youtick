@@ -1,0 +1,76 @@
+// Protected, read-only check. The report is also consumed by the testnet owner's signing tool.
+import { appendFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { COMPONENTS, MARKET_V2, componentHost } from './v2-testnet-release.mjs';
+import { bridgeHost, FIXED_VARS } from './v2-testnet-bridge-release.mjs';
+
+async function read(fetchImpl, name, url, token, fields) {
+    let response, data;
+    try {
+        response = await fetchImpl(url, {
+            method: 'GET', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
+            headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+        });
+        if (response.status === 200) data = await response.json();
+    } catch {
+        throw new Error(name + '_unavailable');
+    }
+    if (response.status !== 200) throw new Error(name + '_http_' + response.status);
+    if (data?.market !== MARKET_V2 || (name === 'bridge' && data.epoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH)
+        || !fields.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) {
+        throw new Error(name + '_invalid');
+    }
+    return Object.fromEntries(fields.map(key => [key, data[key]]));
+}
+
+export async function checkQueues({ OPERATOR_TOKEN, REFUND_ADMIN_TOKEN }, fetchImpl = fetch) {
+    if (![OPERATOR_TOKEN, REFUND_ADMIN_TOKEN].every(token => typeof token === 'string' && /^[!-~]{32,}$/.test(token))
+        || OPERATOR_TOKEN === REFUND_ADMIN_TOKEN) throw new Error('queue_configuration_missing');
+    const bridge = await read(fetchImpl, 'bridge', 'https://' + bridgeHost() + '/v1/operations/queue-status',
+        OPERATOR_TOKEN, ['activeUploads', 'unpublished', 'unconfirmed', 'invalid']);
+    if (bridge.invalid > bridge.unconfirmed) throw new Error('bridge_invalid');
+    const payment = await read(fetchImpl, 'payment', 'https://' + componentHost(COMPONENTS['payment-service']) + '/internal/queue-status',
+        REFUND_ADMIN_TOKEN, ['paid', 'void_pending']);
+    const counts = { ...bridge, ...payment };
+    return {
+        schema: 'youtick.closed-queues.v1', network: 'testnet', target: '261215', market: MARKET_V2,
+        epoch: FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH, status: Object.values(counts).every(n => n === 0) ? 'PASS' : 'BLOCKED',
+        counts, checked: new Date().toISOString(),
+    };
+}
+
+export function summary(report) {
+    const c = report.counts;
+    return [
+        '## Testnet queues · ' + report.status, '', report.checked, '',
+        '| Recorded work | Count |', '| --- | ---: |',
+        '| Upload reservations | ' + c.activeUploads + ' |',
+        '| Unpublished catalog jobs | ' + c.unpublished + ' |',
+        '| Unconfirmed operator records | ' + c.unconfirmed + ' |',
+        '| Invalid records included above | ' + c.invalid + ' |',
+        '| Pending payments | ' + c.paid + ' |',
+        '| Pending reversals | ' + c.void_pending + ' |', '',
+    ].join('\n');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const report = await checkQueues(process.env).catch(async error => {
+        // Never print raw HTTP errors, responses, request headers or environment values.
+        const reason = /^(?:queue_configuration_missing|(?:bridge|payment)_(?:unavailable|invalid|http_\d{3}))$/.test(error.message)
+            ? error.message : 'queue_unavailable';
+        console.error('::error::UNPROVEN - ' + reason);
+        process.exitCode = 1;
+        await appendFile(process.env.GITHUB_STEP_SUMMARY, '## Testnet queues · UNPROVEN\n\n' + reason + '\n');
+    });
+    if (report) {
+        await appendFile(process.env.GITHUB_STEP_SUMMARY, summary(report));
+        if (report.status !== 'PASS') {
+            process.exitCode = 1;
+        } else {
+            const { GITHUB_SHA: sha, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = process.env;
+            await writeFile(join(process.env.RUNNER_TEMP, 'queue-check.json'),
+                JSON.stringify({ ...report, source: { sha, run, attempt } }, null, 2), { flag: 'wx', mode: 0o600 });
+        }
+    }
+}

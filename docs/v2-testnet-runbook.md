@@ -636,10 +636,17 @@ The payment service's card path runs only in an `acceptance` release with `card_
 
 ### Closed testnet queue check
 
-Use the two read-only GETs below after verifying the closed Workers and Bridge
-receipts for the same revision. Both require the matching operator bearer,
-reject browser origins and return only counts and deployment identity. Keep
-the credentials in the operator's own terminal. Do not put them on a command line.
+After verifying the closed Workers and Bridge receipts for the same revision,
+run **Actions → V2 Testnet Queue Check → Run workflow** on `main`. Approve
+the `v2-testnet` environment for that run. There are no inputs. The protected
+job uses the existing Bridge operator and refund admin secrets for their
+respective GETs. It cannot deploy, sign or modify any orders.
+
+Review the six counts in the run summary. Only a successful `PASS` run
+produces a one-day `v2-queue-check-<run>-<attempt>` artifact containing
+`queue-check.json`. Use this fresh report alongside the owner signing tool.
+`BLOCKED` means work remains. `UNPROVEN` means the check could not verify both
+responses. Neither result authorizes an upgrade. Never reuse an earlier report.
 
 - The Stream Bridge serves `/v1/operations/queue-status` with the existing media
   operator permission. Verify the target Market and epoch 2. Check `activeUploads`
