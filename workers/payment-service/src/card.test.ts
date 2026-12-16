@@ -209,6 +209,23 @@ describe('card orders', () => {
         expect(h.orders()).toBe(0);
     });
 
+    it.each(['paid', 'issued', 'void_pending'])('blocks another checkout for a %s order awaiting final reads', async status => {
+        const h = harness();
+        const { ticket, order } = await openOrder(h);
+        await h.db.prepare('UPDATE card_orders SET status = ? WHERE order_id = ?').bind(status, order.order_id).run();
+        const repeated = await openOrder(h, ticket);
+        expect(repeated.response.status).toBe(409);
+        expect(repeated.order).toEqual({ error: 'purchase_pending' });
+        expect(h.orders()).toBe(1);
+    });
+
+    it('never suggests another key after a provider reference collision', async () => {
+        const h = harness();
+        await openOrder(h);
+        h.deps.cardProvider!.createOrder = async () => ({ providerOrderId: 'po-1' });
+        expect((await openOrder(h)).order).toEqual({ error: 'purchase_pending' });
+    });
+
     it('never retries a provider call after an uncertain response', async () => {
         const h = harness();
         let attempts = 0;
