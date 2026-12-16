@@ -98,9 +98,7 @@ The private key is read only by the approving commands and never printed.
 
 ## Card path
 
-Status: `LOCAL_TEST only / DISABLED`. Roadmap E8 (preparation and E8.1 adapter). The card
-provider is Cleeng (merchant of record). Its adapter (`src/cleeng.ts`) is written from the public
-documentation; the sandbox (roadmap X1) is not open, so it has never called Cleeng. Every card
+Status: Sandbox only, off by default. The provider is Cleeng (merchant of record). Every card
 endpoint answers `503 card_path_disabled` unless `CARD_PATH_ENABLED` is `true` **and** a Cleeng
 sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
 
@@ -148,13 +146,15 @@ sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
 
 ### Cleeng adapter (E8.1)
 
-Written from developers.cleeng.com (read 2026-10-15). Every shape below is documented, not
-observed: nothing has been sent to or received from Cleeng (EXTERNAL_NOT_RUN).
+The 2026-12-16 sandbox run reached checkout. The purchase callback returned 401 and the
+refund was unmatched. The first rejection's precise cause was not recorded.
 
 - **One offer per order.** Cleeng's webhooks carry no order id, but `transactionCreated` and
   `paymentRefunded` both name the offer. `createOrder` therefore makes a `vod` offer
   (`POST /3.1/offers`) at the order's price in USD, with `externalProperties` `order_id` and
-  `publication_id`, and the offer id is the provider order id (and the input of
+  `publication_id`. The offer uses a [tax-exclusive US base price](https://publisher.support.cleeng.com/hc/en-us/articles/217887868-Tax-Management-by-Cleeng-s-Merchant)
+  to keep the signed USD subtotal in whole cents. The customer's actual country stays separate.
+  The returned [longId](https://developers.cleeng.com/reference/create-an-offer) is the provider order id (and the input of
   `payment_reference_hmac`). Its one-hour Cleeng entitlement is unused: access is the ticket on NEAR.
 - **One customer per order.** `POST /3.1/customers` with `<order id>@buyers.youtick.invalid`
   (Cleeng documents `.invalid` for users without e-mail), `externalId` = order id, and the buyer's
@@ -167,6 +167,11 @@ observed: nothing has been sent to or received from Cleeng (EXTERNAL_NOT_RUN).
 - **Webhooks.** `POST /webhooks/card` checks `X-Webhook-Signature` over the raw body
   (`CLEENG_WEBHOOK_SECRET`), requires `X-Webhook-Delivery-Id` and the envelope's `broadcasterId` =
   `CLEENG_PUBLISHER_ID`; the event id is `<delivery id>:0`.
+  Authentication errors return 401. Invalid signed payloads return 422. Logs contain a fixed
+  rejection reason only. A short offer ID and its localized ID must identify one order.
+  Migration `0004` adds customer and payment IDs to the private order book. An authenticated
+  refund cannot void an issued legacy ticket without a matching payment ID. Reconcile such
+  transactions with the provider report before taking any action.
   - `transactionCreated` → `purchase` at `offerPrice` / `offerCurrency`: the price the ticket key
     signed. The charged amount (`transactionPriceInclTax`, in the buyer's currency, with tax) is
     the report's business (E8.4).
@@ -177,14 +182,9 @@ observed: nothing has been sent to or received from Cleeng (EXTERNAL_NOT_RUN).
   the secrets `CLEENG_PUBLISHER_TOKEN` and `CLEENG_WEBHOOK_SECRET`. A Cleeng error body is never
   logged (it may echo customer fields), only the path and status.
 
-To check in the sandbox before E8.3: that a `.invalid` customer per order is accepted (and what
-Cleeng's MoR receipt does with it); `offerPrice` units and type; the hosted checkout taking our
-customer session and offer; whether an offer id carries a country suffix (`S…_US`) in webhooks;
-`paymentRefunded` amount units; the webhook registration API (`/endpoints` or
-`/3.1/webhook_subscriptions`) and its host. An offer stays payable with its order's customer session
+An offer stays payable with its order's customer session
 after the order is cancelled; such a payment is stored as `order_not_open` with a ledger sale,
-`card-orders.mjs reconcile` reports `paid_without_ticket`, and it is refunded by hand in Cleeng. Still to build: the web checkout (E8.2) and turning the
-path on (E8.3: Durable Object binding and migration, cron, `PAYMENT_OPERATOR_ID`, secrets).
+`card-orders.mjs reconcile` reports `paid_without_ticket`, and it is refunded by hand in Cleeng.
 
 The V2 testnet release turns the path on with `card_path: sandbox` (docs/v2-testnet-runbook.md,
 "Card path on testnet (E8.3)"). The webhook endpoint is registered once from the owner's machine;
