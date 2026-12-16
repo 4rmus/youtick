@@ -49,6 +49,7 @@ const ERRORS: Record<string, string> = {
     account_not_ready: 'Your youtick account is still being set up. Please try again in a minute.',
     purchase_pending: 'Your purchase is still being processed. Check My tickets in a few minutes before trying again.',
     buyer_country_unknown: 'Card payment is not available from your connection (for example through a VPN). Please try again without it.',
+    card_check_unavailable: 'We couldn’t verify the screening or ticket. No order was created. Please try again in a minute.',
     provider_unavailable: 'The card payment service is not reachable right now. Please try again in a few minutes.',
     checkout_unavailable: 'The card payment service is not reachable right now. Please try again in a few minutes.',
     card_order_closed: 'The payment form closed. If you paid, check My tickets before trying again.',
@@ -76,6 +77,7 @@ const ERRORS_TR: Record<string, string> = {
     ticket_exists: 'Önce Biletlerim bölümünü kontrol et.',
     account_not_ready: 'Hesabın hazırlanıyor. Bir dakika sonra tekrar dene.',
     buyer_country_unknown: 'Bu bağlantıyla kart ödemesi yapılamıyor. VPN kullanıyorsan kapatıp tekrar dene.',
+    card_check_unavailable: 'Gösterim veya bilet bilgileri doğrulanamadı. Sipariş oluşturulmadı. Bir dakika sonra tekrar dene.',
     provider_unavailable: 'Kart hizmetine ulaşılamıyor. Birkaç dakika sonra tekrar dene.',
     checkout_unavailable: 'Ödeme hizmetine ulaşılamıyor. Birkaç dakika sonra tekrar dene.',
     card_order_closed: 'Ödeme formu kapandı. Ödeme yaptıysan Biletlerim bölümünü kontrol et.',
@@ -161,6 +163,13 @@ function Checkout({ publicationId, track }: {
     const consentVersion = turkish ? INSTANT_ACCESS_CONSENT_VERSION_TR : INSTANT_ACCESS_CONSENT_VERSION;
     const scope = JSON.stringify([publicationId, publication.data?.generation, publication.data?.price_usdc, byCard, consentVersion]);
     const consented = accepted === scope;
+    // A manual retry scans at least 20 keys. Leave room for the proxy's next read window.
+    const [waitingToRetry, setWaitingToRetry] = useState(false);
+    useEffect(() => {
+        if (!waitingToRetry) return;
+        const timer = setTimeout(() => setWaitingToRetry(false), 60_000);
+        return () => clearTimeout(timer);
+    }, [waitingToRetry]);
     const onSale = publication.data?.publication_id === publicationId && priceLabel !== null;
     const balanceLow = signedIn && publication.data != null && balanceValue !== undefined
         && BigInt(balanceValue) < BigInt(publication.data.price_usdc);
@@ -275,7 +284,7 @@ function Checkout({ publicationId, track }: {
     const remainder = balanceValue === undefined ? null : BigInt(balanceValue) - BigInt(item.price_usdc);
     const enough = remainder !== null && remainder >= 0n;
 
-    /** The next unused ticket index of the current gate; this page never hands out one twice. */
+    /** Keep ticket indices reserved until we know no order was created. */
     async function reserveIndex(): Promise<number> {
         if (!signedIn) throw new Error('checkout_failed');
         // Recheck before either payment rail in case a ticket appeared since opening the page.
@@ -323,6 +332,10 @@ function Checkout({ publicationId, track }: {
 
     function failed(code: string, rail: 'crypto' | 'card') {
         track('purchase_failed', Object.hasOwn(ERRORS, code) ? code : 'other', rail);
+        if (rail === 'card' && code === 'card_check_unavailable') {
+            setWaitingToRetry(true);
+            return;
+        }
         setState(['purchase_pending', 'purchase_not_confirmed', 'card_payment_timeout', 'card_void_pending'].includes(code) ? 'pending' : 'error');
         setError(code);
         if (code === 'price_mismatch') { setAccepted(null); void publication.refetch(); }
@@ -377,7 +390,8 @@ function Checkout({ publicationId, track }: {
         </>}
         {byCard && CARD_RAIL && cardPrice ? <CardCheckout config={config} tr={turkish} paymentServiceUrl={config.paymentServiceUrl!}
             rail={CARD_RAIL} ckdKey={session.ckdKey} device={device} publicationId={item.publication_id}
-            priceLabel={cardPrice} consentVersion={consented ? consentVersion : null} reserveIndex={reserveIndex} deps={{ view }}
+            priceLabel={cardPrice} consentVersion={consented && !waitingToRetry ? consentVersion : null} reserveIndex={reserveIndex}
+            deps={{ view, releaseUnusedIndex: index => reserved.current.delete(index) }}
             onBusyChange={setCardBusy}
             onStep={(step) => { setState('idle'); track(step, undefined, 'card'); }}
             onDone={() => { track('ticket_confirmed', undefined, 'card'); setPaidBy('card'); setState('done'); }}
@@ -387,6 +401,7 @@ function Checkout({ publicationId, track }: {
                 {state === 'buying' ? (turkish ? 'Ödeme doğrulanıyor…' : 'Confirming payment…')
                     : turkish ? `Satın al · ${displayPrice(priceLabel!, true)}` : `Buy for ${priceLabel}`}
             </Button>}
+        {byCard && waitingToRetry && <p className="text-sm text-red-300" role="alert">{message.card_check_unavailable}</p>}
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
             : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}
     </ScreeningPage>;

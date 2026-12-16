@@ -217,6 +217,44 @@ it('resets consent on payment method and language changes before opening the car
     expect(requests).toEqual(['/v1/card-orders']);
 });
 
+it('keeps the unused card key for a manual retry only after a confirmed pre-order failure', async () => {
+    await page.clock.install();
+    const keys: string[] = [];
+    await page.route('**/v1/card-orders', route => {
+        keys.push(route.request().postDataJSON().ticket_public_key);
+        return route.fulfill({ status: 503, json: { error: keys.length === 2 ? 'provider_unavailable' : 'rpc_unavailable' } });
+    });
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await page.getByText('Card', { exact: true }).click();
+    await page.getByRole('checkbox').check();
+    const pay = button(/Continue to card payment/);
+    await pay.click();
+    await check(page.getByRole('alert')).toContainText('No order was created');
+    await check(pay).toBeDisabled();
+    await page.getByText('USDC', { exact: true }).click();
+    await page.getByText('Card', { exact: true }).click();
+    await page.getByRole('checkbox').check();
+    await check(pay).toBeDisabled();
+    await check(page.getByRole('alert')).toContainText('No order was created');
+    await page.clock.fastForward(61000);
+    await check(pay).toBeEnabled();
+    expect(keys).toEqual([key.publicKey]);
+    await pay.click();
+    await check(page.getByRole('alert')).toContainText('card payment service');
+    expect(keys).toEqual([key.publicKey, key.publicKey]);
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'languages', { value: ['tr-TR'] });
+        window.dispatchEvent(new Event('languagechange'));
+    });
+    await page.getByRole('checkbox').check();
+    await button(/Kartla ödemeye geç/).click();
+    await check(page.getByRole('alert')).toContainText('Sipariş oluşturulmadı');
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).not.toBe(key.publicKey);
+    expect(requests).toEqual([]);
+}, 12000);
+
 async function openCardLibrary() {
     await open('/tickets?card');
     await check(button(/Sign in with Google/)).toBeVisible();
