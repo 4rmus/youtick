@@ -4,7 +4,7 @@
 // recorded in D1 before it is sent. An unknown outcome is settled by reading the ticket from final
 // state, never by resending blindly, and the contract refuses a second ticket for the same key or
 // payment reference anyway.
-import { Account, JsonRpcProvider, KeyPairSigner, actions, baseEncode, encodeTransaction } from 'near-api-js';
+import { JsonRpcProvider, KeyPairSigner, actions, base64Encode, baseDecode, baseEncode, createTransaction, encodeTransaction } from 'near-api-js';
 import type { View } from './market';
 
 // Neither call takes a deposit (gate E8.0): the ticket's storage comes from the Market's reserve
@@ -19,7 +19,9 @@ const DEVICE_EXPIRY_MARGIN_MS = 2 * 60 * 1000;
 const BATCH = 10;
 
 /** `reserve_exhausted` is a confirmed failure that is the Market's to fix, not the order's. */
-export type SendOutcome = 'success' | 'failure' | 'unknown' | 'reserve_exhausted';
+type Rejection = 'invalid_nonce' | 'expired_transaction' | 'invalid_access_key' | 'insufficient_balance' | 'invalid_transaction';
+type Pending = 'rpc_rate_limited' | 'rpc_timeout' | 'rpc_unavailable' | 'tx_not_found' | 'included';
+export type SendOutcome = 'success' | 'failure' | 'unknown' | 'reserve_exhausted' | Rejection | Pending;
 
 export interface SignedCall {
     hash: string;
@@ -37,6 +39,7 @@ export interface OperatorDeps {
     view: View;
     sign: SignCall;
     txStatus: TxStatus;
+    expiredWithoutTicket: (ticketId: string, expiryMs: number) => Promise<boolean>;
     contractId: string;
     now: () => number;
 }
@@ -69,44 +72,83 @@ interface ChainTicket {
 
 /** Fixed codes stored in `last_error`; never provider or RPC text. */
 export type OperatorError = 'device_signature_missing' | 'device_signature_expired' | 'ticket_conflict' | 'send_failed'
-    | 'outcome_unknown' | 'ticket_not_voidable' | 'rpc_unavailable' | 'reserve_exhausted';
+    | 'outcome_unknown' | 'ticket_not_voidable' | 'reserve_exhausted' | 'nonce_pending' | 'review_required' | Pending | Rejection;
 
 export function outcomeOf(response: unknown): SendOutcome {
-    const status = (response as { status?: unknown }).status;
-    if (!status || typeof status !== 'object' || !Object.hasOwn(status, 'Failure')) return 'success';
+    const result = response as { status?: unknown; final_execution_status?: unknown } | null;
+    if (result?.final_execution_status !== undefined && result.final_execution_status !== 'FINAL') return 'unknown';
+    const status = result?.status;
+    if (!status || typeof status !== 'object' || Array.isArray(status)) return 'unknown';
+    if (!('Failure' in status)) return 'SuccessValue' in status && typeof status.SuccessValue === 'string' ? 'success' : 'unknown';
+    if (!status.Failure || typeof status.Failure !== 'object' || Array.isArray(status.Failure)) return 'unknown';
     // The execution error carries the contract's panic text ("Smart contract panicked: …").
-    return JSON.stringify((status as { Failure: unknown }).Failure).includes(RESERVE_HEADROOM_REFUSAL) ? 'reserve_exhausted' : 'failure';
+    return JSON.stringify(status.Failure).includes(RESERVE_HEADROOM_REFUSAL) ? 'reserve_exhausted' : 'failure';
 }
 
 function failed(outcome: SendOutcome): boolean {
-    return outcome === 'failure' || outcome === 'reserve_exhausted';
+    return ['failure', 'reserve_exhausted', 'invalid_nonce', 'expired_transaction', 'invalid_access_key',
+        'insufficient_balance', 'invalid_transaction'].includes(outcome);
 }
 
 export function nearSigner(input: { rpcUrl: string; operatorId: string; privateKey: string; contractId: string }): { sign: SignCall; txStatus: TxStatus } {
     const provider = new JsonRpcProvider({ url: input.rpcUrl }, { retries: 1 });
-    const account = new Account(input.operatorId, provider, KeyPairSigner.fromSecretKey(input.privateKey as `ed25519:${string}`));
-    const txStatus: TxStatus = async (hash) => {
+    const signer = KeyPairSigner.fromSecretKey(input.privateKey as `ed25519:${string}`);
+    let sentNonce: bigint | undefined;
+    async function rpc(method: 'send_tx' | 'tx', hash: string, params: Record<string, string>): Promise<SendOutcome> {
         try {
-            return outcomeOf(await provider.viewTransactionStatus({ txHash: hash, accountId: input.operatorId, waitUntil: 'FINAL' }));
-        } catch {
-            // Not (yet) known to the node, or the RPC failed: either way nothing is decided.
-            return 'unknown';
-        }
-    };
-    const sign: SignCall = async (method, args, deposit) => {
-        const signed = await account.createSignedTransaction({
-            receiverId: input.contractId, actions: [actions.functionCall(method, args, CARD_OPERATOR_GAS, deposit)],
-        });
-        // A NEAR transaction hash is sha256 of the Borsh-encoded unsigned transaction.
-        const digest = await crypto.subtle.digest('SHA-256', encodeTransaction(signed.transaction));
-        return {
-            hash: baseEncode(new Uint8Array(digest)),
-            send: async () => {
-                try {
-                    return outcomeOf(await provider.sendTransactionUntil(signed, 'FINAL'));
-                } catch {
-                    return 'unknown';
+            const response = await fetch(input.rpcUrl, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(12_000),
+                body: JSON.stringify({ jsonrpc: '2.0', id: 'card-operator', method, params }),
+            });
+            if (response.status === 429) return 'rpc_rate_limited';
+            if (!response.ok) return 'rpc_unavailable';
+            const { result, error } = await response.json() as {
+                result?: { final_execution_status?: string; transaction?: { hash?: string } };
+                error?: { cause?: { name?: string }; data?: { TxExecutionError?: { InvalidTxError?: unknown } } };
+            };
+            if (error && result) return 'unknown';
+            if (error) {
+                const reason = error.cause?.name;
+                if (reason === 'TIMEOUT_ERROR') return 'rpc_timeout';
+                if (method === 'tx') return reason === 'UNKNOWN_TRANSACTION' ? 'tx_not_found' : 'unknown';
+                if (reason !== 'INVALID_TRANSACTION') return 'unknown';
+                const invalid = error.data?.TxExecutionError?.InvalidTxError;
+                if (invalid === 'Expired') return 'expired_transaction';
+                if (invalid && typeof invalid === 'object') {
+                    if ('InvalidNonce' in invalid) return 'invalid_nonce';
+                    if ('InvalidAccessKeyError' in invalid) return 'invalid_access_key';
+                    if ('NotEnoughBalance' in invalid) return 'insufficient_balance';
                 }
+                return 'invalid_transaction';
+            }
+            if (result?.transaction?.hash !== undefined && result.transaction.hash !== hash) return 'unknown';
+            if (result?.final_execution_status === 'FINAL' && result.transaction?.hash === hash) return outcomeOf(result);
+            return ['INCLUDED', 'INCLUDED_FINAL', 'EXECUTED_OPTIMISTIC', 'EXECUTED'].includes(result?.final_execution_status ?? '')
+                ? 'included' : 'unknown';
+        } catch {
+            return 'rpc_unavailable';
+        }
+    }
+    const txStatus: TxStatus = hash => rpc('tx', hash, { tx_hash: hash, sender_account_id: input.operatorId, wait_until: 'NONE' });
+    const sign: SignCall = async (method, args, deposit) => {
+        // One final access-key read supplies both fields. Do not advance a cached nonce after a rejected send.
+        const publicKey = await signer.getPublicKey();
+        const key = await provider.viewAccessKey({
+            accountId: input.operatorId, publicKey, finalityQuery: { finality: 'final' },
+        });
+        // Inclusion can precede the next final block. Defer another order rather than reusing the nonce.
+        if (sentNonce !== undefined && key.nonce < sentNonce) throw new Error('nonce_pending');
+        const transaction = createTransaction(input.operatorId, publicKey, input.contractId, key.nonce + 1n,
+            [actions.functionCall(method, args, CARD_OPERATOR_GAS, deposit)], baseDecode(key.block_hash));
+        const { txHash, signedTransaction } = await signer.signTransaction(transaction);
+        const hash = baseEncode(txHash);
+        const bytes = base64Encode(encodeTransaction(signedTransaction));
+        return {
+            hash,
+            // Inclusion is not settlement. Only a matching final Market view grants access.
+            send: () => {
+                sentNonce = transaction.nonce;
+                return rpc('send_tx', hash, { signed_tx_base64: bytes, wait_until: 'INCLUDED' });
             },
         };
     };
@@ -121,12 +163,29 @@ async function readTicket(deps: OperatorDeps, ticketId: string): Promise<ChainTi
 async function update(deps: OperatorDeps, order: OrderRow, fields: Record<string, string | number | null>): Promise<boolean> {
     const names = Object.keys(fields);
     const result = await deps.db.prepare(`UPDATE card_orders SET ${names.map((name) => `${name} = ?`).join(', ')}, updated_at_ms = ?
-        WHERE order_id = ? AND status = ?`).bind(...names.map((name) => fields[name]), deps.now(), order.order_id, order.status).run();
+        WHERE order_id = ? AND status = ? AND pending_tx_hash IS ? AND device_expires_at_ms IS ?`)
+        .bind(...names.map((name) => fields[name]), deps.now(), order.order_id, order.status, order.pending_tx_hash, order.device_expires_at_ms).run();
     return Boolean(result.meta?.changes);
 }
 
 function ours(ticket: ChainTicket | null, order: OrderRow): boolean {
-    return ticket?.rail === 'card' && ticket.card?.payment_reference_hmac === order.payment_reference_hmac;
+    return ticket?.rail === 'card' && ticket.ticket_id === order.ticket_id && ticket.card?.payment_reference_hmac === order.payment_reference_hmac;
+}
+
+async function expiredIssue(deps: OperatorDeps, order: OrderRow): Promise<boolean> {
+    const expiry = order.device_expires_at_ms;
+    return expiry !== null && Number.isSafeInteger(expiry) && expiry > 0 && deps.now() >= expiry
+        && await deps.expiredWithoutTicket(order.ticket_id, expiry);
+}
+
+function pendingError(outcome: SendOutcome): string {
+    return outcome === 'unknown' ? 'outcome_unknown' : outcome === 'success' ? 'included' : outcome;
+}
+
+async function sendRecorded(order: OrderRow, call: SignedCall) {
+    const result = await call.send();
+    console.log(JSON.stringify({ event: 'card_transaction', action: order.status === 'paid' ? 'issue' : 'void', result }));
+    return result;
 }
 
 async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | unknown> {
@@ -137,11 +196,17 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
         return update(deps, order, { status: 'issued', issue_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
     }
     if (order.pending_tx_hash) {
-        // An earlier send's outcome is unknown: resend only once the chain says it failed.
-        if (!failed(await deps.txStatus(order.pending_tx_hash))) return update(deps, order, { last_error: 'outcome_unknown' });
+        // After on-chain expiry a new buyer signature is needed, never a second charge.
+        if (await expiredIssue(deps, order)) {
+            return update(deps, order, { pending_tx_hash: null,
+                last_error: order.attempts >= MAX_SEND_ATTEMPTS ? 'review_required' : 'device_signature_expired' });
+        }
+        const outcome = await deps.txStatus(order.pending_tx_hash);
+        if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
         if (!(await update(deps, order, { pending_tx_hash: null }))) return;
         order = { ...order, pending_tx_hash: null };
     }
+    if (order.attempts >= MAX_SEND_ATTEMPTS) return;
     if (!order.device_signature || !order.session_public_key || !order.certificate_sha256 || order.device_expires_at_ms === null) {
         return update(deps, order, { last_error: 'device_signature_missing' });
     }
@@ -160,7 +225,8 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
     // A refund that arrived meanwhile moved the order on; then nothing is sent.
     if (!(await update(deps, order, { pending_tx_hash: call.hash, attempts: order.attempts + 1 }))) return;
     // From here a refund turns the order into void_pending (src/card-events.ts), never cancelled.
-    const outcome = await call.send();
+    order = { ...order, pending_tx_hash: call.hash };
+    const outcome = await sendRecorded(order, call);
     const after = await readTicket(deps, order.ticket_id);
     if (ours(after, order)) {
         await update(deps, order, { status: 'issued', issue_tx_hash: call.hash, pending_tx_hash: null, last_error: null });
@@ -168,25 +234,29 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
     }
     // A confirmed failure with no ticket on chain releases the order (a refund may cancel it and the
     // buyer may sign again); an unknown outcome keeps the hash until the ticket is read again.
-    if (outcome === 'unknown') return update(deps, order, { last_error: 'outcome_unknown' });
+    if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
     if (outcome === 'reserve_exhausted') {
         // The Market account cannot pay for the ticket's storage: nothing about this order is wrong,
         // so the send is not counted and the order waits for the cron until the owner tops up the
         // Market (README, "Card path"). Each retry still burns the operator's gas on a failed call.
         return update(deps, order, { last_error: 'reserve_exhausted', pending_tx_hash: null, attempts: order.attempts });
     }
-    await update(deps, order, { last_error: 'send_failed', pending_tx_hash: null });
+    await update(deps, order, { last_error: outcome === 'failure' ? 'send_failed' : outcome, pending_tx_hash: null });
 }
 
 async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown> {
+    if (!['refund', 'chargeback'].includes(order.void_reason ?? '') || !await deps.db.prepare(
+        'SELECT 1 FROM card_ledger WHERE order_id = ? AND kind = ? AND amount_minor < 0 LIMIT 1',
+    ).bind(order.order_id, order.void_reason).first()) {
+        return update(deps, order, { last_error: 'review_required' });
+    }
     const before = await readTicket(deps, order.ticket_id);
     if (!before && !order.issue_tx_hash) {
-        // No ticket yet. With no send outstanding nothing can land, so the order is cancelled. An
-        // issue whose outcome was unknown may still land: cancel only once the chain says it failed.
-        if (!order.pending_tx_hash || failed(await deps.txStatus(order.pending_tx_hash))) {
-            return update(deps, order, { status: 'cancelled', pending_tx_hash: null, last_error: null });
+        if (order.pending_tx_hash && !await expiredIssue(deps, order)) {
+            const outcome = await deps.txStatus(order.pending_tx_hash);
+            if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
         }
-        return update(deps, order, { last_error: 'outcome_unknown' });
+        return update(deps, order, { status: 'cancelled', pending_tx_hash: null, last_error: null });
     }
     if (before?.status === 'voided' && ours(before, order)) {
         return update(deps, order, { status: 'voided', void_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
@@ -194,15 +264,29 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
     if (!ours(before, order) || !['purchased', 'watched'].includes(before!.status)) {
         return update(deps, order, { last_error: 'ticket_not_voidable', attempts: MAX_SEND_ATTEMPTS });
     }
+    if (order.pending_tx_hash) {
+        if (!order.issue_tx_hash && order.attempts === 0) {
+            // The refund arrived during issuance. Preserve that hash before recording a void.
+            if (!await update(deps, order, { issue_tx_hash: order.pending_tx_hash, pending_tx_hash: null })) return;
+        } else {
+            const outcome = await deps.txStatus(order.pending_tx_hash);
+            if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
+            if (!await update(deps, order, { pending_tx_hash: null })) return;
+        }
+        order = { ...order, pending_tx_hash: null };
+    }
+    if (order.attempts >= MAX_SEND_ATTEMPTS) return;
     const call = await deps.sign('void_card_ticket', { ticket_id: order.ticket_id, reason: order.void_reason ?? 'refund' }, 0n);
     if (!(await update(deps, order, { pending_tx_hash: call.hash, attempts: order.attempts + 1 }))) return;
-    const outcome = await call.send();
+    order = { ...order, pending_tx_hash: call.hash };
+    const outcome = await sendRecorded(order, call);
     const after = await readTicket(deps, order.ticket_id);
-    if (after?.status === 'voided') {
+    if (after?.status === 'voided' && ours(after, order)) {
         await update(deps, order, { status: 'voided', void_tx_hash: call.hash, pending_tx_hash: null, last_error: null });
         return;
     }
-    await update(deps, order, { last_error: outcome === 'unknown' ? 'outcome_unknown' : 'send_failed' });
+    if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
+    await update(deps, order, { last_error: outcome === 'failure' ? 'send_failed' : outcome, pending_tx_hash: null });
 }
 
 /**
@@ -210,7 +294,7 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
  * caller can schedule another run. An RPC failure leaves the order as it was.
  */
 export async function runCardOperator(deps: OperatorDeps): Promise<{ processed: number; waiting: number }> {
-    const rows = (await deps.db.prepare(`SELECT * FROM card_orders WHERE status IN ('paid', 'void_pending') AND attempts < ?
+    const rows = (await deps.db.prepare(`SELECT * FROM card_orders WHERE status IN ('paid', 'void_pending') AND (attempts < ? OR pending_tx_hash IS NOT NULL)
         ORDER BY updated_at_ms LIMIT ?`).bind(MAX_SEND_ATTEMPTS, BATCH).all<OrderRow>()).results ?? [];
     let processed = 0;
     let issued = false;
@@ -219,14 +303,16 @@ export async function runCardOperator(deps: OperatorDeps): Promise<{ processed: 
             if (order.status === 'paid') issued = (await issue(deps, order)) === 'issued' || issued;
             else await voidTicket(deps, order);
             processed += 1;
-        } catch {
-            await update(deps, order, { last_error: 'rpc_unavailable' }).catch(() => undefined);
+        } catch (error) {
+            const code = error instanceof Error && error.message === 'nonce_pending' ? 'nonce_pending' : 'rpc_unavailable';
+            await update(deps, order, { last_error: code }).catch(() => undefined);
         }
     }
     // Orders that wait for the buyer, the chain or the Market's NEAR are left to the cron. Once a
     // ticket was issued again the Market can pay, so a backlog of `reserve_exhausted` orders is
     // drained batch by batch instead of ten per cron tick.
-    const parked = ['device_signature_missing', 'device_signature_expired', 'outcome_unknown', ...(issued ? [] : ['reserve_exhausted'])];
+    const parked = ['device_signature_missing', 'device_signature_expired', 'outcome_unknown', 'tx_not_found', 'review_required',
+        ...(issued ? [] : ['reserve_exhausted'])];
     const waiting = await deps.db.prepare(`SELECT COUNT(*) AS n FROM card_orders WHERE status IN ('paid', 'void_pending') AND attempts < ?
         AND (last_error IS NULL OR last_error NOT IN (${parked.map(() => '?').join(', ')}))`)
         .bind(MAX_SEND_ATTEMPTS, ...parked).first<{ n: number }>();

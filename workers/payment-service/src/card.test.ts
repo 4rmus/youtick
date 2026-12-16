@@ -109,8 +109,9 @@ function chainSigner(h: ReturnType<typeof harness>, outcomes: SendOutcome[] = []
     return { sign, sent };
 }
 
-async function operate(h: ReturnType<typeof harness>, sign: SignCall, now = NOW, txStatus: TxStatus = async () => 'unknown') {
-    return runCardOperator({ db: h.db, view: h.view, sign, txStatus, contractId: MARKET, now: () => now });
+async function operate(h: ReturnType<typeof harness>, sign: SignCall, now = NOW, txStatus: TxStatus = async () => 'unknown',
+    expiredWithoutTicket: (ticket: string, expiry: number) => Promise<boolean> = async () => false) {
+    return runCardOperator({ db: h.db, view: h.view, sign, txStatus, contractId: MARKET, now: () => now, expiredWithoutTicket });
 }
 
 async function status(h: ReturnType<typeof harness>, orderId: string) {
@@ -279,6 +280,93 @@ describe('card events and operator', () => {
         expect(chain.sent).toHaveLength(1);
     });
 
+    it('keeps a confirmed send pending until its matching ticket becomes visible', async () => {
+        const h = harness();
+        const { order } = await paidOrder(h);
+        await operate(h, async () => ({ hash: TX, send: async () => 'success' }));
+        const next = chainSigner(h);
+        await operate(h, next.sign, NOW, async () => 'success');
+        expect(next.sent).toHaveLength(0);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'paid', attempts: 1 });
+    });
+
+    it('closes a refunded missing issue only with final evidence at or after signature expiry', async () => {
+        const h = harness();
+        const { order } = await paidOrder(h);
+        await operate(h, async () => ({ hash: TX, send: async () => 'unknown' }));
+        await applyCardEvent(h.db, 'test', { ...purchase('refund-late', 'po-1'), kind: 'refund' }, NOW);
+        const next = chainSigner(h);
+        const later = NOW + 60 * 60_000;
+        await operate(h, next.sign, later);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending' });
+        await operate(h, next.sign, later, async () => 'unknown', async (id, expires) => {
+            expect(id).toBe(order.ticket_id);
+            expect(expires).toBe(NOW + 50 * 60_000);
+            return true;
+        });
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'cancelled', void_reason: 'refund', last_error: null });
+        expect(next.sent).toHaveLength(0);
+    });
+
+    it('keeps an expired paid order recoverable with a fresh signature on the same ticket', async () => {
+        const h = harness();
+        const { order, ticket } = await paidOrder(h);
+        await operate(h, async () => ({ hash: TX, send: async () => 'unknown' }));
+        const next = chainSigner(h);
+        await operate(h, next.sign, NOW + 51 * 60_000, async () => 'unknown', async () => true);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'paid', last_error: 'device_signature_expired' });
+        expect(next.sent).toHaveLength(0);
+        await h.call(`/v1/card-orders/${order.order_id}/device`, { body: signDevice(ticket, order, NOW + 59 * 60_000) });
+        await operate(h, next.sign, NOW + 52 * 60_000);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'issued' });
+        expect(next.sent).toHaveLength(1);
+    });
+
+    it('never replaces a pending void on a stale ticket view, even after the purchase signature expires', async () => {
+        const h = harness();
+        const { order } = await paidOrder(h);
+        const chain = chainSigner(h);
+        await operate(h, chain.sign);
+        await applyCardEvent(h.db, 'test', { ...purchase('refund-void', 'po-1'), kind: 'refund' }, NOW);
+        await operate(h, async () => ({ hash: 'void-hash', send: async () => 'unknown' }));
+        await operate(h, chain.sign, NOW + 61 * 60_000, async () => 'unknown', async () => true);
+        expect(chain.sent).toHaveLength(1);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', attempts: 1 });
+        h.tickets.get(order.ticket_id)!.status = 'voided';
+        await operate(h, chain.sign);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'voided', void_tx_hash: 'void-hash' });
+    });
+
+    it('requires refund evidence, and never closes a paid order on expiry at the send limit', async () => {
+        const h = harness();
+        const { order } = await paidOrder(h);
+        await h.db.prepare("UPDATE card_orders SET attempts=?,pending_tx_hash=?").bind(MAX_SEND_ATTEMPTS, TX).run();
+        const chain = chainSigner(h);
+        const expired = () => operate(h, chain.sign, NOW + 61 * 60_000, async () => 'tx_not_found', async () => true);
+        await expired();
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'paid', last_error: 'review_required' });
+        await h.db.prepare("UPDATE card_orders SET status='void_pending', void_reason='refund', attempts=0, pending_tx_hash=?").bind(TX).run();
+        await expired();
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', last_error: 'review_required' });
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('protects the pending hash if final block lookup fails, then recognizes a late ticket', async () => {
+        const h = harness();
+        const { order } = await paidOrder(h);
+        const chain = chainSigner(h);
+        await operate(h, async () => ({ hash: TX, send: async () => 'rpc_rate_limited' }));
+        expect(await status(h, order.order_id)).toMatchObject({ last_error: 'rpc_rate_limited' });
+        await applyCardEvent(h.db, 'test', { ...purchase('late-reversal', 'po-1'), kind: 'refund' }, NOW);
+        await operate(h, chain.sign, NOW + 61 * 60_000, async () => 'unknown', async () => { throw new Error('unavailable'); });
+        expect(await h.db.prepare('SELECT status,pending_tx_hash FROM card_orders').first())
+            .toEqual({ status: 'void_pending', pending_tx_hash: TX });
+        h.tickets.set(order.ticket_id, { ticket_id: order.ticket_id, rail: 'card', status: 'watched', card: { payment_reference_hmac: order.payment_reference_hmac } });
+        await operate(h, chain.sign, NOW + 62 * 60_000);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'voided', issue_tx_hash: TX });
+        expect(chain.sent.map(v => v.method)).toEqual(['void_card_ticket']);
+    });
+
     it('stops after the attempt limit when the contract keeps refusing', async () => {
         const h = harness();
         const { order } = await paidOrder(h);
@@ -337,6 +425,9 @@ describe('card events and operator', () => {
         expect(outcomeOf(panicked)).toBe('reserve_exhausted');
         expect(outcomeOf({ status: { Failure: { ActionError: { index: 0, kind: { FunctionCallError: { ExecutionError: 'Smart contract panicked: Ticket already exists' } } } } } })).toBe('failure');
         expect(outcomeOf({ status: { SuccessValue: '' } })).toBe('success');
+        expect(outcomeOf({ status: 'Unknown' })).toBe('unknown');
+        expect(outcomeOf({})).toBe('unknown');
+        expect(outcomeOf({ final_execution_status: 'EXECUTED_OPTIMISTIC', status: { Failure: {} } })).toBe('unknown');
     });
 
     it('cancels a refunded order before issue and voids an issued one', async () => {
