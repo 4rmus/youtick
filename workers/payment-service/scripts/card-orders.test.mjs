@@ -75,3 +75,10 @@ test('upload fees reconcile with jobs and stay out of creator sales', () => {
     const entries = [0, 1].map(is_upload => ({ ...sale, is_upload, creator_id: row.creator_id, currency: 'USD', occurred_at_ms: Date.parse('2026-11-01T00:00:00Z') }));
     assert.deepEqual(ledgerByCreator(entries, '2026-11').map(r => r.sales_minor), [500, 500]);
 });
+
+test('unresolved upload payment age and missing refund currency require review', () => {
+    const waiting = order({ status: 'paid', is_upload: 1, paid_at_ms: NOW - STUCK_AFTER_MS - 1, updated_at_ms: NOW });
+    assert.deepEqual(reconcileOrder(waiting, null, [sale], NOW).map(row => row.code), ['stuck_paid']);
+    const closed = order({ status: 'cancelled', is_upload: 1 });
+    assert.deepEqual(reconcileOrder(closed, null, [sale, { ...refund, currency: 'XXX' }], NOW).map(row => row.code), ['currency_review_required']);
+});

@@ -34,7 +34,8 @@ export function reconcileOrder(order, ticket, ledger, nowMs) {
     if (order.status === 'voided' && !(ours && ticket.status === (order.is_upload ? 'Voided' : 'voided'))) add(`voided_but_chain_${ticket ? ticket.status : 'missing'}`);
     if (['created', 'awaiting_payment', 'cancelled'].includes(order.status) && ours) add(`${order.status}_but_ticket_on_chain`);
     if (ticket && !ours) add('ticket_id_taken_by_other');
-    if (['paid', 'void_pending'].includes(order.status) && nowMs - order.updated_at_ms > STUCK_AFTER_MS) {
+    const since = order.is_upload && order.status === 'paid' ? order.paid_at_ms ?? order.updated_at_ms : order.updated_at_ms;
+    if (['paid', 'void_pending'].includes(order.status) && nowMs - since > STUCK_AFTER_MS) {
         add(`stuck_${order.status}${order.last_error ? `_${order.last_error}` : ''}`);
     }
     if (order.is_upload && order.last_error === 'review_required') add('upload_review_required');
@@ -42,12 +43,14 @@ export function reconcileOrder(order, ticket, ledger, nowMs) {
     // A refund taken from both a webhook and a report would be counted twice.
     const returns = ledger.length - sales;
     if (returns > 1) add(`returns_${returns}`);
-    const net = ledger.reduce((sum, entry) => sum + entry.amount_minor, 0);
+    const mixed = ledger.some(entry => entry.currency && entry.currency !== order.currency);
+    if (mixed) add('currency_review_required');
+    const net = ledger.filter(entry => !entry.currency || entry.currency === order.currency).reduce((sum, entry) => sum + entry.amount_minor, 0);
     if (['paid', 'issued', 'void_pending', 'voided'].includes(order.status) && sales !== 1) add(`sales_${sales}`);
     if (order.status === 'issued' && net !== order.gross_minor) add('ledger_net_not_gross');
-    if (order.status === 'voided' && net > 0) add('ledger_net_positive_after_void');
+    if (!mixed && order.status === 'voided' && net > 0) add('ledger_net_positive_after_void');
     // Money kept for an order that never got a ticket, e.g. its offer paid again after a cancel.
-    if (['created', 'awaiting_payment', 'cancelled'].includes(order.status) && net > 0) add('paid_without_ticket');
+    if (!mixed && ['created', 'awaiting_payment', 'cancelled'].includes(order.status) && net > 0) add(order.is_upload ? 'paid_without_upload' : 'paid_without_ticket');
     return findings;
 }
 

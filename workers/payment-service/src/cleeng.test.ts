@@ -187,6 +187,7 @@ describe('Cleeng adapter in the service', () => {
     function service(cleeng: Partial<Env> = {}) {
         const db = sqliteD1();
         const view: View = async <T,>(_contract: string, method: string) => {
+            if (method === 'get_card_upload_fee') return '500' as T;
             if (method === 'get_publication') return { ...STREAM_PROFILE, publication_id: 'lp-job', price_usdc: '5000000', availability: 'ACTIVE', creator_id: 'creator.testnet' } as T;
             if (method === 'get_ticket') return null as T;
             throw new Error(`unexpected ${method}`);
@@ -212,6 +213,42 @@ describe('Cleeng adapter in the service', () => {
         };
         return { db, env, deps, open, wakes: () => wakes };
     }
+
+    it('requires the restricted upload key before checkout and applies a signed Cleeng sale and refund', async () => {
+        const { fetcher, sent } = cleengFetch();
+        const s = service();
+        const methods = ['issue_card_ticket', 'void_card_ticket'];
+        vi.stubGlobal('fetch', async (url: RequestInfo | URL, init: RequestInit) => {
+            if (!String(url).startsWith('https://rpc.example')) return fetcher(url, init);
+            const { params } = JSON.parse(String(init.body));
+            expect(params).toMatchObject({ request_type: 'view_access_key', finality: 'final', account_id: s.env.PAYMENT_OPERATOR_ID });
+            return Response.json({ result: { nonce: 1, block_height: 2, permission: { FunctionCall: {
+                method_names: methods, receiver_id: 'market.testnet', allowance: '50000000000000000000000',
+            } } } });
+        });
+        const open = async () => {
+            const req = new Request('https://pay.example/v1/card-uploads', { method: 'POST',
+                headers: { Origin: 'http://localhost:3000', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: ORDER_ID, job_id: 'lp-card', creator_id: 'f'.repeat(64), title: 'İlk film',
+                    expected_source_bytes: '10000000000', price_usdc: '7000000', profile_config_sha256: STREAM_PROFILE.profile_config_sha256 }) });
+            Object.defineProperty(req, 'cf', { value: { country: 'GB' } });
+            return handle(req, s.env, s.deps);
+        };
+        expect((await open()).status).toBe(503);
+        expect(sent).toHaveLength(0);
+        methods.push('issue_card_upload', 'void_card_upload');
+        expect(await (await open()).json()).toMatchObject({ status: 'awaiting_payment', checkout: { offer_id: OFFER } });
+        expect(await (await open()).json()).toMatchObject({ status: 'awaiting_payment', checkout: { offer_id: OFFER } });
+        expect(sent.filter(call => call.url.endsWith('/offers'))).toHaveLength(1);
+        const sale = () => signed(transactionCreated());
+        expect((await handle(await sale(), s.env, s.deps)).status).toBe(200);
+        expect((await handle(await sale(), s.env, s.deps)).status).toBe(200);
+        expect(await (await open()).json()).toMatchObject({ status: 'paid' });
+        const refund = await signed(paymentRefunded(), { deliveryId: 'refund-card-upload' });
+        expect((await handle(refund, s.env, s.deps)).status).toBe(200);
+        expect(await (await open()).json()).toMatchObject({ status: 'cancelled' });
+        expect((await s.db.prepare('SELECT kind FROM card_ledger ORDER BY occurred_at_ms').all()).results).toEqual([{ kind: 'sale' }, { kind: 'refund' }]);
+    });
 
     it('stays off without a sandbox configuration', async () => {
         for (const cleeng of [{ CLEENG_ENVIRONMENT: 'production' }, { CLEENG_ENVIRONMENT: undefined }, { CLEENG_WEBHOOK_SECRET: 'short' }]) {

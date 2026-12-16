@@ -48,7 +48,7 @@ function harness(options: { price?: string; cardEnabled?: boolean; provider?: bo
     };
     const provider: CardProvider = {
         name: 'test',
-        createOrder: async () => ({ providerOrderId: `po-${++orderCount}` }),
+        createOrder: async (input) => ({ providerOrderId: `po-${++orderCount}`, providerCustomerId: input.upload ? '2' : undefined }),
         parseWebhook: async (request) => {
             if (request.headers.get('x-test-signature') !== 'ok') throw new Error('invalid_webhook');
             return events.shift() ?? [];
@@ -692,12 +692,37 @@ describe('creator card uploads', () => {
         expect(chain.sent).toHaveLength(0);
     });
 
+    it('records one sale per Cleeng payment, including an extra payment for review', async () => {
+        const h = harness();
+        await h.call(path, { body });
+        for (const [delivery, payment] of [['a', '11'], ['b', '11'], ['c', '12']]) {
+            await applyCardEvent(h.db, 'test', { ...purchase(delivery, 'po-1', 550), providerCustomerId: '2', providerPaymentId: payment,
+                customerOrderId: body.order_id }, NOW);
+        }
+        expect((await h.db.prepare('SELECT kind FROM card_ledger').all()).results).toHaveLength(2);
+        const chain = chainSigner(h);
+        await operate(h, chain.sign);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('blocks a new session during the gap between payment binding and issuance', async () => {
+        const h = harness();
+        await h.call(path, { body });
+        await h.db.prepare("UPDATE card_orders SET provider_payment_id = '44' WHERE order_id = ?").bind(body.order_id).run();
+        const result = await h.call(path, { body });
+        expect(await result.json()).toMatchObject({ status: 'confirming' });
+        expect(h.orders()).toBe(1);
+    });
+
     it('closes an unpaid upload without allowing a late payment to issue it', async () => {
         const h = harness();
         await h.call(path, { body });
         const cancel = await h.call(path + '/' + body.order_id + '/cancel', { body: {} });
         expect(await cancel.json()).toMatchObject({ status: 'cancelled' });
-        expect(await applyCardEvent(h.db, 'test', purchase('late', 'po-1', 550), NOW)).toBe('order_not_open');
+        const late = { ...purchase('late', 'po-1', 550), providerPaymentId: '31', providerCustomerId: '2', customerOrderId: body.order_id };
+        expect(await applyCardEvent(h.db, 'test', late, NOW)).toBe('order_not_open');
+        expect(await h.db.prepare('SELECT kind, amount_minor FROM card_ledger WHERE order_id = ?').bind(body.order_id).first())
+            .toMatchObject({ kind: 'sale', amount_minor: 550 });
         expect(await status(h, body.order_id)).toMatchObject({ status: 'cancelled' });
     });
 

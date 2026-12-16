@@ -13,14 +13,15 @@ export async function uploadOperatorReady(config: PaymentConfig, card: CardConfi
     if (permission === 'FullAccess') return false;
     const { receiver_id, method_names, allowance } = permission.FunctionCall;
     return (allowance == null || BigInt(allowance) >= 21_000_000_000_000_000_000_000n)
-        && receiver_id === config.marketContractId && method_names.includes('issue_card_upload') && method_names.includes('void_card_upload')
-        && method_names.every(name => ['issue_card_upload', 'void_card_upload', 'issue_card_ticket', 'void_card_ticket'].includes(name));
+        && receiver_id === config.marketContractId
+        && [...method_names].sort().join(',') === 'issue_card_ticket,issue_card_upload,void_card_ticket,void_card_upload';
 }
 
 interface UploadOrder {
     order_id: string;
     upload_request: string;
     provider_order_id: string;
+    provider_payment_id: string | null;
     gross_minor: number;
     status: string;
     payment_reference_hmac: string;
@@ -48,7 +49,7 @@ export async function uploadOrderStatus(context: CardContext, id: string) {
 function publicUpload(row: UploadOrder) {
     const { job_id, creator_id, expected_source_bytes, title, price_usdc } = JSON.parse(row.upload_request);
     return { order_id: row.order_id, job_id, creator_id, expected_source_bytes, title, price_usdc, gross_minor: String(row.gross_minor),
-        currency: 'USD', status: row.status, payment_reference_hmac: row.payment_reference_hmac };
+        currency: 'USD', status: row.status === 'awaiting_payment' && row.provider_payment_id ? 'confirming' : row.status, payment_reference_hmac: row.payment_reference_hmac };
 }
 
 export async function openUploadOrder(context: CardContext, body: Record<string, unknown>) {
@@ -58,7 +59,7 @@ export async function openUploadOrder(context: CardContext, body: Record<string,
         OR (upload_request IS NOT NULL AND publication_id = ?) LIMIT 1`).bind(order_id, request.job_id).first<UploadOrder>();
     if (existing) {
         if (existing.order_id !== order_id || existing.upload_request !== encoded) throw new Error('purchase_pending');
-        if (existing.status !== 'awaiting_payment') return publicUpload(existing);
+        if (existing.status !== 'awaiting_payment' || existing.provider_payment_id) return publicUpload(existing);
     }
     const grossMinor = Number(uploadFeeMicro(BigInt(request.expected_source_bytes)) / 10_000n);
     const amount = await context.view<string>(context.config.marketContractId, 'get_card_upload_fee', { request, operator_id: context.card.operatorId });
@@ -84,5 +85,6 @@ export async function openUploadOrder(context: CardContext, body: Record<string,
         if (error instanceof Error && /UNIQUE/i.test(error.message)) throw new Error('purchase_pending');
         throw error;
     }
-    return { ...await uploadOrderStatus(context, order_id), checkout: offer.checkout };
+    const current = await uploadOrderStatus(context, order_id);
+    return current.status === 'awaiting_payment' ? { ...current, checkout: offer.checkout } : current;
 }

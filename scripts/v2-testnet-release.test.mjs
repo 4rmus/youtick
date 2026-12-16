@@ -414,8 +414,15 @@ test('card deploy: the operator key must be the function-call key, and the webho
     const written = await readFile(join(dir, 'r.json'), 'utf8');
     for (const secret of Object.values(CARD_SECRETS)) assert.ok(!written.includes(secret));
 
+    const withUploads = { FunctionCall: { ...CARD_KEY_SCOPE.FunctionCall,
+        method_names: ['issue_card_upload', 'issue_card_ticket', 'void_card_upload', 'void_card_ticket'] } };
+    await deployRelease({
+        sha: SHA, releaseDir: '/r', receiptPath: join(dir, 'uploads.json'), mode: 'acceptance', card: 'sandbox', env: env(CARD_SECRETS),
+        fetchImpl: fakeFetch({ card: 'sandbox', cardPermission: withUploads }).impl, sleep: async () => {}, makeRunner: fakeRunner([]),
+    });
     for (const [cardPermission, error] of [
         ['FullAccess', /card_operator_key_full_access/],
+        [{ FunctionCall: { ...CARD_KEY_SCOPE.FunctionCall, method_names: [...CARD_KEY_SCOPE.FunctionCall.method_names, 'issue_card_upload'] } }, /card_operator_key_scope/],
         [null, /card_operator_key_not_on_chain/],
         [{ FunctionCall: { ...CARD_KEY_SCOPE.FunctionCall, method_names: ['issue_card_ticket', 'void_card_ticket', 'refund_ticket'] } }, /card_operator_key_scope/],
         [{ FunctionCall: { ...CARD_KEY_SCOPE.FunctionCall, receiver_id: 'other.testnet' } }, /card_operator_key_scope/],
