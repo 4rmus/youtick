@@ -89,7 +89,8 @@ export async function handleCardWebhook(request: Request, context: CardContext):
     try {
         events = await context.provider.parseWebhook(request);
     } catch (error) {
-        return cardError(error instanceof Error && error.message === 'invalid_webhook' ? error : new Error('invalid_webhook'));
+        if (error instanceof Error && error.message === 'invalid_webhook_payload') return json({ error: error.message }, 422);
+        return json({ error: 'invalid_webhook' }, 401);
     }
     try {
         let wake = false;

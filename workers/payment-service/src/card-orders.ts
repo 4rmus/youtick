@@ -169,10 +169,11 @@ export async function createCardOrder(context: Context, input: OrderRequest): Pr
     };
     try {
         await context.db.prepare(`INSERT INTO card_orders (order_id, provider, provider_order_id, payment_reference_hmac, publication_id,
-            creator_id, ticket_id, ticket_public_key, consent_version, gross_minor, currency, status, created_at_ms, updated_at_ms)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?)`)
+            creator_id, ticket_id, ticket_public_key, consent_version, gross_minor, currency, status, created_at_ms, updated_at_ms, provider_customer_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?)`)
             .bind(row.order_id, row.provider, row.provider_order_id, row.payment_reference_hmac, row.publication_id, row.creator_id,
-                row.ticket_id, row.ticket_public_key, row.consent_version, row.gross_minor, row.currency, context.nowMs, context.nowMs).run();
+                row.ticket_id, row.ticket_public_key, row.consent_version, row.gross_minor, row.currency, context.nowMs, context.nowMs,
+                providerOrder.providerCustomerId ?? null).run();
     } catch (error) {
         if (error instanceof Error && /UNIQUE/i.test(error.message)) fail('ticket_key_used');
         throw error;

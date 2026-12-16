@@ -22,8 +22,8 @@ function cleengFetch(overrides: Partial<Record<'offers' | 'customers' | 'sso', R
     const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         sent.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()), body: JSON.parse(String(init?.body)) });
-        if (url.endsWith('/3.1/offers')) return overrides.offers ?? Response.json({ id: OFFER, longId: OFFER, type: 'vod' });
-        if (url.endsWith('/3.1/customers')) return overrides.customers ?? Response.json({ success: true, data: { id: 332442553, externalId: ORDER_ID } });
+        if (url.endsWith('/3.1/offers')) return overrides.offers ?? Response.json({ id: OFFER, longId: OFFER, type: 'vod', price: { amount: 5, currency: 'USD', taxIncluded: false } });
+        if (url.endsWith('/3.1/customers')) return overrides.customers ?? Response.json({ success: true, data: { id: 332442553, externalId: sent.at(-1)?.body.externalId } });
         if (url.endsWith('/sso/auths')) return overrides.sso ?? Response.json({ responseData: { jwt: 'jwt-value', refreshToken: 'refresh-value' }, errors: [] });
         return new Response('not found', { status: 404 });
     }) as typeof fetch;
@@ -67,6 +67,7 @@ describe('Cleeng amounts', () => {
         expect(minorUnits('10.0000')).toBe(1000);
         expect(minorUnits('5.01')).toBe(501);
         expect(minorUnits('5.015')).toBeNull();
+        expect(minorUnits(5.00001)).toBeNull();
         expect(minorUnits(-1)).toBeNull();
         expect(minorUnits('1e3')).toBeNull();
         expect(minorUnits(null)).toBeNull();
@@ -77,14 +78,38 @@ describe('Cleeng orders', () => {
     it('makes an offer, a per-order customer and a checkout session', async () => {
         const { sent, fetcher } = cleengFetch();
         const result = await cleengProvider(CONFIG, { fetcher }).createOrder({ orderId: ORDER_ID, publicationId: 'lp-job', grossMinor: 500, currency: 'USD', country: 'GB' });
-        expect(result).toEqual({ providerOrderId: OFFER, checkout: { provider: 'cleeng', environment: 'sandbox', publisher_id: CONFIG.publisherId, jwt: 'jwt-value', refresh_token: 'refresh-value', offer_id: OFFER } });
+        expect(result).toEqual({ providerOrderId: OFFER, providerCustomerId: '332442553', checkout: { provider: 'cleeng', environment: 'sandbox', publisher_id: CONFIG.publisherId, jwt: 'jwt-value', refresh_token: 'refresh-value', offer_id: OFFER } });
         expect(sent.map((request) => request.url)).toEqual([
             'https://api.sandbox.cleeng.com/3.1/offers', 'https://api.sandbox.cleeng.com/3.1/customers', 'https://mediastoreapi-sandbox.cleeng.com/sso/auths',
         ]);
         expect(sent.every((request) => request.headers['x-publisher-token'] === CONFIG.publisherToken)).toBe(true);
+        expect(sent[0].body.countryCode).toBe('US');
         expect(sent[0].body).toMatchObject({ type: 'vod', price: { amount: 5, currency: 'USD' }, externalProperties: { order_id: ORDER_ID, publication_id: 'lp-job' } });
         expect(sent[1].body).toEqual({ email: `${ORDER_ID}@buyers.youtick.invalid`, externalId: ORDER_ID, locale: 'en_US', country: 'GB', currency: 'USD' });
         expect(sent[2].body).toEqual({ email: `${ORDER_ID}@buyers.youtick.invalid` });
+    });
+
+    it('binds a tax-exclusive USD offer to the full id without changing the customer country', async () => {
+        const offer = { id: 'R123456789', longId: 'R123456789_US', price: { amount: 5, currency: 'USD', taxIncluded: false } };
+        const { sent, fetcher } = cleengFetch({ offers: Response.json(offer) });
+        const result = await cleengProvider(CONFIG, { fetcher }).createOrder({
+            orderId: ORDER_ID, publicationId: 'lp-job', grossMinor: 500, currency: 'USD', country: 'TR',
+        });
+        expect(sent[0].body.countryCode).toBe('US');
+        expect(sent[1].body.country).toBe('TR');
+        expect(result.providerOrderId).toBe(offer.longId);
+        expect(result.checkout?.offer_id).toBe(offer.longId);
+        for (const invalid of [
+            { longId: 'R987654321_US' }, { longId: 'R123456789_GB' },
+            { price: { ...offer.price, amount: 4.1667 } }, { price: { ...offer.price, currency: 'EUR' } },
+            { price: { ...offer.price, taxIncluded: true } }, { price: undefined },
+        ]) {
+            const stub = cleengFetch({ offers: Response.json({ ...offer, ...invalid }) });
+            await expect(cleengProvider(CONFIG, { fetcher: stub.fetcher }).createOrder({
+                orderId: ORDER_ID, publicationId: 'lp-job', grossMinor: 500, currency: 'USD', country: 'TR',
+            })).rejects.toThrow('provider_unavailable');
+            expect(stub.sent).toHaveLength(1);
+        }
     });
 
     it('refuses an unknown buyer country before calling Cleeng', async () => {
@@ -100,6 +125,7 @@ describe('Cleeng orders', () => {
         const input = { orderId: ORDER_ID, publicationId: 'lp-job', grossMinor: 500, currency: 'USD', country: 'GB' };
         for (const overrides of [
             { offers: new Response('{}', { status: 500 }) }, { offers: Response.json({ id: 'not-an-offer' }) },
+            { customers: Response.json({ data: { id: 332442553, externalId: 'another-order' } }) },
             { customers: Response.json({ success: false }) }, { sso: Response.json({ responseData: {} }) },
         ]) {
             const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -115,6 +141,8 @@ describe('Cleeng webhooks', () => {
     it('maps transactionCreated to a purchase at the offer price', async () => {
         expect(await provider.parseWebhook(await signed(transactionCreated()))).toEqual([{
             providerEventId: '6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:0', kind: 'purchase', providerOrderId: OFFER,
+            alternateProviderOrderId: 'S229081230', customerOrderId: ORDER_ID,
+            providerCustomerId: '332442553', providerPaymentId: '1536331075',
             amountMinor: 500, currency: 'USD', occurredAtMs: 1_628_085_830_000,
         }]);
     });
@@ -122,6 +150,8 @@ describe('Cleeng webhooks', () => {
     it('maps paymentRefunded to a refund whose currency the report settles later', async () => {
         expect(await provider.parseWebhook(await signed(paymentRefunded()))).toEqual([{
             providerEventId: '6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:0', kind: 'refund', providerOrderId: OFFER,
+            alternateProviderOrderId: 'S229081230',
+            providerCustomerId: '332442553', providerPaymentId: '1536331075',
             amountMinor: 400, currency: UNKNOWN_CURRENCY, occurredAtMs: NOW,
         }]);
     });
@@ -199,7 +229,7 @@ describe('Cleeng adapter in the service', () => {
         }), s.env, s.deps);
         expect(await refreshed.json()).toMatchObject({ order_id: order.order_id, checkout: { offer_id: OFFER, jwt: 'jwt-value' } });
 
-        const paid = await handle(await signed(transactionCreated(), { deliveryId: 'a0000000-0000-4000-8000-000000000001' }), s.env, s.deps);
+        const paid = await handle(await signed(transactionCreated({ customerExternalId: order.order_id }), { deliveryId: 'a0000000-0000-4000-8000-000000000001' }), s.env, s.deps);
         expect(await paid.json()).toEqual({ received: 1 });
         expect(await s.db.prepare('SELECT status FROM card_orders WHERE order_id = ?').bind(order.order_id).first()).toEqual({ status: 'paid' });
 
@@ -215,6 +245,90 @@ describe('Cleeng adapter in the service', () => {
             method: 'POST', headers: { Origin: 'http://localhost:3000', 'Content-Type': 'application/json' }, body: '{}',
         }), s.env, s.deps);
         expect(closed.status).toBe(409);
+    });
+
+    it('distinguishes authenticated price errors from bad signatures and never pays either', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            vi.stubGlobal('fetch', cleengFetch().fetcher);
+            const s = service();
+            await s.open();
+            const body = transactionCreated({ offerPrice: '4.1667' });
+            expect((await handle(await signed(body, { secret: 'another-test-secret' }), s.env, s.deps)).status).toBe(401);
+            expect((await handle(await signed(body), s.env, s.deps)).status).toBe(422);
+            expect(warn).toHaveBeenCalledWith(JSON.stringify({ event: 'card_webhook_rejected', reason: 'offer_price' }));
+            expect(JSON.stringify(warn.mock.calls)).not.toMatch(/4\.1667|invalid|@|whsec_|229081230/);
+            expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'created' });
+            expect(s.wakes()).toBe(0);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    it('matches a short purchase and localized refund to one order, without crossing countries', async () => {
+        vi.stubGlobal('fetch', cleengFetch({ offers: Response.json({
+            id: 'R123456789', longId: 'R123456789_US', price: { amount: 5, currency: 'USD', taxIncluded: false },
+        }) }).fetcher);
+        const s = service();
+        const order = await (await s.open('TR')).json() as Record<string, string>;
+        const post = async (body: unknown, deliveryId: string) => handle(await signed(body, { deliveryId }), s.env, s.deps);
+        const check = async () => s.db.prepare('SELECT status FROM card_orders').first();
+        await post(transactionCreated({ offerId: 'R123456789', customerExternalId: 'f'.repeat(32) }), 'other-customer');
+        expect(await check()).toEqual({ status: 'created' });
+        await post(transactionCreated({ offerId: 'R123456789', customerExternalId: order.order_id }), 'purchase-1');
+        expect(await check()).toEqual({ status: 'paid' });
+        await post(paymentRefunded({ offerId: 'R123456789_GB' }), 'other-country');
+        await post(paymentRefunded({ offerId: 'R123456789_US', paymentId: 1000000001 }), 'other-payment');
+        await post(paymentRefunded({ offerId: 'R123456789_US', customerId: 999999999 }), 'wrong-customer');
+        expect(await check()).toEqual({ status: 'paid' });
+        await s.db.prepare("UPDATE card_orders SET status='issued'").run();
+        const refund = paymentRefunded({ offerId: 'R123456789_US', amount: '218.88' });
+        await post(refund, 'refund-1');
+        await post(refund, 'refund-1');
+        expect(await check()).toEqual({ status: 'void_pending' });
+        expect((await s.db.prepare('SELECT kind FROM card_ledger ORDER BY occurred_at_ms').all()).results)
+            .toEqual([{ kind: 'sale' }, { kind: 'refund' }]);
+        expect(s.wakes()).toBe(2);
+    });
+
+    it('rechecks a racing sale before processing the refund for the same payment', async () => {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const s = service();
+        await s.open();
+        // The sale commits after the refund read, before it can bind the payment.
+        await s.db.prepare(`CREATE TRIGGER sale_first BEFORE UPDATE OF provider_payment_id ON card_orders
+            WHEN NEW.status = 'created' BEGIN
+                UPDATE card_orders SET provider_payment_id=NEW.provider_payment_id, status='paid' WHERE order_id=NEW.order_id;
+                SELECT RAISE(IGNORE);
+            END`).run();
+        await handle(await signed(paymentRefunded()), s.env, s.deps);
+        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'cancelled' });
+    });
+
+    it('does not let a refund claim a paid legacy ticket without a payment binding', async () => {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const s = service();
+        await s.open();
+        await s.db.prepare("UPDATE card_orders SET status='issued', provider_customer_id=NULL").run();
+        await handle(await signed(paymentRefunded()), s.env, s.deps);
+        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'issued' });
+        expect(s.wakes()).toBe(0);
+    });
+
+    it('resolves legacy short IDs only if unambiguous', async () => {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const s = service();
+        const first = await (await s.open()).json() as Record<string, string>;
+        await s.db.prepare("UPDATE card_orders SET provider_order_id='S229081230', provider_customer_id=NULL, payment_reference_hmac=?").bind('a'.repeat(64)).run();
+        expect((await s.open()).status).toBe(201);
+        const refund = paymentRefunded();
+        await handle(await signed(refund, { deliveryId: 'ambiguous-1' }), s.env, s.deps);
+        expect(s.wakes()).toBe(0);
+        await s.db.prepare("UPDATE card_orders SET provider_order_id='S987654321_US' WHERE order_id != ?").bind(first.order_id).run();
+        await handle(await signed(refund, { deliveryId: 'unambiguous-2' }), s.env, s.deps);
+        expect(await s.db.prepare('SELECT status FROM card_orders WHERE order_id = ?').bind(first.order_id).first())
+            .toEqual({ status: 'cancelled' });
+        expect(s.wakes()).toBe(1);
     });
 
     it('refuses an order without a buyer country', async () => {

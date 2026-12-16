@@ -1,8 +1,4 @@
-// Card path (roadmap E8.1): the Cleeng adapter. Written from Cleeng's public documentation (read
-// 2026-10-15); nothing here has met the sandbox yet (EXTERNAL_NOT_RUN), so every field mapping is a
-// documented shape, not an observed one.
-//
-// Cleeng's webhooks carry no order id, so each youtick order gets its own `vod` offer at the
+// Each youtick order gets its own `vod` offer at the
 // order's price and the offer id is the provider order id: `transactionCreated` and
 // `paymentRefunded` both name the offer. Each order also gets its own customer under an `.invalid`
 // address (`<order id>@buyers.youtick.invalid`, externalId = order id), so youtick never sends or
@@ -27,6 +23,8 @@ export interface CleengConfig {
 }
 
 const OFFER_ID = /^[A-Z][0-9]{6,12}(_[A-Z]{2})?$/;
+// The signed USD offer is a subtotal. Cleeng adds local taxes for the buyer at checkout.
+const USD_BASE_COUNTRY = 'US';
 const DELIVERY_ID = /^[A-Za-z0-9-]{8,64}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 /** Never a real country: unknown, Tor and Cloudflare's own codes. */
@@ -39,13 +37,23 @@ function fail(code: string): never {
     throw new Error(code);
 }
 
+function rejectWebhook(reason: 'signature' | 'delivery' | 'publisher' | 'json' | 'data' | 'offer_id' | 'offer_price' | 'offer_currency' | 'customer' | 'payment' | 'refund_amount'): never {
+    console.warn(JSON.stringify({ event: 'card_webhook_rejected', reason }));
+    fail(['signature', 'delivery', 'publisher'].includes(reason) ? 'invalid_webhook' : 'invalid_webhook_payload');
+}
+
+function numericId(value: unknown): string | null {
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+    return typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) ? value : null;
+}
+
 export function buyerEmail(orderId: string): string {
     return `${orderId}@buyers.youtick.invalid`;
 }
 
 /** A Cleeng amount (major units, number or string such as "10.0000") as whole minor units, or null. */
 export function minorUnits(value: unknown): number | null {
-    const text = typeof value === 'number' ? (Number.isFinite(value) ? value.toFixed(4) : '') : typeof value === 'string' ? value.trim() : '';
+    const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
     const match = /^([0-9]{1,9})(?:\.([0-9]{1,6}))?$/.exec(text);
     if (!match) return null;
     const fraction = (match[2] ?? '').padEnd(6, '0');
@@ -99,9 +107,10 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
         async createOrder(input) {
             if (!COUNTRY.test(input.country ?? '') || NOT_A_COUNTRY.has(input.country!)) fail('buyer_country_unknown');
             if (!Number.isSafeInteger(input.grossMinor) || input.grossMinor <= 0 || input.currency !== 'USD') fail('invalid_request');
-            const offer = await call<{ id?: unknown }>(`${hosts.core}/offers`, {
+            const offer = await call<{ id?: unknown; longId?: unknown; price?: { amount?: unknown; currency?: unknown; taxIncluded?: unknown } }>(`${hosts.core}/offers`, {
                 title: `youtick ticket ${input.publicationId}`.slice(0, 70),
                 type: 'vod',
+                countryCode: USD_BASE_COUNTRY,
                 price: { amount: input.grossMinor / 100, currency: input.currency },
                 // Access is the ticket on NEAR; Cleeng's own entitlement is not used. The documented
                 // minimum unit for `vod` is an hour.
@@ -109,11 +118,16 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
                 externalProperties: { order_id: input.orderId, publication_id: input.publicationId },
             });
             if (typeof offer.id !== 'string' || !OFFER_ID.test(offer.id)) fail('provider_unavailable');
-            const customer = await call<{ data?: { id?: unknown } }>(`${hosts.core}/customers`, {
+            const fullId = `${offer.id.split('_')[0]}_${USD_BASE_COUNTRY}`;
+            if (offer.longId !== fullId || (offer.id.includes('_') && offer.id !== fullId)) fail('provider_unavailable');
+            if (offer.price?.taxIncluded !== false || offer.price.currency !== input.currency
+                || minorUnits(offer.price.amount) !== input.grossMinor) fail('provider_unavailable');
+            const customer = await call<{ data?: { id?: unknown; externalId?: unknown } }>(`${hosts.core}/customers`, {
                 email: buyerEmail(input.orderId), externalId: input.orderId, locale: 'en_US', country: input.country, currency: input.currency,
             });
-            if (!Number.isSafeInteger(customer.data?.id)) fail('provider_unavailable');
-            return { providerOrderId: offer.id, checkout: { ...await session(input.orderId), offer_id: offer.id } };
+            const providerCustomerId = numericId(customer.data?.id);
+            if (!providerCustomerId || (customer.data?.externalId != null && customer.data.externalId !== input.orderId)) fail('provider_unavailable');
+            return { providerOrderId: fullId, providerCustomerId, checkout: { ...await session(input.orderId), offer_id: fullId } };
         },
 
         async checkoutSession(orderId, providerOrderId) {
@@ -123,36 +137,43 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
         async parseWebhook(request) {
             const raw = await request.text();
             if (raw.length > 64 * 1024 || !await verifyCleengSignature(raw, request.headers.get('x-webhook-signature'), config.webhookSecret)) {
-                fail('invalid_webhook');
+                rejectWebhook('signature');
             }
             const deliveryId = request.headers.get('x-webhook-delivery-id') ?? '';
             let envelope: { broadcasterId?: unknown; topic?: unknown; data?: Record<string, unknown> };
             try {
                 envelope = JSON.parse(raw);
             } catch {
-                fail('invalid_webhook');
+                rejectWebhook('json');
             }
-            if (!DELIVERY_ID.test(deliveryId) || String(envelope.broadcasterId) !== config.publisherId || typeof envelope.data !== 'object' || !envelope.data) {
-                fail('invalid_webhook');
-            }
+            if (!DELIVERY_ID.test(deliveryId)) rejectWebhook('delivery');
+            if (String(envelope?.broadcasterId) !== config.publisherId) rejectWebhook('publisher');
+            if (typeof envelope.data !== 'object' || !envelope.data) rejectWebhook('data');
+            if (envelope.topic !== 'transactionCreated' && envelope.topic !== 'paymentRefunded') return [];
             const data = envelope.data;
-            const offerId = typeof data.offerId === 'string' && OFFER_ID.test(data.offerId) ? data.offerId : null;
-            const base = { providerEventId: `${deliveryId}:0`, providerOrderId: offerId ?? '' };
+            const offerId = data.offerId;
+            if (typeof offerId !== 'string' || !OFFER_ID.test(offerId)) rejectWebhook('offer_id');
+            const providerCustomerId = numericId(data.customerId);
+            const providerPaymentId = numericId(data.paymentId);
+            if (!providerCustomerId) rejectWebhook('customer');
+            if (!providerPaymentId) rejectWebhook('payment');
+            // Older orders stored only the short ID. Never substitute one country suffix for another.
+            const alternateProviderOrderId = offerId.includes('_') ? offerId.split('_')[0] : `${offerId}_${USD_BASE_COUNTRY}`;
+            const base = { providerEventId: `${deliveryId}:0`, providerOrderId: offerId, alternateProviderOrderId, providerCustomerId, providerPaymentId };
             if (envelope.topic === 'transactionCreated') {
                 // The offer's own price and currency are what the ticket key signed; the charged
                 // amount may be in the buyer's currency and include tax (transactionPriceInclTax).
                 const amountMinor = minorUnits(data.offerPrice);
                 const currency = typeof data.offerCurrency === 'string' ? data.offerCurrency : '';
-                if (!offerId || amountMinor === null || amountMinor <= 0 || !/^[A-Z]{3}$/.test(currency)) fail('invalid_webhook');
-                return [{ ...base, kind: 'purchase', amountMinor, currency, occurredAtMs: seconds(data.transactionDate, now()) } satisfies CardEvent];
+                if (amountMinor === null || amountMinor <= 0) rejectWebhook('offer_price');
+                if (!/^[A-Z]{3}$/.test(currency)) rejectWebhook('offer_currency');
+                const customerOrderId = data.customerExternalId ?? undefined;
+                if (customerOrderId !== undefined && (typeof customerOrderId !== 'string' || !/^[a-f0-9]{32}$/.test(customerOrderId))) rejectWebhook('customer');
+                return [{ ...base, customerOrderId, kind: 'purchase', amountMinor, currency, occurredAtMs: seconds(data.transactionDate, now()) } satisfies CardEvent];
             }
-            if (envelope.topic === 'paymentRefunded') {
-                const amountMinor = minorUnits(data.amount);
-                if (!offerId || amountMinor === null || amountMinor <= 0) fail('invalid_webhook');
-                return [{ ...base, kind: 'refund', amountMinor, currency: UNKNOWN_CURRENCY, occurredAtMs: now() } satisfies CardEvent];
-            }
-            // Every other topic is acknowledged and ignored; chargebacks have no webhook at all.
-            return [];
+            const amountMinor = minorUnits(data.amount);
+            if (amountMinor === null || amountMinor <= 0) rejectWebhook('refund_amount');
+            return [{ ...base, kind: 'refund', amountMinor, currency: UNKNOWN_CURRENCY, occurredAtMs: now() } satisfies CardEvent];
         },
     };
 }
