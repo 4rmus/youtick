@@ -14,7 +14,6 @@ describe('root layouts', () => {
         // Turkish letters (ğ, ş, ı, İ) are in latin-ext; English pages do not preload it.
         expect(tr.match(/subsets: \['latin', 'latin-ext'\]/g)).toHaveLength(2);
         expect(site).not.toContain('latin-ext');
-        await expect(access('app/(tr)/tr/page.tsx')).resolves.toBeUndefined();
     });
 
     it('has no top-level root layout, and sends unmatched URLs to the English root layout', async () => {

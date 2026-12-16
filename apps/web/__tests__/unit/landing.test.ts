@@ -2,7 +2,6 @@ import { access, readFile, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import TermsPage from '@/app/(site)/terms/page';
 import { describe, expect, it, vi } from 'vitest';
 import { LandingPage } from '@/components/landing/LandingPage';
 import {
@@ -255,15 +254,6 @@ describe('bilingual landing', () => {
         ].map((parts) => parts.join(''));
 
         for (const term of retiredTerms) expect(copy).not.toContain(term);
-    });
-
-    it('keeps the terms free of the provider name, USDC and the pilot', () => {
-        const terms = renderToStaticMarkup(React.createElement(TermsPage));
-        expect(terms).toContain('your statutory rights as a consumer');
-        expect(terms).toContain('pending review by our legal counsel');
-        expect(terms).toContain('our card payment provider processes the payment as reseller (merchant of record)');
-        expect(terms).not.toMatch(/cleeng|USDC|pilot|testnet|test tokens|non-refundable|14-day beta/i);
-        expect(terms).toContain('mailto:contact@youtick.net');
     });
 
     it('ships the Turkish static routes, locale alternates, and the hero image', async () => {

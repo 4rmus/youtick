@@ -65,7 +65,8 @@ describe('terms draft', () => {
         const html = renderToStaticMarkup(React.createElement(TermsPage));
         expect(html).not.toContain('id="v1-pilot"');
         expect(html).not.toContain('id="test-tokens"');
-        expect(terms).not.toMatch(/pilot|testnet|test tokens/i);
+        expect(terms).not.toMatch(/pilot|testnet|test tokens|non-refundable|14-day beta/i);
+        expect(html).toContain('mailto:contact@youtick.net');
         expectNoNeverUsedClaims(terms);
     });
 });

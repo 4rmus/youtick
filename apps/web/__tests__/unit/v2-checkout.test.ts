@@ -180,8 +180,8 @@ describe('NEAR Auth checkout', () => {
         const noId = harness({ relayer: [[202, { state: 'signing' }]] });
         await expect(noId.run()).rejects.toThrow('purchase_pending');
         expect(noId.requests.filter((r) => r.url.startsWith('https://relayer.test/'))).toHaveLength(1);
-        const refunded = harness({ ticketAfter: 100 });
-        await expect(refunded.run()).rejects.toThrow(CheckoutError);
-        await expect(harness({ ticketAfter: 100 }).run()).rejects.toThrow('purchase_not_confirmed');
+        const unconfirmed = harness({ ticketAfter: 100 }).run();
+        await expect(unconfirmed).rejects.toThrow(CheckoutError);
+        await expect(unconfirmed).rejects.toThrow('purchase_not_confirmed');
     });
 });
