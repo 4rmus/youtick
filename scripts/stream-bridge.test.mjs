@@ -50,3 +50,15 @@ test('the protected operations share one credential source and the current Bridg
         assert.match(read('scripts/' + file + '.mjs'), /bridgeHost\(\)/);
     }
 });
+
+test('only the incumbent is a release target while the new namespace is isolated', () => {
+    const config = read(BRIDGE.dir + '/wrangler.candidate.toml');
+    assert.match(config, /^name = "youtick-stream-bridge-v2-testnet"$/m);
+    assert.match(config, /^class_name = "StreamControl"$/m);
+    assert.match(config, /^new_sqlite_classes = \["StreamControl"\]$/m);
+    assert.match(config, /^workers_dev = false$/m);
+    assert.match(config, /^preview_urls = false$/m);
+    assert.doesNotMatch(config, /livepeer|(?:enabled\s*=\s*"true"|\[triggers\]|\[\[queues|\[\[d1_databases|^routes?\s*=|_TOKEN|_SECRET|_PRIVATE_KEY)/im);
+    assert.doesNotMatch(read('.github/workflows/deploy-v2-testnet-bridge.yml'), /candidate\.toml|youtick-stream-bridge-v2-testnet/);
+    assert.match(read('.github/workflows/ci.yml'), /wrangler deploy --dry-run --config wrangler\.candidate\.toml/);
+});

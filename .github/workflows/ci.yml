@@ -304,6 +304,7 @@ jobs:
       - run: npm run test:provider-canary
       - run: npm run check
       - run: npx wrangler deploy --dry-run
+      - run: npx wrangler deploy --dry-run --config wrangler.candidate.toml
 
   relayer:
     name: Relayer

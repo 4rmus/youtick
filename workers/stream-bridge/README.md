@@ -6,6 +6,18 @@ bindings and wire labels are retained for deployed infrastructure. Only `MARKET_
 serves application requests. All other configurations report the retired status at
 `/__health` and return 404 on application routes.
 
+## Deployment identities
+
+The protected workflow bundles `src/index.ts` for the existing Worker. Keep its
+SQLite class alias and migration tag while its objects own the operation ledger.
+`src/storage-compatibility.ts` and `protocol/paid-media-v1/compatibility.ts`
+pin stored, hashed and signed bytes for existing jobs and clients.
+
+The separate `wrangler.candidate.toml` builds `youtick-stream-bridge-v2-testnet`.
+It has no public route, signing authority, scheduler or payment database. Its
+entry point accepts only a health read. CI builds this target offline. No
+deployment workflow selects it. Never point queue checks at an empty candidate.
+
 ## Media provider boundary
 
 The sole adapter is `CloudflareStreamProvider`. No Studio credentials are needed.

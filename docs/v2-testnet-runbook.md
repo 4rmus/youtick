@@ -239,6 +239,28 @@ operator epoch. Verify the old version ID and closed health before proceeding.
 Production promotion still verifies retained Preview artifacts against the
 exact lock path and bytes from their own SHA.
 
+### Stream Bridge migration
+
+The new `youtick-stream-bridge-v2-testnet` target uses `StreamControl` in a
+separate namespace. The current change builds only a closed candidate. No
+release input selects it. The live handoff requires a separate reviewed change.
+
+1. Verify the existing closed release, resolve the four records, retain its
+   `APPLIED` receipt and obtain a fresh six-zero report from the original Worker.
+2. Inventory published and pending jobs, reservations, replay protection,
+   admission limits, operator nonces and alarms. Prove continuity with a
+   reviewed state transfer or a supported namespace migration. Preserve the
+   original receipt and verify old paid upload recovery with no new fee.
+3. Keep the old signer and cron inactive before giving the successor any
+   authority. Validate the operator, Market, epoch, Stream customer and origins.
+   The relayer and payment service must retain their separate permissions.
+4. Coordinate the single webhook and the app origin with the protected cutover.
+   Check signed delivery, duplicate events, resumable upload, publication,
+   authorized playback and access denial before retiring the predecessor.
+5. On failure close the successor first. Reconcile writes and restore only
+   the reviewed version and matching bindings. Do not delete the old namespace
+   or enable two signers, even during rollback.
+
 ### NEAR Auth creators (E5b, decision D11)
 
 A creator who signed in with Google or a passkey uploads from their implicit account: the fee
