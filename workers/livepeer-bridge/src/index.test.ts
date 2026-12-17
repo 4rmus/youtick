@@ -1140,6 +1140,15 @@ describe('V2 Bridge controls', () => {
                 }),
             });
         }
+        for (const [method, idempotencyKey] of [
+            ['mark_watched', 'a'.repeat(64) + ':mark-watched'],
+            ['release_expired', 'release:' + 'b'.repeat(64)],
+        ]) {
+            operatorState.values.set('outbox:' + idempotencyKey, {
+                schema: 'youtick.livepeer-operator-outbox.v1', state: 'BROADCAST', method,
+                idempotencyKey, payloadSha256: 'c'.repeat(64), createdAtMs: now,
+            });
+        }
         operatorState.values.set('outbox:unknown-method', {
             schema: 'youtick.livepeer-operator-outbox.v1',
             state: 'PENDING',
@@ -1172,7 +1181,7 @@ describe('V2 Bridge controls', () => {
 
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({
-            totalRecords: 5,
+            totalRecords: 7,
             invalidRecords: 1,
             confirmedRecords: 2,
             committedRecords: 2,

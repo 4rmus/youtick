@@ -7,12 +7,13 @@ import {
     ACCOUNT_ID_PATTERN,
     IDENTIFIER_PATTERN,
     NEUTRAL_OUTBOX_METHODS,
+    EPHEMERAL_OUTBOX_METHODS,
 } from './constants';
 import { isHttpsUrl } from './helpers';
 
 const TESTNET_USDC_CONTRACT_ID = '3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af';
 const MAINNET_USDC_CONTRACT_ID = '17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1';
-const MARKET_V2_OUTBOX_METHODS = new Set<OutboxMethod>([...NEUTRAL_OUTBOX_METHODS, 'mark_watched', 'release_expired']);
+const MARKET_V2_OUTBOX_METHODS = new Set<OutboxMethod>([...NEUTRAL_OUTBOX_METHODS, ...EPHEMERAL_OUTBOX_METHODS]);
 const NEUTRAL_PROFILE_ID = 'paid-media-v1' satisfies MediaProfileId;
 
 export function isMarketV2(env: Env): boolean {

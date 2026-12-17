@@ -11,6 +11,7 @@ import {
     SHA256_PATTERN,
     IDEMPOTENCY_PATTERN,
     OUTBOX_METHODS,
+    EPHEMERAL_OUTBOX_METHODS,
 } from './constants';
 import { formatLog, canonicalJson, sha256Hex, safeErrorCode, json } from './helpers';
 import { validOperatorArchiveConfig } from './config';
@@ -36,7 +37,8 @@ function validOperatorOutboxRecord(key: string, value: unknown): value is Operat
     const record = value as Partial<OperatorRecord>;
     if (record.schema !== 'youtick.livepeer-operator-outbox.v1'
         || !['PENDING', 'RESERVED', 'SIGNED', 'BROADCAST', 'CONFIRMED'].includes(record.state || '')
-        || !OUTBOX_METHODS.has(record.method as OutboxMethod)
+        || (!OUTBOX_METHODS.has(record.method as OutboxMethod)
+            && !(record.state !== 'CONFIRMED' && EPHEMERAL_OUTBOX_METHODS.has(record.method as OutboxMethod)))
         || typeof record.idempotencyKey !== 'string'
         || !IDEMPOTENCY_PATTERN.test(record.idempotencyKey)
         || key !== `outbox:${record.idempotencyKey}`

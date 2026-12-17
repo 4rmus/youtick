@@ -34,5 +34,8 @@ export const V1_OUTBOX_METHODS = new Set<OutboxMethod>([
     'suspend_livepeer_sales',
 ]);
 export const NEUTRAL_OUTBOX_METHODS = new Set<OutboxMethod>(['finalize_publication', 'suspend_sales']);
-// Env-less record validity: records of either generation stay valid in storage and status reads.
+// Per-ticket settlements: the chain is the durable record, so confirmed records are deleted and
+// never archived (the operator object's record budget must not grow with tickets).
+export const EPHEMERAL_OUTBOX_METHODS = new Set<OutboxMethod>(['mark_watched', 'release_expired']);
+// Publication methods accepted by the job outbox across both generations.
 export const OUTBOX_METHODS = new Set<OutboxMethod>([...V1_OUTBOX_METHODS, ...NEUTRAL_OUTBOX_METHODS]);

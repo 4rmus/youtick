@@ -21,6 +21,7 @@ import {
     IDEMPOTENCY_PATTERN,
     PROVIDER_ID_PATTERN,
     OUTBOX_METHODS,
+    EPHEMERAL_OUTBOX_METHODS,
 } from './constants';
 import {
     formatLog,
@@ -79,9 +80,6 @@ const MARK_WATCHED_GAS = 100_000_000_000_000n;
 const RELEASE_EXPIRED_GAS = 150_000_000_000_000n;
 const RELEASE_BATCH_SIZE = 25;
 const ESCROW_RELEASE_MS = 30 * 24 * 60 * 60 * 1000;
-// Per-ticket settlements: the chain is the durable record, so confirmed records are deleted and
-// never archived (the operator object's record budget must not grow with tickets).
-const EPHEMERAL_OUTBOX_METHODS = new Set<OutboxMethod>(['mark_watched', 'release_expired']);
 const TICKET_ID_PATTERN = /^[0-9a-f]{64}$/;
 
 export async function enqueueSalesSuspension(
