@@ -1318,6 +1318,16 @@ describe('closed testnet queue check', () => {
         method, headers: { Authorization: `Bearer ${token}` },
     });
 
+    it('does not run a previous Market job alarm against the current Market', async () => {
+        const state = createState();
+        state.values.set('job:v1', { provider: 'stream', network: 'testnet', contractId: 'previous.testnet',
+            state: 'ONCHAIN_PUBLISHED', publication: {}, jobId: 'old-job', generation: 1 });
+        const before = structuredClone([...state.values]);
+        await new LivepeerControl(state.state, createEnv()).alarm();
+        expect([...state.values]).toEqual(before);
+        expect(state.alarms).toEqual([]);
+    });
+
     it('reports only safe diagnostics and never enables admission or changes records', async () => {
         const admission = createState();
         const operator = createState();

@@ -139,7 +139,8 @@ export class LivepeerControl {
         await purgeExpiredWebhookDedup(this.state);
         if (await advanceOperatorArchiveScan(this.state, this.env)) return;
         const job = await this.state.storage.get<JobRecord>(JOB_KEY);
-        if (job && job.provider !== 'stream') return;
+        if (job && (job.provider !== 'stream' || job.network !== this.env.NEAR_NETWORK
+            || job.contractId !== this.env.MARKET_CONTRACT_ID)) return;
         if (job?.terminalArchive
             && job.terminalArchive.status !== 'COMMITTED'
             && this.env.UPLOAD_JOB_ARCHIVE_ENABLED === 'true') {
