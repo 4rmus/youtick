@@ -212,6 +212,32 @@ describe('mark_watched operator outbox (V2 Market)', () => {
         expect(state.values.get('outbox:' + TICKET_ID + ':mark-watched')).toMatchObject({ state: 'BROADCAST' });
     });
 
+    it('checks six watches at most per alarm and leaves corrupt counters alone', async () => {
+        const state = createState();
+        const env = createEnv();
+        for (let i = 1; i <= 8; i++) {
+            const { idempotencyKey, payloadSha256 } = await (await markWatchedRequest(String(i).repeat(64)))
+                .json<{ idempotencyKey: string; payloadSha256: string }>();
+            state.values.set('outbox:' + idempotencyKey, {
+                schema: 'youtick.livepeer-operator-outbox.v1', state: 'BROADCAST', method: 'mark_watched',
+                txHash: String(i).repeat(43), createdAtMs: 1, idempotencyKey, payloadSha256,
+                watchCheck: { network: 'testnet', market: CONTRACT_ID, attempts: i === 8 ? NaN : 0, nextAtMs: 1 },
+            });
+        }
+        const read = vi.fn(async (_url: string, init: RequestInit) => {
+            const ticket = JSON.parse(atob(JSON.parse(String(init.body)).params.args_base64));
+            return Response.json({ result: { block_hash: BLOCK_HASH,
+                result: [...new TextEncoder().encode(JSON.stringify({ ...ticket, status: 'watched' }))] } });
+        });
+        vi.stubGlobal('fetch', read);
+        const control = new LivepeerControl(state.state, env);
+        await control.alarm();
+        expect(read).toHaveBeenCalledTimes(6);
+        await nextAlarm(state, control);
+        expect(read).toHaveBeenCalledTimes(7);
+        expect([...state.values.keys()]).toEqual(['outbox:' + '8'.repeat(64) + ':mark-watched']);
+    });
+
     it('persists the send attempt before dispatch and preserves it on RPC errors', async () => {
         const state = createState();
         const key = 'outbox:' + TICKET_ID + ':mark-watched';

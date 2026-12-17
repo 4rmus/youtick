@@ -160,6 +160,10 @@ Off unless `MARKET_PROTOCOL=v2` and `LIVEPEER_PLAYBACK_V3_ENABLED=true` (with th
   (`/internal/mark-watched`). The watch moves no money; the gross amount stays in escrow.
   - The outbox signs `mark_watched` with 100 TGas.
   - It confirms from the final ticket status (`watched`, `watched_in_escrow` or `released`).
+  - It stores the send attempt before dispatch. If the final read lags, the operator alarm
+    checks up to six matching tickets per run without another send. It makes up to five
+    checks per ticket and leaves unresolved records for review. Closed gates defer checks.
+    Upload alarms from another network or Market never act on the current Market.
   - A pending outcome returns `503 playback_pending`. A contract refusal (refunded or voided
     ticket, takedown) returns `403 playback_denied`. No token is issued in either case.
 - **Operator key.** In V2 the on-chain operator function-call key must allow exactly

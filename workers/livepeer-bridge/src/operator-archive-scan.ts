@@ -93,7 +93,7 @@ function summarizeOperatorOutbox(
     };
 }
 
-// Diagnostic only. A final transaction is not proof of the current Market state.
+// Read only. A final transaction is not proof of the current Market state.
 export async function inspectTransaction(env: Env, record: OperatorRecord): Promise<string> {
     if (!record.txHash) return 'NO_HASH';
     if (typeof record.txHash !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(record.txHash)) return 'UNKNOWN';
@@ -114,7 +114,8 @@ export async function inspectTransaction(env: Env, record: OperatorRecord): Prom
         const status = requireObject(result.status, 'invalid_status');
         if (Object.keys(status).length !== 1) return 'UNKNOWN';
         if (typeof status.SuccessValue === 'string') return 'SUCCESS';
-        if (status.Failure && typeof status.Failure === 'object') return 'FAILURE';
+        if (status.Failure && typeof status.Failure === 'object'
+            && !Array.isArray(status.Failure) && Object.keys(status.Failure).length) return 'FAILURE';
     } catch {
         // Never expose RPC errors or stored transaction data.
     }

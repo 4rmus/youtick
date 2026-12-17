@@ -88,6 +88,8 @@ export async function nearPlaybackView(
     if (!response.ok
         || payload.error
         || !Array.isArray(payload.result?.result)
+        || !payload.result.result.length
+        || !payload.result.result.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)
         || typeof payload.result.block_hash !== 'string'
         || (blockId && payload.result.block_hash !== blockId)) {
         throw new Error('playback_authorization_unavailable');
@@ -95,7 +97,7 @@ export async function nearPlaybackView(
     const raw = new TextDecoder().decode(new Uint8Array(payload.result.result));
     try {
         return {
-            value: raw ? JSON.parse(raw) as unknown : null,
+            value: JSON.parse(raw) as unknown,
             blockHash: payload.result.block_hash,
         };
     } catch {

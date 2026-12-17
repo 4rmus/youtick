@@ -107,3 +107,37 @@ test('a blocked CLI reports the exact counters in the failed step without publis
     assert.match(await readFile(join(dir, 'summary.md'), 'utf8'), /BLOCKED/);
     await assert.rejects(readFile(join(dir, 'queue-check.json')), { code: 'ENOENT' });
 });
+
+test('incident preview is read only, a matching digest permits exactly one conditional POST', async () => {
+    const { reconcile } = await import('./reconcile-v2-testnet-outbox.mjs');
+    const digest = 'a1'.repeat(32);
+    const outcomes = ['WATCH_CONFIRMED', 'RETIRED_MARKET', 'SALES_CLOSED', 'RETIRED_MARKET'];
+    const calls = [];
+    const rpc = async (url, init) => {
+        assert.equal(url, bridge.replace('queue-status', 'operator-reconciliation'));
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.headers.Authorization, 'Bearer ' + env.OPERATOR_TOKEN);
+        calls.push([init.method, init.headers['If-Match']]);
+        return Response.json(init.method === 'GET' ? { status: 'READY', digest, outcomes, private: 'hidden' }
+            : { status: 'APPLIED', digest, count: 4, private: 'hidden' });
+    };
+    assert.deepEqual(await reconcile(env.OPERATOR_TOKEN, '', rpc), { status: 'READY', outcomes, digest });
+    assert.deepEqual(await reconcile(env.OPERATOR_TOKEN, digest, rpc), { status: 'APPLIED', digest, count: 4 });
+    await assert.rejects(reconcile(env.OPERATOR_TOKEN, 'wrong', rpc));
+    assert.deepEqual(calls, [['GET', undefined], ['POST', '"' + digest + '"']]);
+    const unknown = ['WATCH_CONFIRMED', 'UNKNOWN', 'UNKNOWN', 'RETIRED_MARKET'];
+    const blocked = async () => Response.json({ status: 'BLOCKED', outcomes: unknown, private: 'hidden' }, { status: 409 });
+    assert.deepEqual(await reconcile(env.OPERATOR_TOKEN, '', blocked), { status: 'BLOCKED', outcomes: unknown });
+    for (const bad of [{ status: 'READY', outcomes: unknown, digest }, { status: 'APPLIED', digest: '0'.repeat(64), count: 4 },
+        { status: 'READY', outcomes: ['private'], digest }, { status: 'APPLIED', digest, count: 1 }]) {
+        await assert.rejects(reconcile(env.OPERATOR_TOKEN, bad.status === 'READY' ? '' : digest, async () => Response.json(bad)));
+    }
+    const yaml = await readFile(new URL('../.github/workflows/reconcile-v2-testnet-outbox.yml', import.meta.url), 'utf8');
+    assert.match(yaml, /workflow_dispatch:/);
+    assert.match(yaml, /github.ref == 'refs\/heads\/main'/);
+    assert.match(yaml, /environment: v2-testnet/);
+    assert.match(yaml, /required_reviewers/);
+    assert.match(yaml, /group: v2-testnet-bridge/);
+    assert.deepEqual([...yaml.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN']);
+    assert.doesNotMatch(yaml, /: write|pull_request|wrangler|npm install|continue-on-error/);
+});

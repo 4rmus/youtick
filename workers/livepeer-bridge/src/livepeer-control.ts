@@ -17,6 +17,7 @@ import {
     synthesizedProviderEvent,
 } from './provider-webhook';
 import { expirePaymentRateLimit, paymentRateLimit } from './payments';
+import { reconcileIncident } from './operator-reconciliation';
 import type { Env } from './env';
 import type { JobRecord, ReconcileRecord, OutboxRecord, AdmissionRecord, AdmissionLease } from './types';
 import {
@@ -261,6 +262,11 @@ export class LivepeerControl {
             }
             if (request.method === 'GET' && url.pathname === '/internal/admission/status') {
                 return await readAdmissionStatus(this.state, this.env);
+            }
+            if (url.pathname === '/internal/operator-outbox/reconcile') {
+                const run = this.operatorTail.then(() => reconcileIncident(this.state, this.env, request));
+                this.operatorTail = run.then(() => undefined, () => undefined);
+                return await run;
             }
             if (request.method === 'GET' && url.pathname === '/internal/operator-outbox/status') {
                 const inspect = url.search === '?inspect' && this.env.VIDEO_ENVIRONMENT === 'v2-testnet'
