@@ -98,18 +98,18 @@ const ERRORS = {
     job_conflict: 'This upload id is already in use. Reload the page and start again.',
     draft_check_failed: 'We couldn’t check your previous upload. Select the video again to retry.',
     upload_not_confirmed: 'We couldn’t confirm the upload. Check its status before trying again.',
-    livepeer_draft_write_failed: 'Your browser could not save this upload. Check that site storage is available.',
-    livepeer_pending_upload_exists: 'Another upload is waiting. Select its original file to check the status.',
-    livepeer_paid_job_conflict: 'The saved upload does not match the account or screening. Contact support before continuing.',
-    livepeer_job_missing: 'The upload is not visible yet. Check again in a minute.',
-    livepeer_processing_timeout: 'The fee is paid and the video is still being processed. Keep this tab open and check again later.',
-    livepeer_upload_expired: 'This upload expired before the video was processed. The fee is not refunded; start a new upload.',
-    livepeer_provider_failed: 'The video could not be processed. The fee is not refunded; start a new upload with another file.',
+    media_draft_write_failed: 'Your browser could not save this upload. Check that site storage is available.',
+    media_pending_upload_exists: 'Another upload is waiting. Select its original file to check the status.',
+    media_paid_job_conflict: 'The saved upload does not match the account or screening. Contact support before continuing.',
+    media_job_missing: 'The upload is not visible yet. Check again in a minute.',
+    media_processing_timeout: 'The fee is paid and the video is still being processed. Keep this tab open and check again later.',
+    media_upload_expired: 'This upload expired before the video was processed. The fee is not refunded; start a new upload.',
+    media_provider_failed: 'The video could not be processed. The fee is not refunded; start a new upload with another file.',
     provider_recovery_not_ready: 'This upload is not ready to resume. Please check again later.',
-    livepeer_resume_required: 'Check the original upload before continuing.',
+    media_resume_required: 'Check the original upload before continuing.',
     upload_cancel_denied: 'This upload can no longer be discarded: the video was already received, or the job has ended. Use Resume to see where it stands.',
-    livepeer_already_published: 'This screening is already published.',
-    livepeer_resume_file_mismatch: 'Choose the same file you started this upload with.',
+    media_already_published: 'This screening is already published.',
+    media_resume_file_mismatch: 'Choose the same file you started this upload with.',
     account_not_ready: 'Your youtick account is still being set up. Please try again in a minute.',
     popup_blocked: 'Your browser blocked the approval window. Allow pop-ups for this site and try again.',
 };
@@ -140,18 +140,18 @@ const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
     job_conflict: 'Bu yükleme zaten kayıtlı. Sayfayı yenileyip baştan başla.',
     draft_check_failed: 'Önceki yüklemen kontrol edilemedi. Videoyu tekrar seç.',
     upload_not_confirmed: 'Yükleme henüz doğrulanamadı. Tekrar denemeden önce durumunu kontrol et.',
-    livepeer_draft_write_failed: 'Tarayıcın yükleme bilgilerini kaydedemedi. Site verilerinin kaydedilmesine izin verildiğini kontrol et.',
-    livepeer_pending_upload_exists: 'Bekleyen bir yüklemen var. Durumunu kontrol etmek için ilk seçtiğin dosyayı seç.',
-    livepeer_paid_job_conflict: 'Kayıtlı yükleme, hesapla veya eserle eşleşmiyor. Devam etmeden önce destek al.',
-    livepeer_job_missing: 'Yükleme henüz görünmüyor. Bir dakika sonra tekrar kontrol et.',
-    livepeer_processing_timeout: 'Ücret ödendi. Video hâlâ işleniyor. Bu sekmeyi açık tut ve daha sonra tekrar kontrol et.',
-    livepeer_upload_expired: 'Video işlenmeden yükleme süresi doldu. Ücret iade edilmez. Yeni bir yükleme başlat.',
-    livepeer_provider_failed: 'Video işlenemedi. Ücret iade edilmez. Başka bir dosyayla yeni bir yükleme başlat.',
+    media_draft_write_failed: 'Tarayıcın yükleme bilgilerini kaydedemedi. Site verilerinin kaydedilmesine izin verildiğini kontrol et.',
+    media_pending_upload_exists: 'Bekleyen bir yüklemen var. Durumunu kontrol etmek için ilk seçtiğin dosyayı seç.',
+    media_paid_job_conflict: 'Kayıtlı yükleme, hesapla veya eserle eşleşmiyor. Devam etmeden önce destek al.',
+    media_job_missing: 'Yükleme henüz görünmüyor. Bir dakika sonra tekrar kontrol et.',
+    media_processing_timeout: 'Ücret ödendi. Video hâlâ işleniyor. Bu sekmeyi açık tut ve daha sonra tekrar kontrol et.',
+    media_upload_expired: 'Video işlenmeden yükleme süresi doldu. Ücret iade edilmez. Yeni bir yükleme başlat.',
+    media_provider_failed: 'Video işlenemedi. Ücret iade edilmez. Başka bir dosyayla yeni bir yükleme başlat.',
     provider_recovery_not_ready: 'Yüklemeye henüz devam edilemiyor. Daha sonra tekrar kontrol et.',
-    livepeer_resume_required: 'Devam etmeden önce ilk yüklemeyi kontrol et.',
+    media_resume_required: 'Devam etmeden önce ilk yüklemeyi kontrol et.',
     upload_cancel_denied: 'Video alındığı veya işlem sona erdiği için yükleme silinemiyor. Durumu görmek için yüklemeye devam et.',
-    livepeer_already_published: 'Bu eser zaten yayımlandı.',
-    livepeer_resume_file_mismatch: 'Yüklemeyi başlatırken kullandığın dosyayı seç.',
+    media_already_published: 'Bu eser zaten yayımlandı.',
+    media_resume_file_mismatch: 'Yüklemeyi başlatırken kullandığın dosyayı seç.',
     account_not_ready: 'Hesabın hazırlanıyor. Bir dakika sonra tekrar dene.',
     popup_blocked: 'Tarayıcın onay penceresini engelledi. Açılır pencerelere izin verip tekrar dene.',
 };
@@ -355,7 +355,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         try {
             const marker = readUploadRecovery(session.accountId);
             if (marker?.cardOrderId && rail && config.paymentServiceUrl) {
-                if (await fingerprintMediaSource(selected) !== marker.sourceFingerprintSha256) throw new UploadError('livepeer_resume_file_mismatch');
+                if (await fingerprintMediaSource(selected) !== marker.sourceFingerprintSha256) throw new UploadError('media_resume_file_mismatch');
                 const previous = await cardUploadRequest(config.paymentServiceUrl, rail, {
                     id: marker.cardOrderId, reference: marker.cardReference, jobId: marker.jobId, accountId: session.accountId, bytes: selected.size,
                 }, 'status');
@@ -423,7 +423,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         try {
             await awaitV2Publication({ accountId, jobId: activeJobId, waitMs, probe, signal: controller.signal });
         } catch (reason) {
-            if (reason instanceof UploadError && reason.message !== 'livepeer_processing_timeout') {
+            if (reason instanceof UploadError && reason.message !== 'media_processing_timeout') {
                 clearStudioUpload(accountId, activeJobId);
                 setSavedName(undefined);
                 setRecovery('new');
@@ -465,7 +465,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             const fingerprint = await fingerprintMediaSource(file);
             const marker = readUploadRecovery(accountId);
             if ((marker && (marker.jobId !== id || marker.sourceFingerprintSha256 !== fingerprint)) || (!card && readStoredUploadDraft(accountId)?.paymentAttempted)) {
-                throw new UploadError('livepeer_pending_upload_exists');
+                throw new UploadError('media_pending_upload_exists');
             }
             if (!cancel) {
                 await preflightMediaUpload({ accountId, jobId: id, generation: 1, expectedSourceBytes: file.size });
@@ -517,7 +517,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             if (previous && previous.jobId !== activeJobId && (previous.paymentAttempted || previous.stage !== 'payment_pending')) {
                 setSavedName(previous.sourceName);
                 setFile(null);
-                throw new UploadError('livepeer_pending_upload_exists');
+                throw new UploadError('media_pending_upload_exists');
             }
             setJobId(activeJobId);
             writeMediaUploadDraft(accountId, {
@@ -565,7 +565,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                     setRecovery('pending');
                     return fail(new UploadError('upload_not_confirmed'));
                 }
-            } else if (!feePaid && (submittedJob || code === 'livepeer_resume_required')) {
+            } else if (!feePaid && (submittedJob || code === 'media_resume_required')) {
                 setRecovery('pending');
                 return fail(new UploadError('upload_not_confirmed'));
             }
@@ -641,7 +641,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             // A resumed upload was paid for.
             if (controller.signal.aborted) return;
             if (reason instanceof UploadError && reason.message === 'card_upload_closed') return closeOrder(jobId);
-            if (reason instanceof UploadError && reason.message === 'livepeer_already_published') {
+            if (reason instanceof UploadError && reason.message === 'media_already_published') {
                 setRecovery('pending');
             }
             fail(reason, true);

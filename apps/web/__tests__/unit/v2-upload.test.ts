@@ -199,12 +199,12 @@ describe('NEAR Auth upload fee', () => {
         await expect(authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'x', priceUsdc: '5000000', expectedSourceBytes: 1_024,
             popup: lost.popup, redirectUri: 'https://youtick.test', deps: lost.deps,
-        })).rejects.toThrow('livepeer_resume_required');
+        })).rejects.toThrow('media_resume_required');
         const foreign = harness({ job: () => ({ job_id: JOB, creator_id: 'b'.repeat(64), status: 'Authorized', upload_public_key: 'ed25519:other' }) });
         await expect(authorizeV2PaidJob({
             config, usdcContractId: USDC, session, jobId: JOB, title: 'x', priceUsdc: '5000000', expectedSourceBytes: 1_024,
             popup: foreign.popup, redirectUri: 'https://youtick.test', deps: foreign.deps,
-        })).rejects.toThrow('livepeer_paid_job_conflict');
+        })).rejects.toThrow('media_paid_job_conflict');
     });
 
     it('reports relayer refusals by code and treats job_exists as paid', async () => {
@@ -336,7 +336,7 @@ describe('NEAR Auth upload resume', () => {
             job_id: JOB, creator_id: session.accountId, status: 'Authorized', profile_id: PROFILE_ID, profile_config_sha256: LEGACY_HASH,
         }) });
         await expect(prepareV2UploadResume({ config, session, jobId: JOB, file, popup: h.popup, redirectUri: 'https://youtick.test', deps: h.deps }))
-            .rejects.toThrow('livepeer_paid_job_conflict');
+            .rejects.toThrow('media_paid_job_conflict');
         expect(intent.request).not.toHaveBeenCalled();
         expect(h.requests).toHaveLength(0);
     });
@@ -446,13 +446,13 @@ describe('processing wait', () => {
             progress: () => ({ job: chainJob, publication: null, expired: false }),
             probe: async () => ({ job_id: JOB, generation: 1, state: 'PROVIDER_FAILED' }),
         });
-        await expect(failed.run).rejects.toMatchObject({ constructor: UploadError, message: 'livepeer_provider_failed' });
+        await expect(failed.run).rejects.toMatchObject({ constructor: UploadError, message: 'media_provider_failed' });
         expect(failed.readProgress).toHaveBeenCalledTimes(3);
         const expired = wait({
             progress: () => ({ job: chainJob, publication: null, expired: false }),
             probe: async () => ({ job_id: JOB, generation: 1, state: 'UPLOAD_EXPIRED' }),
         });
-        await expect(expired.run).rejects.toThrow('livepeer_upload_expired');
+        await expect(expired.run).rejects.toThrow('media_upload_expired');
     });
 
     it('treats a failed chain read or probe as a retry and times out with the job still resumable', async () => {
@@ -462,7 +462,7 @@ describe('processing wait', () => {
             probe: async () => { probes += 1; throw new Error('network'); },
             waitMs: 6 * PROCESSING_POLL_MS,
         });
-        await expect(w.run).rejects.toThrow('livepeer_processing_timeout');
+        await expect(w.run).rejects.toThrow('media_processing_timeout');
         expect(w.readProgress).toHaveBeenCalledTimes(6);
         // Probes fall on polls 3 and 6; poll 6 failed on chain, so only poll 3 probed.
         expect(probes).toBe(1);
@@ -470,7 +470,7 @@ describe('processing wait', () => {
 
     it('does not probe before the first chain job is read', async () => {
         const w = wait({ progress: () => { throw new Error('rpc'); }, probe: async () => { throw new Error('unreachable'); }, waitMs: 4 * PROCESSING_POLL_MS });
-        await expect(w.run).rejects.toThrow('livepeer_processing_timeout');
+        await expect(w.run).rejects.toThrow('media_processing_timeout');
         expect(w.probe).not.toHaveBeenCalled();
     });
 

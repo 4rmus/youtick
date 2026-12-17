@@ -66,9 +66,9 @@ describe('Media publication UI boundary', () => {
             { publication_id: 'job-001' },
         );
         expect(() => parseMediaPublication({ ...PUBLICATION, publication_id: 'job-002' }, 'job-001'))
-            .toThrow('invalid_livepeer_publication');
+            .toThrow('invalid_media_publication');
         expect(() => parseMediaPublication({ ...PUBLICATION, availability: 'UNKNOWN' }, 'job-001'))
-            .toThrow('invalid_livepeer_publication');
+            .toThrow('invalid_media_publication');
     });
 
     it('derives the public cover route from publication identity and generation', () => {
@@ -108,7 +108,7 @@ describe('Media publication UI boundary', () => {
             upload_public_key: 'ed25519:11111111111111111111111111111111',
         });
         await expect(readMediaUploadProgress('job-001', 'creator.testnet'))
-            .rejects.toThrow('livepeer_job_creator_mismatch');
+            .rejects.toThrow('media_job_creator_mismatch');
         expect(state.viewContract).toHaveBeenCalledTimes(1);
     });
 
@@ -131,7 +131,7 @@ describe('Media publication UI boundary', () => {
 
     it('does not mistake an unavailable publication count for an empty studio', async () => {
         state.viewContract.mockResolvedValueOnce(null);
-        await expect(readMediaPublicationsCount()).rejects.toThrow('invalid_livepeer_publication_count');
+        await expect(readMediaPublicationsCount()).rejects.toThrow('invalid_media_publication_count');
     });
 
     it('preserves the full unsigned 128-bit creator balance and rejects overflow', async () => {

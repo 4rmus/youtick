@@ -21,7 +21,7 @@ finalized with, so a published hash is never edited in place.
 
 `hash` is the SHA-256 (lowercase hex) of the UTF-8 JSON of the entry without its `hash` field,
 object keys sorted recursively, arrays in order, no whitespace. This is the `sortedJson` rule of
-`scripts/check-paid-media-livepeer-v1.mjs`:
+`scripts/check-paid-media-v1.mjs`:
 
 ```js
 const sortedJson = (value) => JSON.stringify(value, (_key, entry) =>

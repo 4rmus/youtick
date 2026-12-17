@@ -1,3 +1,4 @@
+import { MEDIA_WIRE } from '../../../protocol/paid-media-v1/compatibility';
 import { uploadFeeMicro } from '../../../protocol/youtick-market-v2/upload-fee';
 import streamProfile from '../../../protocol/paid-media-v1/stream-profile.json';
 import { Upload, type DetailedError } from 'tus-js-client';
@@ -40,7 +41,7 @@ export const MEDIA_SOURCE_ACCEPT = Object.values(MEDIA_SOURCE_FORMATS)
     .join(',');
 
 export type MediaUploadIntent = {
-    schema: 'youtick.livepeer-upload-intent.v2';
+    schema: typeof MEDIA_WIRE.uploadIntent;
     job_id: string;
     generation: number;
     expected_source_bytes: string;
@@ -170,7 +171,7 @@ export function readUploadRecovery(accountId: string): UploadRecovery | null {
     } catch {
         // A storage error must not turn an unconfirmed payment into a new job.
     }
-    throw new Error('livepeer_draft_read_failed');
+    throw new Error('media_draft_read_failed');
 }
 
 export function clearUploadRecovery(accountId: string, jobId: string): void {
@@ -191,19 +192,19 @@ function requireStoredUploadDraft(accountId: string, jobId?: string): MediaUploa
         const { storage, key } = draftStorage(accountId);
         encoded = storage.getItem(key);
     } catch {
-        throw new Error('livepeer_draft_read_failed');
+        throw new Error('media_draft_read_failed');
     }
-    if (encoded === null) throw new Error('livepeer_draft_missing');
+    if (encoded === null) throw new Error('media_draft_missing');
     let value: unknown;
-    try { value = JSON.parse(encoded); } catch { throw new Error('livepeer_draft_invalid'); }
-    if (!isMediaUploadDraft(value)) throw new Error('livepeer_draft_invalid');
-    if (jobId !== undefined && value.jobId !== jobId) throw new Error('livepeer_draft_job_mismatch');
+    try { value = JSON.parse(encoded); } catch { throw new Error('media_draft_invalid'); }
+    if (!isMediaUploadDraft(value)) throw new Error('media_draft_invalid');
+    if (jobId !== undefined && value.jobId !== jobId) throw new Error('media_draft_job_mismatch');
     return value;
 }
 
 export function writeMediaUploadDraft(accountId: string, draft: MediaUploadDraft): void {
     validateJobSessionIdentity(accountId, draft.jobId);
-    if (!isMediaUploadDraft(draft)) throw new Error('invalid_livepeer_draft');
+    if (!isMediaUploadDraft(draft)) throw new Error('invalid_media_draft');
     const previous = readStoredUploadDraft(accountId);
     const existing = previous?.jobId === draft.jobId
         && previous.sourceFingerprintSha256 === draft.sourceFingerprintSha256 ? previous : null;
@@ -222,15 +223,15 @@ export function writeMediaUploadDraft(accountId: string, draft: MediaUploadDraft
         } : {}),
     });
     let target: ReturnType<typeof draftStorage>;
-    try { target = draftStorage(accountId); } catch { throw new Error('livepeer_draft_write_failed'); }
+    try { target = draftStorage(accountId); } catch { throw new Error('media_draft_write_failed'); }
     writeCheckedUploadStorage(target.storage, target.key, encoded);
 }
 
 function writeCheckedUploadStorage(storage: Storage, key: string, encoded: string): void {
-    try { storage.setItem(key, encoded); } catch { throw new Error('livepeer_draft_write_failed'); }
+    try { storage.setItem(key, encoded); } catch { throw new Error('media_draft_write_failed'); }
     let stored: string | null;
-    try { stored = storage.getItem(key); } catch { throw new Error('livepeer_draft_read_failed'); }
-    if (stored !== encoded) throw new Error('livepeer_draft_readback_failed');
+    try { stored = storage.getItem(key); } catch { throw new Error('media_draft_read_failed'); }
+    if (stored !== encoded) throw new Error('media_draft_readback_failed');
 }
 
 export async function readMediaUploadDraft(accountId: string, file: File): Promise<MediaUploadDraft | null> {
@@ -250,7 +251,7 @@ export function setUploadDraftFlag(accountId: string, jobId: string, flag: 'paym
     const draft = requireStoredUploadDraft(accountId, jobId);
     const markPayment = flag === 'paymentAttempted' && value;
     const recovery = markPayment && readUploadRecovery(accountId);
-    if (recovery && recovery.jobId !== jobId) throw new Error('livepeer_pending_upload_exists');
+    if (recovery && recovery.jobId !== jobId) throw new Error('media_pending_upload_exists');
     const createMarker = markPayment && !recovery;
     try {
         if (createMarker) {
@@ -282,7 +283,7 @@ export async function fingerprintMediaSource(file: File): Promise<string> {
         ? new Uint8Array()
         : new Uint8Array(await file.slice(tailStart).arrayBuffer());
     const prefix = new TextEncoder().encode([
-        'youtick.livepeer-source-fingerprint.v1',
+        MEDIA_WIRE.fingerprint,
         String(file.size),
         String(windowBytes),
         String(tail.byteLength),
@@ -352,7 +353,7 @@ export function requestMediaUploadIntent(input: UploadIntentInput & { recovery?:
 export async function requestMediaUploadIntent(input: UploadIntentInput): Promise<MediaUploadIntent | MediaUploadStatus> {
     requireFeature();
     if (input.profileId !== MARKET_V2_PROFILE_ID || input.profileConfigSha256 !== STREAM_PROFILE_HASH) {
-        throw new Error('livepeer_paid_job_conflict');
+        throw new Error('media_paid_job_conflict');
     }
     if (!Number.isSafeInteger(input.expectedSourceBytes)
         || input.expectedSourceBytes < 1
@@ -364,7 +365,7 @@ export async function requestMediaUploadIntent(input: UploadIntentInput): Promis
     }
     validateJobSessionIdentity(input.accountId, input.jobId);
     const session = loadMediaJobSessionKey(input.accountId, input.jobId);
-    if (!session) throw new Error('livepeer_session_key_missing');
+    if (!session) throw new Error('media_session_key_missing');
     const keyPair = session.keyPair;
     const route = '/v1/upload-intents';
     const origin = browserOrigin();
@@ -380,7 +381,7 @@ export async function requestMediaUploadIntent(input: UploadIntentInput): Promis
     };
     const bodySha256 = await sha256Hex(canonicalJson(body));
     const envelope = {
-        domain: 'youtick.paid-media-livepeer-v1.control',
+        domain: MEDIA_WIRE.controlDomain,
         version: '3',
         method: 'POST',
         route,
@@ -409,14 +410,14 @@ export async function requestMediaUploadIntent(input: UploadIntentInput): Promis
     });
     const value = await readJson(response);
     if (!response.ok) {
-        throw new Error(typeof value.error === 'string' ? value.error : `livepeer_control_http_${response.status}`);
+        throw new Error(typeof value.error === 'string' ? value.error : `media_control_http_${response.status}`);
     }
     if (input.recovery === 'reconcile') {
         if (value.job_id !== input.jobId || value.generation !== input.generation
             || typeof value.state !== 'string'
             || !['AUTHORIZED', 'LEASED', 'UPLOAD_READY', 'UPLOADING', 'PROCESSING', 'READY_VERIFIED', 'FINALIZE_QUEUED',
                 'FINALIZE_RETRY', 'ONCHAIN_PUBLISHED', 'PROVIDER_FAILED', 'UPLOAD_EXPIRED'].includes(value.state)) {
-            throw new Error('livepeer_upload_status_unavailable');
+            throw new Error('media_upload_status_unavailable');
         }
         observeVideoState(value.state);
         return { job_id: input.jobId, generation: input.generation, state: value.state };
@@ -433,7 +434,7 @@ export async function heartbeatMediaUploadLease(input: {
     requireFeature();
     validateJobSessionIdentity(input.accountId, input.intent.job_id);
     const session = loadMediaJobSessionKey(input.accountId, input.intent.job_id);
-    if (!session) throw new Error('livepeer_session_key_missing');
+    if (!session) throw new Error('media_session_key_missing');
     const route = '/v1/upload-heartbeats';
     const origin = browserOrigin();
     const body = {
@@ -442,7 +443,7 @@ export async function heartbeatMediaUploadLease(input: {
         lease_id: input.intent.lease_id,
     };
     const envelope = {
-        domain: 'youtick.paid-media-livepeer-v1.control',
+        domain: MEDIA_WIRE.controlDomain,
         version: '2',
         method: 'POST',
         route,
@@ -470,9 +471,9 @@ export async function heartbeatMediaUploadLease(input: {
     if (!response.ok) {
         throw new Error(typeof value.error === 'string'
             ? value.error
-            : `livepeer_control_http_${response.status}`);
+            : `media_control_http_${response.status}`);
     }
-    if (value.schema !== 'youtick.livepeer-upload-lease.v1'
+    if (value.schema !== MEDIA_WIRE.uploadLease
         || value.job_id !== input.intent.job_id
         || value.generation !== input.intent.generation
         || value.lease_id !== input.intent.lease_id
@@ -480,7 +481,7 @@ export async function heartbeatMediaUploadLease(input: {
         || !/^[1-9][0-9]{12,15}$/.test(value.expires_at_ms)
         || BigInt(value.expires_at_ms) <= BigInt(Date.now())
         || value.heartbeat_interval_ms !== input.intent.heartbeat_interval_ms) {
-        throw new Error('invalid_livepeer_upload_lease');
+        throw new Error('invalid_media_upload_lease');
     }
     return value.expires_at_ms;
 }
@@ -494,14 +495,14 @@ export async function cancelMediaUpload(input: {
     requireFeature();
     validateJobSessionIdentity(input.accountId, input.jobId);
     if (!Number.isSafeInteger(input.generation) || input.generation < 1) {
-        throw new Error('invalid_livepeer_cancellation');
+        throw new Error('invalid_media_cancellation');
     }
     const session = loadMediaJobSessionKey(input.accountId, input.jobId);
-    if (!session) throw new Error('livepeer_session_key_missing');
+    if (!session) throw new Error('media_session_key_missing');
     const route = '/v1/upload-cancellations';
     const body = { job_id: input.jobId, generation: input.generation };
     const envelope = {
-        domain: 'youtick.paid-media-livepeer-v1.control',
+        domain: MEDIA_WIRE.controlDomain,
         version: '2',
         method: 'POST',
         route,
@@ -529,12 +530,12 @@ export async function cancelMediaUpload(input: {
     if (!response.ok) {
         throw new Error(typeof value.error === 'string'
             ? value.error
-            : `livepeer_control_http_${response.status}`);
+            : `media_control_http_${response.status}`);
     }
     if (value.cancelled !== true
         || typeof value.duplicate !== 'boolean'
         || value.refundable !== false) {
-        throw new Error('invalid_livepeer_cancellation');
+        throw new Error('invalid_media_cancellation');
     }
 }
 
@@ -594,7 +595,7 @@ export async function preflightMediaUpload(input: {
         }
         throw new Error(typeof value.error === 'string'
             ? value.error
-            : `livepeer_control_http_${response.status}`);
+            : `media_control_http_${response.status}`);
     }
     if (value.available !== true) throw new Error('invalid_upload_preflight');
 }
@@ -610,7 +611,7 @@ export async function uploadMediaSource(
 ): Promise<void> {
     requireFeature();
     validateUpload(file, intent);
-    if (options?.signal?.aborted) throw new Error('livepeer_upload_aborted');
+    if (options?.signal?.aborted) throw new Error('media_upload_aborted');
 
     let resolveUpload!: () => void;
     let rejectUpload!: (error: Error) => void;
@@ -627,14 +628,14 @@ export async function uploadMediaSource(
         onProgress: options?.onProgress,
         onShouldRetry: (error) => shouldRetry(error),
         onError: (error) => rejectUpload(new Error(
-            errorStatus(error) === 409 ? 'livepeer_offset_conflict' : 'livepeer_upload_failed',
+            errorStatus(error) === 409 ? 'media_offset_conflict' : 'media_upload_failed',
         )),
         onSuccess: () => resolveUpload(),
     });
     let finished = false;
     const abort = () => {
         if (finished) return;
-        void upload.abort(false).catch(() => undefined).finally(() => rejectUpload(new Error('livepeer_upload_aborted')));
+        void upload.abort(false).catch(() => undefined).finally(() => rejectUpload(new Error('media_upload_aborted')));
     };
     let heartbeatTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleHeartbeat = () => {
@@ -663,7 +664,7 @@ function parseIntent(value: Record<string, unknown>, expected: {
     expectedSourceBytes: number;
     sourceType: MediaSourceType;
 }): MediaUploadIntent {
-    if (value.schema !== 'youtick.livepeer-upload-intent.v2'
+    if (value.schema !== MEDIA_WIRE.uploadIntent
         || value.job_id !== expected.jobId
         || value.generation !== expected.generation
         || value.expected_source_bytes !== String(expected.expectedSourceBytes)
@@ -678,7 +679,7 @@ function parseIntent(value: Record<string, unknown>, expected: {
         || BigInt(value.lease_expires_at_ms) <= BigInt(Date.now())
         || value.heartbeat_interval_ms !== 5 * 60 * 1000
         || typeof value.created !== 'boolean') {
-        throw new Error('invalid_livepeer_upload_intent');
+        throw new Error('invalid_media_upload_intent');
     }
     return value as MediaUploadIntent;
 }
@@ -692,13 +693,13 @@ function validateUpload(file: File, intent: MediaUploadIntent): void {
         || sourceType !== intent.source_type
         || intent.chunk_bytes !== MEDIA_UPLOAD_POLICY.mediaTusChunkBytes
         || !isStreamTusUrl(intent.tus_endpoint)) {
-        throw new Error('invalid_livepeer_upload');
+        throw new Error('invalid_media_upload');
     }
 }
 
 // tus retries after a transient failure (network error, 423, 5xx), spread over about 100 s so a
 // short connection drop does not end a paid upload; the lease heartbeat keeps running meanwhile.
-// A longer outage ends in livepeer_upload_failed, and the paid job stays resumable from the offset
+// A longer outage ends in media_upload_failed, and the paid job stays resumable from the offset
 // the host holds. An offline browser retries too: the next attempt simply fails fast if still offline.
 const MEDIA_TUS_RETRY_DELAYS_MS = [0, 1000, 3000, 5000, 10000, 20000, 30000, 30000];
 
@@ -724,12 +725,12 @@ function isStreamTusUrl(value: string): boolean {
 }
 
 function requireFeature(): void {
-    if (!FEATURE_FLAGS.enableStream) throw new Error('livepeer_control_disabled');
+    if (!FEATURE_FLAGS.enableStream) throw new Error('media_control_disabled');
 }
 
 export function validateJobSessionIdentity(accountId: string, jobId: string): void {
     if (!ACCOUNT_ID_PATTERN.test(accountId) || !JOB_ID_PATTERN.test(jobId)) {
-        throw new Error('invalid_livepeer_session');
+        throw new Error('invalid_media_session');
     }
 }
 
@@ -743,7 +744,7 @@ export function persistMediaJobSessionKey(
     keyPair: KeyPair,
     uploadKeyExpiresAtMs: string,
 ): void {
-    if (typeof window === 'undefined') throw new Error('livepeer_session_storage_unavailable');
+    if (typeof window === 'undefined') throw new Error('media_session_storage_unavailable');
     const storageKey = mediaJobSessionStorageKey(accountId, jobId);
     const value = JSON.stringify({
         secretKey: keyPair.toString(),
@@ -759,7 +760,7 @@ export function persistMediaJobSessionKey(
         } catch {
             // Storage is already unavailable; fail closed below.
         }
-        throw new Error('livepeer_session_storage_unavailable');
+        throw new Error('media_session_storage_unavailable');
     }
 }
 
@@ -808,21 +809,21 @@ function browserOrigin(): string {
         const url = new URL(origin);
         if (url.protocol !== 'https:'
             && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
-            throw new Error('invalid_livepeer_origin');
+            throw new Error('invalid_media_origin');
         }
         return url.origin;
     } catch {
-        throw new Error('invalid_livepeer_origin');
+        throw new Error('invalid_media_origin');
     }
 }
 
 function bridgeRoute(route: string): string {
     try {
         const url = new URL(route, APP_CONFIG.mediaBridgeUrl);
-        if (url.protocol !== 'https:') throw new Error('invalid_livepeer_bridge_url');
+        if (url.protocol !== 'https:') throw new Error('invalid_media_bridge_url');
         return url.toString();
     } catch {
-        throw new Error('invalid_livepeer_bridge_url');
+        throw new Error('invalid_media_bridge_url');
     }
 }
 
@@ -878,5 +879,5 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
     } catch {
         // Mapped below.
     }
-    throw new Error('invalid_livepeer_control_response');
+    throw new Error('invalid_media_control_response');
 }

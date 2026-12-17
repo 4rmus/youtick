@@ -133,7 +133,7 @@ code is at hand.
 ## Stream Bridge
 
 ```bash
-cd workers/livepeer-bridge
+cd workers/stream-bridge
 npm ci
 npm test -- --run
 npm run test:provider-canary
@@ -391,7 +391,7 @@ of this local regression.
 `node scripts/run-fastnear-dev.mjs --contract=<account.testnet> --pages=1`
 reads public FASTNEAR testnet history and writes only the private Miniflare D1
 under `.wrangler/fastnear-dev/`. Install the existing Bridge development
-dependencies first (`cd workers/livepeer-bridge && npm ci`). No new package,
+dependencies first (`cd workers/stream-bridge && npm ci`). No new package,
 Cloudflare login, remote D1 target, Worker flag, cron or deployment is needed.
 
 Rerun the same command to continue a persisted page cursor; `--pages=10`
@@ -518,7 +518,7 @@ node --test scripts/ci-security.test.mjs
 node --test scripts/check-rust-wasm-advisories.test.mjs
 node --test scripts/generate-contract-spdx.test.mjs
 npm --prefix apps/web audit --omit=dev --audit-level=high
-npm --prefix workers/livepeer-bridge audit --omit=dev --audit-level=high
+npm --prefix workers/stream-bridge audit --omit=dev --audit-level=high
 npm --prefix workers/relayer audit --omit=dev --audit-level=high
 npm --prefix workers/payment-service audit --omit=dev --audit-level=high
 npm --prefix docs audit --omit=dev --audit-level=high
@@ -575,6 +575,12 @@ Local, mocked and CI results must be reported separately from provider,
 testnet, staging, deployment and production evidence.
 
 ## Protected release tooling
+
+The mandatory `node --test scripts/stream-bridge.test.mjs` guard rejects retired
+SDKs, provider URLs and runtime flags. After installing the locked Bridge
+dependencies, run `node --test workers/stream-bridge/scripts/transaction-runtime.test.mjs`.
+It bundles the actual RPC reader and exercises success and redirects in workerd
+against an in-process Worker. No listener or external RPC is involved.
 
 Local checks for the public site and the separate V2 deployment workflow:
 

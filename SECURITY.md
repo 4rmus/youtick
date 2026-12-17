@@ -9,7 +9,7 @@ In scope:
 
 - NEAR market and access contracts
 - web wallet, purchase, upload and playback flows
-- Livepeer Bridge authentication, webhooks, Durable Objects and playback tokens
+- Stream Bridge authentication, webhooks, Durable Objects and playback tokens
 - release configuration that could expose credentials or enable a runtime gate
 
 Include the affected component, reproduction steps, impact and any known

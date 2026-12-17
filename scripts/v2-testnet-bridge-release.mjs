@@ -10,7 +10,7 @@
 // M1.5: the Bridge deploys to the media Cloudflare account and serves from its workers.dev host
 // (docs/v2-testnet-runbook.md, Media account).
 // OD19 (M2-G6): the V2 Bridge is Stream-only. Cloudflare Stream lives in the same media account; no
-// Livepeer Studio secret, webhook or signing key is deployed or checked.
+// retired provider secret, webhook or signing key is deployed or checked.
 // The Stream adapter is switched per release (MEDIA_PROVIDER_STREAM_ENABLED, docs/v2-testnet-runbook.md,
 // Stream cutover inputs).
 import { createPrivateKey, createPublicKey, timingSafeEqual } from 'node:crypto';
@@ -24,7 +24,7 @@ import {
 } from './v2-testnet-release.mjs';
 
 export const BRIDGE = Object.freeze({
-    dir: 'workers/livepeer-bridge',
+    dir: 'workers/stream-bridge',
     worker: 'youtick-livepeer-bridge-v2-testnet',
 });
 
@@ -119,13 +119,12 @@ export const CREATOR_ALLOWLIST = Object.freeze([...WALLET_CREATOR_ALLOWLIST, ...
 export const RATE_LIMIT_NAMESPACE = '6003';
 
 export const FLAGS = Object.freeze([
-    'LIVEPEER_BRIDGE_ENABLED',
-    'LIVEPEER_NEW_UPLOADS_ENABLED',
-    'LIVEPEER_PROVIDER_MUTATIONS_ENABLED',
-    'LIVEPEER_OPERATOR_MUTATIONS_ENABLED',
-    'LIVEPEER_PLAYBACK_ISSUANCE_ENABLED',
-    'LIVEPEER_PLAYBACK_V3_ENABLED',
-    'LIVEPEER_NEAR_CREATOR_FEE_ENABLED',
+    'MEDIA_BRIDGE_ENABLED',
+    'MEDIA_NEW_UPLOADS_ENABLED',
+    'MEDIA_PROVIDER_MUTATIONS_ENABLED',
+    'MEDIA_OPERATOR_MUTATIONS_ENABLED',
+    'MEDIA_PLAYBACK_ISSUANCE_ENABLED',
+    'MEDIA_PLAYBACK_V3_ENABLED',
     // W3: the 30-day release_expired job, driven by the cron and the V2 read-model database.
     'MARKET_V2_RELEASE_ENABLED',
 ]);
@@ -140,31 +139,26 @@ export const FIXED_VARS = Object.freeze({
     ACCESS_CONTRACT_ID: MARKET_V2,
     ALLOWED_ORIGINS: ACCEPTANCE_ORIGIN,
     NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID,
-    // Studio-only values (OD19): empty, so the V2 Bridge sees no Studio adapter configuration.
-    LIVEPEER_PROJECT_ID: '',
-    LIVEPEER_API_TOKEN_NAME: '',
     // Never '*': on Market V2 testnet the Bridge enables operator mutations (finalize_publication,
     // mark_watched) only for a named creator list (isMarketV2TestnetCreatorScope). A wildcard was
     // deployed on 2026-10-26 and turned them off.
-    LIVEPEER_CREATOR_ALLOWLIST: CREATOR_ALLOWLIST.join(','),
-    LIVEPEER_OPERATOR_JOB_ID: '',
-    LIVEPEER_MONTHLY_OPERATION_BUDGET_USD_MICROS: '20000000',
-    LIVEPEER_JOB_OPERATION_RESERVATION_USD_MICROS: '2000000',
-    LIVEPEER_PAID_MEDIA_OPERATOR_ID: 'youtick-v2-testnet-operator',
-    LIVEPEER_JWT_PUBLIC_KEY: '',
-    LIVEPEER_JWT_ISSUER: '',
+    MEDIA_CREATOR_ALLOWLIST: CREATOR_ALLOWLIST.join(','),
+    MEDIA_OPERATOR_JOB_ID: '',
+    MEDIA_MONTHLY_OPERATION_BUDGET_USD_MICROS: '20000000',
+    MEDIA_JOB_OPERATION_RESERVATION_USD_MICROS: '2000000',
+    MEDIA_OPERATOR_ID: 'youtick-v2-testnet-operator',
     NEAR_OPERATOR_ACCOUNT_ID: BRIDGE_ACCOUNT,
     // Operator objects are keyed by public key and epoch. The new signing account needs a fresh nonce queue.
     NEAR_OPERATOR_KEY_EPOCH: '2',
     NEAR_SPONSOR_RELAYER_ACCOUNT_ID: '',
     CREATOR_FEE_QUOTE_KEY_VERSION: QUOTE_KEY_VERSION,
-    LIVEPEER_PLAYBACK_V2_ENABLED: 'false',
-    LIVEPEER_PLAYBACK_SHADOW_V2_ENABLED: 'false',
-    LIVEPEER_WEBHOOK_QUEUE_ENABLED: 'false',
+    MEDIA_PLAYBACK_V2_ENABLED: 'false',
+    MEDIA_PLAYBACK_SHADOW_V2_ENABLED: 'false',
+    MEDIA_WEBHOOK_QUEUE_ENABLED: 'false',
     UPLOAD_JOB_ARCHIVE_ENABLED: 'false',
     OPERATOR_OUTBOX_ARCHIVE_ENABLED: 'false',
-    LIVEPEER_SPONSORED_UPLOADS_ENABLED: 'false',
-    LIVEPEER_SPONSOR_RELAYER_MUTATIONS_ENABLED: 'false',
+    MEDIA_SPONSORED_UPLOADS_ENABLED: 'false',
+    MEDIA_SPONSOR_RELAYER_MUTATIONS_ENABLED: 'false',
     MULTI_ASSET_PAYMENTS_MODE: 'off',
     // Cloudflare Stream (OD19). The flag is set per release from the workflow input stream_enabled (never a
     // FLAGS entry: acceptance mode forces every FLAGS entry on); bridgeVars() writes the deployed values.
@@ -181,7 +175,7 @@ export const FIXED_VARS = Object.freeze({
 
 /** Always deployed. */
 export const BASE_SECRETS = Object.freeze([
-    'NEAR_RPC_URL', 'LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN', 'NEAR_OPERATOR_PRIVATE_KEY',
+    'NEAR_RPC_URL', 'MEDIA_OPERATOR_TOKEN', 'NEAR_OPERATOR_PRIVATE_KEY',
 ]);
 /** Deployed and checked only when the release turns the Stream adapter on. */
 export const STREAM_SECRETS = Object.freeze(['STREAM_API_TOKEN', 'STREAM_WEBHOOK_SECRET', 'STREAM_SIGNING_KEY_PEM']);
@@ -308,7 +302,7 @@ export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode
         if (section === 'vars') {
             const entry = /^([A-Z0-9_]+)\s*=\s*"(.*)"\s*$/.exec(line);
             if (entry?.[1] === 'NEAR_RPC_URL') continue;
-            if (entry && (SECRETS.includes(entry[1]) || RETIRED_SECRETS.includes(entry[1]))) fail(`config_secret_in_vars_${entry[1]}`);
+            if (entry && (entry[1].startsWith('LIVEPEER_') || SECRETS.includes(entry[1]) || RETIRED_SECRETS.includes(entry[1]))) fail(`config_secret_in_vars_${entry[1]}`);
             if (entry && Object.hasOwn(vars, entry[1])) {
                 out.push(`${entry[1]} = ${JSON.stringify(vars[entry[1]])}`);
                 written.add(entry[1]);
@@ -418,7 +412,7 @@ export function releaseSecrets(env, expected = EXPECTED_KEYS, { streamEnabled = 
     mediaAccount();
     if (env.CLOUDFLARE_ACCOUNT_ID !== mediaAccountId()) fail('cloudflare_account_not_media');
     const rpc = validateRpcUrl(env.NEAR_RPC_URL ?? '');
-    if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN ?? '')) fail('operator_token_invalid');
+    if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.MEDIA_OPERATOR_TOKEN ?? '')) fail('operator_token_invalid');
     const operatorPublicKey = nearPublicKey(env.NEAR_OPERATOR_PRIVATE_KEY);
     if (operatorPublicKey !== expected.operator) fail('operator_key_mismatch');
     const names = [...BASE_SECRETS];

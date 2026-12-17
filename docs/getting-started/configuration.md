@@ -79,17 +79,16 @@ to `off`, but no new quote is created.
 
 ## Media Bridge
 
-The public site release keeps media operations closed. The separate V2 workflow
-configures Stream and the Market V2 operator. The existing `LIVEPEER_*` gate and
-binding names identify deployment resources.
+The public site release keeps media operations closed. The protected V2 workflow
+configures the Stream Bridge through `scripts/v2-testnet-bridge-release.mjs`.
+The mode flags use `MEDIA_*`. The `STREAM_CONTROL` binding points to the existing
+Durable Object class. The operator token comes from the same GitHub secret in
+the deployment, queue check and reconciliation jobs.
 
 ### V2 Bridge on Cloudflare Stream
 
-The V2 testnet Bridge is Stream-only (owner decision OD19, 2026-10-22): its
-release (`scripts/v2-testnet-bridge-release.mjs`) writes no Livepeer Studio
-configuration (`LIVEPEER_PROJECT_ID`, `LIVEPEER_API_TOKEN_NAME`,
-`LIVEPEER_JWT_PUBLIC_KEY` and `LIVEPEER_JWT_ISSUER` are empty) and deploys none
-of `LIVEPEER_API_KEY`, `LIVEPEER_WEBHOOK_SECRET` or `LIVEPEER_JWT_PRIVATE_KEY`.
+Only the Stream adapter can handle media. The release omits retired provider
+settings, credentials and queue bindings.
 
 Non-secret values, written into `[vars]` by the release:
 

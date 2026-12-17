@@ -116,7 +116,7 @@ test('the Protocol job checks Stream and Market V2', async () => {
 
 test('web CI builds without the retired wallet and Livepeer checks', async () => {
     const source = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-    const web = source.slice(source.indexOf('  web:'), source.indexOf('  livepeer-bridge:'));
+    const web = source.slice(source.indexOf('  web:'), source.indexOf('  stream-bridge:'));
 
     assert.doesNotMatch(web, /test:wallet-provenance|test:livepeer-canary|test:multi-creator-upload-canary/);
     assert.match(web, /npm run lint/);
@@ -258,19 +258,10 @@ test('the retired V1 Preview reader keeps its original binding with every access
     }
 });
 
-test('testnet Livepeer Queue binding stays closed with the pilot policy', async () => {
-    const source = await readFile(new URL('../workers/livepeer-bridge/wrangler.toml', import.meta.url), 'utf8');
-
-    assert.match(source, /LIVEPEER_WEBHOOK_QUEUE_ENABLED = "false"/);
-    assert.match(source, /\[\[queues\.producers\]\]\nbinding = "LIVEPEER_EVENTS"\nqueue = "youtick-livepeer-events-testnet"/);
-    assert.match(source, /\[\[queues\.consumers\]\]\nqueue = "youtick-livepeer-events-testnet"/);
-    assert.match(source, /max_batch_size = 10/);
-    assert.match(source, /max_batch_timeout = 5/);
-    assert.match(source, /max_retries = 3/);
-    assert.match(source, /max_concurrency = 1/);
-    assert.match(source, /dead_letter_queue = "youtick-livepeer-events-dlq-testnet"/);
-    assert.equal((source.match(/\[\[queues\.producers\]\]/g) ?? []).length, 1);
-    assert.equal((source.match(/\[\[queues\.consumers\]\]/g) ?? []).length, 1);
+test('the Stream Bridge template is closed without pilot queues or database bindings', async () => {
+    const source = await readFile(new URL('../workers/stream-bridge/wrangler.toml', import.meta.url), 'utf8');
+    assert.match(source, /MEDIA_WEBHOOK_QUEUE_ENABLED = "false"/);
+    assert.doesNotMatch(source, /\[\[queues\.|\[\[d1_databases\]\]|youtick-livepeer-events/);
 });
 
 function workflowSteps(source) {

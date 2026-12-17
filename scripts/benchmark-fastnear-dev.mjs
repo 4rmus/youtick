@@ -122,7 +122,7 @@ async function sweep(db, model) {
         d1: difference(db.stats, before) };
 }
 
-const require = createRequire(new URL('../workers/livepeer-bridge/package.json', import.meta.url));
+const require = createRequire(new URL('../workers/stream-bridge/package.json', import.meta.url));
 const { Miniflare, Log, LogLevel } = require('miniflare');
 const root = fileURLToPath(new URL('../', import.meta.url));
 const report = { schema: 'youtick.fastnear-dev-load.v1', classification: 'LOCAL_TEST_SYNTHETIC_SOURCE_REAL_LOCAL_D1',

@@ -1,3 +1,4 @@
+import { MEDIA_WIRE } from '../../../../protocol/paid-media-v1/compatibility';
 // `/v3/playback-tokens`: a device-signed request per token. The Bridge records the first watch
 // (`mark_watched`) before the first token, so `playback_pending` is retried briefly.
 // A Stream answer (`provider: 'cloudflare-stream'`) carries the token in the HLS URL path; that URL
@@ -74,7 +75,7 @@ export async function requestPlaybackV3Token(input: {
         }
         const value = await response.json().catch(() => ({})) as Record<string, unknown>;
         if (response.ok) {
-            if (value.schema !== 'youtick.livepeer-playback-token.v3' || typeof value.playback_id !== 'string'
+            if (value.schema !== MEDIA_WIRE.playbackToken || typeof value.playback_id !== 'string'
                 || typeof value.token !== 'string' || typeof value.hls_url !== 'string'
                 || typeof value.expires_at_ms !== 'string' || !/^[1-9][0-9]{0,15}$/.test(value.expires_at_ms)) {
                 throw new PlaybackV3Error('playback_unavailable', response.status);

@@ -85,11 +85,11 @@ These steps need the owner. They involve keys, secrets and on-chain writes.
 1. **Wait for the code.** #275 (ckd-gate) and this PR must be on `main`.
 2. **Generate keys on your own machine,** in a new directory outside the repository:
    ```bash
-   node workers/livepeer-bridge/scripts/v2-testnet-keygen.mjs ~/youtick-v2-testnet-keys
+   node workers/stream-bridge/scripts/v2-testnet-keygen.mjs ~/youtick-v2-testnet-keys
    ```
    - It prints only public keys. Each private key is written to its own file, with mode 0600.
    - Never commit, paste or upload the private key files.
-3. **Fill in `workers/livepeer-bridge/scripts/v2-testnet-bootstrap-policy.json`:**
+3. **Fill in `workers/stream-bridge/scripts/v2-testnet-bootstrap-policy.json`:**
    - Replace every `REPLACE_…` value with a public key from step 2. `quote_public_key_base64` is
      the printed `quote_base64`.
    - Set `wasm_sha256.market_v2` and `wasm_sha256.ckd_gate` from the `SHA256SUMS` file in the
@@ -197,106 +197,53 @@ What the workflow does:
 
 ## Bridge
 
-`.github/workflows/deploy-v2-testnet-bridge.yml` deploys the Livepeer Bridge on Market V2 from the
-exact `main` commit, separately from the relayer and payment service. The release logic is
-`scripts/v2-testnet-bridge-release.mjs`.
+The protected `deploy-v2-testnet-bridge.yml` workflow builds `workers/stream-bridge`.
+Use the approved main SHA and its successful push CI. Leave the Bridge in
+`closed` mode with `stream_enabled=false` during reconciliation. Confirm
+`DEPLOY_V2_TESTNET_BRIDGE_closed` only for that exact approved operation.
+The separate Workers release must match the same SHA and Market.
 
-| Worker | Domain |
-|---|---|
-| `youtick-livepeer-bridge-v2-testnet` | `bridge-v2-testnet.youtick.net` |
+The release script pins the existing Worker `youtick-livepeer-bridge-v2-testnet`
+in the media account. Its URL comes from `bridgeHost()`. Keep the existing
+SQLite class and migration tag. The `STREAM_CONTROL` binding reaches the same
+objects through an export alias. The new source names do not move stored work.
 
-What differs from the Workers release:
-- **Deployed config.** The repository `wrangler.toml` without the V1 Queue, DLQ and read-model D1
-  bindings, with its own rate-limit namespace (`6003`; since 2026-11-03 the Bridge enforces the
-  30 requests / 60 s IP and account buckets on Market V2 too, on the same routes as the public
-  beta plus `/__health`, and answers 503 `runtime_not_configured` if the binding is missing), and
-  with the fixed V2 values written into `[vars]`:
-  - `MARKET_PROTOCOL=v2`, `VIDEO_ENVIRONMENT=v2-testnet`, `MARKET_CONTRACT_ID=v2-market-261007…`,
-    `NEAR_OPERATOR_ACCOUNT_ID=v2-bridge-261007…`;
-  - Livepeer project `youtick-paid-media-canary`, API token name `youtick-v2-testnet-bridge`, and
-    the public half of the V2 signing key;
+- `MARKET_CONTRACT_ID` is `v2-market-261215.youtick-dev-v3.testnet`.
+  The Bridge uses `v2-bridge-261215.youtick-dev-v3.testnet`, epoch 2,
+  with the four neutral methods in `OPERATOR_METHODS`.
+- `MEDIA_OPERATOR_TOKEN` uses the same protected environment secret as the
+  queue and reconciliation workflows. It authenticates YouTick operations.
+  It grants no Stream API access. Keep the relayer and payment credentials separate.
+- `MEDIA_BRIDGE_ENABLED` and the other mode flags start closed.
+  The release binds only the V2 read model. The pilot queues and Studio credentials
+  are absent. The scheduled release job stays disabled in closed mode.
+- The receipt reader uses `fetch_redirect_error` on compatibility date
+  `2024-09-23`. Run the workerd regression test before changing either setting.
+  A health check alone cannot prove receipt lookup.
+- Stream requires a separate approved release with the Stream constants,
+  API authorization, webhook verification and signing key. Check
+  `streamWebhookUrl()` against the media account's single webhook before
+  switching traffic. Never replace it during incident recovery.
 
-    > Superseded (2026-10-22, OD19): the V2 release writes these Studio values empty and the Stream
-    constants instead; see "Stream cutover inputs (M2)".
-  - creator allowlist `ticks.testnet`, `soteri.testnet`, `utick.testnet` (wallet test accounts) plus
-    the NEAR Auth creators in `NEAR_AUTH_CREATOR_ALLOWLIST` (one so far; see "NEAR Auth creators"
-    below), a 20 USD monthly budget and a 2 USD reservation per job.
-    > Never a wildcard: on Market V2 testnet a `*` allowlist turns operator mutations off
-    > (`isMarketV2TestnetCreatorScope`), so uploads would never finalize and tickets would not settle.
-    > A wildcard deploy on 2026-10-26 did exactly that and was reverted.
-- **Always off in W2:** webhook Queue, D1 archives, sponsored uploads, V1 stateless playback,
-  multi-asset payments and `MARKET_V2_RELEASE_ENABLED` (the 30-day `release_expired` job needs the
-  V2 read model, milestone W3).
-- **Modes:**
-  - `closed`: the Bridge reports `DISABLED`.
-  - `acceptance`: uploads (USDC or NEAR with a signed quote) for the allowlisted creators, webhooks,
-    operator finalization and `/v3/playback-tokens` for `http://localhost:3000`.
-- **Checks before Wrangler runs:** the JWT private key matches the committed public key
-  (Superseded (2026-10-22, OD19): no Studio JWT key on V2; with `stream_enabled=true` the Stream
-  RS256 key must derive `STREAM_SIGNING_PUBLIC_KEY` instead); the operator key is the Bridge account's function-call key on chain for Market V2 with exactly
-  `finalize_publication`, `suspend_sales`, `mark_watched` and `release_expired` (since gate MC;
-  before the [MC cutover](#mc-cutover-provider-neutral-market-v2-names) the key on chain still
-  lists `finalize_livepeer_publication` and `suspend_livepeer_sales`, so a Bridge release from a
-  post-MC commit stops with `operator_key_not_on_chain` until step 5 below);
-  the quote key derives to the Market V2 quote key and `get_quote_key_version` is 1.
-- **Smoke test:** `/__health` must come from the new version and name Market V2. In `acceptance`
-  it must report uploads, control plane, playback and operator mutations ready and everything
-  above off; `/v3/playback-tokens` must accept only the allowed origin and answer an empty body
-  with 4xx, not 503.
+Follow [the closed checks](#closed-testnet-queue-check) and
+[the four-record procedure](#four-bridge-broadcasts-from-december-17).
+Keep the old Worker available until its receipts, reservations, published jobs
+and pending alarms have been accounted for. A new empty namespace cannot
+supply that evidence.
 
-### Owner steps
-
-Done on 2026-10-12:
-- In Livepeer project `youtick-paid-media-canary`: API key and signing key
-  `youtick-v2-testnet-bridge`, and a webhook to
-  `https://bridge-v2-testnet.youtick.net/v1/livepeer-webhooks` for `asset.ready`, `asset.failed`,
-  `asset.updated` and `asset.deleted`. The Preview and public-testnet webhooks are unchanged.
-- Environment `v2-testnet` supplies the operator token, NEAR operator key and the
-  Stream secrets listed in [Configuration](getting-started/configuration.md). The Bridge
-  does not sign upload quotes. No Studio or creator quote secret is passed to this job.
-
-To deploy, start *V2 Testnet Bridge* on `main` with the current commit, its CI run, a mode and
-`confirmation` `DEPLOY_V2_TESTNET_BRIDGE_<mode>`, then approve the environment. To change the
-allowlist or the signing key, change the script and deploy again.
-
-### Webhook secret and tokens (lessons of 2026-10-13)
-
-- The V2 webhook's signing secret cannot be revealed in the Livepeer dashboard (the *Reveal*
-  button is disabled for it), and the value set at creation did not match the Bridge: every
-  delivery answered `403 invalid_webhook_signature`, so no upload could be published. Set the
-  secret through the API with a temporary Livepeer API key, write the same value to GitHub, and
-  never type it anywhere else:
-
-  ```bash
-  NEW=$(openssl rand -hex 32); curl -s -o /dev/null -w "%{http_code}\n" -X PATCH https://livepeer.studio/api/webhook/f7a3992a-4f19-4716-8f86-2af1df7a016e -H "Authorization: Bearer $LP_KEY" -H 'Content-Type: application/json' -d "{\"sharedSecret\":\"$NEW\"}" && printf %s "$NEW" | gh secret set V2_LIVEPEER_WEBHOOK_SECRET --env v2-testnet; unset NEW
-  ```
-
-  The release preflight now reads the webhook with the Bridge's API key and refuses to deploy
-  when `sharedSecret` differs from `LIVEPEER_WEBHOOK_SECRET` (`webhook_secret_mismatch`).
-
-  > Superseded (2026-10-22, OD19): the V2 release no longer reads the Studio webhook or needs
-  `V2_LIVEPEER_WEBHOOK_SECRET`/`V2_LIVEPEER_API_KEY`; it checks the Stream webhook
-  (`stream_webhook_*`, "Stream cutover inputs (M2)"). The two bullets above stay as history and
-  for V1.
-- Livepeer's dashboard *Resend* sends the stored delivery **without** a `Livepeer-Signature`
-  header, so the Bridge always answers 403 to it; it proves nothing about the secret. To make
-  Livepeer sign a fresh event for an asset, update the asset without changing it
-  (`PATCH /api/asset/<id>` with its current `name`): the Bridge treats an `asset.updated` in the
-  `ready` phase as readiness.
-- Keep `V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN` and `V2_RELAYER_ADMIN_TOKEN` in a password
-  manager when you create them. GitHub never shows a secret again, and without the operator token
-  the Bridge's job records (`/v1/operations/admission-status`) cannot be read; the token used in
-  W2 was lost and must be rotated with `gh secret set ... --env v2-testnet` and a deploy.
-- The V2 Bridge does not poll Livepeer on its own (`reconcileUpload` runs only in the public
-  modes). A job whose webhooks were all refused stays `Authorized` on chain with its fee spent;
-  the first NEAR Auth upload (`lp-ae49e444-daea-4fdf-a8fe-9d3bc8770360`, asset
-  `b02da4cf-25f5-434b-987d-77918109e308`) ended that way and is left as is.
+For rollback, close traffic first. With separate approval restore the last
+reviewed Worker version and its matching bindings through the protected
+rollback process. Pre-migration revisions have a different directory and
+operator variable name. Do not rebuild them under this layout or change the
+operator epoch. Verify the old version ID and closed health before proceeding.
+Production promotion still verifies retained Preview artifacts against the
+exact lock path and bytes from their own SHA.
 
 ### NEAR Auth creators (E5b, decision D11)
 
 A creator who signed in with Google or a passkey uploads from their implicit account: the fee
 goes through the relayer (`POST /v1/uploads`, a plain `create_paid_job` with no sponsor quote),
-and the Bridge admits the upload only if that account is in `LIVEPEER_CREATOR_ALLOWLIST`. The
+and the Bridge admits the upload only if that account is in `MEDIA_CREATOR_ALLOWLIST`. The
 list is static in this phase:
 
 1. The creator redeems the invite code on `/invite`; the web shows the account id (64 hex
@@ -354,7 +301,7 @@ What differs from the V1 read model:
 
 1. **Create the database** (provider write; wrangler is signed in locally):
    ```bash
-   cd workers/livepeer-bridge && npx wrangler d1 create youtick-market-read-model-v2-testnet
+   cd workers/stream-bridge && npx wrangler d1 create youtick-market-read-model-v2-testnet
    ```
    Copy the `database_id` from the output.
 2. **Record the id** as a repository variable (not a secret; it is not sensitive):
@@ -509,6 +456,8 @@ service reading a real `reserve_exhausted` RPC failure.
 
 ## MC cutover: provider-neutral Market V2 names
 
+> Historical October migration. Do not repeat this procedure for the 261215 deployment.
+
 Status: `RUN` on 2026-10-22 (PROVIDER, testnet); see
 [MC and Stream cutover record](#mc-and-stream-cutover-record-2026-10-22-provider-testnet). The
 steps below are kept as the procedure that was followed. Owner decision OD6 renames the Market V2 surface (gate
@@ -529,7 +478,7 @@ step 5 fails its preflight with `operator_key_not_on_chain` and, at runtime, wit
 `runtime_not_configured`. The pre-MC publications keep playing because the M2-G0 Bridge accepts
 both profile ids on stored publications (the contract never rewrites a stored `profile_id`).
 
-Bridge lockstep as implemented in M2-G0 (`workers/livepeer-bridge/src/index.ts`, keyed on
+Bridge lockstep as implemented in M2-G0 (`workers/stream-bridge/src/index.ts`, keyed on
 `isMarketV2(env)`; V1 keeps every V1 name; LOCAL_TEST only, no provider or testnet run):
 - Profile id: new upload intents and `/internal/finalize` submissions accept only
   `marketProfileId(env)` (`paid-media-v1` on V2). `/v2/playback-tokens` accepts both ids on V2;
@@ -564,7 +513,7 @@ a hotfix waits, or is deployed from a pre-MC commit with the fix cherry-picked o
 Exception for the move (M1.5-G3): the Bridge and the read model may be deployed from a post-MC `main` commit that predates M2-G0, because the Bridge release preflight accepts the legacy operator-key set during the transition. The *V2 Testnet Workers* run of that move also redeploys the relayer with `paid-media-v1`, so V2 uploads are refused (fee returned by the relayer) from that run until the cutover completes: schedule the move and the cutover back to back.
 
 The bootstrap is single-use and is never re-run.
-`workers/livepeer-bridge/scripts/v2-testnet-bootstrap-policy.json` is now a template for a fresh
+`workers/stream-bridge/scripts/v2-testnet-bootstrap-policy.json` is now a template for a fresh
 environment with the new method names, not the executed policy: the 2026-10-08 run used the file
 as merged in #303 (`9592674`, sha256
 `1607887c0af91217abc09ac8c0aa809d11da4fdca9504ddb6f44537646db4a96`).
@@ -726,7 +675,7 @@ Each value goes from a file to GitHub; none is printed. All files live in `~/you
    `card`.
 
 
-The bootstrap is covered by `workers/livepeer-bridge/scripts/v2-testnet-bootstrap.test.mjs`
+The bootstrap is covered by `workers/stream-bridge/scripts/v2-testnet-bootstrap.test.mjs`
 against a simulated chain (LOCAL_TEST), and its workflow ran with `PASS` on testnet (PROVIDER).
 The Workers release is covered by `scripts/v2-testnet-release.test.mjs` with a simulated chain,
 Wrangler and Workers (LOCAL_TEST); its workflow ran with `PASS` on 2026-10-11 (PROVIDER). The
@@ -796,6 +745,8 @@ ticket, and anything on Preview, Production or mainnet.
 
 ## Media account (2026-10-22)
 
+> Historical account setup. Use the current [Bridge procedure](#bridge) for 261215.
+
 Step M1.5 of the Cloudflare Stream migration moves the Bridge and the read model into a separate
 Cloudflare account, the "media" account. Both then serve from that account's `workers.dev`
 subdomain. The owner decided this on 2026-10-22 (OD2, OD14, OD16, OD17, OD18). The relayer, the
@@ -850,7 +801,7 @@ What the release tooling does now:
    the open M1.5 branch.
 2. **Create the read-model D1 in the media account.** Wrangler must be signed in to that account:
    ```bash
-   cd workers/livepeer-bridge && CLOUDFLARE_ACCOUNT_ID=6caaaf27c430b5da0ce18f68f35c1dcb npx wrangler d1 create youtick-market-read-model-v2-testnet
+   cd workers/stream-bridge && CLOUDFLARE_ACCOUNT_ID=6caaaf27c430b5da0ce18f68f35c1dcb npx wrangler d1 create youtick-market-read-model-v2-testnet
    ```
    Before recording the id, confirm that this id belongs to the media account, for example with
    `wrangler d1 info youtick-market-read-model-v2-testnet` and the media credentials. The release

@@ -1,12 +1,12 @@
 # Contributing
 
-Use the smallest change that preserves the Livepeer-only boundary.
+Use the smallest change that preserves the Cloudflare Stream-only boundary.
 
 - web changes stay in `apps/web`
 - market/access changes stay in `contracts`
-- control-plane changes stay in `workers/livepeer-bridge`
-- wire-format changes update `protocol/paid-media-livepeer-v1` and its vectors;
-  that directory is the frozen V1 format and gains no new profiles
+- control-plane changes stay in `workers/stream-bridge`
+- wire-format changes preserve existing signatures and paid upload fingerprints
+  in `protocol/paid-media-v1/compatibility.ts`
 - V2 media descriptors (the Cloudflare Stream profile a Market V2 upload names
   in `profile_config_sha256`) live in `protocol/paid-media-v1` and are checked
   by `node scripts/check-paid-media-v1.mjs`; a descriptor change changes its

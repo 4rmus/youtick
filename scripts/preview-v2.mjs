@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import policy from '../workers/livepeer-bridge/scripts/v2-testnet-bootstrap-policy.json' with { type: 'json' };
+import policy from '../workers/stream-bridge/scripts/v2-testnet-bootstrap-policy.json' with { type: 'json' };
 import { COMPONENTS, MARKET_V2, PREVIEW_ORIGIN, checkPreviewOrigin, componentHost, request } from './v2-testnet-release.mjs';
 import { STREAM, bridgeHost } from './v2-testnet-bridge-release.mjs';
 

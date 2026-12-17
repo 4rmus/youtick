@@ -15,7 +15,7 @@ async function main() {
     assert(Number.isSafeInteger(pages) && pages >= 1 && pages <= 10, 'dev_pages_limit');
     const repo = fileURLToPath(new URL('../', import.meta.url));
     const local = resolve(repo, '.wrangler/fastnear-dev');
-    const require = createRequire(new URL('../workers/livepeer-bridge/package.json', import.meta.url));
+    const require = createRequire(new URL('../workers/stream-bridge/package.json', import.meta.url));
     const { Miniflare } = require('miniflare'); // Reuse Wrangler's installed local D1 runtime.
     const mf = new Miniflare({ modules: true, scriptPath: resolve(repo, 'read-model/api.mjs'),
         compatibilityDate: '2026-05-14', host: '127.0.0.1', port: 0,

@@ -189,11 +189,17 @@ jobs:
             --dir "${RUNNER_TEMP}/preview-evidence"
 
           git show "${REQUESTED_SHA}:apps/web/package-lock.json" > "${RUNNER_TEMP}/web-package-lock.json"
-          git show "${REQUESTED_SHA}:workers/livepeer-bridge/package-lock.json" > "${RUNNER_TEMP}/bridge-package-lock.json"
+          # Retained Preview artifacts are verified against the lock path in their own revision.
+          bridge_lock_path=workers/stream-bridge/package-lock.json
+          if ! git cat-file -e "${REQUESTED_SHA}:${bridge_lock_path}" 2>/dev/null; then
+            bridge_lock_path=workers/livepeer-bridge/package-lock.json
+          fi
+          git show "${REQUESTED_SHA}:${bridge_lock_path}" > "${RUNNER_TEMP}/bridge-package-lock.json"
           node scripts/release-metadata.mjs verify \
             --artifact-dir "${RUNNER_TEMP}/release" \
             --sha "${REQUESTED_SHA}" \
             --web-lock "${RUNNER_TEMP}/web-package-lock.json" \
+            --bridge-lock-path "${bridge_lock_path}" \
             --bridge-lock "${RUNNER_TEMP}/bridge-package-lock.json"
           jq -e \
             --arg sha "${REQUESTED_SHA}" \

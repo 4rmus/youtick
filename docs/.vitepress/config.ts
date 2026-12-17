@@ -42,7 +42,7 @@ export default defineConfig({
     },
 
     footer: {
-      message: 'NEAR source of truth with Livepeer media delivery.',
+      message: 'NEAR source of truth with Cloudflare Stream media delivery.',
       copyright: 'YouTick',
     },
   },

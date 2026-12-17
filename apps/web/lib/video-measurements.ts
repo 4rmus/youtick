@@ -10,11 +10,11 @@ const PLAYBACK_ERROR_CODES = new Set([
     'playback_denied', 'playback_authorization_unavailable', 'provider_unavailable',
     'rate_limited', 'control_plane_disabled', 'runtime_not_configured', 'origin_denied',
     'internal_error', 'invalid_playback_request', 'invalid_playback_v2_request',
-    'invalid_livepeer_playback_token', 'invalid_livepeer_bridge_url', 'invalid_livepeer_origin',
-    'livepeer_control_disabled', 'livepeer_play_grant_missing', 'livepeer_play_grant_pending',
-    'livepeer_play_grant_mismatch', 'livepeer_device_session_mismatch', 'device_session_required',
+    'invalid_media_playback_token', 'invalid_media_bridge_url', 'invalid_media_origin',
+    'media_control_disabled', 'media_play_grant_missing', 'media_play_grant_pending',
+    'media_play_grant_mismatch', 'media_device_session_mismatch', 'device_session_required',
     'device_session_storage_unavailable', 'device_session_crypto_unavailable', 'invalid_device_session',
-    'device_session_cancelled', 'livepeer_playback_cancelled',
+    'device_session_cancelled', 'media_playback_cancelled',
 ]);
 
 function playbackResult(outcome: VideoOutcome, error: unknown, signal?: AbortSignal) {
@@ -26,7 +26,7 @@ function playbackResult(outcome: VideoOutcome, error: unknown, signal?: AbortSig
         if (error instanceof Error || error instanceof DOMException) {
             const message = error.message;
             const aborted = error.name === 'AbortError';
-            cancelled ||= aborted || message === 'device_session_cancelled' || message === 'livepeer_playback_cancelled';
+            cancelled ||= aborted || message === 'device_session_cancelled' || message === 'media_playback_cancelled';
             errorCode = PLAYBACK_ERROR_CODES.has(message) ? message
                 : aborted ? 'cancelled' : error instanceof TypeError ? 'type_error' : errorCode;
             const status = (error as Error & { status?: unknown }).status;

@@ -13,7 +13,7 @@ security-sensitive reports should use the private channel named in the
 repository root security policy.
 
 YouTick may suspend sales or record a takedown on NEAR and separately request
-removal from Livepeer. On-chain restriction and provider removal are distinct
+removal from Cloudflare Stream. On-chain restriction and provider removal are distinct
 operations; removal may not be immediate. Applicable legal reporting and
 preservation duties take precedence.
 

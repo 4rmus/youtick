@@ -11,7 +11,7 @@
       "Bash(npx vitest *)",
       "Bash(npx tsc *)",
       "Bash(node --test scripts/*.test.mjs)",
-      "Bash(node --test workers/livepeer-bridge/scripts/*.test.mjs)",
+      "Bash(node --test workers/stream-bridge/scripts/*.test.mjs)",
       "Bash(node --test apps/web/scripts/*.test.mjs)",
       "Bash(node scripts/check-paid-media-v1.mjs)",
       "Bash(node scripts/check-youtick-market-v2.mjs)",

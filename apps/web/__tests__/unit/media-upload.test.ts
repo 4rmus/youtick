@@ -114,7 +114,7 @@ describe('Media browser upload', () => {
         const heartbeat = vi.fn();
         const transfer = uploadMediaSource(new File(['video'], 'video.mp4', { type: 'video/mp4' }),
             { ...INTENT, expected_source_bytes: '5' }, { signal: controller.signal, heartbeat });
-        const rejected = expect(transfer).rejects.toThrow('livepeer_upload_aborted');
+        const rejected = expect(transfer).rejects.toThrow('media_upload_aborted');
         controller.abort();
         await rejected;
         await vi.advanceTimersByTimeAsync(INTENT.heartbeat_interval_ms * 2);
@@ -128,13 +128,13 @@ describe('Media browser upload', () => {
             expectedSourceBytes: SOURCE_BYTES, sourceFingerprintSha256: SOURCE_FINGERPRINT, sourceType: 'mp4' as const };
         const mock = vi.fn();
         vi.stubGlobal('fetch', mock);
-        await expect(requestMediaUploadIntent({ ...input, profileConfigSha256: '0'.repeat(64) })).rejects.toThrow('livepeer_paid_job_conflict');
-        await expect(requestMediaUploadIntent({ ...input, profileId: 'paid-media-livepeer-v1' })).rejects.toThrow('livepeer_paid_job_conflict');
+        await expect(requestMediaUploadIntent({ ...input, profileConfigSha256: '0'.repeat(64) })).rejects.toThrow('media_paid_job_conflict');
+        await expect(requestMediaUploadIntent({ ...input, profileId: 'paid-media-livepeer-v1' })).rejects.toThrow('media_paid_job_conflict');
         expect(mock).not.toHaveBeenCalled();
         for (const endpoint of ['https://origin.livepeer.com/upload', 'https://upload.cloudflarestream.com.fake.test/tus',
             'https://user@upload.cloudflarestream.com/tus', 'http://upload.cloudflarestream.com/tus']) {
             mock.mockResolvedValueOnce(Response.json({ ...INTENT, tus_endpoint: endpoint }));
-            await expect(requestMediaUploadIntent(input)).rejects.toThrow('invalid_livepeer_upload_intent');
+            await expect(requestMediaUploadIntent(input)).rejects.toThrow('invalid_media_upload_intent');
         }
         mock.mockResolvedValueOnce(Response.json(INTENT));
         await expect(requestMediaUploadIntent(input)).resolves.toMatchObject({ tus_endpoint: INTENT.tus_endpoint });
@@ -152,7 +152,7 @@ describe('Media browser upload', () => {
             ...profile, sourceType: 'mp4' as const, recovery: 'reconcile' as const,
         };
         await expect(requestMediaUploadIntent(input)).resolves.toEqual(status);
-        await expect(requestMediaUploadIntent(input)).rejects.toThrow('livepeer_upload_status_unavailable');
+        await expect(requestMediaUploadIntent(input)).rejects.toThrow('media_upload_status_unavailable');
         expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).body.recovery).toBe('reconcile');
     });
 
@@ -165,7 +165,7 @@ describe('Media browser upload', () => {
         for (const state of ['AUTHORIZED', 'LEASED', 'CREATE_AMBIGUOUS']) {
             fetchMock.mockResolvedValueOnce(Response.json({ job_id: input.jobId, generation: 1, state }));
             const request = requestMediaUploadIntent(input);
-            if (state === 'CREATE_AMBIGUOUS') await expect(request).rejects.toThrow('livepeer_upload_status_unavailable');
+            if (state === 'CREATE_AMBIGUOUS') await expect(request).rejects.toThrow('media_upload_status_unavailable');
             else await expect(request).resolves.toMatchObject({ state });
         }
     });
@@ -455,7 +455,7 @@ describe('Media browser upload', () => {
         await expect(uploadMediaSource(
             new File(['video'], 'video.mov', { type: 'video/quicktime' }),
             { ...INTENT, expected_source_bytes: '5' },
-        )).rejects.toThrow('invalid_livepeer_upload');
+        )).rejects.toThrow('invalid_media_upload');
     });
 
 });

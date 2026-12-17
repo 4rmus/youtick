@@ -94,11 +94,11 @@ describe('Studio recovery', () => {
         const check = (picked: File) => checkStudioUpload(view, 'market.testnet', job.creator_id, picked);
         expect(await checkStudioUpload(view, 'market.testnet', 'other.testnet', file)).toBeNull();
         expect(view).not.toHaveBeenCalled();
-        await expect(check(new File(['other'], file.name, { lastModified: 42 }))).rejects.toThrow('livepeer_resume_file_mismatch');
+        await expect(check(new File(['other'], file.name, { lastModified: 42 }))).rejects.toThrow('media_resume_file_mismatch');
         view.mockResolvedValueOnce(null);
         await expect(check(file)).rejects.toThrow('upload_not_confirmed');
         view.mockResolvedValueOnce({ ...job, profile_config_sha256: '0'.repeat(64) });
-        await expect(check(file)).rejects.toThrow('livepeer_paid_job_conflict');
+        await expect(check(file)).rejects.toThrow('media_paid_job_conflict');
         await expect(check(file)).resolves.toMatchObject({ state: 'paid', jobId: job.job_id, title: 'Film', price: '5' });
         expect(readStoredUploadDraft(job.creator_id)?.jobId).toBe(job.job_id);
         expect(JSON.parse(localStorage.getItem(localStorage.key(0)!)!)).toEqual({
@@ -119,7 +119,7 @@ describe('Studio recovery', () => {
         const check = () => checkStudioUpload(view, 'market.testnet', job.creator_id, file);
         for (const changed of [{ fee_asset: 'USDC' }, { fee_amount: '550' }, { fee_quote_hash: 'e'.repeat(64) }]) {
             view.mockResolvedValueOnce({ ...paid, ...changed });
-            await expect(check()).rejects.toThrow('livepeer_paid_job_conflict');
+            await expect(check()).rejects.toThrow('media_paid_job_conflict');
         }
         view.mockResolvedValueOnce({ ...paid, status: 'Voided' });
         await expect(check()).rejects.toThrow('card_upload_closed');
@@ -131,14 +131,14 @@ describe('Studio recovery', () => {
     it('holds the payment when the recovery marker cannot be saved', async () => {
         await save('payment_pending');
         vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('storage unavailable'); });
-        expect(() => setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true)).toThrow('livepeer_draft_write_failed');
+        expect(() => setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true)).toThrow('media_draft_write_failed');
         expect(readStoredUploadDraft(job.creator_id)?.paymentAttempted).toBeFalsy();
     });
 
     it('does not leave an unsubmitted payment behind when the tab cannot save its draft', async () => {
         await save('payment_pending');
         vi.mocked(sessionStorage.setItem).mockImplementationOnce(() => { throw new Error('storage unavailable'); });
-        expect(() => setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true)).toThrow('livepeer_draft_write_failed');
+        expect(() => setUploadDraftFlag(job.creator_id, job.job_id, 'paymentAttempted', true)).toThrow('media_draft_write_failed');
         expect(localStorage.length).toBe(0);
         expect(readStoredUploadDraft(job.creator_id)?.paymentAttempted).toBeFalsy();
     });
@@ -149,11 +149,11 @@ describe('Studio recovery', () => {
         const check = (picked: File) => checkStudioUpload(view as never, 'market.testnet', job.creator_id, picked);
         expect(await check(file)).toMatchObject({ state: 'paid', jobId: job.job_id });
         expect(view).toHaveBeenCalledWith('market.testnet', 'get_media_job', { job_id: job.job_id });
-        await expect(check(new File(['other'], file.name, { type: file.type, lastModified: 42 }))).rejects.toThrow('livepeer_resume_file_mismatch');
+        await expect(check(new File(['other'], file.name, { type: file.type, lastModified: 42 }))).rejects.toThrow('media_resume_file_mismatch');
         view.mockResolvedValueOnce({ ...job, creator_id: 'other.testnet' });
-        await expect(check(file)).rejects.toThrow('livepeer_paid_job_conflict');
+        await expect(check(file)).rejects.toThrow('media_paid_job_conflict');
         view.mockResolvedValueOnce({ ...job, price_usdc: '6000000' });
-        await expect(check(file)).rejects.toThrow('livepeer_paid_job_conflict');
+        await expect(check(file)).rejects.toThrow('media_paid_job_conflict');
         view.mockResolvedValueOnce({ ...job, status: 'Published' });
         expect(await check(file)).toMatchObject({ state: 'published' });
     });
@@ -162,7 +162,7 @@ describe('Studio recovery', () => {
         await save('uploading');
         const other = new File(['next'], 'new.mp4', { type: file.type });
         const view = vi.fn().mockResolvedValueOnce(job).mockResolvedValueOnce({ ...job, status: 'Published' });
-        await expect(checkStudioUpload(view, 'market.testnet', job.creator_id, other)).rejects.toThrow('livepeer_resume_file_mismatch');
+        await expect(checkStudioUpload(view, 'market.testnet', job.creator_id, other)).rejects.toThrow('media_resume_file_mismatch');
         expect(readStoredUploadDraft(job.creator_id)?.jobId).toBe(job.job_id);
         expect(await checkStudioUpload(view, 'market.testnet', job.creator_id, other)).toBeNull();
         expect(readStoredUploadDraft(job.creator_id)).toBeNull();

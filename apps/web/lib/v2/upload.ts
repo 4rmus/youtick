@@ -278,12 +278,12 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
     const job = await view<MediaJobView | null>(contractId, 'get_media_job', { job_id: jobId });
     const marker = recovery ?? stored;
     if (job && marker?.cardOrderId && (job.fee_asset !== 'CARD_USD' || job.fee_quote_hash !== marker.cardReference
-        || job.fee_amount !== String(BigInt(mediaUploadFeeUsdc(file.size)) / 10_000n))) throw new UploadError('livepeer_paid_job_conflict');
+        || job.fee_amount !== String(BigInt(mediaUploadFeeUsdc(file.size)) / 10_000n))) throw new UploadError('media_paid_job_conflict');
     const needsActivation = job?.fee_asset === 'CARD_USD' && job.upload_public_key === '';
     if (job?.status === 'Voided') throw new UploadError('card_upload_closed');
     if (recovery && stored?.jobId !== jobId) {
         if (!job) throw new UploadError('upload_not_confirmed');
-        if (job.job_id !== jobId || job.creator_id !== accountId) throw new UploadError('livepeer_paid_job_conflict');
+        if (job.job_id !== jobId || job.creator_id !== accountId) throw new UploadError('media_paid_job_conflict');
         if (job.status === 'Published') {
             clearStudioUpload(accountId, jobId);
             return null;
@@ -291,7 +291,7 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
         requireStreamJob(job);
         if (job.status !== 'Authorized') throw new UploadError('upload_not_confirmed');
         if (job.expected_source_bytes !== String(file.size) || await fingerprintMediaSource(file) !== recovery.sourceFingerprintSha256) {
-            throw new UploadError('livepeer_resume_file_mismatch');
+            throw new UploadError('media_resume_file_mismatch');
         }
         const price = formatUsdc(job.price_usdc);
         writeMediaUploadDraft(accountId, {
@@ -308,10 +308,10 @@ export async function checkStudioUpload(view: ViewContract, contractId: string, 
         clearStudioUpload(accountId, jobId);
         return null;
     }
-    if (!draft || draft.jobId !== jobId) throw new UploadError('livepeer_resume_file_mismatch');
+    if (!draft || draft.jobId !== jobId) throw new UploadError('media_resume_file_mismatch');
     if (job && (job.job_id !== draft.jobId || job.creator_id !== accountId || job.title !== draft.title
         || job.price_usdc !== parseMediaPriceUsdc(draft.price) || job.expected_source_bytes !== String(file.size))) {
-        throw new UploadError('livepeer_paid_job_conflict');
+        throw new UploadError('media_paid_job_conflict');
     }
     if (job) requireStreamJob(job);
     const state = job?.status === 'Published' ? 'published' : job?.status === 'Authorized' ? 'paid' : 'pending';
@@ -331,7 +331,7 @@ async function confirmUploadKey(deps: UploadDeps, marketContractId: string, acco
 
 function requireStreamJob(job: Partial<MediaJobView>): string {
     if (job.profile_id !== PROFILE_ID || job.profile_config_sha256 !== STREAM_PROFILE_HASH) {
-        throw new UploadError('livepeer_paid_job_conflict');
+        throw new UploadError('media_paid_job_conflict');
     }
     return STREAM_PROFILE_HASH;
 }
@@ -380,13 +380,13 @@ export async function authorizeV2PaidJob(input: {
         });
         const onChain = await readJob(deps, config.marketContractId, input.jobId);
         if (onChain) {
-            if (onChain.creator_id !== session.accountId) throw new UploadError('livepeer_paid_job_conflict');
+            if (onChain.creator_id !== session.accountId) throw new UploadError('media_paid_job_conflict');
             if (onChain.upload_public_key === publicKey && onChain.status === 'Authorized') {
                 closePopup();
                 return { publicKey, profileConfigSha256: requireStreamJob(onChain) };
             }
             // Same job, lost or expired key: the resume path replaces the key instead of paying again.
-            throw new UploadError('livepeer_resume_required');
+            throw new UploadError('media_resume_required');
         }
         const args: UploadArgs = { receiver_id: config.marketContractId, amount: mediaUploadFeeUsdc(input.expectedSourceBytes), msg };
         if (V2_MEDIA_CONFIG.profile !== 'stream') throw new UploadError('media_provider_not_ready');
@@ -415,8 +415,8 @@ const UPLOADABLE_STATES = ['AUTHORIZED', 'LEASED', 'UPLOAD_READY', 'UPLOADING'];
 export const TERMINAL_UPLOAD_STATES = ['UPLOAD_EXPIRED', 'PROVIDER_FAILED', 'CANCELLED', 'AUTO_CLOSED'];
 
 /** The copy code for a Bridge job state that ended the upload (`TERMINAL_UPLOAD_STATES`). */
-export function terminalUploadErrorCode(state: string): 'livepeer_provider_failed' | 'livepeer_upload_expired' {
-    return state === 'PROVIDER_FAILED' ? 'livepeer_provider_failed' : 'livepeer_upload_expired';
+export function terminalUploadErrorCode(state: string): 'media_provider_failed' | 'media_upload_expired' {
+    return state === 'PROVIDER_FAILED' ? 'media_provider_failed' : 'media_upload_expired';
 }
 
 /** Asks the Bridge for a job's state; `job` is the chain job the wait just read. */
@@ -447,8 +447,8 @@ export function bridgeStatusProbe(input: {
  * the only source of truth for success; every `PROCESSING_PROBE_EVERY` polls the Bridge is asked
  * whether the job ended instead, so `PROVIDER_FAILED` and `UPLOAD_EXPIRED` show at once rather
  * than as the processing timeout. A failed chain read or probe is tried again on the next poll.
- * Resolves when the publication exists; throws `UploadError` `livepeer_provider_failed`,
- * `livepeer_upload_expired` or, past `waitMs`, `livepeer_processing_timeout` (the job stays resumable).
+ * Resolves when the publication exists; throws `UploadError` `media_provider_failed`,
+ * `media_upload_expired` or, past `waitMs`, `media_processing_timeout` (the job stays resumable).
  */
 export async function awaitV2Publication(input: {
     accountId: string;
@@ -476,7 +476,7 @@ export async function awaitV2Publication(input: {
         }
         await sleep(pollMs);
     }
-    throw new UploadError('livepeer_processing_timeout');
+    throw new UploadError('media_processing_timeout');
 }
 
 /**
@@ -500,14 +500,14 @@ export async function prepareV2UploadResume(input: {
         input.signal?.throwIfAborted();
         validateJobSessionIdentity(session.accountId, input.jobId);
         const draft = await readMediaUploadDraft(session.accountId, input.file);
-        if (!draft || draft.jobId !== input.jobId) throw new UploadError('livepeer_resume_file_mismatch');
+        if (!draft || draft.jobId !== input.jobId) throw new UploadError('media_resume_file_mismatch');
         const source = validateMediaSourceFile(input.file);
         if (!source.ok) throw new UploadError(source.error);
         const job = await readJob(deps, config.marketContractId, input.jobId);
-        if (!job) throw new UploadError('livepeer_job_missing');
-        if (job.creator_id !== session.accountId) throw new UploadError('livepeer_job_creator_mismatch');
+        if (!job) throw new UploadError('media_job_missing');
+        if (job.creator_id !== session.accountId) throw new UploadError('media_job_creator_mismatch');
         if (job.status === 'Voided') throw new UploadError('card_upload_closed');
-        if (job.status !== 'Authorized') throw new UploadError('livepeer_already_published');
+        if (job.status !== 'Authorized') throw new UploadError('media_already_published');
         requireStreamJob(job);
         let current = loadMediaJobSessionKey(session.accountId, input.jobId);
         if (current?.keyPair.getPublicKey().toString() !== job.upload_public_key || Number(job.upload_key_expires_at_ms) <= now()) {
@@ -526,7 +526,7 @@ export async function prepareV2UploadResume(input: {
                 bytes, { nonce, maxBlockHeight, args });
             await confirmUploadKey(deps, config.marketContractId, session.accountId, input.jobId, publicKey);
             current = loadMediaJobSessionKey(session.accountId, input.jobId);
-            if (!current) throw new UploadError('livepeer_session_key_missing');
+            if (!current) throw new UploadError('media_session_key_missing');
         } else {
             closePopup();
         }

@@ -13,7 +13,7 @@ updates:
   - package-ecosystem: npm
     directories:
       - /apps/web
-      - /workers/livepeer-bridge
+      - /workers/stream-bridge
       - /workers/relayer
       - /workers/payment-service
       - /docs
