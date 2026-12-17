@@ -50,6 +50,17 @@ test('any recorded work blocks the owner step', async () => {
     }
 });
 
+test('only allowlisted inspection labels are shown and a successful transaction still blocks', async () => {
+    const row = 'mark_watched BROADCAST SUCCESS';
+    const fake = inspections => services({ [bridge]: { unconfirmed: 1, inspections } }).fetchImpl;
+    const report = await checkQueues(env, fake([row]));
+    assert.equal(report.status, 'BLOCKED');
+    assert.match(summary(report), /mark_watched BROADCAST SUCCESS/);
+    for (const bad of [[row + '\n::error::private'], ['private'], [row, row], [{}], [null], row]) {
+        await assert.rejects(checkQueues(env, fake(bad)), /^Error: bridge_invalid$/);
+    }
+});
+
 test('rejects the wrong deployment, malformed counts, redirects, denials and outages', async () => {
     for (const changes of [{ [bridge]: { epoch: '1' } }, { [payment]: { market: 'another.testnet' } },
         { [bridge]: { market: 'another.testnet' } }, { [bridge]: { invalid: 2 } }, { [bridge]: { activeUploads: undefined } },

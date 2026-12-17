@@ -653,6 +653,11 @@ responses. Neither result authorizes an upgrade. Never reuse an earlier report.
   (stored reservations), `unpublished` (catalog jobs without a matching publication),
   `unconfirmed` (operator records outside confirmed state) and `invalid` (a subset).
   An unmatched job can be expired or still finalizing. Inspect it before proceeding.
+  For up to six unconfirmed operator records, the closed Bridge also returns the method,
+  stored state and final NEAR transaction result without identifiers. It checks the hash,
+  signer, Market, call and arguments. `INVALID` denotes a malformed record. `NO_HASH`,
+  `UNKNOWN` and `MISMATCH` leave the result unverified. Neither `SUCCESS` nor `FAILURE`
+  changes the record or clears the gate. Check final Market state before reconciliation.
 - The payment service serves `/internal/queue-status` with the existing refund admin
   permission. Check `paid` (including bound or in-flight payments) and `void_pending`
   (including issued orders with a recorded reversal). No Cleeng session is created.

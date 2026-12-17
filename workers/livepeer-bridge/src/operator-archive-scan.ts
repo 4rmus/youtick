@@ -4,7 +4,7 @@ import {
 } from './durable-object-capacity';
 import { commitOperatorOutboxArchive, type OperatorOutboxArchive } from './operator-outbox-archive';
 import type { Env } from './env';
-import type { OutboxMethod, OperatorRecord, OperatorArchiveScan } from './types';
+import type { OperatorRecord, OperatorArchiveScan } from './types';
 import {
     RECONCILE_BACKOFF_MS,
     OPERATOR_ARCHIVE_SCAN_KEY,
@@ -13,7 +13,8 @@ import {
     OUTBOX_METHODS,
     EPHEMERAL_OUTBOX_METHODS,
 } from './constants';
-import { formatLog, canonicalJson, sha256Hex, safeErrorCode, json } from './helpers';
+import { nearRpcRaw } from './near-rpc';
+import { formatLog, requireObject, canonicalJson, sha256Hex, safeErrorCode, json } from './helpers';
 import { validOperatorArchiveConfig } from './config';
 import { scheduleAlarmNoLaterThan } from './alarm-schedule';
 
@@ -37,8 +38,7 @@ function validOperatorOutboxRecord(key: string, value: unknown): value is Operat
     const record = value as Partial<OperatorRecord>;
     if (record.schema !== 'youtick.livepeer-operator-outbox.v1'
         || !['PENDING', 'RESERVED', 'SIGNED', 'BROADCAST', 'CONFIRMED'].includes(record.state || '')
-        || (!OUTBOX_METHODS.has(record.method as OutboxMethod)
-            && !(record.state !== 'CONFIRMED' && EPHEMERAL_OUTBOX_METHODS.has(record.method as OutboxMethod)))
+        || !record.method
         || typeof record.idempotencyKey !== 'string'
         || !IDEMPOTENCY_PATTERN.test(record.idempotencyKey)
         || key !== `outbox:${record.idempotencyKey}`
@@ -46,6 +46,13 @@ function validOperatorOutboxRecord(key: string, value: unknown): value is Operat
         || !SHA256_PATTERN.test(record.payloadSha256)
         || !Number.isSafeInteger(record.createdAtMs)
         || Number(record.createdAtMs) <= 0) return false;
+    if (EPHEMERAL_OUTBOX_METHODS.has(record.method)) {
+        if (record.state === 'CONFIRMED') return false;
+        return record.method === 'mark_watched'
+            ? /^[0-9a-f]{64}:mark-watched$/.test(record.idempotencyKey)
+            : /^release:[0-9a-f]{64}$/.test(record.idempotencyKey);
+    }
+    if (!OUTBOX_METHODS.has(record.method)) return false;
     if (record.state !== 'CONFIRMED') return true;
     const archive = record.archive;
     return Number.isSafeInteger(record.confirmedAtMs)
@@ -86,7 +93,35 @@ function summarizeOperatorOutbox(
     };
 }
 
-export async function readOperatorOutboxStatus(state: DurableObjectState): Promise<Response> {
+// Diagnostic only. A final transaction is not proof of the current Market state.
+async function inspectTransaction(env: Env, record: OperatorRecord): Promise<string> {
+    if (!record.txHash) return 'NO_HASH';
+    if (typeof record.txHash !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(record.txHash)) return 'UNKNOWN';
+    try {
+        const response = await nearRpcRaw(env, 'tx', {
+            tx_hash: record.txHash, sender_account_id: env.NEAR_OPERATOR_ACCOUNT_ID, wait_until: 'FINAL',
+        });
+        const result = requireObject(response.result, 'invalid_result');
+        if (response.error || result.final_execution_status !== 'FINAL') return 'UNKNOWN';
+        const tx = requireObject(result.transaction, 'invalid_transaction');
+        if (tx.hash !== record.txHash || tx.signer_id !== env.NEAR_OPERATOR_ACCOUNT_ID
+            || tx.receiver_id !== env.MARKET_CONTRACT_ID || !Array.isArray(tx.actions) || tx.actions.length !== 1) return 'MISMATCH';
+        const call = requireObject(tx.actions[0]?.FunctionCall, 'invalid_call');
+        if (call.method_name !== record.method || call.deposit !== '0' || typeof call.args !== 'string') return 'MISMATCH';
+        const bytes = Uint8Array.from(atob(call.args), c => c.charCodeAt(0));
+        const args = JSON.parse(new TextDecoder().decode(bytes));
+        if (await sha256Hex(canonicalJson(args)) !== record.payloadSha256) return 'MISMATCH';
+        const status = requireObject(result.status, 'invalid_status');
+        if (Object.keys(status).length !== 1) return 'UNKNOWN';
+        if (typeof status.SuccessValue === 'string') return 'SUCCESS';
+        if (status.Failure && typeof status.Failure === 'object') return 'FAILURE';
+    } catch {
+        // Never expose RPC errors or stored transaction data.
+    }
+    return 'UNKNOWN';
+}
+
+export async function readOperatorOutboxStatus(state: DurableObjectState, inspectEnv?: Env): Promise<Response> {
     const [stored, scan] = await Promise.all([
         state.storage.list<unknown>({
             prefix: 'outbox:',
@@ -94,9 +129,21 @@ export async function readOperatorOutboxStatus(state: DurableObjectState): Promi
         }),
         state.storage.get<OperatorArchiveScan>(OPERATOR_ARCHIVE_SCAN_KEY),
     ]);
+    const summary = summarizeOperatorOutbox(stored, Boolean(scan), Date.now());
+    const inspections: Promise<string>[] = [];
+    if (inspectEnv && !scan && summary.totalRecords < DURABLE_OBJECT_MAX_PERSISTENT_RECORDS) {
+        for (const [key, record] of stored) {
+            if (!validOperatorOutboxRecord(key, record)) inspections.push(Promise.resolve('INVALID'));
+            else if (record.state !== 'CONFIRMED') {
+                inspections.push(inspectTransaction(inspectEnv, record).then(outcome => `${record.method} ${record.state} ${outcome}`));
+            }
+            if (inspections.length === 6) break;
+        }
+    }
     return json({
         schema: 'youtick.livepeer-operator-outbox-status.v1',
-        ...summarizeOperatorOutbox(stored, Boolean(scan), Date.now()),
+        ...summary,
+        ...(inspections.length ? { inspections: await Promise.all(inspections) } : {}),
     });
 }
 
