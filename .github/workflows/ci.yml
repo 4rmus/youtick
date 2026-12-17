@@ -157,7 +157,7 @@ jobs:
           if [[ -z "${BASE_SHA}" || "${BASE_SHA}" =~ ^0+$ ]] \
             || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null \
             || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
-            || ! git diff --name-only -z "${BASE_SHA}" "${HEAD_SHA}" > "${changed_file}"; then
+            || ! git diff --no-renames --name-only -z "${BASE_SHA}" "${HEAD_SHA}" > "${changed_file}"; then
             set_all
           else
             found_change=false
@@ -207,8 +207,11 @@ jobs:
                   protocol=true
                   docs=true
                   ;;
+                scripts/check-v2-testnet-queues.mjs|scripts/check-v2-testnet-queues.test.mjs|scripts/ci-security.test.mjs)
+                  : # Covered by the mandatory tooling job.
+                  ;;
                 scripts/cloudflare-release.mjs|scripts/cloudflare-release.test.mjs|scripts/v2-testnet-release.mjs|scripts/v2-testnet-release.test.mjs|scripts/v2-testnet-bridge-release.mjs|scripts/v2-testnet-bridge-release.test.mjs|scripts/release-metadata.mjs|scripts/release-metadata.test.mjs|scripts/release-smoke.mjs|scripts/release-smoke.test.mjs)
-                  : # Release tooling is tested by the required CI Gate.
+                  : # Covered by the mandatory tooling job.
                   ;;
                 .claude/*|.agents/*|scripts/agent-guidance.test.mjs|claudedocs/*|AGENTS.md|README.md|CHANGELOG.md|CONTRIBUTING.md|SECURITY.md|.github/pull_request_template.md)
                   : # Agent instructions and repository prose; CI Gate still runs.
@@ -609,43 +612,16 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-  ci-gate:
-    name: CI Gate
+  tooling:
+    name: Repository and release tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs:
-      - dependency-audit
-      - rust-wasm-audit
-      - detect-changes
-      - web
-      - livepeer-bridge
-      - relayer
-      - payment-service
-      - contracts
-      - ckd-gate-reproducible
-      - protocol
-      - docs
-      - codeql
-      - v2-runtime-artifact
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-      - name: Check required CI results
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          for result in ${RESULTS}; do
-            case "${result}" in
-              success|skipped) ;;
-              *)
-                echo "Required CI job finished with result: ${result}"
-                exit 1
-                ;;
-            esac
-          done
       - name: Check shared agent guidance
         run: node --test scripts/agent-guidance.test.mjs
       - name: Test release tooling
@@ -672,3 +648,40 @@ jobs:
           scripts/check-rust-wasm-advisories.test.mjs
           scripts/generate-contract-spdx.test.mjs
           scripts/slo-policy.test.mjs
+
+  ci-gate:
+    name: CI Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - dependency-audit
+      - rust-wasm-audit
+      - detect-changes
+      - tooling
+      - web
+      - livepeer-bridge
+      - relayer
+      - payment-service
+      - contracts
+      - ckd-gate-reproducible
+      - protocol
+      - docs
+      - codeql
+      - v2-runtime-artifact
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    steps:
+      - name: Check required CI results
+        env:
+          TOOLING: ${{ needs.tooling.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          test "$TOOLING" = success
+          for result in ${RESULTS}; do
+            case "${result}" in
+              success|skipped) ;;
+              *)
+                echo "Required CI job finished with result: ${result}"
+                exit 1
+                ;;
+            esac
+          done

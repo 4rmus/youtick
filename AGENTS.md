@@ -33,13 +33,14 @@ Proceed through gates unless asked to pause after each one. Stop for missing aut
 
 ## Permissions
 
-- **Routine** — local inspection, synthetic tests, scoped edits, commits, feature branch pushes, PRs and squash auto-merge. Preserve user changes and stage explicit paths only.
+- **Routine** — local inspection, synthetic tests, scoped edits and local feature branch commits. Preserve user changes and stage explicit paths only.
+- **Local by default** — do not push, open a PR (including a draft), mark it ready, enable auto-merge, merge or deploy unless the user explicitly requests that action for the current work. A request to open a PR includes the push needed to create it. A push request alone never authorizes a PR.
 - **Explicit approval** — protected GitHub releases, provider or live data writes, remote D1 access, NEAR transactions or signatures, dependency changes beyond locks, toolchain upgrades and CI reruns. Confirm target, scope and amounts where applicable. Users perform real signatures and owner-only steps.
 - **Never** — local deployments, direct writes to main, force pushes, broad reset/restore/clean/stash, global agent changes, reading or writing credentials (`.env*`, `.dev.vars`, `~/.near-credentials`, key files), logging tokens, cookies or private data. Never bypass a tool restriction.
 
 ## Delivery
 
-- Use one branch and one PR for all work toward the same goal, including small fixes, tests, acceptance fixes and docs. Test and commit each gate locally. Push once and open the PR only when the whole milestone is ready.
-- Avoid stacked PRs. Split out only emergencies on `main` or fixes blocking a required deployment. Keep standalone notes and minor agent guidance edits local and include them in the next development PR.
-- CI selects checks by path and skips drafts. Mark completed work ready for review and enable squash auto-merge. Update open PRs only for conflicts or required fixes. Respond to failure notifications without polling CI.
+- Collect related changes, tests, acceptance fixes and docs on one local branch. Test and commit each gate locally. Finish with a local report. If further verification requires a remote action, explain the blocker and wait for explicit approval.
+- When the user requests a PR, batch the milestone into one push and one PR. Avoid stacked PRs and separate PRs for minor guidance or notes. Apply the same approval rule to follow-up pushes, including CI fixes.
+- CI selects checks by path and skips drafts. Respond to failure notifications without polling CI.
 - Report changes, checks, gaps, blockers and the next step if needed. Use `PASS`, `COMPLETED_WITH_WARNINGS`, `BLOCKED` or `FAILED`. Distinguish `LOCAL_STATIC`, `LOCAL_TEST`, `CI`, `PROVIDER`, `PREVIEW`, `PRODUCTION`, `EXTERNAL_NOT_RUN` and `UNPROVEN`.

@@ -70,6 +70,7 @@ test('only Market V2 and ckd-gate are built and attested for deployment', async 
 test('shared Stream paths select every consumer while docs stay scoped', async () => {
     const source = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const mapping = source.slice(source.indexOf('name: Map changed paths to CI jobs'));
+    assert.match(mapping, /git diff --no-renames --name-only -z/);
     const start = mapping.indexOf('case "${path}" in');
     const end = mapping.indexOf('esac', start);
     assert.ok(start >= 0 && end > start);
@@ -88,6 +89,11 @@ printf '%s %s %s %s %s' "$web" "$bridge" "$contracts" "$protocol" "$docs"`;
         ['AGENTS.md', 'false false false false false'],
         ['.agents/skills/youtick-stream/SKILL.md', 'false false false false false'],
         ['scripts/agent-guidance.test.mjs', 'false false false false false'],
+        ['scripts/check-v2-testnet-queues.mjs', 'false false false false false'],
+        ['scripts/check-v2-testnet-queues.test.mjs', 'false false false false false'],
+        ['scripts/ci-security.test.mjs', 'false false false false false'],
+        ['scripts/check-v2-testnet-queues-extra.mjs', 'true true true true true'],
+        ['.github/workflows/check-v2-testnet-queues.yml', 'true true true true true'],
         ['.github/workflows/ci.yml', 'true true true true true'],
         ['read-model/schema.sql', 'true true true true true'],
     ]) {
@@ -131,26 +137,40 @@ test('public site release workflows cannot enable retired media routes or receiv
     }
 });
 
-test('required CI Gate waits for the reusable CodeQL workflow', async () => {
+test('CI Gate requires parallel tooling tests and waits for the reusable CodeQL workflow', async () => {
     const [ci, codeql] = await Promise.all([
         readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'),
         readFile(new URL('../.github/workflows/codeql.yml', import.meta.url), 'utf8'),
     ]);
-    const codeqlJob = ci.slice(ci.indexOf('  codeql:'), ci.indexOf('  ci-gate:'));
+    const codeqlJob = ci.slice(ci.indexOf('  codeql:'), ci.indexOf('  ckd-gate-reproducible:'));
     const ciGate = ci.slice(ci.indexOf('  ci-gate:'));
+    const tooling = ci.slice(ci.indexOf('\n  tooling:\n'), ci.indexOf('\n  ci-gate:\n'));
 
     assert.match(codeqlJob, /uses: \.\/\.github\/workflows\/codeql\.yml/);
     assert.match(codeqlJob, /security-events: write/);
     assert.match(ciGate, /\n      - codeql\n/);
-    assert.match(ciGate, /node --test scripts\/agent-guidance\.test\.mjs/);
-    assert.match(ciGate, /scripts\/apply-market-read-model-d1\.test\.mjs/);
-    assert.match(ciGate, /scripts\/fastnear-dev\.test\.mjs/);
-    assert.match(ciGate, /scripts\/fetch-neardata-market-block\.test\.mjs/);
-    assert.match(ciGate, /scripts\/rebuild-market-read-model\.test\.mjs/);
-    assert.match(ciGate, /scripts\/market-read-api\.test\.mjs/);
+    assert.match(ciGate, /\n      - tooling\n/);
+    assert.doesNotMatch(tooling, /\n    needs:/);
+    assert.match(tooling, /if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft/);
+    for (const name of ['agent-guidance', 'check-v2-testnet-queues', 'ci-security', 'apply-market-read-model-d1',
+        'fastnear-dev', 'fetch-neardata-market-block', 'rebuild-market-read-model', 'market-read-api']) {
+        assert.ok(tooling.includes(`scripts/${name}.test.mjs`), name);
+    }
     assert.match(codeql, /\n  workflow_call:\n/);
     assert.doesNotMatch(codeql, /\n  pull_request:\n|\n  push:\n/);
     assert.match(codeql, /\n  schedule:\n/);
+});
+
+test('a skipped tooling check cannot pass the gate even when optional jobs are skipped', async () => {
+    const ci = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const gate = ci.slice(ci.indexOf('\n  ci-gate:\n'));
+    assert.ok(gate.includes('TOOLING: ${{ needs.tooling.result }}'));
+    const script = gate.split('run: |\n')[1];
+    const run = (TOOLING, RESULTS) => execFileSync('bash', ['-e', '-c', script], { env: { TOOLING, RESULTS } });
+    run('success', 'success skipped');
+    assert.throws(() => run('skipped', 'success skipped'));
+    assert.throws(() => run('success', 'success failure'));
+    assert.throws(() => run('success', 'cancelled success'));
 });
 
 test('pull request CI skips drafts, CodeQL and unchanged dependency audits, while main runs all', async () => {
@@ -160,7 +180,7 @@ test('pull request CI skips drafts, CodeQL and unchanged dependency audits, whil
     assert.match(ci, /\n  pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review\]\n/);
     assert.match(job('detect-changes', 'web'), /if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft/);
     assert.match(job('ci-gate', 'never'), /if: always\(\) && \(github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft\)/);
-    assert.match(job('codeql', 'ci-gate'), /if: github\.event_name != 'pull_request'/);
+    assert.match(job('codeql', 'ckd-gate-reproducible'), /if: github\.event_name != 'pull_request'\n/);
     assert.match(job('dependency-audit', 'rust-wasm-audit'), /if: needs\.detect-changes\.outputs\.npm_deps == 'true'/);
     assert.match(job('rust-wasm-audit', 'detect-changes'), /if: needs\.detect-changes\.outputs\.rust_deps == 'true'/);
 

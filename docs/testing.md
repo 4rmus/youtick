@@ -476,7 +476,10 @@ From the repository root, after staging new files, run
 node --test scripts/agent-guidance.test.mjs
 ```
 
-CI Gate runs this check even for changes outside the instruction directories.
+The repository and release tests run in parallel with other checks on every
+non-draft CI run. CI Gate requires their success, even for changes outside
+the instruction directories. Changes limited to the testnet queue checker
+and its tests use this job without triggering unrelated builds.
 It checks skill routing, the shared Claude link, reviewer tools and preloaded
 skills, upstream checksums and local references in active agent instructions.
 Write local links relative to their document. Put repository paths in backticks,

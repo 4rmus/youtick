@@ -235,7 +235,8 @@ test("workflows keep cumulative Preview release provenance", () => {
   const promote = readFileSync(join(REPO_ROOT, ".github/workflows/promote-production.yml"), "utf8");
   const gate = ci.slice(ci.indexOf("  ci-gate:"));
 
-  assert.match(gate, /- name: Test release tooling/);
+  assert.match(gate, /\n      - tooling\n/);
+  assert.match(ci.slice(ci.indexOf("\n  tooling:\n"), ci.indexOf("\n  ci-gate:\n")), /- name: Test release tooling/);
   assert.doesNotMatch(ci, /release-signal/);
   assert.match(preview, /vars\.DEPLOY_PREVIEW_ENABLED == 'true'/);
   assert.match(preview, /gh api --paginate --slurp/);
