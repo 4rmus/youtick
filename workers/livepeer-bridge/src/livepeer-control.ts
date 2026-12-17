@@ -260,7 +260,9 @@ export class LivepeerControl {
                 return await readAdmissionStatus(this.state, this.env);
             }
             if (request.method === 'GET' && url.pathname === '/internal/operator-outbox/status') {
-                return await readOperatorOutboxStatus(this.state);
+                const inspect = url.search === '?inspect' && this.env.VIDEO_ENVIRONMENT === 'v2-testnet'
+                    && this.env.NEAR_NETWORK === 'testnet' && this.env.LIVEPEER_BRIDGE_ENABLED === 'false';
+                return await readOperatorOutboxStatus(this.state, inspect ? this.env : undefined);
             }
             if (request.method === 'POST'
                 && url.pathname === '/internal/operator-outbox/archive-scan') {

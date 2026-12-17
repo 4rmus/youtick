@@ -107,11 +107,12 @@ async function operatorControlObject(env: Env): Promise<DurableObjectStub> {
 export async function forwardOperatorOutboxStatus(
     request: Request,
     env: Env,
+    inspect = false,
 ): Promise<Response> {
     try {
         await requireOperatorAuthorization(request, env);
         return await (await operatorControlObject(env)).fetch(
-            new Request('https://object/internal/operator-outbox/status'),
+            new Request('https://object/internal/operator-outbox/status' + (inspect ? '?inspect' : '')),
         );
     } catch (error) {
         const code = safeErrorCode(error);
@@ -125,9 +126,9 @@ export async function closedQueueStatus(request: Request, env: Env): Promise<Res
     const unavailable = () => json({ error: 'queue_unavailable' }, 503);
     if (!env.LIVEPEER_CONTROL || !env.MARKET_READ_MODEL || !validOperatorStatusConfig(env)) return unavailable();
     try {
-        const response = await forwardOperatorOutboxStatus(request, env);
+        const response = await forwardOperatorOutboxStatus(request, env, true);
         if (!response.ok) return response;
-        const outbox = await response.json<{ schema: string; totalRecords: number; confirmedRecords: number; invalidRecords: number; scanActive: boolean }>();
+        const outbox = await response.json<{ schema: string; totalRecords: number; confirmedRecords: number; invalidRecords: number; scanActive: boolean; inspections?: string[] }>();
         const { totalRecords, confirmedRecords, invalidRecords } = outbox;
         if (outbox.schema !== 'youtick.livepeer-operator-outbox-status.v1' || outbox.scanActive !== false
             || ![totalRecords, confirmedRecords, invalidRecords].every(n => Number.isSafeInteger(n) && n >= 0)
@@ -147,7 +148,7 @@ export async function closedQueueStatus(request: Request, env: Env): Promise<Res
         if (!catalog || !Number.isSafeInteger(catalog.jobs) || catalog.jobs < 1 || !Number.isSafeInteger(catalog.unpublished)
             || catalog.unpublished < 0 || catalog.unpublished > catalog.jobs) return unavailable();
         return json({ market: env.MARKET_CONTRACT_ID!, epoch: env.NEAR_OPERATOR_KEY_EPOCH!, unpublished: catalog.unpublished,
-            activeUploads, unconfirmed: totalRecords - confirmedRecords, invalid: invalidRecords });
+            activeUploads, unconfirmed: totalRecords - confirmedRecords, invalid: invalidRecords, inspections: outbox.inspections });
     } catch {
         return unavailable();
     }

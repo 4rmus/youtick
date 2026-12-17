@@ -1140,6 +1140,17 @@ describe('V2 Bridge controls', () => {
                 }),
             });
         }
+        for (const [method, idempotencyKey] of [
+            ['mark_watched', 'a'.repeat(64) + ':mark-watched'],
+            ['release_expired', 'release:' + 'b'.repeat(64)],
+            ['mark_watched', 'bad:mark-watched'],
+            ['release_expired', 'release:bad'],
+        ]) {
+            operatorState.values.set('outbox:' + idempotencyKey, {
+                schema: 'youtick.livepeer-operator-outbox.v1', state: 'BROADCAST', method,
+                idempotencyKey, payloadSha256: 'c'.repeat(64), createdAtMs: now,
+            });
+        }
         operatorState.values.set('outbox:unknown-method', {
             schema: 'youtick.livepeer-operator-outbox.v1',
             state: 'PENDING',
@@ -1172,8 +1183,8 @@ describe('V2 Bridge controls', () => {
 
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({
-            totalRecords: 5,
-            invalidRecords: 1,
+            totalRecords: 9,
+            invalidRecords: 3,
             confirmedRecords: 2,
             committedRecords: 2,
         });
@@ -1307,7 +1318,7 @@ describe('closed testnet queue check', () => {
         method, headers: { Authorization: `Bearer ${token}` },
     });
 
-    it('returns counts only and never enables admission or leaks job data', async () => {
+    it('reports only safe diagnostics and never enables admission or changes records', async () => {
         const admission = createState();
         const operator = createState();
         const catalog = vi.fn().mockResolvedValue({ jobs: 1, unpublished: 0 });
@@ -1338,12 +1349,58 @@ describe('closed testnet queue check', () => {
         operator.values.set('outbox:privateJob', { unexpected: true });
         expect(await (await handler.fetch(request(), env)).json()).toEqual({
             market: CONTRACT_ID, epoch: '2', unpublished: 0, activeUploads: 1, unconfirmed: 1, invalid: 1,
+            inspections: ['INVALID'],
         });
         expect((await handler.fetch(new Request('https://bridge.test/v1/operations/admission-status'), env)).status).toBe(503);
         expect((await handler.fetch(request(OPERATOR_TOKEN, 'POST'), env)).ok).toBe(false);
         for (const override of [{ NEAR_NETWORK: 'mainnet' }, { VIDEO_ENVIRONMENT: 'preview' }, { LIVEPEER_BRIDGE_ENABLED: 'true' }]) {
             expect((await handler.fetch(request(), { ...env, ...override })).ok).toBe(false);
         }
+        operator.values.clear();
+        const ticketArgs = JSON.stringify({ ticket_id: 'a'.repeat(64) });
+        const publicationArgs = JSON.stringify({ submission: { generation: 1, job_id: 'privateJob' } });
+        for (const [index, method] of ['mark_watched', 'finalize_publication', 'suspend_sales', 'release_expired'].entries()) {
+            const idempotencyKey = ['a'.repeat(64) + ':mark-watched', 'privateJob:1:finalize',
+                'privateJob:suspend-sales', 'release:' + 'c'.repeat(64)][index];
+            operator.values.set('outbox:' + idempotencyKey, {
+                schema: 'youtick.livepeer-operator-outbox.v1', method, idempotencyKey,
+                state: index === 3 ? 'PENDING' : 'BROADCAST', createdAtMs: Date.now(),
+                txHash: index === 3 ? undefined : String(index + 1).repeat(44),
+                payloadSha256: await sha256Hex(index === 0 ? ticketArgs : publicationArgs), signedTxBase64: 'private-signed-bytes',
+            });
+        }
+        const before = structuredClone([...operator.values]);
+        const rpc = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+            const { params } = JSON.parse(String(init?.body));
+            if (params.tx_hash.startsWith('3')) throw new Error('private-error');
+            const watched = params.tx_hash.startsWith('1');
+            const method = watched ? 'mark_watched' : 'finalize_publication';
+            return Response.json({ result: {
+                final_execution_status: 'FINAL',
+                transaction: { hash: params.tx_hash, signer_id: OPERATOR_ID, receiver_id: CONTRACT_ID,
+                    actions: [{ FunctionCall: { method_name: method, args: btoa(watched ? ticketArgs : publicationArgs), deposit: '0' } }] },
+                status: watched ? { SuccessValue: '' } : { Failure: { error: 'private-error' } },
+            } });
+        });
+        expect(await (await handler.fetch(request(), env)).json()).toEqual({
+            market: CONTRACT_ID, epoch: '2', unpublished: 0, activeUploads: 1, unconfirmed: 4, invalid: 0,
+            inspections: ['mark_watched BROADCAST SUCCESS', 'finalize_publication BROADCAST FAILURE',
+                'suspend_sales BROADCAST UNKNOWN', 'release_expired PENDING NO_HASH'],
+        });
+        expect(rpc).toHaveBeenCalledTimes(3);
+        for (const [, init] of rpc.mock.calls) {
+            expect(JSON.parse(String(init?.body))).toMatchObject({
+                method: 'tx', params: { sender_account_id: OPERATOR_ID, wait_until: 'FINAL' },
+            });
+        }
+        rpc.mockResolvedValueOnce(Response.json({ result: { final_execution_status: 'EXECUTED_OPTIMISTIC' } }))
+            .mockResolvedValueOnce(Response.json({ result: { final_execution_status: 'FINAL', transaction: { hash: 'wrong' } } }));
+        expect(await (await handler.fetch(request(), env)).json()).toMatchObject({
+            unconfirmed: 4, invalid: 0, inspections: ['mark_watched BROADCAST UNKNOWN',
+                'finalize_publication BROADCAST MISMATCH', 'suspend_sales BROADCAST UNKNOWN', 'release_expired PENDING NO_HASH'],
+        });
+        expect([...operator.values]).toEqual(before);
+        rpc.mockRestore();
         expect(admission.alarms).toEqual([]);
         expect(operator.alarms).toEqual([]);
     });

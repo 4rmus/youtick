@@ -21,13 +21,20 @@ async function read(fetchImpl, name, url, token, fields) {
         || !fields.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) {
         throw new Error(name + '_invalid');
     }
-    return Object.fromEntries(fields.map(key => [key, data[key]]));
+    const counts = Object.fromEntries(fields.map(key => [key, data[key]]));
+    if (name === 'bridge' && data.inspections !== undefined) {
+        const label = /^(?:INVALID|(?:finalize_(?:livepeer_)?publication|suspend_(?:livepeer_)?sales|mark_watched|release_expired) (?:PENDING|RESERVED|SIGNED|BROADCAST) (?:SUCCESS|FAILURE|UNKNOWN|MISMATCH|NO_HASH))$/;
+        if (!Array.isArray(data.inspections) || data.inspections.length !== Math.min(6, data.unconfirmed)
+            || !data.inspections.every(value => typeof value === 'string' && label.test(value))) throw new Error('bridge_invalid');
+        counts.inspections = data.inspections;
+    }
+    return counts;
 }
 
 export async function checkQueues({ OPERATOR_TOKEN, REFUND_ADMIN_TOKEN }, fetchImpl = fetch) {
     if (![OPERATOR_TOKEN, REFUND_ADMIN_TOKEN].every(token => typeof token === 'string' && /^[!-~]{32,}$/.test(token))
         || OPERATOR_TOKEN === REFUND_ADMIN_TOKEN) throw new Error('queue_configuration_missing');
-    const bridge = await read(fetchImpl, 'bridge', 'https://' + bridgeHost() + '/v1/operations/queue-status',
+    const { inspections, ...bridge } = await read(fetchImpl, 'bridge', 'https://' + bridgeHost() + '/v1/operations/queue-status',
         OPERATOR_TOKEN, ['activeUploads', 'unpublished', 'unconfirmed', 'invalid']);
     if (bridge.invalid > bridge.unconfirmed) throw new Error('bridge_invalid');
     const payment = await read(fetchImpl, 'payment', 'https://' + componentHost(COMPONENTS['payment-service']) + '/internal/queue-status',
@@ -36,7 +43,7 @@ export async function checkQueues({ OPERATOR_TOKEN, REFUND_ADMIN_TOKEN }, fetchI
     return {
         schema: 'youtick.closed-queues.v1', network: 'testnet', target: '261215', market: MARKET_V2,
         epoch: FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH, status: Object.values(counts).every(n => n === 0) ? 'PASS' : 'BLOCKED',
-        counts, checked: new Date().toISOString(),
+        counts, ...(inspections?.length ? { inspections } : {}), checked: new Date().toISOString(),
     };
 }
 
@@ -51,6 +58,8 @@ export function summary(report) {
         '| Invalid records included above | ' + c.invalid + ' |',
         '| Pending payments | ' + c.paid + ' |',
         '| Pending reversals | ' + c.void_pending + ' |', '',
+        ...(report.inspections ? ['### Operator records (method, stored state, final transaction result)',
+            ...report.inspections.map((row, index) => (index + 1) + '. ' + row), ''] : []),
     ].join('\n');
 }
 
@@ -67,6 +76,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         await appendFile(process.env.GITHUB_STEP_SUMMARY, summary(report));
         if (report.status !== 'PASS') {
             const pending = Object.entries(report.counts).filter(([, n]) => n > 0).map(([name, n]) => name + '=' + n);
+            for (const row of report.inspections ?? []) console.log('Operator record: ' + row);
             console.error('::error::BLOCKED - ' + pending.join(', '));
             process.exitCode = 1;
         } else {
