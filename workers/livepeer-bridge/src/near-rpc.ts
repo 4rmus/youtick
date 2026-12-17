@@ -232,6 +232,7 @@ export async function nearRpcRaw(env: Env, method: string, params: unknown): Pro
             env.NEAR_RPC_URL!,
             {
                 method: 'POST',
+                ...(method === 'tx' ? { redirect: 'error' } : {}),
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ jsonrpc: '2.0', id: `paid-media-livepeer-v1-${method}`, method, params }),
                 signal: AbortSignal.timeout(5_000),

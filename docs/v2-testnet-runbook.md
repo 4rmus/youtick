@@ -680,6 +680,9 @@ records. The first successful preview binds the exact records to the review.
    `approved_digest` empty and approve the protected testnet environment.
    This only reads. Require `READY` and review the four outcomes. The Bridge
    checks the final transaction and the current Market for every record.
+   For the three historical suspensions only, it reads final transaction
+   receipts from `archival-rpc.testnet.fastnear.com` using the public operator
+   ID and transaction hash. All Market views still use the configured RPC.
    A successful watch requires a watched ticket (`WATCH_CONFIRMED`) or a later
    release, refund or void (`WATCH_SUPERSEDED`). A sale must already be closed
    (`SALES_CLOSED`), or the call must have failed with no current publication
