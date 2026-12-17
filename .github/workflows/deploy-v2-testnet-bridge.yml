@@ -17,6 +17,11 @@ on:
         description: Successful CI run for this commit
         required: true
         type: string
+      operation:
+        description: Retire the closed predecessor separately before the first Stream deployment
+        type: choice
+        default: deploy
+        options: [deploy, retire-predecessor, transfer]
       mode:
         description: Keep closed, allow localhost for acceptance or add preview.youtick.net in preview mode
         type: choice
@@ -33,12 +38,12 @@ on:
         default: 'false'
         options: ['false', 'true']
       stream_webhook_secret_preflight:
-        description: compare checks the Stream webhook secret if GET returns one; skip only checks the URL (M0-P4 unproven, GET may mask the secret)
+        description: Use provider after the webhook move, or compare to a matching GitHub secret
         type: choice
         default: compare
-        options: [compare, skip]
+        options: [compare, provider]
       confirmation:
-        description: Type DEPLOY_V2_TESTNET_BRIDGE_ followed by the selected mode
+        description: Use the exact operation and version confirmation from the V2 testnet runbook
         required: true
         type: string
 
@@ -56,10 +61,11 @@ defaults:
 
 env:
   WRANGLER_SEND_METRICS: 'false'
+  BRIDGE_OPERATION: ${{ inputs.operation }}
 
 jobs:
   prepare:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == '4rmus/youtick' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -90,14 +96,23 @@ jobs:
           [[ "$RELEASE_MODE" =~ ^(closed|acceptance|preview)$ ]]
           [[ "$OPERATOR_KEY_SET" =~ ^neutral$ ]]
           [[ "$STREAM_ENABLED" =~ ^(true|false)$ ]]
-          [[ "$SECRET_PREFLIGHT" =~ ^(compare|skip)$ ]]
-          [[ "$CONFIRMATION" == "DEPLOY_V2_TESTNET_BRIDGE_${RELEASE_MODE}" ]]
+          [[ "$SECRET_PREFLIGHT" =~ ^(compare|provider)$ ]]
+          [[ "$REQUESTED_SHA" == "$GITHUB_SHA" ]]
+          if [[ "$BRIDGE_OPERATION" == retire-predecessor ]]; then
+            [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == false && "$SECRET_PREFLIGHT" == compare ]]
+            [[ "$CONFIRMATION" == RETIRE_V2_TESTNET_PREDECESSOR_9bfe60b3-4063-4c61-a0b4-dc696268c245 ]]
+          elif [[ "$BRIDGE_OPERATION" == transfer ]]; then
+            [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == true && "$SECRET_PREFLIGHT" == provider ]]
+            [[ "$CONFIRMATION" == TRANSFER_V2_TESTNET_STREAM_261215 ]]
+          else
+            [[ "$BRIDGE_OPERATION" == deploy && "$CONFIRMATION" == "DEPLOY_V2_TESTNET_BRIDGE_${RELEASE_MODE}" ]]
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}" > "$RUNNER_TEMP/ci.json"
           jq -e --arg sha "$REQUESTED_SHA" --arg repo "$GITHUB_REPOSITORY" '
             .head_sha == $sha and .head_branch == "main" and .event == "push" and
             .path == ".github/workflows/ci.yml" and .status == "completed" and .conclusion == "success" and
             .head_repository.full_name == $repo' "$RUNNER_TEMP/ci.json"
-          gh api "repos/${GITHUB_REPOSITORY}/compare/${REQUESTED_SHA}...main" --jq '.status' | grep -Ex 'ahead|identical'
+          gh api "repos/${GITHUB_REPOSITORY}/compare/${REQUESTED_SHA}...main" --jq '.status' | grep -Fx identical
           printf 'sha=%s\n' "$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -134,9 +149,14 @@ jobs:
           install -m 0644 "$RUNNER_TEMP/build/index.js" "$RUNNER_TEMP/release/index.js"
           node scripts/v2-testnet-bridge-release.mjs write-config "$RUNNER_TEMP/release"
           node scripts/v2-testnet-bridge-release.mjs check "$RUNNER_TEMP/release" "$SHA" "$RELEASE_MODE"
-          jq -n --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg keyset "$OPERATOR_KEY_SET" --arg stream "$MEDIA_PROVIDER_STREAM_ENABLED" \
+          if [[ "$BRIDGE_OPERATION" == retire-predecessor ]]; then
+            mkdir -p "$RUNNER_TEMP/release/retired"
+            install -m 0644 workers/stream-bridge/retired/{index.js,wrangler.toml} "$RUNNER_TEMP/release/retired/"
+            workers/stream-bridge/node_modules/.bin/wrangler deploy --dry-run --no-bundle --config "$RUNNER_TEMP/release/retired/wrangler.toml"
+          fi
+          jq -n --arg operation "$BRIDGE_OPERATION" --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg keyset "$OPERATOR_KEY_SET" --arg stream "$MEDIA_PROVIDER_STREAM_ENABLED" \
             --arg preflight "$STREAM_WEBHOOK_SECRET_PREFLIGHT" --arg run "$(jq -r .id "$RUNNER_TEMP/ci.json")" \
-            '{schema:"youtick.v2-testnet-bridge-release.v1", sha:$sha, mode:$mode, operator_key_set:$keyset, stream_enabled:$stream, stream_webhook_secret_preflight:$preflight, ci_run_id:$run}' > "$RUNNER_TEMP/release/manifest.json"
+            '{schema:"youtick.v2-testnet-bridge-release.v2", operation:$operation, sha:$sha, mode:$mode, operator_key_set:$keyset, stream_enabled:$stream, stream_webhook_secret_preflight:$preflight, ci_run_id:$run}' > "$RUNNER_TEMP/release/manifest.json"
           (cd "$RUNNER_TEMP/release" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
       - name: Summarize the exact packet for environment approval
         id: summary
@@ -149,15 +169,24 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs';
+          import { PREDECESSOR } from './scripts/v2-testnet-bridge-retirement.mjs';
           import { BRIDGE, bridgeHost, bridgeVars, releaseVars, streamFlag, streamWebhookUrl, webhookSecretPreflight } from './scripts/v2-testnet-bridge-release.mjs';
           const streamEnabled = streamFlag(process.env.MEDIA_PROVIDER_STREAM_ENABLED);
-          const packet = {
+          const retiring = process.env.BRIDGE_OPERATION === 'retire-predecessor';
+          const packet = retiring ? {
+            operation: 'retire-predecessor', ...PREDECESSOR, account: 'media',
+            effects: 'Replace closed code with HTTP 410, stop cron, defer alarms and detach Worker secrets. Preserve SQLite. No successor deploy.',
+          } : {
+            operation: process.env.BRIDGE_OPERATION,
+            ...(process.env.BRIDGE_OPERATION === 'transfer' ? { from: PREDECESSOR.worker,
+              effects: 'Move the single Stream webhook and existing SQLite namespace. Keep uploads and playback closed.' } : {}),
             worker: BRIDGE.worker, account: 'media', host: bridgeHost(), operator_key_set: process.env.OPERATOR_KEY_SET,
             stream_enabled: streamEnabled, stream_webhook_url: streamWebhookUrl(),
             stream_webhook_secret_preflight: webhookSecretPreflight(process.env.STREAM_WEBHOOK_SECRET_PREFLIGHT),
             flags: releaseVars(process.env.RELEASE_MODE), vars: bridgeVars({ streamEnabled, mode: process.env.RELEASE_MODE }),
           };
-          appendFileSync(process.env.GITHUB_OUTPUT, `health_url=https://${bridgeHost()}/__health\n`);
+          if (retiring) appendFileSync(process.env.GITHUB_OUTPUT, 'health_url=https://' + PREDECESSOR.host + '/__health\n');
+          else appendFileSync(process.env.GITHUB_OUTPUT, `health_url=https://${bridgeHost()}/__health\n`);
           const sums = readFileSync(`${process.env.RUNNER_TEMP}/release/SHA256SUMS`, 'utf8');
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `V2 testnet Bridge, ${process.env.RELEASE_MODE}, ${process.env.SHA} (no NEAR transaction in this workflow):\n\n` +
             '```json\n' + JSON.stringify(packet, null, 2) + '\n```\n\n```\n' + sums + '```\n');
@@ -215,11 +244,27 @@ jobs:
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/deploy-v2-testnet-bridge.yml" --source-digest "$SHA"
           done < SHA256SUMS
-          jq -e --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg keyset "$OPERATOR_KEY_SET" --arg stream "$STREAM_ENABLED" --arg preflight "$SECRET_PREFLIGHT" \
-            '.sha == $sha and .mode == $mode and .operator_key_set == $keyset and .stream_enabled == $stream and .stream_webhook_secret_preflight == $preflight' manifest.json
+          jq -e --arg operation "$BRIDGE_OPERATION" --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg keyset "$OPERATOR_KEY_SET" --arg stream "$STREAM_ENABLED" --arg preflight "$SECRET_PREFLIGHT" \
+            '.schema == "youtick.v2-testnet-bridge-release.v2" and .operation == $operation and .sha == $sha and .mode == $mode and .operator_key_set == $keyset and .stream_enabled == $stream and .stream_webhook_secret_preflight == $preflight' manifest.json
       - run: npm ci --no-audit --no-fund --prefer-offline
         working-directory: workers/stream-bridge
+      - name: Recheck current main after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Retire only the pinned predecessor
+        if: inputs.operation == 'retire-predecessor'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}
+          OPERATOR_TOKEN: ${{ secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN }}
+          REFUND_ADMIN_TOKEN: ${{ secrets.V2_REFUND_ADMIN_TOKEN }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          STREAM_ENABLED: ${{ inputs.stream_enabled }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/v2-testnet-bridge-retirement.mjs
       - name: Preflight keys on chain, deploy the Bridge and smoke it
+        if: inputs.operation == 'deploy' || inputs.operation == 'transfer'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}

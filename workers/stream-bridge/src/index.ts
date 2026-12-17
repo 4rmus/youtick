@@ -37,7 +37,6 @@ import { streamHealthBlock } from './admission';
 import { runScheduledRelease } from './operator-outbox';
 import {
     closedQueueStatus,
-    forwardOperatorReconciliation,
     forwardAdmissionReopen,
     forwardAdmissionStatus,
     forwardOperatorOutboxStatus,
@@ -64,8 +63,7 @@ export {
     forwardOperatorOutboxArchiveScan,
 } from './operator-routes';
 export { forwardUploadIntent, forwardUploadHeartbeat, forwardUploadPreflight } from './upload-routes';
-// Existing deployments bind the original SQLite class. Both names resolve to the same implementation.
-export { StreamControl, StreamControl as LivepeerControl } from './stream-control';
+export { StreamControl } from './stream-control';
 
 const PUBLIC_CONTROL_REQUESTS_IMPLEMENTED = true;
 const RATE_LIMIT_ROUTES = new Set([
@@ -98,6 +96,7 @@ const bridgeWorker = {
             return withHealthCors(json({
                 status: 'ok',
                 service: 'stream-bridge',
+                operatorEpoch: env.NEAR_OPERATOR_KEY_EPOCH,
                 mediaRuntime: isMarketV2(env) ? 'market-v2' : 'retired',
                 marketBinding: { network: env.NEAR_NETWORK, market: env.MARKET_CONTRACT_ID },
                 versionId: env.CF_VERSION_METADATA.id,
@@ -206,10 +205,6 @@ const bridgeWorker = {
                 return json({ error: 'runtime_not_configured' }, 503);
             }
             return forwardAdmissionReopen(request, env);
-        }
-
-        if (url.pathname === '/v1/operations/operator-reconciliation') {
-            return forwardOperatorReconciliation(request, env);
         }
 
         if (request.method === 'GET' && url.pathname === '/v1/operations/queue-status' && !request.headers.has('Origin')

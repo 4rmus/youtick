@@ -357,7 +357,7 @@ async function cmdWebhook(ctx) {
         check(ctx, 'bridge_accepted_signed_delivery', !delivered.timedOut, receipt.bridge);
     } else {
         receipt.bridge = {
-            operator_check: 'read the Bridge log (wrangler tail youtick-livepeer-bridge-v2-testnet): one signed Stream error delivery for this run\'s video, answered 202',
+            operator_check: 'read the Bridge log (wrangler tail youtick-stream-bridge-v2-testnet): one signed Stream error delivery for this run\'s video, answered 202',
         };
     }
     const deleted = await deleteVideo(ctx, created.uid);

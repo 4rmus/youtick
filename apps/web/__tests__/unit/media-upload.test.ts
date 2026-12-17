@@ -384,8 +384,10 @@ describe('Media browser upload', () => {
             sourceBytes: file.size,
             sourceName: file.name,
             sourceLastModified: file.lastModified,
-            sourceFingerprintSha256: await fingerprintMediaSource(file),
+            // Recorded by the deployed client before the Stream Bridge upgrade.
+            sourceFingerprintSha256: '59aacbe7d77dd5d32d18cccabf743cb9bf0b072ec08dfc87553bca307dabe731',
         };
+        expect(await fingerprintMediaSource(file)).toBe(draft.sourceFingerprintSha256);
         writeMediaUploadDraft('creator.testnet', draft);
 
         await expect(readMediaUploadDraft('creator.testnet', file)).resolves.toEqual(draft);

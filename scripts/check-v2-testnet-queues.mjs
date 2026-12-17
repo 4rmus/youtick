@@ -3,9 +3,10 @@ import { appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { COMPONENTS, MARKET_V2, componentHost } from './v2-testnet-release.mjs';
+import { PREDECESSOR } from './v2-testnet-bridge-retirement.mjs';
 import { bridgeHost, FIXED_VARS } from './v2-testnet-bridge-release.mjs';
 
-async function read(fetchImpl, name, url, token, fields) {
+async function read(fetchImpl, name, url, token, fields, epoch) {
     let response, data;
     try {
         response = await fetchImpl(url, {
@@ -17,7 +18,7 @@ async function read(fetchImpl, name, url, token, fields) {
         throw new Error(name + '_unavailable');
     }
     if (response.status !== 200) throw new Error(name + '_http_' + response.status);
-    if (data?.market !== MARKET_V2 || (name === 'bridge' && data.epoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH)
+    if (data?.market !== MARKET_V2 || (name === 'bridge' && data.epoch !== epoch)
         || !fields.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0)) {
         throw new Error(name + '_invalid');
     }
@@ -31,18 +32,32 @@ async function read(fetchImpl, name, url, token, fields) {
     return counts;
 }
 
-export async function checkQueues({ OPERATOR_TOKEN, REFUND_ADMIN_TOKEN }, fetchImpl = fetch) {
+export function checkQueues(env, fetchImpl = fetch) {
+    return readQueues(env, fetchImpl, bridgeHost(), FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH);
+}
+
+// Retirement evidence must come from the original Worker and its own epoch.
+export function checkPredecessorQueues(env, fetchImpl = fetch) {
+    return readQueues(env, fetchImpl, PREDECESSOR.host, PREDECESSOR.epoch);
+}
+
+export async function readBridgeCounts(token, fetchImpl, host = bridgeHost(), epoch = FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH) {
+    const counts = await read(fetchImpl, 'bridge', 'https://' + host + '/v1/operations/queue-status',
+        token, ['activeUploads', 'unpublished', 'unconfirmed', 'invalid'], epoch);
+    if (counts.invalid > counts.unconfirmed) throw new Error('bridge_invalid');
+    return counts;
+}
+
+async function readQueues({ OPERATOR_TOKEN, REFUND_ADMIN_TOKEN }, fetchImpl, host, epoch) {
     if (![OPERATOR_TOKEN, REFUND_ADMIN_TOKEN].every(token => typeof token === 'string' && /^[!-~]{32,}$/.test(token))
         || OPERATOR_TOKEN === REFUND_ADMIN_TOKEN) throw new Error('queue_configuration_missing');
-    const { inspections, ...bridge } = await read(fetchImpl, 'bridge', 'https://' + bridgeHost() + '/v1/operations/queue-status',
-        OPERATOR_TOKEN, ['activeUploads', 'unpublished', 'unconfirmed', 'invalid']);
-    if (bridge.invalid > bridge.unconfirmed) throw new Error('bridge_invalid');
+    const { inspections, ...bridge } = await readBridgeCounts(OPERATOR_TOKEN, fetchImpl, host, epoch);
     const payment = await read(fetchImpl, 'payment', 'https://' + componentHost(COMPONENTS['payment-service']) + '/internal/queue-status',
         REFUND_ADMIN_TOKEN, ['paid', 'void_pending']);
     const counts = { ...bridge, ...payment };
     return {
         schema: 'youtick.closed-queues.v1', network: 'testnet', target: '261215', market: MARKET_V2,
-        epoch: FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH, status: Object.values(counts).every(n => n === 0) ? 'PASS' : 'BLOCKED',
+        epoch, status: Object.values(counts).every(n => n === 0) ? 'PASS' : 'BLOCKED',
         counts, ...(inspections?.length ? { inspections } : {}), checked: new Date().toISOString(),
     };
 }

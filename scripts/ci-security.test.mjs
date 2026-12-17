@@ -297,10 +297,10 @@ test('V2 testnet Bridge is Stream-only (OD19): V2_STREAM_* secrets, no Studio tr
     assert.doesNotMatch(prepare, /V2_STREAM_|secrets\.V2_/);
     // The secret-preflight override is a reviewed choice input, checked, attested in the manifest and
     // re-checked at deploy; never a repository variable or a secret.
-    const preflightInput = /\n      stream_webhook_secret_preflight:\n        description: .*M0-P4.*\n        type: choice\n        default: (\w+)\n        options: \[([^\]]+)\]\n/.exec(bridge);
+    const preflightInput = /\n      stream_webhook_secret_preflight:\n        description: .*provider.*\n        type: choice\n        default: (\w+)\n        options: \[([^\]]+)\]\n/.exec(bridge);
     assert.equal(preflightInput?.[1], 'compare');
-    assert.deepEqual(preflightInput[2].split(', '), ['compare', 'skip']);
-    assert.match(bridge, /\[\[ "\$SECRET_PREFLIGHT" =~ \^\(compare\|skip\)\$ \]\]/);
+    assert.deepEqual(preflightInput[2].split(', '), ['compare', 'provider']);
+    assert.match(bridge, /\[\[ "\$SECRET_PREFLIGHT" =~ \^\(compare\|provider\)\$ \]\]/);
     assert.match(bridge, /stream_enabled:\$stream, stream_webhook_secret_preflight:\$preflight, ci_run_id:\$run\}/);
     assert.match(bridge, /\.stream_enabled == \$stream and \.stream_webhook_secret_preflight == \$preflight' manifest\.json/);
     assert.match(deploy, /\n          STREAM_WEBHOOK_SECRET_PREFLIGHT: \$\{\{ inputs\.stream_webhook_secret_preflight \}\}\n/);
@@ -319,8 +319,18 @@ test('V2 testnet media account (M1.5): the Bridge and the read model use V2_MEDI
     // zone and cannot affect the root origin, so the Bridge workflow does not fingerprint it.
     const bridgeSteps = workflowSteps(bridge);
     assert.deepEqual(bridgeSteps.filter((entry) => entry.text.includes('V2_MEDIA_')).map((entry) => entry.name),
-        ['Preflight keys on chain, deploy the Bridge and smoke it']);
+        ['Retire only the pinned predecessor', 'Preflight keys on chain, deploy the Bridge and smoke it']);
+    const retire = bridgeSteps.find(entry => entry.name === 'Retire only the pinned predecessor').text;
+    assert.match(retire, /if: inputs.operation == 'retire-predecessor'/);
+    assert.doesNotMatch(retire, /PRIVATE_KEY|V2_STREAM_/);
+    assert.match(bridge, /\.operation == \$operation/);
+    assert.match(bridge, /\[\[ "\$REQUESTED_SHA" == "\$GITHUB_SHA" \]\]/);
+    assert.doesNotMatch(bridge, /ahead\|identical/);
     const bridgeDeploy = bridgeSteps.find((entry) => entry.name === 'Preflight keys on chain, deploy the Bridge and smoke it').text;
+    assert.match(bridgeDeploy, /if: inputs.operation == 'deploy'/);
+    assert.doesNotMatch(bridgeDeploy, /V2_LIVEPEER_(?:API|JWT|WEBHOOK)|REFUND_ADMIN_TOKEN/);
+    assert.ok(bridge.includes('[[ "$CONFIRMATION" == TRANSFER_V2_TESTNET_STREAM_261215 ]]'));
+    assert.ok(bridge.includes('[[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == true && "$SECRET_PREFLIGHT" == provider ]]'));
     assert.match(bridgeDeploy, /\n          CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID \}\}\n/);
     assert.match(bridgeDeploy, /\n          CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.V2_MEDIA_CLOUDFLARE_API_TOKEN \}\}\n/);
     // The operator key set the preflight accepts is a reviewed input, bound into the attested manifest.

@@ -1181,7 +1181,7 @@ test("V2 Preview pins the new testnet and Stream without enabling the retired Br
   assert.equal(web.NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID, "v2-ckd-gate-261215.youtick-dev-v3.testnet");
   assert.equal(web.NEXT_PUBLIC_RELAYER_URL, "https://relayer-v2-testnet.youtick.net");
   assert.equal(web.NEXT_PUBLIC_PAYMENT_SERVICE_URL, "https://pay-v2-testnet.youtick.net");
-  assert.equal(web.NEXT_PUBLIC_MEDIA_BRIDGE_URL, "https://youtick-livepeer-bridge-v2-testnet.kocoinci.workers.dev");
+  assert.equal(web.NEXT_PUBLIC_MEDIA_BRIDGE_URL, "https://youtick-stream-bridge-v2-testnet.kocoinci.workers.dev");
   assert.equal(web.NEXT_PUBLIC_V2_MEDIA_PROFILE, "stream");
   assert.equal(web.NEXT_PUBLIC_STREAM_CUSTOMER_CODE, "7v4my51gigdqb5jn");
   assert.equal(web.NEXT_PUBLIC_USDC_CONTRACT_ID, "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af");

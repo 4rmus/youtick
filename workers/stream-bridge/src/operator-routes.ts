@@ -16,7 +16,6 @@ import {
 import { validOperatorArchiveConfig, validAdmissionReopenConfig, validOperatorStatusConfig } from './config';
 import { jobObjectName, operatorObjectName, admissionObjectName } from './object-names';
 import { parseAdmissionReopenInput } from './admission';
-import { closedIncidentTarget } from './operator-reconciliation';
 
 export async function forwardAdmissionReopen(request: Request, env: Env): Promise<Response> {
     try {
@@ -119,20 +118,6 @@ export async function forwardOperatorOutboxStatus(
     } catch (error) {
         const code = safeErrorCode(error);
         console.error(formatLog('media_operator_outbox_status_failed', { code }));
-        return json({ error: code }, errorStatus(code));
-    }
-}
-
-export async function forwardOperatorReconciliation(request: Request, env: Env): Promise<Response> {
-    if (!closedIncidentTarget(env) || !validOperatorStatusConfig(env) || request.headers.has('Origin')
-        || !['GET', 'POST'].includes(request.method)) return json({ error: 'not_found' }, 404);
-    try {
-        await requireOperatorAuthorization(request, { ...env, MEDIA_OPERATOR_TOKEN_PREVIOUS: undefined });
-        return await (await operatorControlObject(env)).fetch(new Request('https://object/internal/operator-outbox/reconcile', {
-            method: request.method, headers: { 'If-Match': request.headers.get('If-Match') || '' },
-        }));
-    } catch (error) {
-        const code = safeErrorCode(error);
         return json({ error: code }, errorStatus(code));
     }
 }

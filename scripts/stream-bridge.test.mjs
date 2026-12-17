@@ -8,17 +8,20 @@ import { BRIDGE, sanitizeBridgeConfig } from './v2-testnet-bridge-release.mjs';
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
-test('the Stream source migration keeps the deployed operator object and drops retired provider settings', () => {
+test('V2 transfers the original SQLite namespace to the Stream Bridge and removes the incident write path', () => {
     assert.equal(BRIDGE.dir, 'workers/stream-bridge');
-    assert.equal(BRIDGE.worker, 'youtick-livepeer-bridge-v2-testnet');
+    assert.equal(BRIDGE.worker, 'youtick-stream-bridge-v2-testnet');
     const config = sanitizeBridgeConfig(read(BRIDGE.dir + '/wrangler.toml'), {
-        mode: 'closed', d1Id: '0123abcd-4567-89ef-0123-456789abcdef',
+        mode: 'closed', transfer: true, streamEnabled: true, d1Id: '0123abcd-4567-89ef-0123-456789abcdef',
     });
-    assert.match(config, /name = "STREAM_CONTROL"\nclass_name = "LivepeerControl"/);
-    assert.match(config, /tag = "v1"\nnew_sqlite_classes = \["LivepeerControl"\]/);
+    assert.match(config, /^name = "youtick-stream-bridge-v2-testnet"$/m);
+    assert.match(config, /name = "STREAM_CONTROL"\nclass_name = "StreamControl"/);
+    assert.match(config, /tag = "stream-transfer-261217"/);
+    assert.ok(config.includes('transferred_classes = [{ from = "LivepeerControl", from_script = "youtick-livepeer-bridge-v2-testnet", to = "StreamControl" }]'));
     assert.match(config, /NEAR_OPERATOR_KEY_EPOCH = "2"/);
-    assert.doesNotMatch(config, /LIVEPEER_|\[\[queues\.|youtick-livepeer-events/);
-    assert.match(read(BRIDGE.dir + '/src/index.ts'), /StreamControl as LivepeerControl/);
+    assert.match(config, /^crons = \[\]$/m);
+    assert.doesNotMatch(config, /new_sqlite_classes|\[\[queues\.|deleted_classes|renamed_classes/i);
+    assert.doesNotMatch(read(BRIDGE.dir + '/src/index.ts'), /LivepeerControl|operator-reconciliation/);
 });
 
 test('active media code has no retired SDK, API endpoint or provider configuration', () => {
@@ -41,24 +44,20 @@ test('the protected operations share one credential source and the current Bridg
     for (const [file, name] of [
         ['deploy-v2-testnet-bridge', 'MEDIA_OPERATOR_TOKEN'],
         ['check-v2-testnet-queues', 'OPERATOR_TOKEN'],
-        ['reconcile-v2-testnet-outbox', 'OPERATOR_TOKEN'],
     ]) {
         const workflow = read('.github/workflows/' + file + '.yml');
         assert.ok(workflow.includes(name + ': ${{ ' + source + ' }}'), file);
     }
-    for (const file of ['check-v2-testnet-queues', 'reconcile-v2-testnet-outbox', 'preview-v2']) {
+    for (const file of ['check-v2-testnet-queues', 'preview-v2']) {
         assert.match(read('scripts/' + file + '.mjs'), /bridgeHost\(\)/);
     }
 });
 
-test('only the incumbent is a release target while the new namespace is isolated', () => {
-    const config = read(BRIDGE.dir + '/wrangler.candidate.toml');
-    assert.match(config, /^name = "youtick-stream-bridge-v2-testnet"$/m);
-    assert.match(config, /^class_name = "StreamControl"$/m);
-    assert.match(config, /^new_sqlite_classes = \["StreamControl"\]$/m);
-    assert.match(config, /^workers_dev = false$/m);
-    assert.match(config, /^preview_urls = false$/m);
-    assert.doesNotMatch(config, /livepeer|(?:enabled\s*=\s*"true"|\[triggers\]|\[\[queues|\[\[d1_databases|^routes?\s*=|_TOKEN|_SECRET|_PRIVATE_KEY)/im);
-    assert.doesNotMatch(read('.github/workflows/deploy-v2-testnet-bridge.yml'), /candidate\.toml|youtick-stream-bridge-v2-testnet/);
-    assert.match(read('.github/workflows/ci.yml'), /wrangler deploy --dry-run --config wrangler\.candidate\.toml/);
+test('the closed site alias and the inert Worker remain isolated from the new bundle', () => {
+    const release = read('.github/workflows/deploy-v2-testnet-bridge.yml');
+    assert.match(release, /--dry-run --cwd workers\/stream-bridge --outdir/);
+    assert.doesNotMatch(release, /src\/preview|candidate\.toml/);
+    assert.match(read('.github/workflows/deploy-preview.yml'), /wrangler deploy src\/preview\/index\.ts/);
+    assert.match(read('.github/workflows/ci.yml'), /--dry-run --no-bundle --config retired\/wrangler\.toml/);
+    assert.doesNotMatch(read(BRIDGE.dir + '/retired/index.js'), /import |fetch\(['"]https?:|\.storage\.(?:get|put|delete)\(/);
 });

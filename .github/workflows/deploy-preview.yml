@@ -373,7 +373,7 @@ jobs:
       - name: Build one prebuilt Bridge module
         working-directory: workers/stream-bridge
         run: >
-          npx --no-install wrangler deploy
+          npx --no-install wrangler deploy src/preview/index.ts
           --dry-run
           --outdir "${RUNNER_TEMP}/bridge-output"
           --metafile "${RUNNER_TEMP}/bridge-output/metafile.json"

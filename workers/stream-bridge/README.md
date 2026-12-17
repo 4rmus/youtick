@@ -1,22 +1,20 @@
 # Stream Bridge Worker
 
 This Worker handles upload control, signed Stream webhooks and Market V2 ticket playback.
-The browser sends source bytes directly to Stream. The existing Worker name, object
-bindings and wire labels are retained for deployed infrastructure. Only `MARKET_PROTOCOL=v2`
+The browser sends source bytes directly to Stream. The testnet transfer preserves
+object storage and wire labels. Only `MARKET_PROTOCOL=v2`
 serves application requests. All other configurations report the retired status at
 `/__health` and return 404 on application routes.
 
 ## Deployment identities
 
-The protected workflow bundles `src/index.ts` for the existing Worker. Keep its
-SQLite class alias and migration tag while its objects own the operation ledger.
+The protected [testnet workflow](../../docs/v2-testnet-runbook.md#stream-bridge-migration)
+bundles `src/index.ts` for `youtick-stream-bridge-v2-testnet`. Only the closed
+transfer moves the predecessor's SQLite namespace to `StreamControl`. The
+retired Worker returns HTTP 410 and defers pending alarms until the transfer.
+The public site keeps its historical class alias in `src/preview/index.ts`.
 `src/storage-compatibility.ts` and `protocol/paid-media-v1/compatibility.ts`
 pin stored, hashed and signed bytes for existing jobs and clients.
-
-The separate `wrangler.candidate.toml` builds `youtick-stream-bridge-v2-testnet`.
-It has no public route, signing authority, scheduler or payment database. Its
-entry point accepts only a health read. CI builds this target offline. No
-deployment workflow selects it. Never point queue checks at an empty candidate.
 
 ## Media provider boundary
 
