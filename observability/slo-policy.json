@@ -28,7 +28,7 @@
     {
       "id": "playback_issuance",
       "source_status": "SOURCE_READY",
-      "control": "LIVEPEER_PLAYBACK_ISSUANCE_ENABLED",
+      "control": "MEDIA_PLAYBACK_ISSUANCE_ENABLED",
       "closed_value": "false"
     },
     {
@@ -43,13 +43,13 @@
     {
       "id": "new_uploads",
       "source_status": "SOURCE_READY",
-      "control": "LIVEPEER_NEW_UPLOADS_ENABLED",
+      "control": "MEDIA_NEW_UPLOADS_ENABLED",
       "closed_value": "false"
     },
     {
       "id": "provider_mutation",
       "source_status": "SOURCE_READY",
-      "control": "LIVEPEER_PROVIDER_MUTATIONS_ENABLED",
+      "control": "MEDIA_PROVIDER_MUTATIONS_ENABLED",
       "closed_value": "false"
     },
     {
@@ -61,7 +61,7 @@
     {
       "id": "contract_operator_operations",
       "source_status": "SOURCE_READY",
-      "control": "LIVEPEER_OPERATOR_MUTATIONS_ENABLED",
+      "control": "MEDIA_OPERATOR_MUTATIONS_ENABLED",
       "closed_value": "false",
       "contract_defense": "freeze_bridge"
     }
@@ -170,7 +170,7 @@
       "source_status": "SOURCE_READY",
       "owner_role": "SECURITY",
       "first_action": "close_playback_issuance_and_suspend_affected_sales",
-      "control": "LIVEPEER_PLAYBACK_ISSUANCE_ENABLED"
+      "control": "MEDIA_PLAYBACK_ISSUANCE_ENABLED"
     },
     {
       "id": "takedown_token_issuance_attempt",
@@ -187,7 +187,7 @@
       "missing": "deployed_queue_depth_aggregation_approved_lag_threshold_and_alert_delivery",
       "owner_role": "PLATFORM_SRE",
       "first_action": "close_new_uploads_and_inspect_dlq",
-      "control": "LIVEPEER_NEW_UPLOADS_ENABLED"
+      "control": "MEDIA_NEW_UPLOADS_ENABLED"
     },
     {
       "id": "operator_nonce_stuck",
@@ -230,7 +230,7 @@
       "source_status": "SOURCE_READY",
       "owner_role": "PLATFORM_SRE",
       "first_action": "close_playback_issuance_and_preserve_upload_recovery",
-      "control": "LIVEPEER_PLAYBACK_ISSUANCE_ENABLED"
+      "control": "MEDIA_PLAYBACK_ISSUANCE_ENABLED"
     },
     {
       "id": "current_catalog_capacity",

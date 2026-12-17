@@ -26,7 +26,7 @@ See the [V2 testnet runbook](docs/v2-testnet-runbook.md) for the currently suppo
 Application and Workers:
 
 - `apps/web` — Next.js application, deployed to Cloudflare Workers with OpenNext
-- `workers/livepeer-bridge` — the Stream control plane. Its deployment name is retained
+- `workers/stream-bridge` — the Stream control plane. Its deployment name is retained
   for the existing Cloudflare bindings.
 - `workers/relayer` — V2 relayer: sponsors account creation, the key
   derivation request, purchases, upload fees and device links for NEAR Auth
@@ -65,7 +65,7 @@ npm test -- --run
 npm run lint
 npm run build
 
-cd ../../workers/livepeer-bridge
+cd ../../workers/stream-bridge
 npm ci
 npm test -- --run
 npm run test:provider-canary

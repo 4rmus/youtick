@@ -9,13 +9,12 @@ The repository holds two lines of the product:
   tickets bound to a key derived in the browser, USDC held in escrow by the
   Market V2 contract, and Cloudflare Stream for upload, processing and
   playback. The card path is in source and disabled.
-- **V1**, the earlier wallet-only testnet pilot on Livepeer Studio. It is
-  closed and its code is frozen. See
+- **V1**, the retired wallet-only testnet pilot. See
   [V1 scope and open responsibilities](architecture/youtick-v1-product-scope.md).
 
 In both lines NEAR is the authority for payment and access, the media provider
 receives the video directly from the browser, the Bridge Worker is a control
-plane, and D1 is a rebuildable read model.
+plane, and only the catalog D1 can be rebuilt from events. Preserve payment records.
 
 - [Architecture](architecture/README.md)
 - [Configuration](getting-started/configuration.md)

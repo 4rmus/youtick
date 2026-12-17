@@ -7,6 +7,7 @@ import process from "node:process";
 import { PREVIEW_V2_WEB } from "./preview-v2.mjs";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
+const BRIDGE_LOCK = "workers/stream-bridge/package-lock.json";
 const GIT_SHA_RE = /^[a-f0-9]{40}$/;
 const DECIMAL_RE = /^[1-9][0-9]*$/;
 const JOB_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -815,7 +816,7 @@ async function commandManifest(options) {
     targets: publicOnly ? { "public-testnet": PUBLIC_TESTNET_TARGET } : includePublic ? { ...TARGETS, "public-testnet": PUBLIC_TESTNET_TARGET } : TARGETS,
     lockfiles: {
       web: { path: "apps/web/package-lock.json", ...webLock },
-      bridge: { path: "workers/livepeer-bridge/package-lock.json", ...bridgeLock },
+      bridge: { path: BRIDGE_LOCK, ...bridgeLock },
     },
     configs: {
       ...(includePublic ? { "public-testnet": { path: "public-testnet-config.json", ...await fileMetadata(files.publicTestnetConfig) } } : {}),
@@ -875,7 +876,7 @@ async function readChecksums(path) {
 }
 
 async function commandVerify(options) {
-  assertOnlyOptions(options, ["artifact-dir", "sha", "web-lock", "bridge-lock"]);
+  assertOnlyOptions(options, ["artifact-dir", "sha", "web-lock", "bridge-lock", "bridge-lock-path"]);
   const artifactDir = resolve(option(options, "artifact-dir"));
   const expectedSha = option(options, "sha");
   if (!GIT_SHA_RE.test(expectedSha)) fail("--sha must be an exact lowercase 40-character Git SHA");
@@ -915,11 +916,9 @@ async function commandVerify(options) {
   assertKeys(manifest.configs, [...(publicOnly ? [] : ["preview", "production"]), ...(includePublic ? ["public-testnet"] : [])], "manifest.configs");
   assertKeys(manifest.bundles, [...(publicOnly ? [] : ["webPreview", "webProduction"]), "bridge", "readModel", ...(includePublic ? ["webPublicTestnet"] : [])], "manifest.bundles");
   validateFileRecord(manifest.lockfiles.web, "apps/web/package-lock.json", "manifest.lockfiles.web");
-  validateFileRecord(
-    manifest.lockfiles.bridge,
-    "workers/livepeer-bridge/package-lock.json",
-    "manifest.lockfiles.bridge",
-  );
+  const bridgePath = options["bridge-lock-path"] ?? BRIDGE_LOCK;
+  if (![BRIDGE_LOCK, "workers/livepeer-bridge/package-lock.json"].includes(bridgePath)) fail("invalid Bridge lock path");
+  validateFileRecord(manifest.lockfiles.bridge, bridgePath, "manifest.lockfiles.bridge");
   if (!publicOnly) {
     validateFileRecord(manifest.configs.preview, RELEASE_FILES.previewConfig, "manifest.configs.preview");
     validateFileRecord(manifest.configs.production, RELEASE_FILES.productionConfig, "manifest.configs.production");

@@ -30,7 +30,7 @@ jobs:
       - name: Reject high-severity runtime dependency advisories
         run: |
           npm --prefix apps/web audit --omit=dev --audit-level=high --fetch-timeout=60000 --fetch-retries=3
-          npm --prefix workers/livepeer-bridge audit --omit=dev --audit-level=high --fetch-timeout=60000 --fetch-retries=3
+          npm --prefix workers/stream-bridge audit --omit=dev --audit-level=high --fetch-timeout=60000 --fetch-retries=3
           npm --prefix workers/relayer audit --omit=dev --audit-level=high --fetch-timeout=60000 --fetch-retries=3
           npm --prefix workers/payment-service audit --omit=dev --audit-level=high --fetch-timeout=60000 --fetch-retries=3
           npm --prefix docs audit --omit=dev --audit-level=high --fetch-timeout=60000 --fetch-retries=3
@@ -167,12 +167,12 @@ jobs:
                 apps/web/*)
                   web=true
                   ;;
-                workers/livepeer-bridge/scripts/v2-testnet-bootstrap*)
+                workers/stream-bridge/scripts/v2-testnet-bootstrap*)
                   # Bootstrap policies need a same-commit CI run that retains attested contract bytes.
                   bridge=true
                   contracts=true
                   ;;
-                workers/livepeer-bridge/*)
+                workers/stream-bridge/*)
                   bridge=true
                   ;;
                 workers/relayer/*)
@@ -283,7 +283,7 @@ jobs:
       - run: npm test -- --run
       - run: npm run build
 
-  livepeer-bridge:
+  stream-bridge:
     name: Stream Bridge
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -291,19 +291,20 @@ jobs:
     if: needs.detect-changes.outputs.bridge == 'true'
     defaults:
       run:
-        working-directory: workers/livepeer-bridge
+        working-directory: workers/stream-bridge
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: workers/livepeer-bridge/package-lock.json
+          cache-dependency-path: workers/stream-bridge/package-lock.json
       - run: npm ci --no-audit --no-fund --prefer-offline
       - run: npm test -- --run
       - run: npm run test:provider-canary
       - run: npm run check
       - run: npx wrangler deploy --dry-run
+      - run: npx wrangler deploy --dry-run --config wrangler.candidate.toml
 
   relayer:
     name: Relayer
@@ -635,6 +636,7 @@ jobs:
           scripts/v2-testnet-bridge-release.test.mjs
           scripts/verify-ckd-gate.test.mjs
           scripts/ci-security.test.mjs
+          scripts/stream-bridge.test.mjs
           scripts/apply-market-read-model-d1.test.mjs
           scripts/fastnear-dev.test.mjs
           scripts/fetch-neardata-market-block.test.mjs
@@ -659,7 +661,7 @@ jobs:
       - detect-changes
       - tooling
       - web
-      - livepeer-bridge
+      - stream-bridge
       - relayer
       - payment-service
       - contracts

@@ -43,7 +43,7 @@ export async function readMediaJob(jobId: string): Promise<MediaJob | null> {
         { job_id: jobId },
     );
     if (value === null) return null;
-    if (!value || typeof value !== 'object') throw new Error('invalid_livepeer_media_job');
+    if (!value || typeof value !== 'object') throw new Error('invalid_media_job');
     const job = value as Record<string, unknown>;
     if (job.job_id !== jobId
         || typeof job.creator_id !== 'string'
@@ -51,7 +51,7 @@ export async function readMediaJob(jobId: string): Promise<MediaJob | null> {
         || !['Authorized', 'Published'].includes(String(job.status))
         || typeof job.upload_public_key !== 'string'
         || !job.upload_public_key.startsWith('ed25519:')) {
-        throw new Error('invalid_livepeer_media_job');
+        throw new Error('invalid_media_job');
     }
     return {
         job_id: jobId,
@@ -69,9 +69,9 @@ export async function readMediaUploadProgress(jobId: string, creatorId?: string)
     deadlineAtMs?: number;
 }> {
     const job = await readMediaJob(jobId);
-    if (!job) throw new Error('livepeer_job_missing');
+    if (!job) throw new Error('media_job_missing');
     if (creatorId !== undefined && job.creator_id !== creatorId) {
-        throw new Error('livepeer_job_creator_mismatch');
+        throw new Error('media_job_creator_mismatch');
     }
     const publication = await readMediaPublication(jobId);
     return { job, publication, expired: false };
@@ -82,7 +82,7 @@ export async function readMediaPublications(
     limit: number,
 ): Promise<MediaPublication[]> {
     if (!Number.isSafeInteger(fromIndex) || fromIndex < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-        throw new Error('invalid_livepeer_publication_page');
+        throw new Error('invalid_media_publication_page');
     }
     const values = await viewContract<unknown[]>(
         getProvider(),
@@ -90,12 +90,12 @@ export async function readMediaPublications(
         'get_publications',
         { from_index: String(fromIndex), limit },
     );
-    if (!Array.isArray(values)) throw new Error('invalid_livepeer_publication_page');
+    if (!Array.isArray(values)) throw new Error('invalid_media_publication_page');
     return values.filter(isStreamPublication).map((value) => {
         const id = value && typeof value === 'object'
             ? (value as Record<string, unknown>).publication_id
             : null;
-        if (typeof id !== 'string') throw new Error('invalid_livepeer_publication');
+        if (typeof id !== 'string') throw new Error('invalid_media_publication');
         return parseMediaPublication(value, id);
     });
 }
@@ -108,10 +108,10 @@ export async function readMediaPublicationsCount(): Promise<number> {
         {},
     );
     if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) {
-        throw new Error('invalid_livepeer_publication_count');
+        throw new Error('invalid_media_publication_count');
     }
     const count = Number(value);
-    if (!Number.isSafeInteger(count) || count < 0) throw new Error('invalid_livepeer_publication_count');
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('invalid_media_publication_count');
     return count;
 }
 
@@ -145,7 +145,7 @@ export async function readMediaPublication(jobId: string): Promise<MediaPublicat
 
 export function parseMediaPublication(value: unknown, jobId: string): MediaPublication {
     requireJobId(jobId);
-    if (!value || typeof value !== 'object') throw new Error('invalid_livepeer_publication');
+    if (!value || typeof value !== 'object') throw new Error('invalid_media_publication');
     const publication = value as Record<string, unknown>;
     if (publication.publication_id !== jobId
         || typeof publication.creator_id !== 'string'
@@ -161,7 +161,7 @@ export function parseMediaPublication(value: unknown, jobId: string): MediaPubli
         || !['ACTIVE', 'SALES_SUSPENDED', 'TAKEDOWN'].includes(String(publication.availability))
         || !Number.isSafeInteger(publication.published_at_ms)
         || Number(publication.published_at_ms) < 1) {
-        throw new Error('invalid_livepeer_publication');
+        throw new Error('invalid_media_publication');
     }
     return publication as MediaPublication;
 }
@@ -189,5 +189,5 @@ export function mediaPublicationCoverUrl(
 }
 
 function requireJobId(jobId: string): void {
-    if (!JOB_ID_PATTERN.test(jobId)) throw new Error('invalid_livepeer_job');
+    if (!JOB_ID_PATTERN.test(jobId)) throw new Error('invalid_media_job');
 }

@@ -1,31 +1,19 @@
 # Contract methods
 
-The exact public method set is enforced by
-`scripts/check-paid-media-livepeer-v1-abi.mjs`.
+The Market V2 implementation lives in `contracts/market-v2/src/lib.rs`.
+See `protocol/youtick-market-v2` for shared encodings and test vectors.
 
 ## Market
 
-Creator flow:
+Creators use `create_paid_job`, `replace_upload_key`, `restart_paid_job`,
+`get_media_job`, `get_creator_balance` and `withdraw_creator_balance`.
+The payment operator handles `issue_card_upload` and `void_card_upload`.
 
-- `create_paid_job`, `create_paid_job_near`
-- `replace_upload_key`, `restart_paid_job`
-- `get_media_job`
-- `get_creator_balance`, `withdraw_creator_balance`
-
-Publication and purchase flow:
-
-- `finalize_livepeer_publication`
-- `get_publication`, `get_publications`, `get_publications_count`
-- `ft_on_transfer`, `has_entitlement`
-- `suspend_livepeer_sales`, `takedown_livepeer_publication`,
-  `get_takedown`
-
-These names are the V1 Market (`contracts/nft-ticket`). The V2 Market
-(`contracts/market-v2`) uses provider-neutral names since gate MC
-(2026-10-22): `finalize_publication`, `suspend_sales`,
-`takedown_publication`, the `PublicationSubmission` argument type and profile
-id `paid-media-v1`. Arguments and behaviour are unchanged; see
-`contracts/market-v2/README.md`.
+The Bridge operator key permits only `finalize_publication`, `suspend_sales`,
+`mark_watched` and `release_expired`. Publications use the `paid-media-v1`
+profile and Stream descriptor. Read them via `get_publication`, `get_publications`
+and `get_publications_count`. The contract separately controls
+`takedown_publication` and `get_takedown`.
 
 Global purchase control:
 
@@ -97,18 +85,8 @@ index evidence in
 
 ## Access
 
-The fresh-v2 access contract creates and revokes resource-bound Play grants,
-verifies grants with global/scope pause enforcement, bounds each owner to 16
-active grants and exposes paginated listing plus cleanup. New issuance can be
-disabled independently. It also manages the market issuer, pause state,
-ownership and timelocked administrative actions. Its constructor is:
-
-```text
-new(owner_id, market_contract_id)
-```
-
-`issue_session_grant` accepts one `request` object. `list_session_grants`
-accepts `owner_id`, optional `from_index` and optional `limit`; list/cleanup
-limits cannot exceed 16.
-
-Use generated ABI output as the authoritative argument and return schema.
+Market V2 owns ticket status and device authorization. The Bridge checks
+`get_ticket` and `get_publication` at finality before issuing a short-lived
+Stream token. The first playback requires `mark_watched`. The contract
+handles `add_device`, `revoke_device` and `platform_revoke_device`.
+Historical session grants cannot authorize V2 playback.

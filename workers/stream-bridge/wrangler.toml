@@ -1,0 +1,63 @@
+name = "youtick-stream-bridge"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat", "fetch_redirect_error"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[vars]
+MEDIA_BRIDGE_ENABLED = "false"
+MEDIA_NEW_UPLOADS_ENABLED = "false"
+MEDIA_PLAYBACK_ISSUANCE_ENABLED = "false"
+MEDIA_PROVIDER_MUTATIONS_ENABLED = "false"
+MEDIA_OPERATOR_MUTATIONS_ENABLED = "false"
+UPLOAD_JOB_ARCHIVE_ENABLED = "false"
+OPERATOR_OUTBOX_ARCHIVE_ENABLED = "false"
+MEDIA_PLAYBACK_V2_ENABLED = "false"
+MEDIA_PLAYBACK_SHADOW_V2_ENABLED = "false"
+MEDIA_WEBHOOK_QUEUE_ENABLED = "false"
+MEDIA_SPONSORED_UPLOADS_ENABLED = "false"
+MEDIA_SPONSOR_RELAYER_MUTATIONS_ENABLED = "false"
+MULTI_ASSET_PAYMENTS_MODE = "off"
+MULTI_ASSET_PAYMENT_ASSET_IDS = "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near,nep141:arb-0xaf88d065e77c8cc2239327c5edb3a432268e5831.omft.near,nep141:wrap.near,nep141:usdt.tether-token.near"
+ALLOWED_ORIGINS = "https://youtick.net,https://www.youtick.net"
+NEAR_NETWORK = "testnet"
+NEAR_RPC_URL = "<replace-with-dedicated-near-rpc-url>"
+MARKET_CONTRACT_ID = "<replace-with-market-v2-contract-id>"
+ACCESS_CONTRACT_ID = "<replace-with-access-contract-id>"
+MEDIA_CREATOR_ALLOWLIST = ""
+MEDIA_MONTHLY_OPERATION_BUDGET_USD_MICROS = ""
+MEDIA_JOB_OPERATION_RESERVATION_USD_MICROS = ""
+MEDIA_OPERATOR_ID = "<replace-with-paid-media-operator-id>"
+NEAR_OPERATOR_ACCOUNT_ID = "<replace-with-stream-bridge-account-id>"
+NEAR_OPERATOR_KEY_EPOCH = "1"
+NEAR_SPONSOR_RELAYER_ACCOUNT_ID = "<replace-with-dedicated-sponsor-relayer-account-id>"
+NEAR_SPONSOR_RELAYER_KEY_EPOCH = "1"
+CREATOR_FEE_QUOTE_KEY_VERSION = "1"
+MEDIA_PROVIDER_STREAM_ENABLED = "false"
+STREAM_ACCOUNT_ID = "<replace-with-stream-account-id>"
+STREAM_CUSTOMER_CODE = "<replace-with-stream-customer-code>"
+STREAM_SIGNING_KEY_ID = "<replace-with-stream-signing-key-id>"
+STREAM_SIGNING_PUBLIC_KEY = "<replace-with-stream-signing-public-key>"
+STREAM_MAX_DURATION_SECONDS = "<replace-with-stream-max-duration-seconds>"
+STREAM_STORAGE_MINUTES_CAPACITY = "<replace-with-stream-storage-minutes-capacity>"
+STREAM_RESERVATION_SECONDS_BUDGET = "<replace-with-stream-reservation-seconds-budget>"
+STREAM_STUCK_TIMEOUT_MS = "<replace-with-stream-stuck-timeout-ms>"
+
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[[ratelimits]]
+name = "PUBLIC_BETA_RATE_LIMITER"
+namespace_id = "3001"
+simple = { limit = 30, period = 60 }
+
+[[durable_objects.bindings]]
+name = "STREAM_CONTROL"
+class_name = "LivepeerControl"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LivepeerControl"]

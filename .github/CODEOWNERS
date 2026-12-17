@@ -3,7 +3,7 @@
 
 # Security-sensitive areas — require maintainer review.
 /contracts/ @4rmus
-/workers/livepeer-bridge/ @4rmus
+/workers/stream-bridge/ @4rmus
 /protocol/ @4rmus
 /scripts/ @4rmus
 /apps/web/ @4rmus

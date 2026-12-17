@@ -1,9 +1,7 @@
 # youtick Market v2 protocol
 
-Status: `SPEC_LOCAL / NO_RUNTIME`. This directory locks the byte formats shared by the V2
-Market contract, the Bridge, the payment service and the web client before any of them is
-written. Nothing here is deployed or enabled. V1 (`protocol/paid-media-livepeer-v1`) is
-unchanged and remains the protocol of the current testnet pilot.
+This directory defines the byte formats shared by the Market V2 contract, Stream Bridge,
+payment service and web client. See `protocol/paid-media-v1` for the Stream descriptor.
 
 - `schema.json`: JSON Schema for the purchase message, contract call arguments and events.
 - `golden-vectors.json`: deterministic vectors built from fixed public test inputs.

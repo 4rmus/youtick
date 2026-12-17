@@ -13,7 +13,7 @@ const TOKEN = 'eyJmYWtlIjoiaGVhZGVyIn0.eyJmYWtlIjoicGF5bG9hZCJ9.ZmFrZS1zaWduYXR1
 const UID = '0123456789abcdef0123456789abcdef';
 const HOST = `https://customer-${CODE}.cloudflarestream.com`;
 const MASTER = `${HOST}/${TOKEN}/manifest/video.m3u8`;
-const FIXTURES = path.resolve(__dirname, '../../../../workers/livepeer-bridge/src/fixtures/stream');
+const FIXTURES = path.resolve(__dirname, '../../../../workers/stream-bridge/src/fixtures/stream');
 
 function fixture(name: string, height = '720'): string {
     return readFileSync(path.join(FIXTURES, name), 'utf8')

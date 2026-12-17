@@ -5,7 +5,7 @@ description: "Use for the NEAR Intents 1Click funding API, quotes, deposits, sta
 
 # NEAR Intents funding
 
-Trace `apps/web/lib/v2/funding.ts` through `apps/web/lib/multi-asset-payments.ts` to `workers/livepeer-bridge/src/payments.ts`. The Bridge calls 1Click. Multi-asset mode defaults off. A conversion credits the user's NEAR account. Check its USDC balance before the separate [ticket purchase](../youtick-payment-flow/SKILL.md).
+Trace `apps/web/lib/v2/funding.ts` through `apps/web/lib/multi-asset-payments.ts` to `workers/stream-bridge/src/payments.ts`. The Bridge calls 1Click. Multi-asset mode defaults off. A conversion credits the user's NEAR account. Check its USDC balance before the separate [ticket purchase](../youtick-payment-flow/SKILL.md).
 
 Bind quote, account, refund address, network, token, units, expiry and purpose before deposit. Reconcile pending deposits, timeouts and unknown outcomes before creating another quote. Verify current status and fee rules against [official docs](https://docs.near-intents.org/).
 

@@ -27,7 +27,7 @@ export async function cardUploadRequest(url: string, rail: CardRail, order: Uplo
         || typeof value.payment_reference_hmac !== 'string' || !/^[0-9a-f]{64}$/.test(value.payment_reference_hmac)
         || (order.reference && order.reference !== value.payment_reference_hmac)
         || typeof value.status !== 'string' || !['awaiting_payment', 'confirming', 'paid', 'issued', 'cancelled', 'void_pending', 'voided'].includes(value.status)) {
-        throw new UploadError('livepeer_paid_job_conflict');
+        throw new UploadError('media_paid_job_conflict');
     }
     return { ...order, reference: value.payment_reference_hmac, title: value.title, priceUsdc: value.price_usdc,
         status: value.status, checkout: open && value.status === 'awaiting_payment' ? parseCheckoutSession(value.checkout, rail) : null };

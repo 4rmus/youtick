@@ -11,7 +11,7 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
     const runbook = await readFile(new URL('docs/testnet-pilot-runbook.md', root), 'utf8');
     // The Bridge is split across modules (#383), so the emitted events are looked up in every
     // production source file of the Worker, not only in its entry point.
-    const bridgeSrc = 'workers/livepeer-bridge/src/';
+    const bridgeSrc = 'workers/stream-bridge/src/';
     const bridgeSources = (await readdir(new URL(bridgeSrc, root)))
         .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts') && !name.includes('-test-'))
         .sort()
@@ -21,8 +21,8 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
         ...bridgeSources,
         'read-model/api.mjs',
         'contracts/market-v2/src/lib.rs',
-        'workers/livepeer-bridge/scripts/near-finality-canary.mjs',
-        'workers/livepeer-bridge/wrangler.toml',
+        'workers/stream-bridge/scripts/near-finality-canary.mjs',
+        'workers/stream-bridge/wrangler.toml',
         'apps/web/app/api/near-rpc/proxy.ts',
     ].map((path) => readFile(new URL(path, root), 'utf8')));
     const source = sources.join('\n');
@@ -51,11 +51,11 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
         .filter(({ control }) => control)
         .map(({ id, control, closed_value: closedValue }) => [id, [control, closedValue]]));
     assert.deepEqual(sourceControls, {
-        playback_issuance: ['LIVEPEER_PLAYBACK_ISSUANCE_ENABLED', 'false'],
-        new_uploads: ['LIVEPEER_NEW_UPLOADS_ENABLED', 'false'],
-        provider_mutation: ['LIVEPEER_PROVIDER_MUTATIONS_ENABLED', 'false'],
+        playback_issuance: ['MEDIA_PLAYBACK_ISSUANCE_ENABLED', 'false'],
+        new_uploads: ['MEDIA_NEW_UPLOADS_ENABLED', 'false'],
+        provider_mutation: ['MEDIA_PROVIDER_MUTATIONS_ENABLED', 'false'],
         multi_asset_quote: ['MULTI_ASSET_PAYMENTS_MODE', 'off'],
-        contract_operator_operations: ['LIVEPEER_OPERATOR_MUTATIONS_ENABLED', 'false'],
+        contract_operator_operations: ['MEDIA_OPERATOR_MUTATIONS_ENABLED', 'false'],
     });
     for (const [control, closedValue] of Object.values(sourceControls)) {
         assert.ok(source.includes(control), control);
@@ -144,9 +144,9 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
             .filter(({ control }) => control)
             .map(({ id, control }) => [id, control])),
         {
-            provider_public_playback_exposure: 'LIVEPEER_PLAYBACK_ISSUANCE_ENABLED',
-            queue_backlog: 'LIVEPEER_NEW_UPLOADS_ENABLED',
-            elevated_playback_error: 'LIVEPEER_PLAYBACK_ISSUANCE_ENABLED',
+            provider_public_playback_exposure: 'MEDIA_PLAYBACK_ISSUANCE_ENABLED',
+            queue_backlog: 'MEDIA_NEW_UPLOADS_ENABLED',
+            elevated_playback_error: 'MEDIA_PLAYBACK_ISSUANCE_ENABLED',
         },
     );
     assert.doesNotMatch(JSON.stringify(policy), /control_gap|MISSING_DOMAIN_CONTROL/);
@@ -168,7 +168,7 @@ test('SLO policy locks report thresholds to emitted bounded events', async () =>
             missing: 'deployed_queue_depth_aggregation_approved_lag_threshold_and_alert_delivery',
             owner_role: 'PLATFORM_SRE',
             first_action: 'close_new_uploads_and_inspect_dlq',
-            control: 'LIVEPEER_NEW_UPLOADS_ENABLED',
+            control: 'MEDIA_NEW_UPLOADS_ENABLED',
         },
     );
     assert.equal(

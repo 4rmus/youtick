@@ -65,7 +65,7 @@ function env(overrides = {}) {
     return {
         CLOUDFLARE_ACCOUNT_ID: MEDIA_ACCOUNT.accountId, CLOUDFLARE_API_TOKEN: 'cf-token',
         NEAR_RPC_URL: 'https://rpc.testnet.example-provider.net/key',
-        LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: 'T'.repeat(64),
+        MEDIA_OPERATOR_TOKEN: 'T'.repeat(64),
         NEAR_OPERATOR_PRIVATE_KEY: operator.secret,
         STREAM_API_TOKEN: STREAM_TOKEN, STREAM_WEBHOOK_SECRET: WEBHOOK_SECRET, STREAM_SIGNING_KEY_PEM: signing.pkcs8,
         ...overrides,
@@ -162,14 +162,14 @@ test('the repository Bridge config sanitizes to Market V2 vars with no Queue, D1
     assert.match(config, /^VIDEO_ENVIRONMENT = "v2-testnet"$/m);
     // W3: the release flag travels as a mode flag, not a fixed var.
     assert.doesNotMatch(config, /^MARKET_V2_RELEASE_ENABLED\s*=/m);
-    assert.match(config, /^LIVEPEER_WEBHOOK_QUEUE_ENABLED = "false"$/m);
+    assert.match(config, /^MEDIA_WEBHOOK_QUEUE_ENABLED = "false"$/m);
     assert.match(config, /^MULTI_ASSET_PAYMENTS_MODE = "off"$/m);
-    assert.ok(config.includes(`LIVEPEER_CREATOR_ALLOWLIST = ${JSON.stringify(CREATOR_ALLOWLIST.join(','))}\n`));
-    assert.match(config, /^LIVEPEER_CREATOR_ALLOWLIST = "ticks\.testnet,soteri\.testnet,utick\.testnet[^"]*"$/m);
-    assert.match(config, /\[\[durable_objects\.bindings\]\]\nname = "LIVEPEER_CONTROL"/);
+    assert.ok(config.includes(`MEDIA_CREATOR_ALLOWLIST = ${JSON.stringify(CREATOR_ALLOWLIST.join(','))}\n`));
+    assert.match(config, /^MEDIA_CREATOR_ALLOWLIST = "ticks\.testnet,soteri\.testnet,utick\.testnet[^"]*"$/m);
+    assert.match(config, /\[\[durable_objects\.bindings\]\]\nname = "STREAM_CONTROL"/);
     // OD19: no Studio adapter configuration on the V2 Bridge; the Stream flag is off unless the release says so.
     for (const key of ['LIVEPEER_PROJECT_ID', 'LIVEPEER_API_TOKEN_NAME', 'LIVEPEER_JWT_PUBLIC_KEY', 'LIVEPEER_JWT_ISSUER']) {
-        assert.match(config, new RegExp(`^${key} = ""$`, 'm'), key);
+        assert.doesNotMatch(config, new RegExp(`^${key} =`, 'm'), key);
     }
     assert.match(config, /^MEDIA_PROVIDER_STREAM_ENABLED = "false"$/m);
     assert.match(config, new RegExp(`^STREAM_ACCOUNT_ID = "${MEDIA_ACCOUNT.accountId}"$`, 'm'));
@@ -304,10 +304,10 @@ test('NEAR Auth creators are implicit accounts listed once, after the wallet acc
 test('closed turns every Bridge flag off and acceptance turns them on; only flags travel as --var', () => {
     assert.deepEqual(Object.values(releaseVars('closed')), FLAGS.map(() => 'false'));
     assert.deepEqual(Object.values(releaseVars('acceptance')), FLAGS.map(() => 'true'));
-    assert.ok(FLAGS.includes('LIVEPEER_PLAYBACK_V3_ENABLED'));
+    assert.ok(FLAGS.includes('MEDIA_PLAYBACK_V3_ENABLED'));
     assert.ok(FLAGS.includes('MARKET_V2_RELEASE_ENABLED'));
     assert.equal(releaseVars('acceptance').MARKET_V2_RELEASE_ENABLED, 'true');
-    for (const off of ['LIVEPEER_SPONSORED_UPLOADS_ENABLED', 'LIVEPEER_WEBHOOK_QUEUE_ENABLED', 'MEDIA_PROVIDER_STREAM_ENABLED']) {
+    for (const off of ['MEDIA_SPONSORED_UPLOADS_ENABLED', 'MEDIA_WEBHOOK_QUEUE_ENABLED', 'MEDIA_PROVIDER_STREAM_ENABLED']) {
         assert.ok(!FLAGS.includes(off), off);
     }
     assert.throws(() => releaseVars('open'), /mode_invalid/);
@@ -315,7 +315,7 @@ test('closed turns every Bridge flag off and acceptance turns them on; only flag
     assert.deepEqual(args.slice(0, 8), ['deploy', '/r/index.js', '--no-bundle', '--config', '/r/wrangler.toml',
         '--name', 'youtick-livepeer-bridge-v2-testnet', '--var']);
     assert.ok(!args.includes('--domain'));
-    assert.ok(args.includes('LIVEPEER_BRIDGE_ENABLED:true'));
+    assert.ok(args.includes('MEDIA_BRIDGE_ENABLED:true'));
     assert.ok(!args.some((arg) => SECRETS.some((name) => arg.startsWith(`${name}:`))));
 });
 
@@ -350,7 +350,7 @@ test('secrets with the Stream flag off: the base set only, Stream values ignored
         // The Bridge deploys only into the media account, never the default V2 account.
         [{ CLOUDFLARE_ACCOUNT_ID: 'c'.repeat(32) }, /cloudflare_account_not_media/],
         [{ NEAR_RPC_URL: 'https://rpc.testnet.near.org' }, /near_rpc_url_invalid/],
-        [{ LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN: 'short' }, /operator_token_invalid/],
+        [{ MEDIA_OPERATOR_TOKEN: 'short' }, /operator_token_invalid/],
         [{ NEAR_OPERATOR_PRIVATE_KEY: nearKeyPair().secret }, /operator_key_mismatch/],
     ]) {
         assert.throws(() => releaseSecrets(env(overrides), expected), error, JSON.stringify(Object.keys(overrides)));
@@ -635,7 +635,7 @@ test('the V2 operator only accepts the exact neutral method set', async () => {
 test('Preview authorizes the exact Preview host alongside localhost and still requires Stream', async () => {
     assert.throws(() => releaseStream('preview', false), /requires_stream/);
     assert.deepEqual(releaseVars('preview'), releaseVars('acceptance'));
-    const source = await readFile(new URL('../workers/livepeer-bridge/wrangler.toml', import.meta.url), 'utf8');
+    const source = await readFile(new URL('../workers/stream-bridge/wrangler.toml', import.meta.url), 'utf8');
     const config = sanitizeBridgeConfig(source, { mode: 'preview', streamEnabled: true, d1Id: D1_ID });
     assert.ok(config.includes('ALLOWED_ORIGINS = "http://localhost:3000,https://preview.youtick.net"'));
     assert.equal(bridgeVars({ mode: 'acceptance', streamEnabled: true }).ALLOWED_ORIGINS, ACCEPTANCE_ORIGIN);

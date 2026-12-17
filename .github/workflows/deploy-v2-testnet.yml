@@ -85,6 +85,12 @@ jobs:
         with:
           ref: ${{ steps.authorize.outputs.sha }}
           persist-credentials: false
+      - name: Check the approved source layout before building
+        run: |
+          if [[ ! -f workers/stream-bridge/package-lock.json ]]; then
+            echo "::error::Pre-migration revision. Use the reviewed Worker version rollback procedure."
+            exit 1
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
@@ -92,7 +98,7 @@ jobs:
           cache-dependency-path: |
             workers/relayer/package-lock.json
             workers/payment-service/package-lock.json
-            workers/livepeer-bridge/package-lock.json
+            workers/stream-bridge/package-lock.json
       - name: Verify the V2 cutover and Preview login before opening the origin
         if: inputs.mode == 'preview'
         run: node scripts/preview-v2.mjs --auth-only
@@ -102,7 +108,7 @@ jobs:
         working-directory: workers/payment-service
       # The read model has no package of its own; its bundle comes from the Bridge's wrangler, as on the public testnet.
       - run: npm ci --no-audit --no-fund --prefer-offline
-        working-directory: workers/livepeer-bridge
+        working-directory: workers/stream-bridge
       - name: Build the three Workers without deploying
         env:
           SHA: ${{ steps.authorize.outputs.sha }}
@@ -120,7 +126,7 @@ jobs:
           done
           mkdir -p "$RUNNER_TEMP/release/payment-service/migrations"
           install -m 0644 workers/payment-service/migrations/*.sql "$RUNNER_TEMP/release/payment-service/migrations/"
-          workers/livepeer-bridge/node_modules/.bin/wrangler deploy --dry-run --cwd read-model --outdir "$RUNNER_TEMP/build/read-model"
+          workers/stream-bridge/node_modules/.bin/wrangler deploy --dry-run --cwd read-model --outdir "$RUNNER_TEMP/build/read-model"
           mkdir -p "$RUNNER_TEMP/release/read-model/d1"
           install -m 0644 "$RUNNER_TEMP/build/read-model/worker.js" "$RUNNER_TEMP/release/read-model/index.js"
           install -m 0644 read-model/d1/*.sql "$RUNNER_TEMP/release/read-model/d1/"

@@ -5,7 +5,7 @@ import {
     applyFinalMarketBlockBatch, finalBlockQueryCost, MAX_FINAL_BLOCKS_PER_BATCH,
     MAX_FINAL_BATCH_QUERIES, MAX_FINAL_EVENTS_PER_BATCH,
 } from '../scripts/apply-market-read-model-d1.mjs';
-import { runNearFinalityProbe } from '../workers/livepeer-bridge/scripts/near-finality-canary.mjs';
+import { runNearFinalityProbe } from '../workers/stream-bridge/scripts/near-finality-canary.mjs';
 import {
     advanceMarketReadModelScanCursor,
     nextMarketReadModelBlockHeight,

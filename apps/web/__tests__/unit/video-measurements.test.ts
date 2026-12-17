@@ -64,7 +64,7 @@ describe('local video measurements', () => {
     it.each([
         ['playback_denied', 403], ['rate_limited', 429],
         ['provider_unavailable', 503], ['internal_error', 500],
-        ['invalid_livepeer_playback_token', 200],
+        ['invalid_media_playback_token', 200],
     ])('records only the safe token error %s and status %s', async (code, status) => {
         const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
         const failure = Object.assign(new Error(String(code)), {
@@ -110,7 +110,7 @@ describe('local video measurements', () => {
 
     it.each([
         new DOMException('secret abort reason', 'AbortError'),
-        new Error('device_session_cancelled'), new Error('livepeer_playback_cancelled'),
+        new Error('device_session_cancelled'), new Error('media_playback_cancelled'),
     ])('records explicit cancellation without replacing the thrown error', async (failure) => {
         const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
         await expect(measureVideoOperation('playback_token_initial', async () => { throw failure; })).rejects.toBe(failure);

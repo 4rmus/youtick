@@ -1,6 +1,6 @@
 # Security model
 
-Livepeer receives plaintext media. YouTick does not claim provider-independent
+Cloudflare Stream receives plaintext media. YouTick does not claim provider-independent
 confidentiality or availability for the video layer.
 
 The enforced controls are:
@@ -8,9 +8,9 @@ The enforced controls are:
 - signed, job-bound upload and playback requests
 - exact origin, account, public-key, resource, body hash and expiry binding
 - raw-body webhook authentication with timestamp and replay checks
-- final-block NEAR reads for publication, entitlement and Play grant
-- short-lived ES256 playback tokens with `Cache-Control: no-store`
-- memory-only browser token handling through the `Livepeer-Jwt` header
+- final-block Market V2 reads for publication, ticket and authorized device
+- short-lived RS256 playback tokens with `Cache-Control: no-store`
+- signed playback paths restricted to the configured Stream customer host
 - idempotent Durable Object state for ambiguous provider and NEAR operations
 - a narrow finite-allowance operator key; no FullAccess key
 - explicit allowlists, budgets and disabled-by-default activation gates
@@ -21,7 +21,7 @@ The enforced controls are:
 
 Secrets belong in the Worker secret store and must be redacted from logs.
 Upload endpoints and playback tokens are bearer capabilities and must not be
-persisted in URLs or browser storage.
+written to logs or durable browser storage.
 
 The 1Click API key remains a Worker secret. The browser stores the complete
 signed quote and public deposit instructions only. A conversion `SUCCESS`

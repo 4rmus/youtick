@@ -252,7 +252,7 @@ test("workflows keep cumulative Preview release provenance", () => {
     preview,
     /if \[\[ "\$\{baseline\}" == "\$\{SHA\}" \]\] \\\s+&& \[\[ "\$\{PREVIEW_OPERATOR_OUTBOX_ARCHIVE_ENABLED\}" == "false" \]\]; then\s+deploy=true\s+echo "Explicit closed Preview redeploy requested for current main \$\{SHA\}\."\s+elif \[\[ -z "\$\{baseline\}" \]\]; then/,
   );
-  assert.match(preview, /apps\/web\/\*\|workers\/livepeer-bridge\/\*\|read-model\/\*/);
+  assert.match(preview, /apps\/web\/\*\|workers\/stream-bridge\/\*\|read-model\/\*/);
   assert.match(preview, /contracts\/\*\|docs\/\*/);
   assert.match(preview, /cloudflare-release\.mjs write-bridge-wrangler/);
   assert.match(preview, /cloudflare-release\.mjs write-read-model-wrangler/);
@@ -278,7 +278,7 @@ test("workflows keep cumulative Preview release provenance", () => {
     "PRODUCTION_LIVEPEER_SPONSOR_RELAYER_MUTATIONS_ENABLED",
   ]) assert.match(preview, new RegExp(`${name}: "false"`));
   assert.doesNotMatch(promote, /SPONSORED_UPLOAD_CANARY|NEAR_SPONSOR_RELAYER_PRIVATE_KEY/);
-  assert.doesNotMatch(preview, /cp workers\/livepeer-bridge\/wrangler\.toml/);
+  assert.doesNotMatch(preview, /cp workers\/stream-bridge\/wrangler\.toml/);
 });
 
 test("config emits only canonical public values", () => {
@@ -1025,8 +1025,27 @@ test("manifest verification detects tampering and SHA mismatch", async (t) => {
     const manifest = JSON.parse(readFileSync(join(release.artifactDir, "manifest.json"), "utf8"));
     assert.equal(manifest.sha, SHA);
     assert.equal(manifest.lockfiles.web.path, "apps/web/package-lock.json");
+    assert.equal(manifest.lockfiles.bridge.path, "workers/stream-bridge/package-lock.json");
     assert.equal(manifest.bundles.bridge.path, "bridge.tar.gz");
     assert.equal(manifest.bundles.readModel.path, "read-model.tar.gz");
+  });
+
+  await t.test("a retained manifest requires the original Bridge lock path and bytes", () => {
+    const release = makeRelease();
+    const file = join(release.artifactDir, "manifest.json");
+    const checksums = join(release.artifactDir, "SHA256SUMS");
+    const prior = "workers/livepeer-bridge/package-lock.json";
+    const text = readFileSync(file, "utf8").replace("workers/stream-bridge/package-lock.json", prior);
+    writeFileSync(file, text);
+    const hash = createHash("sha256").update(text).digest("hex");
+    writeFileSync(checksums, readFileSync(checksums, "utf8").replace(/^[0-9a-f]{64}  manifest\.json$/m, hash + "  manifest.json"));
+    const args = ["verify", "--artifact-dir", release.artifactDir, "--sha", SHA, "--web-lock", release.webLock,
+      "--bridge-lock", release.bridgeLock];
+    assert.notEqual(run(args).status, 0);
+    assert.notEqual(run([...args, "--bridge-lock-path", "../other"]).status, 0);
+    assertSuccess(run([...args, "--bridge-lock-path", prior]));
+    writeFileSync(release.bridgeLock, "different lock");
+    assert.notEqual(run([...args, "--bridge-lock-path", prior]).status, 0);
   });
 
   await t.test("tampered bundle", () => {

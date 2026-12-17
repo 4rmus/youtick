@@ -1,8 +1,8 @@
 # Architecture
 
 YouTick uses NEAR Auth, Market V2 and Cloudflare Stream on NEAR testnet.
-The wallet-only V1 pilot has been retired. The directory `workers/livepeer-bridge`
-keeps its historical name for existing bindings. It serves Stream only.
+The wallet-only V1 pilot has been retired. The Stream Bridge retains existing
+storage identities and signed message formats during the source migration.
 
 > `current-state.md` and `transformation-progress.md` are the V1 pilot's dated
 > snapshot and append-only checkpoint journal. They are history, not the active
@@ -100,16 +100,16 @@ Every V2 gate defaults to off in source:
   `TICKET_DAILY_DEVICE_LIMIT`.
 - Payment service: `PAYMENT_SERVICE_ENABLED`; the card path needs
   `CARD_PATH_ENABLED`.
-- The Bridge requires `MARKET_PROTOCOL=v2` and `LIVEPEER_BRIDGE_ENABLED`.
+- The Bridge requires `MARKET_PROTOCOL=v2` and `MEDIA_BRIDGE_ENABLED`.
   Stream uses `MEDIA_PROVIDER_STREAM_ENABLED`. Ticket playback also requires
-  `LIVEPEER_PLAYBACK_ISSUANCE_ENABLED` and `LIVEPEER_PLAYBACK_V3_ENABLED`.
+  `MEDIA_PLAYBACK_ISSUANCE_ENABLED` and `MEDIA_PLAYBACK_V3_ENABLED`.
   Check the separate provider, operator and scheduled release flags in
   `scripts/v2-testnet-bridge-release.mjs` for the selected mode.
 
 Details: [Configuration](../getting-started/configuration.md),
 `contracts/market-v2/README.md`, `protocol/youtick-market-v2/README.md`,
 `workers/relayer/README.md`, `workers/payment-service/README.md` and
-`workers/livepeer-bridge/README.md`.
+`workers/stream-bridge/README.md`.
 
 ## V1 pilot
 
