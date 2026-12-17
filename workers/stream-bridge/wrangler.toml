@@ -56,8 +56,8 @@ simple = { limit = 30, period = 60 }
 
 [[durable_objects.bindings]]
 name = "STREAM_CONTROL"
-class_name = "LivepeerControl"
+class_name = "StreamControl"
 
 [[migrations]]
-tag = "v1"
-new_sqlite_classes = ["LivepeerControl"]
+tag = "stream-v1"
+new_sqlite_classes = ["StreamControl"]

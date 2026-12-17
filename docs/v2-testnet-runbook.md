@@ -197,69 +197,50 @@ What the workflow does:
 
 ## Bridge
 
-The protected `deploy-v2-testnet-bridge.yml` workflow builds `workers/stream-bridge`.
-Use the approved main SHA and its successful push CI. Leave the Bridge in
-`closed` mode with `stream_enabled=false` during reconciliation. Confirm
-`DEPLOY_V2_TESTNET_BRIDGE_closed` only for that exact approved operation.
-The separate Workers release must match the same SHA and Market.
-
-The release script pins the existing Worker `youtick-livepeer-bridge-v2-testnet`
-in the media account. Its URL comes from `bridgeHost()`. Keep the existing
-SQLite class and migration tag. The `STREAM_CONTROL` binding reaches the same
-objects through an export alias. The new source names do not move stored work.
-
-- `MARKET_CONTRACT_ID` is `v2-market-261215.youtick-dev-v3.testnet`.
-  The Bridge uses `v2-bridge-261215.youtick-dev-v3.testnet`, epoch 2,
-  with the four neutral methods in `OPERATOR_METHODS`.
-- `MEDIA_OPERATOR_TOKEN` uses the same protected environment secret as the
-  queue and reconciliation workflows. It authenticates YouTick operations.
-  It grants no Stream API access. Keep the relayer and payment credentials separate.
-- `MEDIA_BRIDGE_ENABLED` and the other mode flags start closed.
-  The release binds only the V2 read model. The pilot queues and Studio credentials
-  are absent. The scheduled release job stays disabled in closed mode.
-- The receipt reader uses `fetch_redirect_error` on compatibility date
-  `2024-09-23`. Run the workerd regression test before changing either setting.
-  A health check alone cannot prove receipt lookup.
-- Stream requires a separate approved release with the Stream constants,
-  API authorization, webhook verification and signing key. Check
-  `streamWebhookUrl()` against the media account's single webhook before
-  switching traffic. Never replace it during incident recovery.
-
-Follow [the closed checks](#closed-testnet-queue-check) and
-[the four-record procedure](#four-bridge-broadcasts-from-december-17).
-Keep the old Worker available until its receipts, reservations, published jobs
-and pending alarms have been accounted for. A new empty namespace cannot
-supply that evidence.
-
-For rollback, close traffic first. With separate approval restore the last
-reviewed Worker version and its matching bindings through the protected
-rollback process. Pre-migration revisions have a different directory and
-operator variable name. Do not rebuild them under this layout or change the
-operator epoch. Verify the old version ID and closed health before proceeding.
-Production promotion still verifies retained Preview artifacts against the
-exact lock path and bytes from their own SHA.
+The protected `deploy-v2-testnet-bridge.yml` workflow targets the media account.
+Use the exact reviewed main SHA, its successful push CI ID, the neutral operator
+method set and a separate environment approval for each operation. Keep the
+other testnet Workers on the same revision with the card path off.
 
 ### Stream Bridge migration
 
-The new `youtick-stream-bridge-v2-testnet` target uses `StreamControl` in a
-separate namespace. The current change builds only a closed candidate. No
-release input selects it. The live handoff requires a separate reviewed change.
+The destination is `youtick-stream-bridge-v2-testnet.kocoinci.workers.dev`.
+Preserve the 261215 Market, Bridge signing account, epoch 2, object names,
+admission limits, stored schemas and signed message bytes. The historical
+`V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN` authenticates YouTick operations.
+It grants no Stream API access.
 
-1. Verify the existing closed release, resolve the four records, retain its
-   `APPLIED` receipt and obtain a fresh six-zero report from the original Worker.
-2. Inventory published and pending jobs, reservations, replay protection,
-   admission limits, operator nonces and alarms. Prove continuity with a
-   reviewed state transfer or a supported namespace migration. Preserve the
-   original receipt and verify old paid upload recovery with no new fee.
-3. Keep the old signer and cron inactive before giving the successor any
-   authority. Validate the operator, Market, epoch, Stream customer and origins.
-   The relayer and payment service must retain their separate permissions.
-4. Coordinate the single webhook and the app origin with the protected cutover.
-   Check signed delivery, duplicate events, resumable upload, publication,
-   authorized playback and access denial before retiring the predecessor.
-5. On failure close the successor first. Reconcile writes and restore only
-   the reviewed version and matching bindings. Do not delete the old namespace
-   or enable two signers, even during rollback.
+1. Verify the [four archived records](#four-bridge-broadcasts-from-december-17)
+   and the closed Workers. Check the exact source version in the approval
+   summary. Run `retire-predecessor` in `closed` mode with Stream off and
+   `compare`. Type `RETIRE_V2_TESTNET_PREDECESSOR_9bfe60b3-4063-4c61-a0b4-dc696268c245`.
+   The operation checks all six counts on the original services, replaces the
+   pinned Worker with HTTP 410, defers existing alarms and detaches its secrets.
+   Require a RETIRED receipt, no cron and no remaining secret bindings.
+2. Run `transfer` in `closed` mode, Stream on, webhook preflight `provider`.
+   Type `TRANSFER_V2_TESTNET_STREAM_261215`. The workflow verifies retirement,
+   checks the on-chain authority and moves the single Stream webhook only from
+   the verified source URL. It reads back the new signing secret in the protected
+   job. The [transfer migration](https://developers.cloudflare.com/durable-objects/reference/durable-object-class-migrations-legacy/)
+   moves `LivepeerControl` to `StreamControl`. Never create an empty destination
+   class first. Verify the transferred archive, admission and catalog counters,
+   DISABLED health, configured Stream and HTTP 503 on upload and playback.
+3. Run the [queue check](#closed-testnet-queue-check) against the destination.
+   Require six zeros. Wait at least five minutes from final predecessor retirement
+   before opening. Run `deploy` with `acceptance`, Stream on, `provider` and
+   `DEPLOY_V2_TESTNET_BRIDGE_acceptance`. Keep using `provider` until the owner
+   independently updates the GitHub webhook secret. Open the three testnet Workers
+   for localhost acceptance only. Follow [the upload and playback checks](testing.md#local-run-against-the-v2-testnet).
+   Verify a new signed webhook timestamp separately from publication and playback.
+
+For emergency closure run `deploy` with `closed`, Stream off and
+`DEPLOY_V2_TESTNET_BRIDGE_closed`. The job requires no RPC preflight or new
+signing material. Verify both disabled routes and close the other Workers.
+To reopen, first deploy `closed` with Stream on and `provider` again.
+After an interrupted transfer, inspect both versions, namespace ownership and
+the webhook before retrying. A completed webhook move is never repeated by the
+transfer. Keep the original Worker retired. Do not roll back across the class
+transfer, delete storage, replay the bootstrap or activate two signers.
 
 ### NEAR Auth creators (E5b, decision D11)
 
@@ -640,33 +621,16 @@ Preserve the original records and reconcile any findings before changing permiss
 
 ### Four Bridge broadcasts from December 17
 
-[Check 50030009519](https://github.com/4rmus/youtick/actions/runs/50030009519)
-reported one watch and three sales suspensions. Its labels do not identify the
-records. The first successful preview binds the exact records to the review.
-
-1. Keep the 261215 Workers and Bridge closed. Verify the approved main release,
-   the closed receipts and a fresh queue check with only four unconfirmed records.
-   Do not replay the bootstrap, enable uploads or rotate the operator key.
-2. Run **V2 Testnet Bridge Reconciliation** on that main revision with
-   `approved_digest` empty and approve the protected testnet environment.
-   This only reads. Require `READY` and review the four outcomes. The Bridge
-   checks the final transaction and the current Market for every record.
-   For the three historical suspensions only, it reads final transaction
-   receipts from `archival-rpc.testnet.fastnear.com` using the public operator
-   ID and transaction hash. All Market views still use the configured RPC.
-   A successful watch requires a watched ticket (`WATCH_CONFIRMED`) or a later
-   release, refund or void (`WATCH_SUPERSEDED`). A sale must already be closed
-   (`SALES_CLOSED`), or the call must have failed with no current publication
-   or job and a matching publication on the 261007 Market at the same final
-   block (`RETIRED_MARKET`). Missing evidence or any other work blocks the batch.
-3. With separate owner approval, run the same workflow with the reviewed digest.
-   It rechecks all four outcomes and the Worker version, then atomically moves
-   the originals and evidence into a single receipt in the operator object.
-   It cannot sign, broadcast, update payments or change any publication.
-   If the response is lost, preview again and verify `APPLIED`, count 4 and
-   the same digest. Stop on an unknown result. Never retry the write blindly.
-4. Run **V2 Testnet Queue Check** again. Require a new `PASS` with six zeros
-   before any further owner step. An archive receipt alone cannot open the gates.
+The [incident check](https://github.com/4rmus/youtick/actions/runs/50030009519)
+reported one watch and three sales suspensions. The
+[protected review](https://github.com/4rmus/youtick/actions/runs/50101565784)
+found one superseded watch and three retired-Market outcomes.
+[Reconciliation](https://github.com/4rmus/youtick/actions/runs/50101846733)
+archived all four original records and their evidence. The
+[original queue check](https://github.com/4rmus/youtick/actions/runs/50102085160)
+then reported six zeros. The incident write route is retired. The destination
+queue check requires the original archive digest and four records on the
+261215 Market. Obtain fresh counts before opening.
 
 ### Owner steps (E8.3)
 
@@ -781,7 +745,7 @@ byte-identical.
 | `youtick-relayer-v2-testnet` | default (`V2_CLOUDFLARE_*`) | `relayer-v2-testnet.youtick.net` (unchanged) |
 | `youtick-payment-service-v2-testnet` | default (`V2_CLOUDFLARE_*`) | `pay-v2-testnet.youtick.net` (unchanged) |
 | `youtick-market-read-model-v2-testnet` | media `6caaaf27c430b5da0ce18f68f35c1dcb` (`V2_MEDIA_CLOUDFLARE_*`) | `youtick-market-read-model-v2-testnet.<subdomain>.workers.dev` |
-| `youtick-livepeer-bridge-v2-testnet` | media (`V2_MEDIA_CLOUDFLARE_*`) | `youtick-livepeer-bridge-v2-testnet.<subdomain>.workers.dev` |
+| `youtick-stream-bridge-v2-testnet` | media (`V2_MEDIA_CLOUDFLARE_*`) | `youtick-stream-bridge-v2-testnet.<subdomain>.workers.dev` |
 
 D1 `youtick-market-read-model-v2-testnet` moves to the media account. D1
 `youtick-payments-v2-testnet` stays in the default account. The web keeps its origin.
@@ -911,6 +875,8 @@ once M1.5-G3 is done.
 
 ## Stream cutover inputs (M2)
 
+> Historical setup. Use [Stream Bridge migration](#stream-bridge-migration) for the 261215 target. Never run the original webhook setup during a transfer.
+
 Status: `RUN` on 2026-10-22 together with the MC cutover (PROVIDER, testnet); see
 [MC and Stream cutover record](#mc-and-stream-cutover-record-2026-10-22-provider-testnet). Owner decision OD19 makes the V2 Bridge Stream-only: the
 first Bridge deploy into the media account is the M2 build (Stream adapter and M2-G0 names) together
@@ -1007,15 +973,9 @@ only webhook slot and deletes it at cleanup, which would remove the Bridge's web
    deploy job that passes them **deploys a Worker version** (in `closed` mode a `DISABLED` one):
    it is not a dry check. Run it as MC cutover step 7 below, after steps 2–5 (outbox drained,
    Bridge frozen, contract upgraded, operator key swapped to the `neutral` set): before step 5 a
-   run pinned to `operator_key_set=neutral` stops with `operator_key_not_on_chain`. When
-   Stream's `GET /stream/webhook` does not return the secret (M0-P4), the receipt says
-   `secret: not_returned` and the webhook canary below is the only proof. If it returns a value that
-   differs (`stream_webhook_secret_mismatch_or_masked`; a masked readback is possible, M0-P4),
-   either rotate (step 3) or start that run with the workflow input
-   `stream_webhook_secret_preflight=skip` (attested in the manifest next to `stream_enabled`): the
-   URL check stays, the receipt records `secret-not-compared` (an `acceptance` run also carries a
-   `stream_webhook_secret_not_compared` warning), and the webhook canary must pass before uploads
-   open.
+   run pinned to `operator_key_set=neutral` stops with `operator_key_not_on_chain`. The active
+   procedure now requires a verified webhook secret. Follow the
+   [transfer steps](#stream-bridge-migration) for the 261215 Market.
 
 ### Deploy order on the cutover
 

@@ -130,17 +130,12 @@ Worker secrets, deployed only when the release turns Stream on (GitHub
   form Stream returns is unproven until M0-P8. The release checks that it
   derives `STREAM_SIGNING_PUBLIC_KEY`.
 
-The release's preflight reads `GET /accounts/{id}/stream/webhook` with the
-Stream token and requires `notificationUrl` to be
-`https://<bridge workers.dev host>/v1/stream-webhooks`. It compares the secret
-only if the response carries one (undocumented, M0-P4); otherwise the receipt
-records `secret: not_returned` and the post-deploy webhook canary is the proof.
-A returned secret that differs fails `stream_webhook_secret_mismatch_or_masked`
-(Stream may return a masked value; unproven). The workflow input
-`stream_webhook_secret_preflight=skip` (deploy env
-`STREAM_WEBHOOK_SECRET_PREFLIGHT`, attested in the release manifest) keeps the
-URL check, skips the comparison and records `secret-not-compared` in the
-receipt; on an `acceptance` run the receipt also carries a warning.
+The release requires the media account's Stream webhook to name the exact
+Bridge URL. Only the closed [transfer](../v2-testnet-runbook.md#stream-bridge-migration)
+can move it. With `stream_webhook_secret_preflight=provider`, the protected job
+uses the signing secret from the authenticated [Stream webhook response](https://developers.cloudflare.com/api/stream/webhooks/methods/get/).
+With `compare`, the value must match the GitHub environment secret.
+Use `provider` after the move because the old GitHub value predates the rotation.
 
 The relayer accepts the hash in `protocol/paid-media-v1/stream-profile.json` only.
 `UPLOAD_PROFILE_HASH_ALLOWLIST` can narrow this restriction. Empty or absent values

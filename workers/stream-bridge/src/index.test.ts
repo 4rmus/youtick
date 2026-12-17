@@ -1337,6 +1337,26 @@ describe('closed testnet queue check', () => {
         expect(state.alarms).toEqual([]);
     });
 
+    it('refuses to count a missing or unrelated operator store as an empty transferred queue', async () => {
+        const state = createState();
+        const control = new StreamControl(state.state, createEnv({
+            VIDEO_ENVIRONMENT: 'v2-testnet', NEAR_OPERATOR_KEY_EPOCH: '2',
+            MARKET_CONTRACT_ID: 'v2-market-261215.youtick-dev-v3.testnet',
+        }));
+        const inspect = () => control.fetch(new Request('https://object/internal/operator-outbox/status?inspect'));
+        const key = 'operator:reconciliation:50030009519';
+        expect((await inspect()).status).toBe(503);
+        const digest = 'db2d6cf3aca2cb9e489307eeb9e5a15e0636f625da23c172329eb85b95b9520e';
+        for (const record of [{ digest, records: [] }, { digest: 'a'.repeat(64), records: [1, 2, 3, 4] }]) {
+            state.values.set(key, record);
+            expect((await inspect()).status).toBe(503);
+        }
+        state.values.set(key, { digest, records: [1, 2, 3, 4] });
+        const result = await inspect();
+        expect(result.status).toBe(200);
+        expect(await result.text()).not.toContain(digest);
+    });
+
     it('reports only safe diagnostics and never enables admission or changes records', async () => {
         const admission = createState();
         const operator = createState();
@@ -1354,6 +1374,14 @@ describe('closed testnet queue check', () => {
         });
         expect((await handler.fetch(request('wrong'), env)).status).toBe(403);
         expect((await handler.fetch(request(), env)).status).toBe(503);
+        for (const bad of [null, {}, { schema: 'wrong', reservations: {} }]) {
+            admission.values.set('admission:v1', bad);
+            expect((await handler.fetch(request(), env)).status).toBe(503);
+        }
+        for (const method of ['GET', 'POST']) {
+            const expired = new Request('https://bridge.test/v1/operations/operator-reconciliation', { method });
+            expect((await handler.fetch(expired, env)).status).toBe(404);
+        }
         const record = { schema: 'youtick.livepeer-admission.v2', status: 'OPEN', reservations: {} };
         admission.values.set('admission:v1', record);
         const empty = await handler.fetch(request(), env);
@@ -1422,189 +1450,5 @@ describe('closed testnet queue check', () => {
         rpc.mockRestore();
         expect(admission.alarms).toEqual([]);
         expect(operator.alarms).toEqual([]);
-    });
-});
-
-describe('closed testnet operator reconciliation', () => {
-    const market = 'v2-market-261215.youtick-dev-v3.testnet';
-    const signer = 'v2-bridge-261215.youtick-dev-v3.testnet';
-    const oldMarket = 'v2-market-261007.youtick-dev-v3.testnet';
-    const receipt = 'operator:reconciliation:50030009519';
-    const ticket = 'a'.repeat(64);
-    const request = (digest?: string, token = OPERATOR_TOKEN) => new Request('https://bridge.test/v1/operations/operator-reconciliation', {
-        method: digest === undefined ? 'GET' : 'POST', headers: { Authorization: 'Bearer ' + token,
-            ...(digest === undefined ? {} : { 'If-Match': '"' + digest + '"' }) },
-    });
-
-    async function setup() {
-        const operator = createState();
-        const env = createEnv({
-            VIDEO_ENVIRONMENT: 'v2-testnet', MARKET_CONTRACT_ID: market, NEAR_OPERATOR_ACCOUNT_ID: signer,
-            NEAR_OPERATOR_KEY_EPOCH: '2', NEAR_OPERATOR_PRIVATE_KEY: OPERATOR_PRIVATE_KEY,
-            MEDIA_OPERATOR_ID: OPERATOR_ID, MEDIA_OPERATOR_TOKEN: OPERATOR_TOKEN,
-            MEDIA_OPERATOR_TOKEN_PREVIOUS: OPERATOR_TOKEN_PREVIOUS,
-            MEDIA_NEW_UPLOADS_ENABLED: 'false', MEDIA_PROVIDER_MUTATIONS_ENABLED: 'false',
-            MEDIA_OPERATOR_MUTATIONS_ENABLED: 'false', MEDIA_PLAYBACK_ISSUANCE_ENABLED: 'false',
-            MEDIA_PLAYBACK_V3_ENABLED: 'false', MARKET_V2_RELEASE_ENABLED: 'false',
-            OPERATOR_OUTBOX_ARCHIVE_ENABLED: 'false',
-            STREAM_CONTROL: { idFromName: (name: string) => name, get: () => control } as unknown as DurableObjectNamespace,
-        });
-        const control = new StreamControl(operator.state, env);
-        const txs = new Map();
-        for (const [i, id] of [ticket, 'private1', 'private2', 'private3'].entries()) {
-            const method = i === 0 ? 'mark_watched' : 'suspend_sales';
-            const args = JSON.stringify(i === 0 ? { ticket_id: id } : { publication_id: id });
-            const idempotencyKey = id + (i === 0 ? ':mark-watched' : ':suspend-sales');
-            const hash = String(i + 1).repeat(43);
-            operator.values.set('outbox:' + idempotencyKey, { schema: 'youtick.livepeer-operator-outbox.v1',
-                state: 'BROADCAST', method, idempotencyKey, payloadSha256: await sha256Hex(args),
-                txHash: hash, createdAtMs: Date.parse('2026-12-16T12:00:00Z'), signedTxBase64: 'private-original' });
-            txs.set(hash, { final_execution_status: 'FINAL', status: i === 0 ? { SuccessValue: 'dHJ1ZQ==' }
-                : { Failure: { ActionError: {} } }, transaction: { hash, signer_id: signer, receiver_id: market,
-                    actions: [{ FunctionCall: { method_name: method, args: btoa(args), deposit: '0' } }] } });
-        }
-        operator.values.set('operator:last-nonce', '17');
-        const evidence = { unknown: false, active: false, wrongTicket: false, missingOld: false, job: false,
-            empty: false, bom: false, badStatus: false, badAvailability: false, badFailure: false };
-        const current = { refunded: false, suspended: false };
-        const rpc = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
-            const { method, params } = JSON.parse(String(init?.body));
-            if (method === 'tx' && evidence.badFailure && params.tx_hash.startsWith('2')) {
-                return Response.json({ result: { ...txs.get(params.tx_hash), status: { Failure: [] } } });
-            }
-            if (method === 'tx') return Response.json({ result: evidence.unknown && params.tx_hash.startsWith('2')
-                ? undefined : txs.get(params.tx_hash) });
-            if (method !== 'query') throw new Error('unexpected send');
-            const { publication_id } = JSON.parse(atob(params.args_base64));
-            const value = params.method_name === 'get_ticket' ? { ticket_id: evidence.wrongTicket ? 'wrong' : ticket,
-                status: evidence.badStatus ? ['watched'] : current.refunded ? 'refunded' : 'watched' }
-                : params.method_name === 'get_media_job' ? (evidence.job ? {} : null)
-                : params.account_id === oldMarket ? (evidence.missingOld ? null : { publication_id, generation: 1 })
-                : current.suspended || evidence.badAvailability ? { publication_id, generation: 1,
-                    availability: evidence.badAvailability ? ['SALES_SUSPENDED'] : 'SALES_SUSPENDED' }
-                : evidence.active ? { publication_id, availability: 'ACTIVE' } : null;
-            return Response.json({ result: { block_hash: '1'.repeat(32),
-                result: evidence.empty && value === null ? [] : evidence.bom && value === null ? [239, 187, 191]
-                    : [...new TextEncoder().encode(JSON.stringify(value))] } });
-        });
-        rpc.mockClear();
-        return { env, operator, evidence, txs, rpc, current };
-    }
-
-    it('previews without writes, preserves all four originals once and issues no transaction', async () => {
-        const { env, operator, rpc } = await setup();
-        const queue = async () => {
-            const response = await handler.fetch(new Request('https://bridge.test/v1/operations/operator-outbox-status',
-                { headers: { Authorization: 'Bearer ' + OPERATOR_TOKEN } }), env);
-            return response.json();
-        };
-        expect(await queue()).toMatchObject({ totalRecords: 4, confirmedRecords: 0, invalidRecords: 0 });
-        const before = structuredClone([...operator.values]);
-        const preview = await handler.fetch(request(), env);
-        expect(preview.status).toBe(200);
-        const plan = await preview.json<{ digest: string; outcomes: string[] }>();
-        expect(plan.digest).toMatch(/^[0-9a-f]{64}$/);
-        expect(plan.outcomes).toEqual(['WATCH_CONFIRMED', 'RETIRED_MARKET', 'RETIRED_MARKET', 'RETIRED_MARKET']);
-        expect(JSON.stringify(plan)).not.toMatch(/private|a{64}|1{43}/);
-        expect([...operator.values]).toEqual(before);
-        const apply = await handler.fetch(request(plan.digest), env);
-        expect(await apply.json()).toEqual({ status: 'APPLIED', count: 4, digest: plan.digest });
-        expect(operator.values.size).toBe(2);
-        expect(operator.values.get('operator:last-nonce')).toBe('17');
-        expect(operator.values.get(receipt)).toMatchObject({ records: before.slice(0, 4), digest: plan.digest });
-        expect(await queue()).toMatchObject({ totalRecords: 0, confirmedRecords: 0, invalidRecords: 0 });
-        expect(await (await handler.fetch(request(), env)).json()).toEqual({ status: 'APPLIED', count: 4, digest: plan.digest });
-        expect((await handler.fetch(request(plan.digest), env)).ok).toBe(false);
-        expect(operator.values.size).toBe(2);
-        for (const [, init] of rpc.mock.calls) expect(['tx', 'query']).toContain(JSON.parse(String(init?.body)).method);
-    });
-
-    it('uses the archive only for historical suspension receipts and rechecks them before applying', async () => {
-        const { env, operator, rpc, txs } = await setup();
-        const archive = 'https://archival-rpc.testnet.fastnear.com';
-        const backend = rpc.getMockImplementation()!;
-        const archived: string[] = [];
-        rpc.mockImplementation(async (url, init) => {
-            const { method, params } = JSON.parse(String(init?.body));
-            if (method === 'tx' && params.tx_hash !== '1'.repeat(43)) {
-                if (url !== archive) return new Response(null, { status: 408 });
-                archived.push(params.tx_hash);
-            }
-            return backend(url, init);
-        });
-        const plan = await (await handler.fetch(request(), env)).json<{ status: string; digest: string }>();
-        expect(plan.status).toBe('READY');
-        expect(archived).toHaveLength(3);
-        const before = structuredClone([...operator.values]);
-        txs.get(archived[0]).transaction.receiver_id = oldMarket;
-        expect((await handler.fetch(request(plan.digest), env)).status).toBe(409);
-        expect(archived).toHaveLength(6);
-        expect([...operator.values]).toEqual(before);
-        for (const [url, init] of rpc.mock.calls) {
-            const { method, params } = JSON.parse(String(init?.body));
-            if (url === archive) {
-                expect(method).toBe('tx');
-                expect(init?.redirect).toBe('error');
-                expect(params).toEqual({ tx_hash: expect.stringMatching(/^[234]{43}$/), sender_account_id: signer, wait_until: 'FINAL' });
-                expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
-            } else {
-                expect(url).toBe(env.NEAR_RPC_URL);
-            }
-        }
-    });
-
-    it('blocks unknown or conflicting evidence, stale approval and changing records without partial writes', async () => {
-        const { env, operator, evidence, txs } = await setup();
-        const before = structuredClone([...operator.values]);
-        const { digest } = await (await handler.fetch(request(), env)).json<{ digest: string }>();
-        for (const flag of Object.keys(evidence) as (keyof typeof evidence)[]) {
-            evidence[flag] = true;
-            expect((await handler.fetch(request(digest), env)).ok).toBe(false);
-            await expect((await handler.fetch(request(), env)).json()).resolves.not.toHaveProperty('digest');
-            evidence[flag] = false;
-        }
-        expect((await handler.fetch(request('0'.repeat(64)), env)).ok).toBe(false);
-        txs.get('2'.repeat(43)).transaction.receiver_id = oldMarket;
-        expect((await handler.fetch(request(digest), env)).ok).toBe(false);
-        expect([...operator.values]).toEqual(before);
-        txs.get('2'.repeat(43)).transaction.receiver_id = market;
-        operator.values.set('outbox:other', {});
-        expect((await handler.fetch(request(digest), env)).ok).toBe(false);
-        expect(operator.values.has(receipt)).toBe(false);
-    });
-
-    it('binds the current state to approval and checks the snapshot again inside the write transaction', async () => {
-        const { env, operator, current } = await setup();
-        const first = await (await handler.fetch(request(), env)).json<{ digest: string }>();
-        current.refunded = current.suspended = true;
-        const second = await (await handler.fetch(request(), env)).json<{ digest: string; outcomes: string[] }>();
-        expect(second.outcomes).toEqual(['WATCH_SUPERSEDED', 'SALES_CLOSED', 'SALES_CLOSED', 'SALES_CLOSED']);
-        expect((await handler.fetch(request(first.digest), env)).ok).toBe(false);
-        const transact = operator.state.storage.transaction.bind(operator.state.storage);
-        vi.spyOn(operator.state.storage, 'transaction').mockImplementationOnce(async callback => {
-            operator.values.set('outbox:concurrent-change', {});
-            return transact(callback);
-        });
-        expect((await handler.fetch(request(second.digest), env)).ok).toBe(false);
-        expect(operator.values.size).toBe(6);
-        expect(operator.values.has(receipt)).toBe(false);
-    });
-
-    it('requires the current operator, explicit closed flags and the exact incident environment', async () => {
-        const { env, operator, rpc } = await setup();
-        for (const token of ['wrong', OPERATOR_TOKEN_PREVIOUS]) {
-            expect((await handler.fetch(request(undefined, token), env)).ok).toBe(false);
-            expect((await handler.fetch(request('a'.repeat(64), token), env)).ok).toBe(false);
-        }
-        const browser = request('a'.repeat(64));
-        browser.headers.set('Origin', ORIGIN);
-        expect((await handler.fetch(browser, env)).ok).toBe(false);
-        for (const override of [{ NEAR_NETWORK: 'mainnet' }, { MARKET_CONTRACT_ID: oldMarket }, { NEAR_OPERATOR_KEY_EPOCH: '3' },
-            { MEDIA_BRIDGE_ENABLED: 'true' }, { MEDIA_OPERATOR_MUTATIONS_ENABLED: 'true' }, { VIDEO_ENVIRONMENT: 'preview' }]) {
-            expect((await handler.fetch(request(), { ...env, ...override })).ok).toBe(false);
-        }
-        expect((await handler.fetch(request(''), env)).ok).toBe(false);
-        expect(rpc).not.toHaveBeenCalled();
-        expect(operator.values.size).toBe(5);
     });
 });

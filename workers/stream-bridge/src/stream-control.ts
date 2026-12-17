@@ -19,7 +19,6 @@ import {
     synthesizedProviderEvent,
 } from './provider-webhook';
 import { expirePaymentRateLimit, paymentRateLimit } from './payments';
-import { reconcileIncident } from './operator-reconciliation';
 import type { Env } from './env';
 import type { JobRecord, ReconcileRecord, OutboxRecord, AdmissionRecord, AdmissionLease } from './types';
 import {
@@ -265,14 +264,17 @@ export class StreamControl {
             if (request.method === 'GET' && url.pathname === '/internal/admission/status') {
                 return await readAdmissionStatus(this.state, this.env);
             }
-            if (url.pathname === '/internal/operator-outbox/reconcile') {
-                const run = this.operatorTail.then(() => reconcileIncident(this.state, this.env, request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
-            }
             if (request.method === 'GET' && url.pathname === '/internal/operator-outbox/status') {
                 const inspect = url.search === '?inspect' && this.env.VIDEO_ENVIRONMENT === 'v2-testnet'
                     && this.env.NEAR_NETWORK === 'testnet' && this.env.MEDIA_BRIDGE_ENABLED === 'false';
+                // The protected 261215 queue check must find the original operator, even with zero pending work.
+                if (inspect && this.env.MARKET_CONTRACT_ID === 'v2-market-261215.youtick-dev-v3.testnet') {
+                    const receipt = await this.state.storage.get<{ digest: string; records: unknown[] }>('operator:reconciliation:50030009519');
+                    if (receipt?.digest !== 'db2d6cf3aca2cb9e489307eeb9e5a15e0636f625da23c172329eb85b95b9520e'
+                        || !Array.isArray(receipt.records) || receipt.records.length !== 4) {
+                        return json({ error: 'queue_unavailable' }, 503);
+                    }
+                }
                 return await readOperatorOutboxStatus(this.state, inspect ? this.env : undefined);
             }
             if (request.method === 'POST'

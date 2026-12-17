@@ -18,6 +18,7 @@ import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
+import { PREDECESSOR, verifyRetired } from './v2-testnet-bridge-retirement.mjs';
 import {
     ACCEPTANCE_ORIGIN, COMPONENTS, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, PREVIEW_ORIGINS, SMOKE_DELAYS_MS, checkPreviewOrigin,
     MEDIA_ACCOUNT, mediaAccount, mediaAccountId, nearPublicKey, request, retry, runProcess, validateRpcUrl, workersDevHost, wranglerRunner,
@@ -25,7 +26,7 @@ import {
 
 export const BRIDGE = Object.freeze({
     dir: 'workers/stream-bridge',
-    worker: 'youtick-livepeer-bridge-v2-testnet',
+    worker: 'youtick-stream-bridge-v2-testnet',
 });
 
 /** The Bridge's workers.dev host in the media account; fails media_account_unconfigured until it is registered. */
@@ -148,7 +149,7 @@ export const FIXED_VARS = Object.freeze({
     MEDIA_JOB_OPERATION_RESERVATION_USD_MICROS: '2000000',
     MEDIA_OPERATOR_ID: 'youtick-v2-testnet-operator',
     NEAR_OPERATOR_ACCOUNT_ID: BRIDGE_ACCOUNT,
-    // Operator objects are keyed by public key and epoch. The new signing account needs a fresh nonce queue.
+    // Preserve the operator object, archived receipts and nonce queue.
     NEAR_OPERATOR_KEY_EPOCH: '2',
     NEAR_SPONSOR_RELAYER_ACCOUNT_ID: '',
     CREATOR_FEE_QUOTE_KEY_VERSION: QUOTE_KEY_VERSION,
@@ -173,7 +174,7 @@ export const FIXED_VARS = Object.freeze({
     STREAM_STUCK_TIMEOUT_MS: STREAM.stuckTimeoutMs,
 });
 
-/** Always deployed. */
+/** Supplied only when configuring Stream. */
 export const BASE_SECRETS = Object.freeze([
     'NEAR_RPC_URL', 'MEDIA_OPERATOR_TOKEN', 'NEAR_OPERATOR_PRIVATE_KEY',
 ]);
@@ -267,7 +268,7 @@ export function bridgeVars({ streamEnabled = false, mode } = {}) {
  * release cron in place of the V1 ones, its own rate-limit namespace, NEAR_RPC_URL moved to secrets and
  * every FIXED_VARS value written into [vars]. Any placeholder left after that is refused.
  */
-export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode } = {}) {
+export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode, transfer = false } = {}) {
     const vars = bridgeVars({ streamEnabled, mode });
     let section = '';
     let mainSeen = false;
@@ -288,6 +289,10 @@ export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode
             if (section === 'vars') varsSeen = true;
         }
         if (DROPPED_SECTIONS.has(section)) continue;
+        if (!section && /^name\s*=/.test(line)) {
+            out.push('name = "' + BRIDGE.worker + '"');
+            continue;
+        }
         if (!section && /^main\s*=/.test(line)) {
             out.push('main = "index.js"', 'workers_dev = true', 'preview_urls = false');
             mainSeen = true;
@@ -317,9 +322,19 @@ export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode
     if (!varsSeen) fail('config_vars_missing');
     if (!namespaceSeen) fail('config_rate_limit_missing');
     if (/queues|d1_databases|database_id|\[triggers\]/.test(out.join('\n'))) fail('config_binding_unexpected');
-    out.push('', '[triggers]', `crons = [${JSON.stringify(RELEASE_CRON)}]`, '', '[[d1_databases]]', 'binding = "MARKET_READ_MODEL"',
+    const template = out.join('\n');
+    const storage = '[[durable_objects.bindings]]\nname = "STREAM_CONTROL"\nclass_name = "StreamControl"\n\n'
+        + '[[migrations]]\ntag = "stream-v1"\nnew_sqlite_classes = ["StreamControl"]\n';
+    if (!template.includes(storage) || (template.match(/\[\[(?:durable_objects\.bindings|migrations)\]\]/g) ?? []).length !== 2
+        || /(?:deleted|renamed|transferred)_classes|script_name\s*=|livepeer/i.test(template)) fail('config_namespace_invalid');
+    if (transfer && (mode !== 'closed' || !streamEnabled)) fail('transfer_invalid');
+    // Never create an empty class. Only the explicitly approved transfer may move the original namespace.
+    const migration = 'tag = "stream-transfer-261217"' + (transfer
+        ? '\ntransferred_classes = [{ from = "LivepeerControl", from_script = "' + PREDECESSOR.worker + '", to = "StreamControl" }]' : '');
+    const crons = mode === 'acceptance' || mode === 'preview' ? [RELEASE_CRON] : [];
+    out.push('', '[triggers]', 'crons = ' + JSON.stringify(crons), '', '[[d1_databases]]', 'binding = "MARKET_READ_MODEL"',
         `database_name = ${JSON.stringify(READ_MODEL_D1_NAME)}`, `database_id = ${JSON.stringify(readModelD1Id(d1Id))}`, '');
-    return out.join('\n');
+    return out.join('\n').replace('tag = "stream-v1"\nnew_sqlite_classes = ["StreamControl"]', migration);
 }
 
 export function releaseVars(mode) {
@@ -402,15 +417,20 @@ function opaqueSecret(value) {
     return value.length >= 16 && value.length <= 512 && OPAQUE_SECRET.test(value);
 }
 
+function mediaCredentials(env) {
+    if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') || !env.CLOUDFLARE_API_TOKEN?.trim()) fail('cloudflare_credentials_invalid');
+    // The Bridge deploys only to the media account (M1.5); mediaAccount() also refuses an unregistered subdomain.
+    mediaAccount();
+    if (env.CLOUDFLARE_ACCOUNT_ID !== mediaAccountId()) fail('cloudflare_account_not_media');
+    return { accountId: env.CLOUDFLARE_ACCOUNT_ID, apiToken: env.CLOUDFLARE_API_TOKEN };
+}
+
 /**
  * Reads and checks the deploy job's environment; nothing here is echoed. The Stream secrets are read only
  * with the Stream flag on: then all three are required and the signing key must match the committed key.
  */
 export function releaseSecrets(env, expected = EXPECTED_KEYS, { streamEnabled = false } = {}) {
-    if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') || !env.CLOUDFLARE_API_TOKEN?.trim()) fail('cloudflare_credentials_invalid');
-    // The Bridge deploys only to the media account (M1.5); mediaAccount() also refuses an unregistered subdomain.
-    mediaAccount();
-    if (env.CLOUDFLARE_ACCOUNT_ID !== mediaAccountId()) fail('cloudflare_account_not_media');
+    const cloudflare = mediaCredentials(env);
     const rpc = validateRpcUrl(env.NEAR_RPC_URL ?? '');
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.MEDIA_OPERATOR_TOKEN ?? '')) fail('operator_token_invalid');
     const operatorPublicKey = nearPublicKey(env.NEAR_OPERATOR_PRIVATE_KEY);
@@ -432,7 +452,7 @@ export function releaseSecrets(env, expected = EXPECTED_KEYS, { streamEnabled = 
         stream = { accountId: vars.STREAM_ACCOUNT_ID, apiToken, webhookSecret };
     }
     return {
-        cloudflare: { accountId: env.CLOUDFLARE_ACCOUNT_ID, apiToken: env.CLOUDFLARE_API_TOKEN },
+        cloudflare,
         rpc,
         operatorPublicKey,
         stream,
@@ -464,6 +484,17 @@ export async function preflight(secrets, fetchImpl, policy = DEFAULT_OPERATOR_KE
     const call = key.result?.permission?.FunctionCall;
     const keySet = call?.receiver_id === MARKET_V2 ? operatorKeySetOf(call.method_names) : null;
     if (!keySet) fail('operator_key_not_on_chain');
+    if (!/^[1-9][0-9]*$/.test(call.allowance ?? '')) fail('operator_allowance_invalid');
+    const governance = await rpcCall(fetchImpl, secrets.rpc, 'query', {
+        finality: 'final', request_type: 'call_function', account_id: MARKET_V2, method_name: 'get_governance_state',
+        args_base64: Buffer.from('{}').toString('base64'),
+    });
+    let roles;
+    try {
+        roles = JSON.parse(Buffer.from(governance.result.result).toString());
+    } catch { fail('governance_unreadable'); }
+    if (roles?.active_bridge_account_id !== BRIDGE_ACCOUNT || roles.pending_bridge_account_id !== null
+        || roles.bridge_frozen !== false) fail('operator_not_active');
     const version = await rpcCall(fetchImpl, secrets.rpc, 'query', {
         finality: 'final', request_type: 'call_function', account_id: MARKET_V2, method_name: 'get_quote_key_version',
         args_base64: Buffer.from('{}').toString('base64'),
@@ -478,16 +509,9 @@ export async function preflight(secrets, fetchImpl, policy = DEFAULT_OPERATOR_KE
     return keySet;
 }
 
-/**
- * The media account's Stream webhook must point at this Bridge: GET /accounts/{id}/stream/webhook with the
- * Stream token. The secret is compared only if the response carries one; whether GET returns it is not
- * documented (M0-P4 UNPROVEN). Without it the post-deploy webhook canary is the only proof that Stream
- * signs with STREAM_WEBHOOK_SECRET, and the receipt says so. A returned value that differs fails hard;
- * because Stream may return a masked or stale value (also M0-P4), the owner can choose the workflow
- * input stream_webhook_secret_preflight=skip (deploy env STREAM_WEBHOOK_SECRET_PREFLIGHT, attested in
- * the manifest): the URL binding is still required and the receipt records `secret-not-compared`.
- */
-export const WEBHOOK_SECRET_PREFLIGHT_MODES = Object.freeze(['compare', 'skip']);
+// The move rotates the signing secret. Later releases can read it from the same pinned
+// Stream account or compare it with an independently updated environment secret.
+export const WEBHOOK_SECRET_PREFLIGHT_MODES = Object.freeze(['compare', 'provider']);
 
 export function webhookSecretPreflight(value) {
     const mode = value || 'compare';
@@ -495,12 +519,13 @@ export function webhookSecretPreflight(value) {
     return mode;
 }
 
-export async function preflightStreamWebhook(stream, fetchImpl, { secretPreflight = 'compare' } = {}) {
-    webhookSecretPreflight(secretPreflight);
+async function streamSubscription(stream, fetchImpl, move = false) {
     let body;
     try {
         const response = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${stream.accountId}/stream/webhook`, {
-            headers: { Authorization: `Bearer ${stream.apiToken}` },
+            method: move ? 'PUT' : 'GET', redirect: 'error', cache: 'no-store',
+            headers: { Authorization: `Bearer ${stream.apiToken}`, 'Content-Type': 'application/json' },
+            ...(move ? { body: JSON.stringify({ notificationUrl: streamWebhookUrl() }) } : {}),
             signal: AbortSignal.timeout(20_000),
         });
         if (!response.ok) fail(`stream_webhook_unreadable_${response.status}`);
@@ -511,16 +536,29 @@ export async function preflightStreamWebhook(stream, fetchImpl, { secretPrefligh
     }
     const result = body?.success === true ? body.result : null;
     if (!result || typeof result !== 'object') fail('stream_webhook_unreadable');
+    return result;
+}
+
+export async function preflightStreamWebhook(stream, fetchImpl, { secretPreflight = 'compare', transfer = false } = {}) {
+    webhookSecretPreflight(secretPreflight);
+    let result = await streamSubscription(stream, fetchImpl);
+    // A retry after a lost PUT response reads the new subscription without rotating it again.
+    if (transfer && result.notificationUrl === 'https://' + PREDECESSOR.host + '/v1/stream-webhooks') {
+        if (secretPreflight !== 'provider' || !sameSecret(result.secret, stream.webhookSecret)) fail('stream_predecessor_secret');
+        const moved = await streamSubscription(stream, fetchImpl, true);
+        result = await streamSubscription(stream, fetchImpl);
+        if (moved.notificationUrl !== streamWebhookUrl() || !sameSecret(moved.secret, result.secret)) fail('stream_webhook_move_unproven');
+    }
     if (result.notificationUrl !== streamWebhookUrl()) fail('stream_webhook_binding_mismatch');
-    if (secretPreflight === 'skip') {
-        return { binding: 'matched', secret: 'secret-not-compared', proof: 'post-deploy webhook canary (stream-canary webhook)' };
+    if (secretPreflight === 'provider') {
+        if (typeof result.secret !== 'string' || !/^[A-Za-z0-9+/_=-]{32,256}$/.test(result.secret)) fail('stream_webhook_secret_invalid');
+        stream.webhookSecret = result.secret;
+        return { binding: 'matched', secret: 'provider' };
     }
-    if (typeof result.secret === 'string' && result.secret !== '') {
-        // Either the GitHub secret is not the one Stream signs with, or GET returns a masked value (M0-P4).
-        if (!sameSecret(result.secret, stream.webhookSecret)) fail('stream_webhook_secret_mismatch_or_masked');
-        return { binding: 'matched', secret: 'matched' };
+    if (typeof result.secret !== 'string' || !sameSecret(result.secret, stream.webhookSecret)) {
+        fail('stream_webhook_secret_mismatch_or_masked');
     }
-    return { binding: 'matched', secret: 'not_returned', proof: 'post-deploy webhook canary (stream-canary webhook)' };
+    return { binding: 'matched', secret: 'matched' };
 }
 
 export function wranglerArgs(releaseDir, sha, mode) {
@@ -556,6 +594,7 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false 
     const base = `https://${bridgeHost()}`;
     const health = await request(fetchImpl, `${base}/__health`, { method: 'GET' });
     if (health.status !== 200 || health.body?.versionId !== versionId) fail(`smoke_version_${health.status}`);
+    if (health.body?.service !== 'stream-bridge' || health.body.operatorEpoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH) fail('smoke_epoch');
     if (health.body?.marketBinding?.market !== MARKET_V2 || health.body?.marketBinding?.network !== 'testnet') fail('smoke_market');
     // A configured Stream adapter on a release that turned it off means the flag did not land.
     if (!streamEnabled && health.body.streamConfigured === true) fail('smoke_stream_flag');
@@ -570,6 +609,12 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false 
     }
     if (mode === 'closed') {
         if (health.body.stage !== 'DISABLED') fail('smoke_closed');
+        for (const path of ['/v1/upload-intents', '/v3/playback-tokens']) {
+            const denied = await request(fetchImpl, base + path, {
+                method: 'POST', headers: { Origin: ACCEPTANCE_ORIGIN, 'Content-Type': 'application/json' }, body: '{}',
+            });
+            if (denied.status !== 503 || denied.body?.error !== 'control_plane_disabled') fail('smoke_closed_route');
+        }
         return { health_status: health.status, stage: health.body.stage, stream_configured: health.body.streamConfigured ?? null };
     }
     for (const [field, expected] of Object.entries(ACCEPTANCE_HEALTH)) {
@@ -594,26 +639,41 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false 
 export async function deployRelease({
     sha, releaseDir, receiptPath, mode, env = process.env, fetchImpl = fetch,
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)), makeRunner, expected = EXPECTED_KEYS,
-    operatorKeySet = DEFAULT_OPERATOR_KEY_SET, streamEnabled = false, secretPreflight = 'compare',
+    operatorKeySet = DEFAULT_OPERATOR_KEY_SET, streamEnabled = false, secretPreflight = 'compare', transfer = false,
 }) {
     if (!/^[a-f0-9]{40}$/.test(sha ?? '')) fail('sha_invalid');
     if (!MODES.includes(mode)) fail('mode_invalid');
     operatorKeySetPolicy(operatorKeySet);
     releaseStream(mode, streamEnabled);
     webhookSecretPreflight(secretPreflight);
-    const secrets = releaseSecrets(env, expected, { streamEnabled });
-    const keySet = await preflight(secrets, fetchImpl, operatorKeySet);
-    const streamWebhook = streamEnabled ? await preflightStreamWebhook(secrets.stream, fetchImpl, { secretPreflight }) : null;
+    if (transfer && (mode !== 'closed' || !streamEnabled || secretPreflight !== 'provider')) fail('transfer_invalid');
+    // A disabled deployment must still work during an RPC outage or a frozen operator.
+    // Wrangler keeps existing bindings. Never provision new signing material on this path.
+    const secrets = streamEnabled ? releaseSecrets(env, expected, { streamEnabled }) : { cloudflare: mediaCredentials(env) };
+    const keySet = streamEnabled ? await preflight(secrets, fetchImpl, operatorKeySet) : null;
+    const retiredVersion = streamEnabled ? await verifyRetired(secrets.cloudflare, fetchImpl, mode !== 'closed') : null;
+    const streamWebhook = streamEnabled ? await preflightStreamWebhook(secrets.stream, fetchImpl, { secretPreflight, transfer }) : null;
+    if (streamEnabled) secrets.worker.STREAM_WEBHOOK_SECRET = secrets.stream.webhookSecret;
+    const requireClearBridge = async () => {
+        const { readBridgeCounts } = await import('./check-v2-testnet-queues.mjs');
+        const { activeUploads, unpublished, unconfirmed, invalid } = await readBridgeCounts(env.MEDIA_OPERATOR_TOKEN, fetchImpl);
+        if (activeUploads || unpublished || unconfirmed || invalid) fail('queues_pending');
+    };
+    if (mode !== 'closed') {
+        // Never bootstrap an active replacement, even with a valid signing key.
+        const prior = await request(fetchImpl, 'https://' + bridgeHost() + '/__health', { method: 'GET', cache: 'no-store' });
+        if (prior.status !== 200 || prior.body?.service !== 'stream-bridge' || prior.body.stage !== 'DISABLED'
+            || prior.body.operatorEpoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH || !prior.body.versionId
+            || prior.body.streamConfigured !== true || prior.body.providerMutationEnabled !== false || prior.body.operatorMutationEnabled !== false
+            || prior.body.marketBinding?.market !== MARKET_V2 || prior.body.marketBinding?.network !== 'testnet') fail('closed_release_required');
+        await requireClearBridge();
+    }
     const receipt = {
         schema: 'youtick.v2-testnet-bridge-receipt.v1', sha, mode, status: 'IN_PROGRESS',
+        transfer, retiredVersion, operatorEpoch: FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH,
         worker: BRIDGE.worker, host: bridgeHost(), operatorKeySetPolicy: operatorKeySet, operatorKeySet: keySet,
         streamEnabled, streamWebhookSecretPreflight: secretPreflight, streamWebhook,
     };
-    // Visible in the receipt and the step summary: acceptance opens uploads without a secret comparison.
-    if (streamEnabled && secretPreflight === 'skip' && mode !== 'closed') {
-        receipt.warnings = ['stream_webhook_secret_not_compared: acceptance ran with stream_webhook_secret_preflight=skip; '
-            + 'run the stream-canary webhook check before any upload'];
-    }
     const save = () => writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
     const tempRoot = await mkdtemp(join(tmpdir(), 'youtick-v2-testnet-bridge-release-'));
     try {
@@ -622,20 +682,22 @@ export async function deployRelease({
         );
         receipt.status = 'DEPLOYING';
         await save();
-        const secretsFile = join(tempRoot, 'bridge-secrets.json');
-        await writeFile(secretsFile, JSON.stringify(secrets.worker), { flag: 'wx', mode: 0o600 });
-        if (((await stat(secretsFile)).mode & 0o777) !== 0o600) fail('secrets_file_mode_invalid');
-        let event;
-        try {
-            event = await run([...wranglerArgs(releaseDir, sha, mode), '--secrets-file', secretsFile]);
-        } finally {
-            await rm(secretsFile, { force: true });
+        const args = wranglerArgs(releaseDir, sha, mode);
+        if (secrets.worker) {
+            const secretsFile = join(tempRoot, 'bridge-secrets.json');
+            await writeFile(secretsFile, JSON.stringify(secrets.worker), { flag: 'wx', mode: 0o600 });
+            if (((await stat(secretsFile)).mode & 0o777) !== 0o600) fail('secrets_file_mode_invalid');
+            args.push('--secrets-file', secretsFile);
         }
+        const event = await run(args).finally(async () => {
+            if (secrets.worker) await rm(join(tempRoot, 'bridge-secrets.json'), { force: true });
+        });
         if (event.worker_name !== BRIDGE.worker || typeof event.version_id !== 'string') fail('deploy_output_invalid');
         receipt.version_id = event.version_id;
         receipt.status = 'DEPLOYED';
         await save();
         receipt.smoke = await retry(() => smoke(mode, event.version_id, fetchImpl, { streamEnabled }), SMOKE_DELAYS_MS, sleep);
+        if (transfer) await retry(requireClearBridge, SMOKE_DELAYS_MS, sleep);
         receipt.status = 'PASS';
         await save();
         return receipt;
@@ -656,7 +718,7 @@ async function main(argv) {
         await stat(join(outdir, 'index.js'));
         const source = await readFile(join(BRIDGE.dir, 'wrangler.toml'), 'utf8');
         const streamEnabled = streamFlag(process.env.MEDIA_PROVIDER_STREAM_ENABLED || 'false');
-        await writeFile(join(outdir, 'wrangler.toml'), sanitizeBridgeConfig(source, { d1Id: process.env.READ_MODEL_D1_ID, streamEnabled, mode: process.env.RELEASE_MODE }), { flag: 'wx', mode: 0o644 });
+        await writeFile(join(outdir, 'wrangler.toml'), sanitizeBridgeConfig(source, { d1Id: process.env.READ_MODEL_D1_ID, streamEnabled, mode: process.env.RELEASE_MODE, transfer: process.env.BRIDGE_OPERATION === 'transfer' }), { flag: 'wx', mode: 0o644 });
         return;
     }
     if (command === 'check' && args.length === 3) {
@@ -678,14 +740,14 @@ async function main(argv) {
         const secretPreflight = webhookSecretPreflight(process.env.STREAM_WEBHOOK_SECRET_PREFLIGHT);
         const receipt = await deployRelease({
             sha, releaseDir: resolve(releaseDir), receiptPath, mode, operatorKeySet, streamEnabled, secretPreflight,
+            transfer: process.env.BRIDGE_OPERATION === 'transfer',
         });
         const summary = {
             status: receipt.status, worker: receipt.worker, version_id: receipt.version_id,
             operatorKeySetPolicy: receipt.operatorKeySetPolicy, operatorKeySet: receipt.operatorKeySet,
             streamEnabled: receipt.streamEnabled, streamWebhookSecretPreflight: receipt.streamWebhookSecretPreflight,
-            streamWebhook: receipt.streamWebhook, ...(receipt.warnings ? { warnings: receipt.warnings } : {}),
+            streamWebhook: receipt.streamWebhook, transfer: receipt.transfer,
         };
-        for (const warning of receipt.warnings ?? []) console.log(`WARNING ${warning}`);
         console.log(JSON.stringify(summary));
         if (process.env.GITHUB_STEP_SUMMARY) {
             await appendFile(process.env.GITHUB_STEP_SUMMARY, `V2 testnet Bridge deploy: ${JSON.stringify(summary)}\n`);

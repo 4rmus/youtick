@@ -66,6 +66,19 @@ async function seedReservation(run: Awaited<ReturnType<typeof wired>>, jobId = '
     expect(response.status).toBe(200);
 }
 
+it('keeps a published job scheduled across the closed transfer and processes later failure notifications', async () => {
+    const run = await wired({ job: { state: 'ONCHAIN_PUBLISHED', schema: 'youtick.livepeer-control-job.v2' } });
+    const closed = new StreamControl(run.jobState.state, { ...run.env, MEDIA_BRIDGE_ENABLED: 'false' });
+    await closed.alarm();
+    expect(run.jobState.alarms.at(-1)).toBeGreaterThan(Date.now());
+    expect(run.backend.calls).toHaveLength(0);
+    const reopened = new StreamControl(run.jobState.state, run.env);
+    const response = await reopened.fetch(internalStreamWebhook(await streamVideo('webhook-error-nonvideo.json')));
+    expect(await response.json()).toMatchObject({ reconcile_triggered: true });
+    expect(run.jobState.alarms.at(-1)).toBeLessThanOrEqual(Date.now());
+    expect(run.job().state).toBe('ONCHAIN_PUBLISHED');
+});
+
 describe('Stream admission: reservation budget and storage headroom', () => {
     it('denies a second open reservation over the budget, admits Studio beside it, and releases at READY_VERIFIED', async () => {
         const run = await wired();

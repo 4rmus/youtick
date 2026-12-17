@@ -14,7 +14,7 @@ const OTHER_UID = 'c0ffeec0ffeec0ffeec0ffeec0ffee00';
 const ENV = { STREAM_ACCOUNT_ID: ACCOUNT, STREAM_API_TOKEN: API_TOKEN, STREAM_CANARY_MUTATIONS: 'true' };
 const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/stream`;
 const PLAYBACK = `https://customer-${CODE}.cloudflarestream.com`;
-const HEALTH = 'https://youtick-livepeer-bridge-v2-testnet.example.workers.dev/__health';
+const HEALTH = 'https://youtick-stream-bridge-v2-testnet.example.workers.dev/__health';
 const JWT_RE = /eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}/;
 const LADDER = [[426, 240], [640, 360], [852, 480], [1280, 720], [1920, 1080]];
 
