@@ -71,6 +71,7 @@ import {
     sameOutbox,
     parseMarkWatchedInput,
     processMarkWatchedOutbox,
+    checkPendingWatches,
     parseReleaseExpiredInput,
     processReleaseExpiredOutbox,
     parseSuspendSalesInput,
@@ -137,8 +138,9 @@ export class LivepeerControl {
         }
         await purgeExpiredControlNonces(this.state);
         await purgeExpiredWebhookDedup(this.state);
-        if (await advanceOperatorArchiveScan(this.state, this.env)) return;
         const job = await this.state.storage.get<JobRecord>(JOB_KEY);
+        if (!job) await checkPendingWatches(this.state, this.env);
+        if (await advanceOperatorArchiveScan(this.state, this.env)) return;
         if (job && (job.provider !== 'stream' || job.network !== this.env.NEAR_NETWORK
             || job.contractId !== this.env.MARKET_CONTRACT_ID)) return;
         if (job?.terminalArchive

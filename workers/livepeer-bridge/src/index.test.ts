@@ -1318,12 +1318,20 @@ describe('closed testnet queue check', () => {
         method, headers: { Authorization: `Bearer ${token}` },
     });
 
-    it('does not run a previous Market job alarm against the current Market', async () => {
+    it.each([
+        ['testnet', 'previous.testnet', 'false'],
+        ['testnet', 'previous.testnet', 'true'],
+        ['mainnet', CONTRACT_ID, 'true'],
+    ])('ignores a foreign job alarm (%s, %s, enabled=%s)', async (network, contractId, enabled) => {
         const state = createState();
-        state.values.set('job:v1', { provider: 'stream', network: 'testnet', contractId: 'previous.testnet',
-            state: 'ONCHAIN_PUBLISHED', publication: {}, jobId: 'old-job', generation: 1 });
+        state.values.set('job:v1', { provider: 'stream', network, contractId,
+            state: 'ONCHAIN_PUBLISHED', publication: {}, jobId: 'old-job', generation: 1, creator: CREATOR });
+        state.values.set('outbox:old-job:suspend-sales', { state: 'PENDING' });
         const before = structuredClone([...state.values]);
-        await new LivepeerControl(state.state, createEnv()).alarm();
+        const env = createEnv({ LIVEPEER_BRIDGE_ENABLED: enabled });
+        const forward = vi.spyOn(env.LIVEPEER_CONTROL!, 'get');
+        await new LivepeerControl(state.state, env).alarm();
+        expect(forward).not.toHaveBeenCalled();
         expect([...state.values]).toEqual(before);
         expect(state.alarms).toEqual([]);
     });

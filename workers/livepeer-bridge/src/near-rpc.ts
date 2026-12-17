@@ -107,7 +107,7 @@ export async function finalTicketStatus(env: Env, ticketId: string): Promise<str
     const { value } = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
     if (value === null) return null;
     const ticket = requireObject(value, 'playback_authorization_unavailable');
-    if (typeof ticket.status !== 'string') throw new Error('playback_authorization_unavailable');
+    if (ticket.ticket_id !== ticketId || typeof ticket.status !== 'string') throw new Error('playback_authorization_unavailable');
     return ticket.status;
 }
 

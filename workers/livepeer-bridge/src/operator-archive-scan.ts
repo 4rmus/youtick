@@ -33,7 +33,7 @@ type OperatorOutboxStatus = {
     scanActive: boolean;
 };
 
-function validOperatorOutboxRecord(key: string, value: unknown): value is OperatorRecord {
+export function validOperatorOutboxRecord(key: string, value: unknown): value is OperatorRecord {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
     const record = value as Partial<OperatorRecord>;
     if (record.schema !== 'youtick.livepeer-operator-outbox.v1'
@@ -94,7 +94,7 @@ function summarizeOperatorOutbox(
 }
 
 // Diagnostic only. A final transaction is not proof of the current Market state.
-async function inspectTransaction(env: Env, record: OperatorRecord): Promise<string> {
+export async function inspectTransaction(env: Env, record: OperatorRecord): Promise<string> {
     if (!record.txHash) return 'NO_HASH';
     if (typeof record.txHash !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(record.txHash)) return 'UNKNOWN';
     try {

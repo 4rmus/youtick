@@ -1,5 +1,6 @@
 import { KeyPairSigner, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
-import { assertDurableObjectRecordCapacity } from './durable-object-capacity';
+import { assertDurableObjectRecordCapacity, DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
+import { inspectTransaction, validOperatorOutboxRecord } from './operator-archive-scan';
 import type { Env } from './env';
 import type {
     JsonObject,
@@ -14,6 +15,8 @@ import type {
 import {
     MAX_SOURCE_BYTES,
     RECONCILE_KEY,
+    RECONCILE_BACKOFF_MS,
+    RECONCILE_HEALTHY_INTERVAL_MS,
     OPERATOR_ARCHIVE_SCAN_KEY,
     ACCOUNT_ID_PATTERN,
     JOB_ID_PATTERN,
@@ -231,15 +234,73 @@ export async function parseMarkWatchedInput(value: JsonObject): Promise<MarkWatc
     return value as MarkWatchedInput;
 }
 
+const WATCHED = new Set(['watched', 'watched_in_escrow', 'released']);
+
+function currentWatch(record: OperatorRecord, env: Env): boolean {
+    const check = record.watchCheck;
+    return !!check && check.network === env.NEAR_NETWORK && check.market === env.MARKET_CONTRACT_ID
+        && Number.isSafeInteger(check.attempts) && check.attempts >= 0 && Number.isSafeInteger(check.nextAtMs)
+        && typeof record.txHash === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(record.txHash);
+}
+
+// Later plays skip the operator. Recheck late first plays without signing or sending anything.
+export async function checkPendingWatches(state: DurableObjectState, env: Env): Promise<void> {
+    const records = await state.storage.list<OperatorRecord>({ prefix: 'outbox:', limit: DURABLE_OBJECT_MAX_PERSISTENT_RECORDS });
+    const now = Date.now();
+    let next = Infinity;
+    const due: [string, OperatorRecord][] = [];
+    for (const [key, record] of records) {
+        if (!validOperatorOutboxRecord(key, record) || record.method !== 'mark_watched'
+            || record.state !== 'BROADCAST' || !currentWatch(record, env)) continue;
+        const check = record.watchCheck!;
+        if (check.attempts >= RECONCILE_BACKOFF_MS.length) continue;
+        if (env.LIVEPEER_BRIDGE_ENABLED !== 'true' || env.LIVEPEER_OPERATOR_MUTATIONS_ENABLED !== 'true') {
+            await scheduleAlarmNoLaterThan(state, now + RECONCILE_HEALTHY_INTERVAL_MS);
+            return;
+        }
+        if (check.nextAtMs > now) next = Math.min(next, check.nextAtMs);
+        else if (due.length < 6) due.push([key, record]);
+        else next = Math.min(next, now + RECONCILE_BACKOFF_MS[0]);
+    }
+    await Promise.all(due.map(async ([key, record]) => {
+        const ticketId = record.idempotencyKey.slice(0, 64);
+        if (record.payloadSha256 !== await sha256Hex(canonicalJson({ ticket_id: ticketId }))) return;
+        const status = await finalTicketStatus(env, ticketId).catch(() => null);
+        if (WATCHED.has(status || '')) {
+            await state.storage.delete(key);
+            return;
+        }
+        const check = record.watchCheck!;
+        check.attempts++;
+        if (check.attempts < RECONCILE_BACKOFF_MS.length) {
+            check.nextAtMs = now + RECONCILE_BACKOFF_MS[check.attempts];
+            next = Math.min(next, check.nextAtMs);
+        }
+        await state.storage.put(key, record);
+    }));
+    if (Number.isFinite(next)) await scheduleAlarmNoLaterThan(state, next);
+}
+
 export async function processMarkWatchedOutbox(
     state: DurableObjectState,
     env: Env,
     input: MarkWatchedInput,
 ): Promise<Response> {
     if (!isMarketV2(env)) throw new Error('operator_unauthorized');
-    const settled = async () => ['watched', 'watched_in_escrow', 'released'].includes(await finalTicketStatus(env, input.ticketId) || '');
-    // Already watched or released tickets never create an outbox record.
-    if (await settled()) return json({ accepted: true, watched: true, tx_hash: null }, 200);
+    const key = `outbox:${input.idempotencyKey}`;
+    const existing = await state.storage.get<OperatorRecord>(key);
+    if (existing !== undefined && (!validOperatorOutboxRecord(key, existing) || existing.method !== 'mark_watched'
+        || existing.payloadSha256 !== input.payloadSha256
+        || (existing.watchCheck && !currentWatch(existing, env)))) {
+        throw new Error('outbox_conflict');
+    }
+    if (existing && !existing.watchCheck && ['BROADCAST', 'SIGNED'].includes(existing.state)
+        && await inspectTransaction(env, existing) !== 'SUCCESS') throw new Error('near_finalize_pending');
+    const settled = async () => WATCHED.has(await finalTicketStatus(env, input.ticketId) || '');
+    if (await settled()) {
+        if (existing) await state.storage.delete(key);
+        return json({ accepted: true, watched: true, tx_hash: null }, 200);
+    }
     try {
         const result = await processOperatorOutbox(
             state,
@@ -518,6 +579,10 @@ async function processOperatorOutbox(
     }
 
 
+    if (method === 'mark_watched' && (record.state === 'BROADCAST' || record.state === 'SIGNED')) {
+        if (await inspectTransaction(env, record) === 'FAILURE') throw new Error('near_finalize_failed');
+        return { confirmed: false, txHash: record.txHash || null, status: 202 };
+    }
     if (record.state === 'BROADCAST' && record.txHash) {
         const status = await queryTransaction(env, record.txHash);
         if (await isConfirmed()) {
@@ -577,10 +642,16 @@ async function processOperatorOutbox(
         const signed = await signer.signTransaction(transaction);
         record = {
             ...record,
-            state: 'SIGNED',
+            state: method === 'mark_watched' ? 'BROADCAST' : 'SIGNED',
             signedTxBase64: bytesToBase64(signed.signedTransaction.encode()),
             txHash: baseEncode(signed.txHash),
+            ...(method === 'mark_watched' ? { watchCheck: {
+                market: env.MARKET_CONTRACT_ID!, network: env.NEAR_NETWORK!, attempts: 0,
+                nextAtMs: Date.now() + RECONCILE_BACKOFF_MS[0],
+            } } : {}),
         };
+        // Persist the attempt before dispatch. A lost response must never trigger a second watch.
+        if (record.watchCheck) await scheduleAlarmNoLaterThan(state, record.watchCheck.nextAtMs);
         await state.storage.put(key, record);
     }
 
@@ -590,11 +661,16 @@ async function processOperatorOutbox(
     } catch {
         broadcast = 'unknown';
     }
-    record = { ...record, state: 'BROADCAST' };
-    await state.storage.put(key, record);
+    if (method !== 'mark_watched') {
+        record = { ...record, state: 'BROADCAST' };
+        await state.storage.put(key, record);
+    }
     if (await isConfirmed()) {
         record = await persistConfirmedOperatorRecord(state, env, key, record);
         return { confirmed: true, txHash: record.txHash || null, status: 200 };
+    }
+    if (method === 'mark_watched' && (broadcast === 'failed' || broadcast === 'invalid_nonce')) {
+        broadcast = await inspectTransaction(env, record) === 'FAILURE' ? 'failed' : 'unknown';
     }
     if (broadcast === 'failed') throw new Error('near_finalize_failed');
     if (broadcast === 'invalid_nonce') {
@@ -659,6 +735,7 @@ function normalizeOperatorRecord(record: OperatorRecord, method: OutboxMethod): 
         ...(record.nonce === undefined ? {} : { nonce: record.nonce }),
         ...(record.blockHash === undefined ? {} : { blockHash: record.blockHash }),
         ...(record.signedTxBase64 === undefined ? {} : { signedTxBase64: record.signedTxBase64 }),
+        ...(record.watchCheck === undefined ? {} : { watchCheck: record.watchCheck }),
         ...(record.txHash === undefined ? {} : { txHash: record.txHash }),
         ...(record.confirmedAtMs === undefined ? {} : { confirmedAtMs: record.confirmedAtMs }),
         ...(record.archive === undefined ? {} : { archive: record.archive }),
