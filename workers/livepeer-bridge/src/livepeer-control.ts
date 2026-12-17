@@ -17,6 +17,7 @@ import {
     synthesizedProviderEvent,
 } from './provider-webhook';
 import { expirePaymentRateLimit, paymentRateLimit } from './payments';
+import { reconcileIncident } from './operator-reconciliation';
 import type { Env } from './env';
 import type { JobRecord, ReconcileRecord, OutboxRecord, AdmissionRecord, AdmissionLease } from './types';
 import {
@@ -71,6 +72,7 @@ import {
     sameOutbox,
     parseMarkWatchedInput,
     processMarkWatchedOutbox,
+    checkPendingWatches,
     parseReleaseExpiredInput,
     processReleaseExpiredOutbox,
     parseSuspendSalesInput,
@@ -137,9 +139,11 @@ export class LivepeerControl {
         }
         await purgeExpiredControlNonces(this.state);
         await purgeExpiredWebhookDedup(this.state);
-        if (await advanceOperatorArchiveScan(this.state, this.env)) return;
         const job = await this.state.storage.get<JobRecord>(JOB_KEY);
-        if (job && job.provider !== 'stream') return;
+        if (!job) await checkPendingWatches(this.state, this.env);
+        if (await advanceOperatorArchiveScan(this.state, this.env)) return;
+        if (job && (job.provider !== 'stream' || job.network !== this.env.NEAR_NETWORK
+            || job.contractId !== this.env.MARKET_CONTRACT_ID)) return;
         if (job?.terminalArchive
             && job.terminalArchive.status !== 'COMMITTED'
             && this.env.UPLOAD_JOB_ARCHIVE_ENABLED === 'true') {
@@ -258,6 +262,11 @@ export class LivepeerControl {
             }
             if (request.method === 'GET' && url.pathname === '/internal/admission/status') {
                 return await readAdmissionStatus(this.state, this.env);
+            }
+            if (url.pathname === '/internal/operator-outbox/reconcile') {
+                const run = this.operatorTail.then(() => reconcileIncident(this.state, this.env, request));
+                this.operatorTail = run.then(() => undefined, () => undefined);
+                return await run;
             }
             if (request.method === 'GET' && url.pathname === '/internal/operator-outbox/status') {
                 const inspect = url.search === '?inspect' && this.env.VIDEO_ENVIRONMENT === 'v2-testnet'

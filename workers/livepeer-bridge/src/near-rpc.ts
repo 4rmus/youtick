@@ -88,6 +88,8 @@ export async function nearPlaybackView(
     if (!response.ok
         || payload.error
         || !Array.isArray(payload.result?.result)
+        || !payload.result.result.length
+        || !payload.result.result.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)
         || typeof payload.result.block_hash !== 'string'
         || (blockId && payload.result.block_hash !== blockId)) {
         throw new Error('playback_authorization_unavailable');
@@ -95,7 +97,7 @@ export async function nearPlaybackView(
     const raw = new TextDecoder().decode(new Uint8Array(payload.result.result));
     try {
         return {
-            value: raw ? JSON.parse(raw) as unknown : null,
+            value: JSON.parse(raw) as unknown,
             blockHash: payload.result.block_hash,
         };
     } catch {
@@ -107,7 +109,7 @@ export async function finalTicketStatus(env: Env, ticketId: string): Promise<str
     const { value } = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
     if (value === null) return null;
     const ticket = requireObject(value, 'playback_authorization_unavailable');
-    if (typeof ticket.status !== 'string') throw new Error('playback_authorization_unavailable');
+    if (ticket.ticket_id !== ticketId || typeof ticket.status !== 'string') throw new Error('playback_authorization_unavailable');
     return ticket.status;
 }
 

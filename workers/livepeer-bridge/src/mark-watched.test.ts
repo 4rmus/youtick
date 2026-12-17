@@ -22,14 +22,14 @@ function createState() {
     const storage = {
         get, put, list,
         delete: async (key: string) => Number(values.delete(key)),
-        setAlarm: async () => undefined,
+        setAlarm: vi.fn(async (_at: number) => undefined),
         transaction: async <T>(callback: (transaction: { get: typeof get; put: typeof put; list: typeof list }) => Promise<T>) => {
             const run = tail.then(() => callback({ get, put, list }));
             tail = run.then(() => undefined, () => undefined);
             return run;
         },
     };
-    return { state: { storage } as unknown as DurableObjectState, values };
+    return { state: { storage } as unknown as DurableObjectState, values, setAlarm: storage.setAlarm };
 }
 
 function createEnv(overrides?: Partial<Env>): Env {
@@ -89,6 +89,12 @@ function rpc(options: {
             status = options.statusAfterSend;
             return Response.json({ result: { status: { SuccessValue: '' } } });
         }
+        if (body.method === 'tx' && options.sendFails) return Response.json({ result: {
+            final_execution_status: 'FINAL', status: { Failure: { ActionError: {} } },
+            transaction: { hash: body.params.tx_hash, signer_id: OPERATOR_ID, receiver_id: CONTRACT_ID,
+                actions: [{ FunctionCall: { method_name: 'mark_watched', deposit: '0',
+                    args: btoa(JSON.stringify({ ticket_id: TICKET_ID })) } }] },
+        } });
         if (body.method === 'tx') return Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' } } });
         throw new Error(`unexpected_rpc:${body.method}`);
     });
@@ -131,6 +137,125 @@ describe('mark_watched operator outbox (V2 Market)', () => {
             expect(sent).toEqual([]);
             expect(state.values.size).toBe(0);
         }
+    });
+
+    async function nextAlarm(state: ReturnType<typeof createState>, control: LivepeerControl) {
+        const at = state.setAlarm.mock.calls.at(-1)?.[0];
+        expect(at).toBeDefined();
+        vi.spyOn(Date, 'now').mockReturnValue(at!);
+        await control.alarm();
+    }
+
+    it.each(['retry', 'alarm'])('finishes a late watch on %s without another send', async path => {
+        const sent: string[] = [];
+        const state = createState();
+        const env = createEnv();
+        const key = 'outbox:' + TICKET_ID + ':mark-watched';
+        vi.stubGlobal('fetch', rpc({ statusAfterSend: 'purchased', onSend: tx => sent.push(tx) }));
+        expect((await new LivepeerControl(state.state, env).fetch(await markWatchedRequest())).status).toBe(202);
+        expect(state.values.get(key)).toMatchObject({ state: 'BROADCAST' });
+        const read = rpc({ initialStatus: 'watched_in_escrow', statusAfterSend: 'watched_in_escrow', onSend: tx => sent.push(tx) });
+        vi.stubGlobal('fetch', read);
+        const restarted = new LivepeerControl(state.state, env);
+        if (path === 'alarm') {
+            await nextAlarm(state, restarted);
+        } else {
+            expect((await restarted.fetch(await markWatchedRequest())).status).toBe(200);
+        }
+        expect(state.values.has(key)).toBe(false);
+        expect(sent).toHaveLength(1);
+        expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains a pending watch through outages, other Markets and conflicting evidence', async () => {
+        const state = createState();
+        const env = createEnv();
+        const key = 'outbox:' + TICKET_ID + ':mark-watched';
+        vi.stubGlobal('fetch', rpc({ statusAfterSend: 'purchased' }));
+        const control = new LivepeerControl(state.state, env);
+        await control.fetch(await markWatchedRequest());
+        const unavailable = vi.fn().mockRejectedValue(new Error('unavailable'));
+        vi.stubGlobal('fetch', unavailable);
+        await new LivepeerControl(state.state, { ...env, MARKET_CONTRACT_ID: 'other.testnet' }).alarm();
+        await new LivepeerControl(state.state, { ...env, LIVEPEER_BRIDGE_ENABLED: 'false' }).alarm();
+        expect(unavailable).not.toHaveBeenCalled();
+        await nextAlarm(state, control);
+        expect(unavailable).toHaveBeenCalledTimes(1);
+        await control.alarm();
+        expect(unavailable).toHaveBeenCalledTimes(1);
+        expect(state.values.get(key)).toMatchObject({ state: 'BROADCAST' });
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json({ result: { block_hash: BLOCK_HASH,
+            result: [...new TextEncoder().encode(JSON.stringify({ ticket_id: 'c'.repeat(64), status: 'watched' }))] } })));
+        await nextAlarm(state, control);
+        expect(state.values.has(key)).toBe(true);
+        const bad = { ...state.values.get(key) as object, payloadSha256: 'f'.repeat(64) };
+        state.values.set(key, bad);
+        vi.stubGlobal('fetch', rpc({ initialStatus: 'watched', statusAfterSend: 'watched' }));
+        await control.alarm();
+        expect((await control.fetch(await markWatchedRequest())).ok).toBe(false);
+        expect(state.values.get(key)).toEqual(bad);
+    });
+
+    it('never resends a broadcast on an unknown receipt and bounds unattended reads', async () => {
+        const state = createState();
+        const sent: string[] = [];
+        const read = rpc({ statusAfterSend: 'purchased', onSend: tx => sent.push(tx) });
+        vi.stubGlobal('fetch', read);
+        const control = new LivepeerControl(state.state, createEnv());
+        for (let i = 0; i < 2; i++) {
+            expect((await control.fetch(await markWatchedRequest())).status).toBe(202);
+        }
+        read.mockClear();
+        for (let i = 0; i < 8; i++) await nextAlarm(state, control);
+        expect(read).toHaveBeenCalledTimes(5);
+        expect(sent).toHaveLength(1);
+        expect(state.values.get('outbox:' + TICKET_ID + ':mark-watched')).toMatchObject({ state: 'BROADCAST' });
+    });
+
+    it('checks six watches at most per alarm and leaves corrupt counters alone', async () => {
+        const state = createState();
+        const env = createEnv();
+        for (let i = 1; i <= 8; i++) {
+            const { idempotencyKey, payloadSha256 } = await (await markWatchedRequest(String(i).repeat(64)))
+                .json<{ idempotencyKey: string; payloadSha256: string }>();
+            state.values.set('outbox:' + idempotencyKey, {
+                schema: 'youtick.livepeer-operator-outbox.v1', state: 'BROADCAST', method: 'mark_watched',
+                txHash: String(i).repeat(43), createdAtMs: 1, idempotencyKey, payloadSha256,
+                watchCheck: { network: 'testnet', market: CONTRACT_ID, attempts: i === 8 ? NaN : 0, nextAtMs: 1 },
+            });
+        }
+        const read = vi.fn(async (_url: string, init: RequestInit) => {
+            const ticket = JSON.parse(atob(JSON.parse(String(init.body)).params.args_base64));
+            return Response.json({ result: { block_hash: BLOCK_HASH,
+                result: [...new TextEncoder().encode(JSON.stringify({ ...ticket, status: 'watched' }))] } });
+        });
+        vi.stubGlobal('fetch', read);
+        const control = new LivepeerControl(state.state, env);
+        await control.alarm();
+        expect(read).toHaveBeenCalledTimes(6);
+        await nextAlarm(state, control);
+        expect(read).toHaveBeenCalledTimes(7);
+        expect([...state.values.keys()]).toEqual(['outbox:' + '8'.repeat(64) + ':mark-watched']);
+    });
+
+    it('persists the send attempt before dispatch and preserves it on RPC errors', async () => {
+        const state = createState();
+        const key = 'outbox:' + TICKET_ID + ':mark-watched';
+        const control = new LivepeerControl(state.state, createEnv());
+        const attempts: unknown[] = [];
+        const base = rpc({ statusAfterSend: 'purchased' });
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+            const { method } = JSON.parse(String(init.body));
+            if (method === 'send_tx') attempts.push(state.values.get(key));
+            if (method === 'send_tx' || method === 'tx') return Response.json({ error: { code: -32603, message: 'Internal error' } });
+            return base(url, init);
+        });
+        await control.fetch(await markWatchedRequest());
+        expect(attempts).toEqual([expect.objectContaining({ state: 'BROADCAST' })]);
+        expect(state.values.get(key)).toEqual(attempts[0]);
+        await control.fetch(await markWatchedRequest());
+        expect(attempts).toHaveLength(1);
+        expect(state.values.get(key)).toEqual(attempts[0]);
     });
 
     it('keeps the operator record budget flat across many first plays', async () => {
@@ -247,8 +372,9 @@ describe('release_expired (V2 Market)', () => {
                 } } } });
             }
             if (body.params?.method_name === 'get_ticket') {
+                const ticket_id = JSON.parse(atob(String(body.params.args_base64))).ticket_id;
                 return Response.json({ result: { block_hash: BLOCK_HASH, result: Array.from(new TextEncoder().encode(
-                    JSON.stringify({ status: released ? 'released' : before[String(JSON.parse(atob(String(body.params.args_base64))).ticket_id)] }))) } });
+                    JSON.stringify({ ticket_id, status: released ? 'released' : before[ticket_id] }))) } });
             }
             if (body.method === 'send_tx') {
                 sent.push(String(body.params.signed_tx_base64));

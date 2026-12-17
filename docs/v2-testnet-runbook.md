@@ -667,6 +667,33 @@ Treat unavailable data, an uninitialized catalog or an incomplete scan as unknow
 These checks cover recorded work. They cannot account for undelivered provider callbacks.
 Preserve the original records and reconcile any findings before changing permissions.
 
+### Four Bridge broadcasts from December 17
+
+[Check 50030009519](https://github.com/4rmus/youtick/actions/runs/50030009519)
+reported one watch and three sales suspensions. Its labels do not identify the
+records. The first successful preview binds the exact records to the review.
+
+1. Keep the 261215 Workers and Bridge closed. Verify the approved main release,
+   the closed receipts and a fresh queue check with only four unconfirmed records.
+   Do not replay the bootstrap, enable uploads or rotate the operator key.
+2. Run **V2 Testnet Bridge Reconciliation** on that main revision with
+   `approved_digest` empty and approve the protected testnet environment.
+   This only reads. Require `READY` and review the four outcomes. The Bridge
+   checks the final transaction and the current Market for every record.
+   A successful watch requires a watched ticket (`WATCH_CONFIRMED`) or a later
+   release, refund or void (`WATCH_SUPERSEDED`). A sale must already be closed
+   (`SALES_CLOSED`), or the call must have failed with no current publication
+   or job and a matching publication on the 261007 Market at the same final
+   block (`RETIRED_MARKET`). Missing evidence or any other work blocks the batch.
+3. With separate owner approval, run the same workflow with the reviewed digest.
+   It rechecks all four outcomes and the Worker version, then atomically moves
+   the originals and evidence into a single receipt in the operator object.
+   It cannot sign, broadcast, update payments or change any publication.
+   If the response is lost, preview again and verify `APPLIED`, count 4 and
+   the same digest. Stop on an unknown result. Never retry the write blindly.
+4. Run **V2 Testnet Queue Check** again. Require a new `PASS` with six zeros
+   before any further owner step. An archive receipt alone cannot open the gates.
+
 ### Owner steps (E8.3)
 
 Each value goes from a file to GitHub; none is printed. All files live in `~/youtick-v2-testnet-keys`.

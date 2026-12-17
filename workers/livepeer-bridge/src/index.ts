@@ -36,6 +36,7 @@ import { streamHealthBlock } from './admission';
 import { runScheduledRelease } from './operator-outbox';
 import {
     closedQueueStatus,
+    forwardOperatorReconciliation,
     forwardAdmissionReopen,
     forwardAdmissionStatus,
     forwardOperatorOutboxStatus,
@@ -203,6 +204,10 @@ const bridgeWorker = {
                 return json({ error: 'runtime_not_configured' }, 503);
             }
             return forwardAdmissionReopen(request, env);
+        }
+
+        if (url.pathname === '/v1/operations/operator-reconciliation') {
+            return forwardOperatorReconciliation(request, env);
         }
 
         if (request.method === 'GET' && url.pathname === '/v1/operations/queue-status' && !request.headers.has('Origin')
