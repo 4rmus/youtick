@@ -1519,6 +1519,40 @@ describe('closed testnet operator reconciliation', () => {
         for (const [, init] of rpc.mock.calls) expect(['tx', 'query']).toContain(JSON.parse(String(init?.body)).method);
     });
 
+    it('uses the archive only for historical suspension receipts and rechecks them before applying', async () => {
+        const { env, operator, rpc, txs } = await setup();
+        const archive = 'https://archival-rpc.testnet.fastnear.com';
+        const backend = rpc.getMockImplementation()!;
+        const archived: string[] = [];
+        rpc.mockImplementation(async (url, init) => {
+            const { method, params } = JSON.parse(String(init?.body));
+            if (method === 'tx' && params.tx_hash !== '1'.repeat(43)) {
+                if (url !== archive) return new Response(null, { status: 408 });
+                archived.push(params.tx_hash);
+            }
+            return backend(url, init);
+        });
+        const plan = await (await handler.fetch(request(), env)).json<{ status: string; digest: string }>();
+        expect(plan.status).toBe('READY');
+        expect(archived).toHaveLength(3);
+        const before = structuredClone([...operator.values]);
+        txs.get(archived[0]).transaction.receiver_id = oldMarket;
+        expect((await handler.fetch(request(plan.digest), env)).status).toBe(409);
+        expect(archived).toHaveLength(6);
+        expect([...operator.values]).toEqual(before);
+        for (const [url, init] of rpc.mock.calls) {
+            const { method, params } = JSON.parse(String(init?.body));
+            if (url === archive) {
+                expect(method).toBe('tx');
+                expect(init?.redirect).toBe('error');
+                expect(params).toEqual({ tx_hash: expect.stringMatching(/^[234]{43}$/), sender_account_id: signer, wait_until: 'FINAL' });
+                expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+            } else {
+                expect(url).toBe(env.NEAR_RPC_URL);
+            }
+        }
+    });
+
     it('blocks unknown or conflicting evidence, stale approval and changing records without partial writes', async () => {
         const { env, operator, evidence, txs } = await setup();
         const before = structuredClone([...operator.values]);

@@ -11,6 +11,7 @@ const RECEIPT = 'operator:reconciliation:50030009519';
 const OBSERVED_AT = Date.parse('2026-12-17T10:25:43.293Z');
 const MARKET = 'v2-market-261215.youtick-dev-v3.testnet';
 const PREVIOUS = 'v2-market-261007.youtick-dev-v3.testnet';
+const TESTNET_ARCHIVE = 'https://archival-rpc.testnet.fastnear.com';
 
 export function closedIncidentTarget(env: Env): boolean {
     return env.VIDEO_ENVIRONMENT === 'v2-testnet' && env.NEAR_NETWORK === 'testnet'
@@ -46,7 +47,8 @@ async function resolveBroadcast(env: Env, record: OperatorRecord) {
     const args = watch ? { ticket_id: id } : { publication_id: id };
     if (!record.idempotencyKey.endsWith(suffix) || !JOB_ID_PATTERN.test(id)
         || record.payloadSha256 !== await sha256Hex(canonicalJson(args))) return { outcome: 'MISMATCH' };
-    const result = await inspectTransaction(env, record);
+    // Only the three historical suspension receipts need archival lookup. Keep final views on the configured RPC.
+    const result = await inspectTransaction(watch ? env : { ...env, NEAR_RPC_URL: TESTNET_ARCHIVE }, record);
     if (result !== 'SUCCESS' && result !== 'FAILURE') return { outcome: result };
     try {
         const { value, blockHash } = await nearPlaybackView(env, MARKET, watch ? 'get_ticket' : 'get_publication', args);
