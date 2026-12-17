@@ -2,10 +2,11 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use near_sdk::{Gas, NearToken};
+use near_workspaces::error::{ErrorKind, RpcErrorCode};
 use near_workspaces::network::Sandbox;
 use near_workspaces::operations::CallTransaction;
 use near_workspaces::result::ExecutionFinalResult;
-use near_workspaces::types::{Finality, KeyType, SecretKey};
+use near_workspaces::types::{AccessKeyPermission, Finality, KeyType, SecretKey};
 use near_workspaces::{AccessKey, Account, AccountDetailsPatch, Contract, CryptoHash, Worker};
 use serde_json::json;
 use tokio::sync::OnceCell;
@@ -40,6 +41,88 @@ async fn load_mock_ft_wasm() -> anyhow::Result<&'static Vec<u8>> {
 
 const PAYMENT_OPERATOR: &str = "payments.testnet";
 
+// A successful sandbox patch does not prove the signer is visible in final state.
+// Retry only the read, never the patch or the initialization transaction.
+async fn wait_for_market_key(
+    timeout: Duration,
+    mut query: impl AsyncFnMut(Finality) -> near_workspaces::Result<AccessKey>,
+) -> anyhow::Result<()> {
+    let mut last_error = None;
+    let read = async {
+        loop {
+            match query(Finality::Final).await {
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::Rpc(RpcErrorCode::QueryFailure)) =>
+                {
+                    last_error = Some(error);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                result => break result,
+            }
+        }
+    };
+    let key = tokio::time::timeout(timeout, read)
+        .await
+        .map_err(|elapsed| {
+            last_error
+                .map(anyhow::Error::from)
+                .unwrap_or_else(|| elapsed.into())
+                .context("timed out waiting for the sandbox Market key in a final block")
+        })??;
+    anyhow::ensure!(
+        matches!(key.permission, AccessKeyPermission::FullAccess),
+        "sandbox Market key lacks full access"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn market_key_waits_for_final_visibility() -> anyhow::Result<()> {
+    let mut reads = 0;
+    wait_for_market_key(Duration::from_secs(5), async |finality| {
+        assert!(matches!(finality, Finality::Final));
+        reads += 1;
+        if reads == 1 {
+            return Err(near_workspaces::error::Error::message(
+                ErrorKind::Rpc(RpcErrorCode::QueryFailure),
+                "access key not yet observed",
+            ));
+        }
+        Ok(AccessKey::full_access())
+    })
+    .await?;
+    assert_eq!(reads, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn market_key_timeout_preserves_the_query_failure() {
+    let error = wait_for_market_key(Duration::from_millis(20), async |_| {
+        Err(near_workspaces::error::Error::message(
+            ErrorKind::Rpc(RpcErrorCode::QueryFailure),
+            "access key missing",
+        ))
+    })
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("timed out"));
+    assert_eq!(error.root_cause().to_string(), "access key missing");
+}
+
+#[tokio::test]
+async fn market_key_rejects_restricted_permissions() {
+    let error = wait_for_market_key(Duration::from_secs(5), async |_| {
+        Ok(AccessKey::function_call_access(
+            &"market.testnet".parse().unwrap(),
+            &["new"],
+            None,
+        ))
+    })
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("full access"));
+}
+
 fn payment_operator(worker: &Worker<Sandbox>) -> anyhow::Result<Account> {
     Ok(Account::from_secret_key(
         PAYMENT_OPERATOR.parse()?,
@@ -73,10 +156,11 @@ async fn init_with_worker() -> anyhow::Result<(
     let mock_ft_wasm = load_mock_ft_wasm().await?;
     let market_id = "paid-media-v1.testnet".parse()?;
     let market_key = SecretKey::from_seed(KeyType::ED25519, "paid-media-v1.testnet");
+    let market_public_key = market_key.public_key();
     worker
         .patch(&market_id)
         .account(AccountDetailsPatch::default().balance(NearToken::from_near(100)))
-        .access_key(market_key.public_key(), AccessKey::full_access())
+        .access_key(market_public_key.clone(), AccessKey::full_access())
         .code(wasm)
         .transact()
         .await?;
@@ -116,6 +200,13 @@ async fn init_with_worker() -> anyhow::Result<(
         .transact()
         .await?
         .into_result()?;
+    wait_for_market_key(Duration::from_secs(30), async |finality| {
+        contract
+            .view_access_key(&market_public_key)
+            .finality(finality)
+            .await
+    })
+    .await?;
     contract
         .call("new")
         .args_json(json!({
