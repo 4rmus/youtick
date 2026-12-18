@@ -1,5 +1,5 @@
 import { BRIDGE_SCHEMA } from './storage-compatibility';
-import { KeyPairSigner, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
+import { KeyPairSigner, SignedTransaction, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
 import { assertDurableObjectRecordCapacity, DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
 import { inspectTransaction, validOperatorOutboxRecord } from './operator-archive-scan';
 import type { Env } from './env';
@@ -33,6 +33,7 @@ import {
     requireExactKeys,
     canonicalJson,
     sha256Hex,
+    base64Decode,
     bytesToBase64,
     json,
 } from './helpers';
@@ -602,6 +603,19 @@ async function processOperatorOutbox(
         if (retrySignedPublication) {
             // Only retry identical bytes after a second final publication read and an unused nonce.
             if (status !== 'unknown') throw new Error('near_finalize_pending');
+            const signed = SignedTransaction.decode(base64Decode(record.signedTxBase64!));
+            const tx = signed.transaction;
+            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(tx.encode())));
+            const call = tx.actions[0]?.functionCall;
+            if (tx.signerId !== env.NEAR_OPERATOR_ACCOUNT_ID || tx.receiverId !== env.MARKET_CONTRACT_ID
+                || tx.publicKey.toString() !== publicKey.toString() || !signed.signature.ed25519Signature
+                || !publicKey.verify(hash, Uint8Array.from(signed.signature.ed25519Signature.data))
+                || baseEncode(hash) !== record.txHash || baseEncode(Uint8Array.from(tx.blockHash)) !== record.blockHash
+                || String(tx.nonce) !== record.nonce || tx.actions.length !== 1 || call?.methodName !== method
+                || call.deposit !== 0n || call.gas !== FINALIZE_GAS
+                || canonicalJson(JSON.parse(new TextDecoder().decode(Uint8Array.from(call.args)))) !== canonicalJson(args)) {
+                throw new Error('outbox_conflict');
+            }
             const accessKey = await readOperatorAccessKey(env, publicKey.toString());
             if (accessKey.nonce >= BigInt(record.nonce!)) throw new Error('near_finalize_pending');
         } else if (status === 'invalid_nonce') {

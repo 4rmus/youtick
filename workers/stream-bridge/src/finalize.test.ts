@@ -299,7 +299,7 @@ describe('Stream publication outbox', () => {
         expect(confirmed).not.toHaveProperty('signedTxBase64');
     });
 
-    it.each(['missing', 'published', 'unreadable', 'empty result', 'nonce consumed', 'RPC timeout', 'nonce race'] as const)(
+    it.each(['missing', 'published', 'unreadable', 'empty result', 'nonce consumed', 'RPC timeout', 'nonce race', 'changed transaction'] as const)(
         'reconciles a throttled publication after a status timeout with final state %s', async outcome => {
             const state = createState();
             const control = new StreamControl(state.state, createEnv());
@@ -333,6 +333,10 @@ describe('Stream publication outbox', () => {
                 return response;
             });
             expect((await control.fetch(await finalizeRequest())).status).toBe(202);
+            if (outcome === 'changed transaction') {
+                const record = state.values.get('outbox:job-001:1:finalize') as Record<string, unknown>;
+                record.txHash = '1'.repeat(32);
+            }
             const next = await control.fetch(await finalizeRequest());
             expect(timedOut).toBe(true);
             expect(sent).toHaveLength(outcome === 'missing' || outcome === 'nonce race' ? 2 : 1);
