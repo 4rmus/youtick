@@ -172,6 +172,32 @@ describe('/api/near-rpc route', () => {
         expect(new Headers(secondInit.headers).get('Authorization')).toBeNull();
     });
 
+    function contractRead(method: string) {
+        return POST(new Request('http://localhost:3001/api/near-rpc', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.105' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 'view-contract', method: 'query', params: {
+                request_type: 'call_function', method_name: method, finality: 'final', args_base64: 'e30=',
+            } }),
+        }));
+    }
+
+    it.each(['derived_public_key', 'get_ticket'])('recovers a temporary RPC error inside HTTP 200 for %s', async method => {
+        const answer = { result: { result: [110, 117, 108, 108] } };
+        const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ error: { cause: { name: 'TIMEOUT_ERROR' } } }))
+            .mockResolvedValueOnce(Response.json(answer));
+        vi.stubGlobal('fetch', fetcher);
+        await expect((await contractRead(method)).json()).resolves.toEqual(answer);
+        expect(fetcher.mock.calls[0][1].body).toBe(fetcher.mock.calls[1][1].body);
+    });
+
+    it('does not retry a contract rejection even if its message mentions a timeout', async () => {
+        const denied = { error: { cause: { name: 'CONTRACT_EXECUTION_ERROR' }, message: 'timeout' } };
+        const fetcher = vi.fn(async () => Response.json(denied));
+        vi.stubGlobal('fetch', fetcher);
+        await expect((await contractRead('get_ticket')).json()).resolves.toEqual(denied);
+        expect(fetcher).toHaveBeenCalledOnce();
+    });
+
     it('returns a bounded error when every read upstream is transiently unavailable', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response('busy', { status: 503 })));
 

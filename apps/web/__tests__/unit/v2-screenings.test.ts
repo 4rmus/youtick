@@ -206,3 +206,9 @@ it('formats the displayed card amount for the Turkish ticket holder', () => {
     expect(html).toContain('12,34 USD');
     expect(html).not.toContain('$12.34');
 });
+
+it('explains temporary sign-in failures in both languages without exposing backend details', () => {
+    expect(signInErrorMessage('dependency_unavailable', true)).toContain('geçici');
+    expect(signInErrorMessage('rpc_unavailable')).toContain('temporarily');
+    expect(signInErrorMessage('raw private error')).not.toContain('private');
+});

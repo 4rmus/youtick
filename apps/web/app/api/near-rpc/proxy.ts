@@ -385,7 +385,14 @@ export async function handleNearRpcRequest(request: Request, mode: RpcMode): Pro
             continue;
         }
 
-        const { response, transientFailure } = result;
+        const { response } = result;
+        let transientFailure = result.transientFailure;
+        // A node can report a temporary read failure inside an HTTP 200 response.
+        if (mode === 'read' && payload.method === 'query' && response.ok) {
+            const rpc = await response.clone().json().catch(() => null);
+            const cause = rpc?.error?.cause?.name ?? rpc?.error?.name;
+            transientFailure = !rpc || cause === 'TIMEOUT_ERROR' || cause === 'INTERNAL_ERROR';
+        }
         recordCircuit(upstream.label, transientFailure, Date.now());
         logUpstream(upstream, mode, payload.method, response.status, startedAt, transientFailure ? 'transient' : 'ok');
         if (mode === 'broadcast' || !transientFailure) {

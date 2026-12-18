@@ -142,7 +142,16 @@ export async function fastAuthAccount(near: NearClient, provider: FastAuthProvid
 }
 
 export async function fastAuthKey(near: NearClient, provider: FastAuthProvider, sub: string): Promise<{ accountId: string; publicKey: string }> {
-    const derived = await derivedFastAuthKey((id, method, args) => near.view(id, method, args), provider, sub);
+    // Retry just the failed FINAL read, before any account, key or payment operation.
+    const derived = await derivedFastAuthKey(async (id, method, args) => {
+        try {
+            return await near.view(id, method, args);
+        } catch (error) {
+            if (!(error instanceof Error) || error.message !== 'rpc_unavailable') throw error;
+            await new Promise(resolve => setTimeout(resolve, 500));
+            return near.view(id, method, args);
+        }
+    }, provider, sub);
     if (typeof derived !== 'string' || !derived.startsWith('ed25519:')) throw new Error('invalid_public_key');
     let raw: Uint8Array;
     try {
