@@ -153,7 +153,11 @@ const JOB = 'lp-0f8c2a4e-5b6d-4c7e-8f90-a1b2c3d4e5f6';
 beforeEach(() => { sessionStorage.clear(); localStorage.clear(); intent.request.mockReset(); mediaConfig.profile = 'stream'; });
 
 describe('NEAR Auth upload fee', () => {
-    it('asks for approval of the exact delegate, relays it and confirms the job key on chain', async () => {
+    it.each([
+        [MARKET, 2_000_000_000, '5000000'],
+        ['v2-market-261215.youtick-dev-v3.testnet', 6_454_719, '500000'],
+        ['v2-market-261215.youtick-dev-v3.testnet', 1_666_666_667, '500001'],
+    ] as const)('approves and relays the exact upload amount on %s for %i bytes', async (marketContractId, bytes, amount) => {
         let uploadKey = '';
         const h = harness({ job: (reads) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: uploadKey } : null) });
         const beforeFeeRelay = vi.fn(() => {
@@ -161,7 +165,8 @@ describe('NEAR Auth upload fee', () => {
             expect(h.requests.some((request) => request.url.endsWith('/v1/uploads'))).toBe(false);
         });
         const pending = authorizeV2PaidJob({
-            config, usdcContractId: USDC, session, jobId: JOB, title: 'Stüdyo kaydı', priceUsdc: '5000000', expectedSourceBytes: 2_000_000_000,
+            config: { ...config, marketContractId }, usdcContractId: USDC, session, jobId: JOB,
+            title: 'Stüdyo kaydı', priceUsdc: '5000000', expectedSourceBytes: bytes,
             popup: h.popup, redirectUri: 'https://youtick.test', deps: { ...h.deps, beforeFeeRelay },
         });
         pending.catch(() => undefined);
@@ -172,8 +177,8 @@ describe('NEAR Auth upload fee', () => {
         expect(beforeFeeRelay).toHaveBeenCalledTimes(1);
         const relay = h.requests.find((request) => request.url === 'https://relayer.test/v1/uploads')!;
         const args = relay.body.args as { receiver_id: string; amount: string; msg: string };
-        expect(args.receiver_id).toBe(MARKET);
-        expect(args.amount).toBe('5000000');
+        expect(args.receiver_id).toBe(marketContractId);
+        expect(args.amount).toBe(amount);
         expect(JSON.parse(args.msg)).toMatchObject({ action: 'create_paid_job', job_id: JOB, title: 'Stüdyo kaydı', price_usdc: '5000000', upload_public_key: uploadKey });
         expect(relay.body).toMatchObject({ nonce: '8', max_block_height: '1600' });
         // The approval carried exactly the bytes the relayer rebuilds.

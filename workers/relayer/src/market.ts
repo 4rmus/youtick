@@ -1,4 +1,4 @@
-import { uploadFeeMicro } from '../../../protocol/youtick-market-v2/upload-fee';
+import { uploadFeeMicro, usesTestnetByteFee } from '../../../protocol/youtick-market-v2/upload-fee';
 import { isStreamPublication, STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 // Checks a `buy_ticket_v2` message the way Market V2 does (contracts/market-v2 `buy_ticket_v2`),
 // before the relayer pays for a fast-auth signature and a relay. The Market refunds a message it
@@ -179,7 +179,7 @@ export async function checkPurchaseMessage(near: NearClient, input: {
 const UPLOAD_KEYS = 'action,job_id,title,price_usdc,expected_source_bytes,profile_id,profile_config_sha256,upload_public_key,upload_key_expires_at_ms';
 const UPLOAD_PROFILE_ID = 'paid-media-v1';
 const IDENTIFIER = /^[A-Za-z0-9._:-]{1,128}$/;
-/** Market V2: PAID_SOURCE_MAX_BYTES, title 1-200 bytes, 5 USDC through 10 GB, then 0.50 per started GB. */
+/** Market V2: PAID_SOURCE_MAX_BYTES, title 1-200 bytes. */
 const MAX_SOURCE_BYTES = 20_000_000_000n;
 const MAX_TITLE_BYTES = 200;
 
@@ -229,10 +229,6 @@ function parseUploadMessage(msg: string): UploadMessage {
     return body as unknown as UploadMessage;
 }
 
-export function uploadFeeUsdcMicro(sourceBytes: string): string {
-    return uploadFeeMicro(BigInt(sourceBytes)).toString();
-}
-
 function futureMs(value: string, nowMs: number, code: string): number {
     if (!DECIMAL.test(value)) throw new Error('upload_invalid');
     const expires = Number(value);
@@ -252,6 +248,7 @@ export function uploadExpiresAtMs(msg: string): number {
  * Only Stream may be funded. A configured allowlist can further restrict uploads.
  */
 export async function checkUploadMessage(near: NearClient, input: {
+    network: 'testnet' | 'mainnet';
     marketContractId: string; accountId: string; amount: string; msg: string; nowMs: number;
     profileHashAllowlist?: readonly string[] | null | 'invalid';
 }): Promise<{ jobId: string }> {
@@ -271,7 +268,8 @@ export async function checkUploadMessage(near: NearClient, input: {
     }
     ed25519Key(upload.upload_public_key, 'upload_invalid');
     futureMs(upload.upload_key_expires_at_ms, input.nowMs, 'upload_key_expired');
-    if (input.amount !== uploadFeeUsdcMicro(upload.expected_source_bytes)) throw new Error('fee_mismatch');
+    const byteFee = usesTestnetByteFee(input.network, input.marketContractId);
+    if (input.amount !== uploadFeeMicro(BigInt(upload.expected_source_bytes), byteFee).toString()) throw new Error('fee_mismatch');
 
     const [governance, beta, job] = await Promise.all([
         near.view<{ new_purchases_paused?: unknown } | null>(input.marketContractId, 'get_governance_state', {}),

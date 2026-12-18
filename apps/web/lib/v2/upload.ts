@@ -7,9 +7,10 @@
 // Every other step (preflight, intent, tus upload, heartbeat) is signed by the per-job upload key
 // and uses the Stream upload client. The job is confirmed only by `get_media_job` on chain.
 import { KeyPair, PublicKey, actions, buildDelegateAction, encodeDelegateAction } from 'near-api-js';
+import { usesTestnetByteFee } from '../../../../protocol/youtick-market-v2/upload-fee';
 import { hasTitleContent } from '../../../../protocol/paid-media-v1/title';
 import { requestDelegateApproval, type OidcEnvironment, type PopupLike } from '../near-auth/oidc';
-import { V2_MEDIA_CONFIG } from '../constants';
+import { NEAR_NETWORK, V2_MEDIA_CONFIG } from '../constants';
 import { formatUsdc, readMediaUploadProgress, type MediaJob } from '../media-publication';
 import {
     STREAM_PROFILE_HASH,
@@ -388,7 +389,8 @@ export async function authorizeV2PaidJob(input: {
             // Same job, lost or expired key: the resume path replaces the key instead of paying again.
             throw new UploadError('media_resume_required');
         }
-        const args: UploadArgs = { receiver_id: config.marketContractId, amount: mediaUploadFeeUsdc(input.expectedSourceBytes), msg };
+        const byteFee = usesTestnetByteFee(NEAR_NETWORK, config.marketContractId);
+        const args: UploadArgs = { receiver_id: config.marketContractId, amount: mediaUploadFeeUsdc(input.expectedSourceBytes, byteFee), msg };
         if (V2_MEDIA_CONFIG.profile !== 'stream') throw new UploadError('media_provider_not_ready');
         await requireStreamConfigured(deps.fetch ?? ((...request: Parameters<typeof fetch>) => fetch(...request)), config.bridgeUrl);
         const key = await deps.accessKey(session.accountId, session.publicKey);
