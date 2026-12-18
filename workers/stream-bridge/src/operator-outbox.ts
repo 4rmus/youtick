@@ -552,6 +552,10 @@ async function processOperatorOutbox(
     let record = await state.storage.transaction(async (transaction) => {
         const existing = await transaction.get<OperatorRecord>(key);
         if (existing) {
+            if (method === 'finalize_publication' && (!validOperatorOutboxRecord(key, existing)
+                || (['PENDING', 'RESERVED'].includes(existing.state) && (existing.signedTxBase64 || existing.txHash)))) {
+                throw new Error('outbox_conflict');
+            }
             if (existing.payloadSha256 !== input.payloadSha256) throw new Error('outbox_conflict');
             if (existing.method !== undefined && existing.method !== method) throw new Error('outbox_conflict');
             const normalized = normalizeOperatorRecord(existing, method);
@@ -585,14 +589,16 @@ async function processOperatorOutbox(
         if (await inspectTransaction(env, record) === 'FAILURE') throw new Error('near_finalize_failed');
         return { confirmed: false, txHash: record.txHash || null, status: 202 };
     }
-    const retrySignedPublication = method === 'finalize_publication' && record.state === 'BROADCAST';
+    if (method === 'finalize_publication' && record.state === 'CONFIRMED') throw new Error('near_finalize_pending');
+    const retrySignedPublication = method === 'finalize_publication' && ['BROADCAST', 'SIGNED'].includes(record.state);
     if (retrySignedPublication && (!record.signedTxBase64 || !record.nonce || !record.txHash)) {
         throw new Error('near_finalize_pending');
     }
-    if (record.state === 'BROADCAST' && record.txHash) {
+    if ((retrySignedPublication || record.state === 'BROADCAST') && record.txHash) {
         const status = await queryTransaction(env, record.txHash).catch(error => {
             // A throttled send can leave tx(FINAL) waiting for a transaction that never arrived.
-            if (!retrySignedPublication || !(error instanceof Error) || error.message !== 'near_finalize_pending') throw error;
+            if (!retrySignedPublication || !(error instanceof Error)
+                || !(error.cause instanceof DOMException) || error.cause.name !== 'TimeoutError') throw error;
             return 'unknown';
         });
         if (await isConfirmed()) {
@@ -602,12 +608,14 @@ async function processOperatorOutbox(
         if (status === 'failed') throw new Error('near_finalize_failed');
         if (retrySignedPublication) {
             // Only retry identical bytes after a second final publication read and an unused nonce.
-            if (status !== 'unknown') throw new Error('near_finalize_pending');
+            const age = Date.now() - record.createdAtMs;
+            if (status !== 'unknown' || age < 0 || age >= 24 * 60 * 60_000) throw new Error('near_finalize_pending');
             const signed = SignedTransaction.decode(base64Decode(record.signedTxBase64!));
             const tx = signed.transaction;
             const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(tx.encode())));
             const call = tx.actions[0]?.functionCall;
-            if (tx.signerId !== env.NEAR_OPERATOR_ACCOUNT_ID || tx.receiverId !== env.MARKET_CONTRACT_ID
+            if (bytesToBase64(signed.encode()) !== record.signedTxBase64
+                || tx.signerId !== env.NEAR_OPERATOR_ACCOUNT_ID || tx.receiverId !== env.MARKET_CONTRACT_ID
                 || tx.publicKey.toString() !== publicKey.toString() || !signed.signature.ed25519Signature
                 || !publicKey.verify(hash, Uint8Array.from(signed.signature.ed25519Signature.data))
                 || baseEncode(hash) !== record.txHash || baseEncode(Uint8Array.from(tx.blockHash)) !== record.blockHash
@@ -737,8 +745,8 @@ async function readOperatorAccessKey(
         || methodNames.some((method) => typeof method !== 'string' || !operatorOutboxMethods(env).has(method as OutboxMethod))
         || Array.from(operatorOutboxMethods(env)).some((method) => !methodNames.includes(method))
         || typeof result.nonce !== 'number'
-        || !Number.isSafeInteger(result.nonce)
-        || typeof result.block_hash !== 'string') {
+        || !Number.isSafeInteger(result.nonce) || result.nonce < 0
+        || typeof result.block_hash !== 'string' || baseDecode(result.block_hash).length !== 32) {
         throw new Error('runtime_not_configured');
     }
     return { nonce: BigInt(result.nonce), blockHash: result.block_hash };

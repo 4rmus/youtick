@@ -141,7 +141,13 @@ export async function queryTransactionForAccount(
         sender_account_id: senderAccountId,
         wait_until: 'FINAL',
     });
-    if (payload.error) return classifyNearError(payload.error);
+    if (payload.error) {
+        const cause = (payload.error as { cause?: { name?: string } }).cause?.name;
+        if (cause === 'UNKNOWN_TRANSACTION' || cause === 'TIMEOUT_ERROR') return 'unknown';
+        const status = classifyNearError(payload.error);
+        if (status === 'unknown') throw new Error('near_finalize_pending');
+        return status;
+    }
     const result = requireObject(payload.result, 'near_finalize_pending');
     const status = result.status;
     if (status && typeof status === 'object' && !Array.isArray(status) && 'Failure' in status) {
@@ -189,7 +195,9 @@ export async function readFinalPublicationById(env: Env, publicationId: string):
         }))),
     });
     const result = requireObject(payload.result, 'near_finalize_pending');
-    if (!Array.isArray(result.result)) throw new Error('near_finalize_pending');
+    if (!Array.isArray(result.result) || !result.result.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) {
+        throw new Error('near_finalize_pending');
+    }
     const raw = new TextDecoder().decode(new Uint8Array(result.result as number[]));
     if (raw === 'null') return null;
     let publication: unknown;
@@ -238,8 +246,8 @@ export async function nearRpcRaw(env: Env, method: string, params: unknown): Pro
                 signal: AbortSignal.timeout(5_000),
             },
         );
-    } catch {
-        throw new Error('near_finalize_pending');
+    } catch (cause) {
+        throw new Error('near_finalize_pending', { cause });
     }
     if (!response.ok) throw new Error('near_finalize_pending');
     try {

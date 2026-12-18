@@ -299,7 +299,8 @@ describe('Stream publication outbox', () => {
         expect(confirmed).not.toHaveProperty('signedTxBase64');
     });
 
-    it.each(['missing', 'published', 'unreadable', 'empty result', 'nonce consumed', 'RPC timeout', 'nonce race', 'changed transaction'] as const)(
+    it.each(['missing', 'published', 'unreadable', 'empty result', 'nonce consumed', 'RPC timeout', 'nonce race', 'changed transaction',
+        'interrupted write', 'extra bytes', 'bad gateway', 'conflicting status', 'malformed result', 'bad nonce', 'stale', 'confirmed'] as const)(
         'reconciles a throttled publication after a status timeout with final state %s', async outcome => {
             const state = createState();
             const control = new StreamControl(state.state, createEnv());
@@ -315,6 +316,9 @@ describe('Stream publication outbox', () => {
                 }
                 if (method === 'tx') {
                     timedOut = true;
+                    if (outcome === 'bad gateway') return new Response(null, { status: 502 });
+                    if (outcome === 'conflicting status') return Response.json({ error: { message: 'not a timeout' } });
+                    if (outcome === 'malformed result') return new Response('not json');
                     if (outcome === 'RPC timeout') return Response.json({ error: { cause: { name: 'TIMEOUT_ERROR' } } });
                     if (outcome === 'nonce race') return Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' } } });
                     throw new DOMException('Timeout', 'TimeoutError');
@@ -325,26 +329,33 @@ describe('Stream publication outbox', () => {
                     if (outcome === 'published' || (outcome === 'missing' && sent.length === 2)) return rpcResult(contractPublication(publication()));
                 }
                 const response = await rpc(url, init);
-                if (timedOut && ['nonce consumed', 'RPC timeout'].includes(outcome) && params.request_type === 'view_access_key') {
+                if (timedOut && ['nonce consumed', 'RPC timeout', 'bad nonce'].includes(outcome) && params.request_type === 'view_access_key') {
                     const data = await response.json() as { result: { nonce: number } };
-                    data.result.nonce = 11;
+                    data.result.nonce = outcome === 'bad nonce' ? -1 : 11;
                     return Response.json(data);
                 }
                 return response;
             });
             expect((await control.fetch(await finalizeRequest())).status).toBe(202);
-            if (outcome === 'changed transaction') {
-                const record = state.values.get('outbox:job-001:1:finalize') as Record<string, unknown>;
-                record.txHash = '1'.repeat(32);
+            const record = state.values.get('outbox:job-001:1:finalize') as Record<string, unknown>;
+            if (outcome === 'changed transaction') record.txHash = '1'.repeat(32);
+            if (outcome === 'interrupted write') record.state = 'SIGNED';
+            if (outcome === 'extra bytes') record.signedTxBase64 = btoa(atob(sent[0]) + 'x');
+            if (outcome === 'stale') record.createdAtMs = Date.now() - 24 * 60 * 60_000;
+            if (outcome === 'confirmed') {
+                record.state = 'CONFIRMED';
+                delete record.signedTxBase64;
             }
             const next = await control.fetch(await finalizeRequest());
-            expect(timedOut).toBe(true);
-            expect(sent).toHaveLength(outcome === 'missing' || outcome === 'nonce race' ? 2 : 1);
+            if (outcome === 'interrupted write') expect(timedOut).toBe(true);
+            expect(sent).toHaveLength(['missing', 'nonce race', 'interrupted write'].includes(outcome) ? 2 : 1);
             expect(new Set(sent).size).toBe(1);
             if (outcome === 'missing' || outcome === 'published') {
                 expect(await next.json()).toMatchObject({ finalized: true });
+            } else if (outcome !== 'confirmed') {
+                expect(state.values.get('outbox:job-001:1:finalize')).toMatchObject({ state: 'BROADCAST', signedTxBase64: record.signedTxBase64 });
             } else {
-                expect(state.values.get('outbox:job-001:1:finalize')).toMatchObject({ state: 'BROADCAST', signedTxBase64: sent[0] });
+                expect(record.state).toBe('CONFIRMED');
             }
         },
     );
