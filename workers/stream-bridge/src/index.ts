@@ -97,6 +97,7 @@ const bridgeWorker = {
                 status: 'ok',
                 service: 'stream-bridge',
                 operatorEpoch: env.NEAR_OPERATOR_KEY_EPOCH,
+                publicationRecovery: env.MEDIA_PUBLICATION_RECOVERY_SHA256,
                 mediaRuntime: isMarketV2(env) ? 'market-v2' : 'retired',
                 marketBinding: { network: env.NEAR_NETWORK, market: env.MARKET_CONTRACT_ID },
                 versionId: env.CF_VERSION_METADATA.id,

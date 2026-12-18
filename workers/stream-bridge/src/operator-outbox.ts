@@ -49,6 +49,7 @@ import {
 import { operatorObjectName } from './object-names';
 import {
     finalTicketStatus,
+    readFinalMediaJob,
     sendTransaction,
     queryTransaction,
     finalPublicationMatches,
@@ -507,13 +508,34 @@ export async function processFinalizeOutbox(
         || input.submission.generation !== 1) {
         throw new Error('operator_unauthorized');
     }
+    let published = false;
+    if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+        const { submission } = input;
+        if (env.VIDEO_ENVIRONMENT !== 'v2-testnet' || env.NEAR_NETWORK !== 'testnet'
+            || env.MARKET_CONTRACT_ID !== 'v2-market-261215.youtick-dev-v3.testnet'
+            || env.MEDIA_BRIDGE_ENABLED !== 'false' || env.MEDIA_NEW_UPLOADS_ENABLED !== 'false'
+            || env.MEDIA_PROVIDER_MUTATIONS_ENABLED !== 'false' || env.MEDIA_PLAYBACK_ISSUANCE_ENABLED !== 'false'
+            || await sha256Hex(submission.job_id) !== env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+            throw new Error('operator_unauthorized');
+        }
+        const { job } = await readFinalMediaJob(env, submission.job_id);
+        if (job.job_id !== submission.job_id || job.creator_id !== submission.creator_id
+            || job.generation !== submission.generation || job.expected_source_bytes !== submission.expected_source_bytes
+            || job.profile_id !== submission.profile_id || job.profile_config_sha256 !== submission.profile_config_sha256
+            || (job.status !== 'Authorized' && job.status !== 'Published')) throw new Error('on_chain_job_mismatch');
+        published = job.status === 'Published';
+    }
     const result = await processOperatorOutbox(
         state,
         env,
         input,
         finalizeMethod(env),
         { submission: input.submission },
-        () => finalPublicationMatches(env, input.submission),
+        async () => {
+            const confirmed = await finalPublicationMatches(env, input.submission);
+            if (published && !confirmed) throw new Error('near_finalize_pending');
+            return confirmed;
+        },
     );
     return json({ accepted: true, finalized: result.confirmed, tx_hash: result.txHash }, result.status);
 }
@@ -551,6 +573,8 @@ async function processOperatorOutbox(
     const key = `outbox:${input.idempotencyKey}`;
     let record = await state.storage.transaction(async (transaction) => {
         const existing = await transaction.get<OperatorRecord>(key);
+        if (env.MEDIA_PUBLICATION_RECOVERY_SHA256 && (method !== 'finalize_publication'
+            || !existing || !['BROADCAST', 'CONFIRMED'].includes(existing.state))) throw new Error('operator_unauthorized');
         if (existing) {
             if (method === 'finalize_publication' && (!validOperatorOutboxRecord(key, existing)
                 || (['PENDING', 'RESERVED'].includes(existing.state) && (existing.signedTxBase64 || existing.txHash)))) {
@@ -637,6 +661,7 @@ async function processOperatorOutbox(
     }
 
     if (!record.signedTxBase64) {
+        if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) throw new Error('operator_unauthorized');
         if (!record.nonce || !record.blockHash) {
             const accessKey = await readOperatorAccessKey(env, publicKey.toString());
             record = await state.storage.transaction(async (transaction) => {

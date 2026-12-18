@@ -93,7 +93,7 @@ const STREAM_WEBHOOK_API = `https://api.cloudflare.com/client/v4/accounts/${MEDI
 function fakeFetch({
     methods = OPERATOR_METHODS, receiver = MARKET_V2, quoteVersion = 1, chainId = 'testnet', bridge = {}, v3Status = 400, preview = false,
     webhook = {}, webhookStatus = 200, webhookSuccess = true, approval = {}, allowance = '1',
-    bindings = [], crons = [], retired = true, lastStage = 'DISABLED', pending = 0,
+    bindings = [], crons = [], retired = true, lastStage = 'DISABLED', pending = 0, queue = {},
 } = {}) {
     const calls = [];
     let priorRead = false;
@@ -136,7 +136,7 @@ function fakeFetch({
         if (pathname === '/v1/operations/queue-status') {
             assert.equal(init.headers.Authorization, 'Bearer ' + 'T'.repeat(64));
             assert.equal(init.redirect, 'error');
-            return jsonResponse(200, { market: MARKET_V2, epoch: '2', activeUploads: 0, unpublished: 0, unconfirmed: pending, invalid: 0 });
+            return jsonResponse(200, { market: MARKET_V2, epoch: '2', activeUploads: 0, unpublished: 0, unconfirmed: pending, invalid: 0, ...queue });
         }
         if (pathname === '/__health' && init.cache === 'no-store' && !priorRead) {
             priorRead = true;
@@ -743,4 +743,28 @@ test('only the closed transfer may move the pinned webhook and never repeats the
     hook.secret = '****';
     await assert.rejects(run(), /webhook_secret_invalid/);
     assert.equal(writes, 1);
+});
+
+test('publication recovery only enables the pinned retry on an otherwise closed Bridge', async () => {
+    const jobHash = 'e71476e7a603f2e34ac14f4d2b02165514cc13de7a6f7c8dad75dc729b66afc7';
+    const queue = { unpublished: 1, unconfirmed: 1, inspections: ['finalize_publication BROADCAST UNKNOWN'] };
+    const bridge = { stage: 'DISABLED', publicationRecovery: jobHash };
+    const receiptPath = join(await mkdtemp(join(tmpdir(), 'bridge-recovery-')), 'receipt.json');
+    const run = (options = {}, overrides = {}, record = []) => deploy({
+        mode: 'closed', streamEnabled: true, recover: true, secretPreflight: 'provider', receiptPath,
+        fetchImpl: fakeFetch({ queue, bridge, ...options }).impl, makeRunner: fakeRunner(record), ...overrides,
+    });
+    await assert.rejects(run({}, { mode: 'acceptance' }), /recovery_invalid/);
+    await assert.rejects(run({}, { transfer: true }), /recovery_invalid/);
+    await assert.rejects(run({ lastStage: 'ENABLED' }), /closed_release_required/);
+    for (const patch of [{ invalid: 1 }, { activeUploads: 2 }, { unpublished: 0 }, { unconfirmed: 2, inspections: [...queue.inspections, ...queue.inspections] },
+        { inspections: ['mark_watched BROADCAST UNKNOWN'] }, { inspections: ['finalize_publication BROADCAST FAILURE'] }]) {
+        await assert.rejects(run({ queue: { ...queue, ...patch } }), /recovery_queue/);
+    }
+    const record = [];
+    const receipt = await run({}, {}, record);
+    assert.equal(receipt.recover, true);
+    assert.ok(record[0].args.includes('MEDIA_PUBLICATION_RECOVERY_SHA256:' + jobHash));
+    assert.deepEqual(releaseVars('closed', true), { ...releaseVars('closed'), MEDIA_OPERATOR_MUTATIONS_ENABLED: 'true', MEDIA_PUBLICATION_RECOVERY_SHA256: jobHash });
+    await assert.rejects(run({ bridge: { ...bridge, publicationRecovery: null } }), /smoke_recovery/);
 });

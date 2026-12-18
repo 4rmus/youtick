@@ -21,7 +21,7 @@ on:
         description: Retire the closed predecessor separately before the first Stream deployment
         type: choice
         default: deploy
-        options: [deploy, retire-predecessor, transfer]
+        options: [deploy, retire-predecessor, transfer, recover-publication]
       mode:
         description: Keep closed, allow localhost for acceptance or add preview.youtick.net in preview mode
         type: choice
@@ -101,6 +101,9 @@ jobs:
           if [[ "$BRIDGE_OPERATION" == retire-predecessor ]]; then
             [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == false && "$SECRET_PREFLIGHT" == compare ]]
             [[ "$CONFIRMATION" == RETIRE_V2_TESTNET_PREDECESSOR_9bfe60b3-4063-4c61-a0b4-dc696268c245 ]]
+          elif [[ "$BRIDGE_OPERATION" == recover-publication ]]; then
+            [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == true && "$SECRET_PREFLIGHT" == provider ]]
+            [[ "$CONFIRMATION" == RECOVER_STREAM_PUBLICATION_e71476e7 ]]
           elif [[ "$BRIDGE_OPERATION" == transfer ]]; then
             [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == true && "$SECRET_PREFLIGHT" == provider ]]
             [[ "$CONFIRMATION" == TRANSFER_V2_TESTNET_STREAM_261215 ]]
@@ -183,12 +186,14 @@ jobs:
             worker: BRIDGE.worker, account: 'media', host: bridgeHost(), operator_key_set: process.env.OPERATOR_KEY_SET,
             stream_enabled: streamEnabled, stream_webhook_url: streamWebhookUrl(),
             stream_webhook_secret_preflight: webhookSecretPreflight(process.env.STREAM_WEBHOOK_SECRET_PREFLIGHT),
-            flags: releaseVars(process.env.RELEASE_MODE), vars: bridgeVars({ streamEnabled, mode: process.env.RELEASE_MODE }),
+            ...(process.env.BRIDGE_OPERATION === 'recover-publication' ? {
+              effects: 'Retry only the pinned Stream publication from its stored signed transaction. No new signing. Public routes stay closed.' } : {}),
+            flags: releaseVars(process.env.RELEASE_MODE, process.env.BRIDGE_OPERATION === 'recover-publication'), vars: bridgeVars({ streamEnabled, mode: process.env.RELEASE_MODE }),
           };
           if (retiring) appendFileSync(process.env.GITHUB_OUTPUT, 'health_url=https://' + PREDECESSOR.host + '/__health\n');
           else appendFileSync(process.env.GITHUB_OUTPUT, `health_url=https://${bridgeHost()}/__health\n`);
           const sums = readFileSync(`${process.env.RUNNER_TEMP}/release/SHA256SUMS`, 'utf8');
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `V2 testnet Bridge, ${process.env.RELEASE_MODE}, ${process.env.SHA} (no NEAR transaction in this workflow):\n\n` +
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `V2 testnet Bridge, ${process.env.RELEASE_MODE}, ${process.env.SHA} (no direct NEAR transaction in this workflow):\n\n` +
             '```json\n' + JSON.stringify(packet, null, 2) + '\n```\n\n```\n' + sums + '```\n');
           JS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -264,7 +269,7 @@ jobs:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: node scripts/v2-testnet-bridge-retirement.mjs
       - name: Preflight keys on chain, deploy the Bridge and smoke it
-        if: inputs.operation == 'deploy' || inputs.operation == 'transfer'
+        if: inputs.operation == 'deploy' || inputs.operation == 'transfer' || inputs.operation == 'recover-publication'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}

@@ -157,6 +157,13 @@ export class StreamControl {
         }
         if (!job) return;
         if (this.env.MEDIA_BRIDGE_ENABLED !== 'true') {
+            // Only the reviewed paid job may use its existing alarm in a recovery release.
+            if (this.env.MEDIA_PUBLICATION_RECOVERY_SHA256 && job.publication?.job_id === job.jobId
+                && ['FINALIZE_RETRY', 'FINALIZE_QUEUED'].includes(job.state) && !uploadDeadlineExpired(job)
+                && await sha256Hex(job.jobId) === this.env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+                await advanceFinalization(this.state, this.env, job);
+                return;
+            }
             await scheduleReconcile(this.state, Date.now() + RECONCILE_HEALTHY_INTERVAL_MS);
             return;
         }
