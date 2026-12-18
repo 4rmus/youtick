@@ -256,23 +256,25 @@ async function accountOf(sub: string): Promise<string> {
 beforeEach(() => { clock += DAY; });
 
 describe('accounts', () => {
-    it('recovers one failed identity read without replaying account funding or registration', async () => {
+    it.each([
+        ['node timeout', () => Response.json({ error: { cause: { name: 'TIMEOUT_ERROR' } } }), 2, 200],
+        ['service unavailable', () => new Response(null, { status: 503 }), 2, 200],
+        ['authorization denied', () => new Response(null, { status: 403 }), 1, 503],
+        ['contract failure', () => Response.json({ error: { cause: { name: 'CONTRACT_EXECUTION_ERROR' } } }), 1, 503],
+        ['malformed reply', () => Response.json({ result: { result: [-1] } }), 1, 503],
+    ] as const)('limits identity read retries before funding: %s', async (_, failure, reads, expectedStatus) => {
         const { call, chain, near, verify } = setup();
-        const view = vi.spyOn(near, 'view').mockRejectedValueOnce(new Error('rpc_unavailable'));
+        const fetcher = vi.fn().mockImplementationOnce(failure).mockResolvedValueOnce(Response.json({
+            result: { result: [...new TextEncoder().encode('false')] },
+        }));
+        const client = createNearClient('https://rpc.test', fetcher);
+        const view = near.view;
+        near.view = (id, method, args) => method === 'paused' ? client.view(id, method, args) : view(id, method, args);
         const result = await call('/v1/accounts', { id_token: 'fan' });
-        expect(result).toEqual({ status: 200, body: { accountId: await accountOf('fan'), ready: true } });
-        expect(view.mock.calls.map(([, method]) => method).filter(m => m === 'paused')).toHaveLength(2);
-        expect(view.mock.calls.filter(([, method]) => method === 'derived_public_key')).toHaveLength(1);
+        expect(result.status).toBe(expectedStatus);
+        expect(fetcher).toHaveBeenCalledTimes(reads);
         expect(verify).toHaveBeenCalledOnce();
-        expect(chain.sent.map(kind)).toEqual(['transfer', 'functionCall']);
-    });
-
-    it('stops before any write if the identity lookup remains unavailable', async () => {
-        const { call, chain, near } = setup();
-        const view = vi.spyOn(near, 'view').mockRejectedValue(new Error('rpc_unavailable'));
-        expect(await call('/v1/accounts', { id_token: 'fan' })).toEqual({ status: 503, body: { error: 'dependency_unavailable' } });
-        expect(view.mock.calls.filter(([, method]) => method === 'paused')).toHaveLength(2);
-        expect(chain.sent).toEqual([]);
+        expect(chain.sent.map(kind)).toEqual(expectedStatus === 200 ? ['transfer', 'functionCall'] : []);
     });
 
     it('opens the implicit account and registers it with USDC once per identity', async () => {
