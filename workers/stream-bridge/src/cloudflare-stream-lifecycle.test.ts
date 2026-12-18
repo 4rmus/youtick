@@ -113,6 +113,34 @@ describe('Stream admission: reservation budget and storage headroom', () => {
         expect(admitted.status).toBe(200);
     });
 
+    it('checks live Stream storage before requesting payment and leaves the slot free', async () => {
+        const run = await wired();
+        const storage = vi.fn();
+        vi.stubGlobal('fetch', storage);
+        const check = () => handler.fetch(new Request('https://bridge.youtick.net/v1/upload-preflight', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://app.youtick.net' },
+            body: JSON.stringify({ creator_id: CREATOR, job_id: 'job-001', generation: 1, expected_source_bytes: V.LENGTH }),
+        }), run.env);
+        for (const [used, limit, status] of [[7.3, 0, 503], [881, 1000, 503], [880, 1000, 200]]) {
+            storage.mockResolvedValueOnce(Response.json({ success: true,
+                result: { totalStorageMinutes: used, totalStorageMinutesLimit: limit } }));
+            const response = await check();
+            expect(response.status).toBe(status);
+            expect(await response.json()).toEqual(status === 200 ? { available: true } : { error: 'provider_admission_closed' });
+        }
+        storage.mockResolvedValueOnce(Response.json({ success: true, result: { totalStorageMinutes: 7.3 } }));
+        expect((await check()).status).toBe(503);
+        storage.mockResolvedValueOnce(new Response(null, { status: 503 }));
+        expect((await check()).status).toBe(503);
+        expect(storage).toHaveBeenCalledTimes(5);
+        for (const [url, options] of storage.mock.calls) {
+            expect(url).toBe(API + '/storage-usage');
+            expect(options.method ?? 'GET').toBe('GET');
+        }
+        expect(run.admissionState.values.size).toBe(0);
+        expect(run.operatorCalls).toHaveLength(0);
+    });
+
     it('answers reservation_budget on the public preflight of a Stream-only Market V2', async () => {
         const run = await wired({ env: { MEDIA_BRIDGE_ENABLED: 'true' } });
         await seedReservation(run);
