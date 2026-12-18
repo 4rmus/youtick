@@ -44,7 +44,8 @@ export function createRelayerClient(options: RelayerClientOptions) {
             }
             const value = await response.json().catch(() => ({})) as Record<string, unknown>;
             if (response.status === 202 && attempt < retries) {
-                await sleep(RETRY_MS);
+                // Leave room for the ten-per-minute CKD limit during a slow gate response.
+                await sleep(path === '/v1/ckd' ? RETRY_MS * Math.min(attempt + 1, 3) : RETRY_MS);
                 continue;
             }
             if (response.status === 202) throw new RelayerError('relayer_pending', 202);
@@ -70,7 +71,7 @@ export function createRelayerClient(options: RelayerClientOptions) {
         return { amountMicro: value.amountMicro, paid: true };
     }
 
-    async function requestCkd(request: Parameters<CkdRequestSubmitter>[0]): Promise<CkdGateResult> {
+    async function requestCkd(request: Pick<Parameters<CkdRequestSubmitter>[0], 'gateAccountId' | 'args'>): Promise<CkdGateResult> {
         const { value } = await post('/v1/ckd', { gate_account_id: request.gateAccountId, args: request.args });
         const result = value.result as CkdGateResult | undefined;
         if (!result || typeof result !== 'object') throw new RelayerError('relayer_failed', 200);
@@ -89,7 +90,8 @@ export function relayerSubmitter(
     options: { inviteCode?: string; onInvite?: (result: InviteResult | { error: string }) => void } = {},
 ): CkdRequestSubmitter {
     return async (request) => {
-        await client.ensureAccount(request.args.jwt);
+        const accountId = await client.ensureAccount(request.args.jwt);
+        if (accountId !== request.expectedAccountId) throw new Error('ckd_account_mismatch');
         if (options.inviteCode) {
             // An invite problem (used, expired, pending) is reported but never blocks sign-in.
             try {

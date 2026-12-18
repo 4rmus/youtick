@@ -12,6 +12,7 @@ import { loginWithNonce, type OidcEnvironment, type PopupLike } from './oidc';
 
 /** Submits `request_key` to the gate (through the relayer, which pays gas) and returns `on_ckd`'s value. */
 export type CkdRequestSubmitter = (request: {
+    expectedAccountId: string;
     gateAccountId: string;
     args: ReturnType<typeof requestKeyArgs>;
 }) => Promise<CkdGateResult>;
@@ -66,7 +67,7 @@ export async function signInWithCkd(input: CkdSignInInput): Promise<CkdSignInRes
     const claims = checkIdToken(idToken, { issuer: config.provider.issuer, clientId: config.clientId, nonce, nowS: nowS() });
     const account = await resolveNearAuthAccount(config.provider, claims, input.view);
     // Rule (a): no account_id, so the gate resolves the token's own fast-auth account.
-    const result = await input.submit({ gateAccountId, args: requestKeyArgs(idToken, ephemeral) });
+    const result = await input.submit({ expectedAccountId: account.accountId, gateAccountId, args: requestKeyArgs(idToken, ephemeral) });
     const ckdKey = createCkdDecryptor(roots)({
         network: config.network, gateAccountId, accountId: account.accountId, result, scalar: ephemeral.scalar,
     });

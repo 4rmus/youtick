@@ -48,6 +48,23 @@ describe('relayer client', () => {
     const args = { jwt: 'h.p.s', app_public_key: { pk1: 'bls12381g1:a', pk2: 'bls12381g2:b' } };
     const ckdResult = { account_id: 'a'.repeat(64), derivation_path: `v1/${'a'.repeat(64)}`, response: { big_y: 'y', big_c: 'c' } };
 
+    it('rejects a mismatched returning account before redeeming an invite or requesting a key', async () => {
+        const { fetcher, calls } = fakeFetch([[200, { ready: true, accountId: 'b'.repeat(64) }]]);
+        const submit = relayerSubmitter(createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher }), { inviteCode: 'invite' });
+        await expect(submit({ gateAccountId: 'g', args, expectedAccountId: 'a'.repeat(64) })).rejects.toThrow('ckd_account_mismatch');
+        expect(calls.map(call => call.url)).toEqual([RELAYER + '/v1/accounts']);
+    });
+
+    it('polls the same pending CKD request within the per-minute limit', async () => {
+        const pending: [number, unknown][] = Array.from({ length: 12 }, () => [202, { pending: true }]);
+        const { fetcher, calls } = fakeFetch([...pending, [200, { result: ckdResult }]]);
+        let elapsed = 0;
+        const client = createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher, sleep: async ms => { elapsed += ms; } });
+        await expect(client.requestCkd({ gateAccountId: 'g', args })).resolves.toEqual(ckdResult);
+        expect(elapsed).toBeGreaterThanOrEqual(60_000);
+        expect(new Set(calls.map(call => JSON.stringify(call))).size).toBe(1);
+    });
+
     it('opens the account, redeems the invite and requests the CKD key with the same token', async () => {
         const { fetcher, calls } = fakeFetch([
             [202, { ready: false }], [200, { accountId: 'a'.repeat(64), ready: true }],
@@ -56,7 +73,7 @@ describe('relayer client', () => {
         const onInvite = vi.fn();
         const client = createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher, sleep: async () => undefined });
         const submit = relayerSubmitter(client, { inviteCode: `yt_${'A'.repeat(24)}`, onInvite });
-        await expect(submit({ gateAccountId: 'ckd-gate.youtick.testnet', args })).resolves.toEqual(ckdResult);
+        await expect(submit({ expectedAccountId: 'a'.repeat(64), gateAccountId: 'ckd-gate.youtick.testnet', args })).resolves.toEqual(ckdResult);
         expect(calls.map((call) => call.url)).toEqual([
             `${RELAYER}/v1/accounts`, `${RELAYER}/v1/accounts`, `${RELAYER}/v1/invites/redeem`, `${RELAYER}/v1/ckd`, `${RELAYER}/v1/ckd`,
         ]);
@@ -72,7 +89,7 @@ describe('relayer client', () => {
         ]);
         const onInvite = vi.fn();
         const client = createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher, sleep: async () => undefined });
-        await expect(relayerSubmitter(client, { inviteCode: `yt_${'B'.repeat(24)}`, onInvite })({ gateAccountId: 'g', args })).resolves.toEqual(ckdResult);
+        await expect(relayerSubmitter(client, { inviteCode: `yt_${'B'.repeat(24)}`, onInvite })({ expectedAccountId: 'a'.repeat(64), gateAccountId: 'g', args })).resolves.toEqual(ckdResult);
         expect(onInvite).toHaveBeenCalledWith({ error: 'invite_already_used' });
 
         const failing = createRelayerClient({ relayerUrl: RELAYER, sleep: async () => undefined, pendingRetries: 1,
