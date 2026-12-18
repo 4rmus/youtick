@@ -27,12 +27,16 @@ export function temporaryViewFailure(error: unknown): boolean {
 }
 
 /** Only for idempotent contract views. Never retry the sign-in or checkout operation itself. */
-export async function retryView<T>(read: () => Promise<T>): Promise<T> {
+export async function retryView<T>(read: () => Promise<T>, onLimit?: () => Promise<void>): Promise<T> {
     try {
         return await read();
     } catch (error) {
-        if (!temporaryViewFailure(error)) throw error;
-        await new Promise(resolve => setTimeout(resolve, 500));
+        if (onLimit && error instanceof Error && error.message === 'near_view_http_429') {
+            await onLimit();
+        } else {
+            if (!temporaryViewFailure(error)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
         return read();
     }
 }

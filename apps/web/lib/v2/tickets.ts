@@ -1,4 +1,5 @@
 // Reads V2 tickets from the Market contract (final state) and runs the recovery scan.
+import { retryView } from '../near-view';
 import { scanTickets } from '../ticket-keys/recovery';
 import type { TicketKey } from '../ticket-keys/keys';
 
@@ -32,6 +33,30 @@ export type ViewContract = <T>(contractId: string, method: string, args: Record<
 
 const STATUSES: TicketStatus[] = ['purchased', 'watched', 'watched_in_escrow', 'refunded', 'released', 'voided'];
 const DECIMAL = /^(0|[1-9][0-9]{0,38})$/;
+
+// Keep the scan cursor on the failed key. The read proxy returns Retry-After: 60.
+export function ticketScanView(view: ViewContract, signal: AbortSignal, waiting: (limited: boolean) => void): ViewContract {
+    return (contract, method, args) => retryView(() => {
+        signal.throwIfAborted();
+        return view(contract, method, args);
+    }, async () => {
+        signal.throwIfAborted();
+        waiting(true);
+        try {
+            await new Promise<void>(resolve => {
+                const timer = setTimeout(done, 60_000);
+                function done() {
+                    clearTimeout(timer);
+                    signal.removeEventListener('abort', done);
+                    resolve();
+                }
+                signal.addEventListener('abort', done, { once: true });
+            });
+        } finally {
+            waiting(false);
+        }
+    });
+}
 
 /** Accepts only the fields this page uses, in the shapes the contract returns. */
 export function parseTicket(value: unknown, ticketId: string): MarketTicket | null {

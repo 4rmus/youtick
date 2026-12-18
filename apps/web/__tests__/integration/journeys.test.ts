@@ -133,6 +133,96 @@ async function open(path: string) {
 
 const button = (name: RegExp) => page.getByRole('button', { name });
 
+it('resumes a rate-limited library scan at the same ticket without restarting or showing an empty library', async () => {
+    await page.clock.install();
+    const reads: string[] = [];
+    await page.route('**/api/near-rpc', route => {
+        const { params } = route.request().postDataJSON();
+        if (params.method_name !== 'get_ticket') return route.fallback();
+        reads.push(JSON.parse(atob(params.args_base64)).ticket_id);
+        if (reads.length === 20) return route.fulfill({ status: 429, headers: { 'Retry-After': '60' } });
+        return route.fallback();
+    });
+    await open('/tickets');
+    await button(/Sign in with Google/).click();
+    await check(page.getByRole('status')).toContainText('one minute');
+    await check(page.getByText(/no tickets yet/)).toHaveCount(0);
+    await page.clock.fastForward(58_000);
+    expect(reads).toHaveLength(20);
+    await page.clock.fastForward(2_100);
+    await check(page.getByText(/no tickets yet/)).toBeVisible();
+    expect(reads).toHaveLength(21);
+    expect(reads[20]).toBe(reads[19]);
+    expect(new Set(reads).size).toBe(20);
+}, 15000);
+
+it('rechecks a transiently unavailable ticket before purchase without sending a duplicate order', async () => {
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await page.getByRole('checkbox').check();
+    const reads: string[] = [];
+    await page.route('**/api/near-rpc', route => {
+        const { params } = route.request().postDataJSON();
+        if (params.method_name !== 'get_ticket') return route.fallback();
+        reads.push(JSON.parse(atob(params.args_base64)).ticket_id);
+        if (reads.length === 1) {
+            ownsTicket = true;
+            return route.fulfill({ status: 502 });
+        }
+        return route.fallback();
+    });
+    await button(/Buy for 5 USDC/).click();
+    await check(page.getByText('Watch from My tickets')).toBeVisible();
+    expect(reads[1]).toBe(reads[0]);
+    expect(requests).toEqual([]);
+});
+
+it('stops a paused ownership scan when the viewer signs out', async () => {
+    await page.clock.install();
+    let reads = 0;
+    await page.route('**/api/near-rpc', route => {
+        if (route.request().postDataJSON().params.method_name !== 'get_ticket') return route.fallback();
+        reads++;
+        return route.fulfill({ status: 429 });
+    });
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await check(page.getByRole('status')).toContainText('one minute');
+    await button(/Sign out/).click();
+    await page.clock.fastForward(61_000);
+    await check(button(/Sign in with Google/)).toBeVisible();
+    expect(reads).toBe(1);
+    expect(requests).toEqual([]);
+});
+
+it.each(['USDC', 'Card'])('requires another click after a rate limit during the %s pre-payment check', async rail => {
+    await page.clock.install();
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await page.getByText(rail, { exact: true }).click();
+    await page.getByRole('checkbox').check();
+    let reads = 0;
+    await page.route('**/api/near-rpc', route => {
+        if (route.request().postDataJSON().params.method_name === 'get_ticket' && ++reads === 3) {
+            return route.fulfill({ status: 429 });
+        }
+        return route.fallback();
+    });
+    const pay = button(rail === 'Card' ? /Continue to card payment/ : /Buy for 5 USDC/);
+    const popup = rail === 'USDC' ? page.waitForEvent('popup') : null;
+    await pay.click();
+    await check(page.getByText(/resume in one minute/)).toBeVisible();
+    if (popup) await check.poll(async () => (await popup).isClosed()).toBe(true);
+    await page.clock.fastForward(61_000);
+    await check(page.getByRole('alert')).toContainText('No payment was started');
+    expect(requests).toEqual([]);
+    expect(reads).toBe(21);
+    ownsTicket = true;
+    await pay.click();
+    await check(page.getByText('Watch from My tickets')).toBeVisible();
+    expect(requests).toEqual([]);
+}, 15000);
+
 it('lets a keyboard user sign in and reach their confirmed ticket from mobile checkout', async () => {
     confirmPurchase = true;
     await open('/tickets/buy');
@@ -188,6 +278,24 @@ it('requires fresh consent if the price changes while the viewer is away', async
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     await check(button(/Buy for 6 USDC/)).toBeDisabled();
     await check(consent).not.toBeChecked();
+    expect(requests).toEqual([]);
+});
+
+it('does not open a card order with stale consent when the language changes during a read retry', async () => {
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await page.getByText('Card', { exact: true }).click();
+    await page.getByRole('checkbox').check();
+    await page.route('**/api/near-rpc', route => route.fulfill({ status: 503 }), { times: 1 });
+    const unavailable = page.waitForResponse(response => response.status() === 503);
+    await button(/Continue to card payment/).click();
+    await unavailable;
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'languages', { value: ['tr-TR'] });
+        window.dispatchEvent(new Event('languagechange'));
+    });
+    await check(page.getByRole('alert')).toContainText('Ödeme başlatılmadı');
+    await check(page.getByRole('checkbox')).not.toBeChecked();
     expect(requests).toEqual([]);
 });
 
