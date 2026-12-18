@@ -229,6 +229,24 @@ describe('fast-auth account resolution', () => {
         }]);
     });
 
+    it('retries the interrupted identity view without repeating the other provider checks', async () => {
+        const { view } = fakeView();
+        vi.mocked(view).mockRejectedValueOnce(new Error('near_view_http_502'));
+        const account = await resolveNearAuthAccount(provider, { iss: ISSUER, sub: SUB }, view);
+        expect(account.accountId).toBe('0'.repeat(64));
+        expect(vi.mocked(view).mock.calls.map(call => call[1]).sort())
+            .toEqual(['derived_public_key', 'mpc_address', 'mpc_domain_id', 'paused', 'paused']);
+    });
+
+    it('does not retry rate limits or invalid responses during sign-in', async () => {
+        for (const code of ['near_view_http_429', 'invalid_near_view_response']) {
+            const { view } = fakeView();
+            vi.mocked(view).mockRejectedValueOnce(new Error(code));
+            await expect(resolveNearAuthAccount(provider, { iss: ISSUER, sub: SUB }, view)).rejects.toThrow(code);
+            expect(vi.mocked(view).mock.calls.filter(call => call[1] === 'paused')).toHaveLength(1);
+        }
+    });
+
     it('refuses a paused or reconfigured provider and malformed keys', async () => {
         const cases: [Record<string, unknown>, string][] = [
             [{ paused: true }, 'near_auth_paused'],

@@ -14,7 +14,7 @@ import { displayPrice } from '@/lib/v2/ticket-offer';
 import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
-import { findOwnedTickets, playableStatus, readTicket, ticketPublications, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
+import { findOwnedTickets, playableStatus, readTicket, ticketPublications, ticketScanView, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
 import { DeviceLink } from './DeviceLink';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
@@ -117,11 +117,14 @@ export function MyTickets() {
     const gateIds = signedIn ? session.gateKeys.map(key => key.gateAccountId).join(',') : '';
     const queryKey = useMemo(() => ['v2Tickets', accountId, config.marketContractId, gateIds],
         [accountId, config.marketContractId, gateIds]);
+    const [readLimited, setReadLimited] = useState(false);
     const tickets = useQuery({
         queryKey,
-        queryFn: async () => {
-            const found = await findOwnedTickets(view, config.marketContractId, signedIn ? session.gateKeys : []);
-            const publications = await ticketPublications(view, config.marketContractId, found.tickets.map(({ ticket }) => ticket.publication_id));
+        retry: false,
+        queryFn: async ({ signal }) => {
+            const scan = ticketScanView(view, signal, setReadLimited);
+            const found = await findOwnedTickets(scan, config.marketContractId, signedIn ? session.gateKeys : []);
+            const publications = await ticketPublications(scan, config.marketContractId, found.tickets.map(({ ticket }) => ticket.publication_id));
             return { ...found, publications };
         },
         enabled: signedIn,
@@ -223,7 +226,9 @@ export function MyTickets() {
             <h1 className="page-heading">{title}</h1>
             <Button variant="ghost" className="min-h-11 gap-2 text-zinc-300" onClick={signOut}><LogOut className="size-4" aria-hidden="true" />{turkish ? 'Çıkış yap' : 'Sign out'}</Button>
         </div>
-        {tickets.isLoading && <p className="flex items-center gap-2 text-white/70" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{turkish ? 'Biletlerin aranıyor…' : 'Looking for your tickets…'}</p>}
+        {readLimited && <p role="status">{turkish ? 'Çok fazla sorgu yapıldı. Bilet kontrolü bir dakika içinde devam edecek.'
+            : 'Too many requests. Your ticket check will resume in one minute.'}</p>}
+        {tickets.isLoading && !readLimited && <p className="flex items-center gap-2 text-white/70" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{turkish ? 'Biletlerin aranıyor…' : 'Looking for your tickets…'}</p>}
         {tickets.isError && <p className="text-red-300" role="alert">{turkish ? 'Biletlerin yüklenemedi.' : 'Your tickets could not be loaded.'}{' '}
             <button className="min-h-11 underline" disabled={tickets.isFetching} onClick={() => void tickets.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</button>
         </p>}

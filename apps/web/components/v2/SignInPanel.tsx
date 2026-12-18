@@ -23,6 +23,10 @@ const ERRORS_TR: Record<string, string> = {
 };
 
 export function signInErrorMessage(code: string, turkish = false): string {
+    if (['dependency_unavailable', 'rpc_unavailable', 'relayer_unavailable'].includes(code)) {
+        return turkish ? 'Giriş hizmetine geçici olarak ulaşılamıyor. Biraz sonra tekrar dene.'
+            : 'Sign-in is temporarily unavailable. Please try again shortly.';
+    }
     if (turkish) return ERRORS_TR[code] ?? 'Giriş tamamlanamadı. Lütfen tekrar dene.';
     return ERRORS[code] ?? 'Sign-in did not complete. Please try again.';
 }

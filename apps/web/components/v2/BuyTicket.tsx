@@ -19,7 +19,7 @@ import { fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import { buyTicket, CheckoutError } from '@/lib/v2/purchase';
-import { checkoutTickets } from '@/lib/v2/tickets';
+import { checkoutTickets, ticketScanView } from '@/lib/v2/tickets';
 import type { Screening } from '@/lib/v2/screening-guide';
 import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
@@ -42,6 +42,7 @@ const ERRORS: Record<string, string> = {
     purchase_not_confirmed: 'The ticket has not been confirmed yet.',
     publication_unavailable: 'This screening is not on sale right now.',
     price_mismatch: 'The order did not match the screening or price. Check the updated details before paying.',
+    ticket_check_interrupted: 'No payment was started. Review your ticket and try again.',
     ticket_exists: 'Check My tickets before starting another purchase.',
     signature_expired: 'The purchase took too long. Please try again.',
     approval_rejected: 'The purchase was not approved. Please try again.',
@@ -74,6 +75,7 @@ const ERRORS_TR: Record<string, string> = {
     daily_limit_reached: 'Bugün için satışlar durdu. Yarın tekrar dene.',
     rate_limited: 'Çok fazla deneme yapıldı. Bir dakika sonra tekrar dene.',
     price_mismatch: 'Sipariş, gösterim veya fiyatla eşleşmedi. Ödemeden önce güncel bilgileri kontrol et.',
+    ticket_check_interrupted: 'Ödeme başlatılmadı. Biletini kontrol edip tekrar dene.',
     ticket_exists: 'Önce Biletlerim bölümünü kontrol et.',
     account_not_ready: 'Hesabın hazırlanıyor. Bir dakika sonra tekrar dene.',
     buyer_country_unknown: 'Bu bağlantıyla kart ödemesi yapılamıyor. VPN kullanıyorsan kapatıp tekrar dene.',
@@ -140,10 +142,22 @@ function Checkout({ publicationId, track }: {
     });
     const checkTickets = signedIn && valid && publication.data?.publication_id === publicationId
         && publication.data.availability !== 'TAKEDOWN' && state !== 'pending' && state !== 'done';
+    // A cancelled refetch may resolve with the previous result. Never pay from that result.
+    const purchaseCheck = useRef<{ popup?: Window } | null>(null);
+    const cancelCheck = useCallback(() => {
+        purchaseCheck.current?.popup?.close();
+        purchaseCheck.current = null;
+    }, []);
+    const [readLimited, setReadLimited] = useState(false);
+    const limitNotice = turkish ? 'Çok fazla sorgu yapıldı. Bilet kontrolü bir dakika içinde devam edecek.'
+        : 'Too many requests. Your ticket check will resume in one minute.';
     const ownership = useQuery({
         queryKey: ['v2CheckoutTickets', config.marketContractId, publicationId, signedIn ? session.accountId : null,
             signedIn ? session.gateKeys.map(key => key.gateAccountId) : []],
-        queryFn: () => checkoutTickets(view, config.marketContractId, signedIn ? session.gateKeys : [], publicationId!),
+        queryFn: ({ signal }) => checkoutTickets(ticketScanView(view, signal, limited => {
+            if (limited) cancelCheck();
+            setReadLimited(limited);
+        }), config.marketContractId, signedIn ? session.gateKeys : [], publicationId!),
         enabled: checkTickets, gcTime: 0, staleTime: 0, retry: false,
         // A background scan would unmount an in-progress balance top-up. Recheck on purchase instead.
         refetchOnWindowFocus: false, refetchOnReconnect: false,
@@ -163,6 +177,7 @@ function Checkout({ publicationId, track }: {
     const consentVersion = turkish ? INSTANT_ACCESS_CONSENT_VERSION_TR : INSTANT_ACCESS_CONSENT_VERSION;
     const scope = JSON.stringify([publicationId, publication.data?.generation, publication.data?.price_usdc, byCard, consentVersion]);
     const consented = accepted === scope;
+    useEffect(() => cancelCheck, [cancelCheck, session, scope]);
     // A manual retry scans at least 20 keys. Leave room for the proxy's next read window.
     const [waitingToRetry, setWaitingToRetry] = useState(false);
     useEffect(() => {
@@ -217,7 +232,7 @@ function Checkout({ publicationId, track }: {
         if (ownership.isFetching || (!ownership.data && !ownership.isError)) {
             return <ScreeningPage item={item}>
                 <SignedInBar tr={turkish} />
-                <p role="status">{turkish ? 'Biletlerin kontrol ediliyor…' : 'Checking your tickets…'}</p>
+                <p role="status">{readLimited ? limitNotice : turkish ? 'Biletlerin kontrol ediliyor…' : 'Checking your tickets…'}</p>
             </ScreeningPage>;
         }
         if (ownership.isError) {
@@ -285,11 +300,16 @@ function Checkout({ publicationId, track }: {
     const enough = remainder !== null && remainder >= 0n;
 
     /** Keep ticket indices reserved until we know no order was created. */
-    async function reserveIndex(): Promise<number> {
+    async function reserveIndex(popup?: Window): Promise<number> {
         if (!signedIn) throw new Error('checkout_failed');
         // Recheck before either payment rail in case a ticket appeared since opening the page.
+        const check = { popup };
+        purchaseCheck.current = check;
         const { data: scan } = await ownership.refetch({ throwOnError: true });
         if (!scan || scan.owned) throw new CheckoutError('ticket_exists');
+        if (check !== purchaseCheck.current) throw new CheckoutError('ticket_check_interrupted');
+        purchaseCheck.current = null;
+        if (popup?.closed) throw new CheckoutError('near_auth_login_cancelled');
         let index = scan.nextIndex;
         while (reserved.current.has(index)) index += 1;
         // A card order may skip a few keys an unpaid order holds; keep them out of later purchases.
@@ -313,7 +333,7 @@ function Checkout({ publicationId, track }: {
         setError('');
         track('approval_started');
         try {
-            const index = await reserveIndex();
+            const index = await reserveIndex(popup);
             await buyTicket({
                 config, paymentServiceUrl: config.paymentServiceUrl!, usdcContractId: NEAR_CONFIG.usdcContractId,
                 session: { accountId: session.accountId, publicKey: session.publicKey, ckdKey: session.ckdKey },
@@ -388,6 +408,7 @@ function Checkout({ publicationId, track }: {
             </p>
             <InstantAccessConsent tr={turkish} checked={consented} onChange={checked => setAccepted(checked ? scope : null)} disabled={busy} />
         </>}
+        {busy && readLimited && <p role="status">{limitNotice}</p>}
         {byCard && CARD_RAIL && cardPrice ? <CardCheckout config={config} tr={turkish} paymentServiceUrl={config.paymentServiceUrl!}
             rail={CARD_RAIL} ckdKey={session.ckdKey} device={device} publicationId={item.publication_id}
             priceLabel={cardPrice} consentVersion={consented && !waitingToRetry ? consentVersion : null} reserveIndex={reserveIndex}

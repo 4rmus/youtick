@@ -40,8 +40,12 @@ page restores the 15-second interval. Manual refetch and initial loading are sep
 Contract view calls
 use one abortable same-origin query with a 6,500ms deadline, covering response
 body delivery as well as headers. The proxy retains its existing 6,000ms budget.
-Transaction submission providers are unchanged. This is a per-contract-read
-deadline; a Discover fallback page can perform count and list reads sequentially.
+The proxy also fails over on temporary JSON-RPC errors returned with HTTP 200.
+The deadline applies per read. Sign-in and ticket scans may repeat a failed
+read once. A rate-limited scan waits for the 60-second read window, resumes
+at the same key and never continues a purchase from an earlier click.
+The browser journeys test both payment methods with a simulated clock.
+Transaction submissions are unchanged.
 
 The application requires V2 for creator and viewer operations. Tests cover the retired
 routes, Stream-only job recovery, quote and ticket checks, and rejection of former providers.

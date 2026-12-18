@@ -58,6 +58,8 @@ function outcomeFromResult(result: unknown): TxOutcome {
     return { kind: 'unknown' };
 }
 
+class TemporaryRpcError extends Error {}
+
 export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...args) => fetch(...args)): NearClient {
     async function rpc(method: string, params: unknown, timeoutMs = 10_000): Promise<{ result?: unknown; error?: unknown }> {
         let response: Response;
@@ -69,8 +71,9 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
                 signal: AbortSignal.timeout(timeoutMs),
             });
         } catch {
-            throw new Error('rpc_unavailable');
+            throw new TemporaryRpcError('rpc_unavailable');
         }
+        if (response.status === 429 || response.status >= 500) throw new TemporaryRpcError('rpc_unavailable');
         if (!response.ok) throw new Error('rpc_unavailable');
         const body = await response.json().catch(() => null) as { result?: unknown; error?: unknown } | null;
         if (!body || typeof body !== 'object') throw new Error('rpc_unavailable');
@@ -82,6 +85,9 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
         const body = await rpc('query', { ...params, finality: 'final' });
         const cause = JSON.stringify(body.error ?? (body.result as { error?: unknown } | undefined)?.error ?? '');
         if (missing?.test(cause)) return null;
+        const error = body.error as { cause?: { name?: string }; name?: string } | undefined;
+        const code = error?.cause?.name ?? error?.name;
+        if (code === 'TIMEOUT_ERROR' || code === 'INTERNAL_ERROR') throw new TemporaryRpcError('rpc_unavailable');
         if (body.error || !body.result || typeof body.result !== 'object' || 'error' in body.result) throw new Error('rpc_unavailable');
         return body.result as Record<string, unknown>;
     }
@@ -142,7 +148,16 @@ export async function fastAuthAccount(near: NearClient, provider: FastAuthProvid
 }
 
 export async function fastAuthKey(near: NearClient, provider: FastAuthProvider, sub: string): Promise<{ accountId: string; publicKey: string }> {
-    const derived = await derivedFastAuthKey((id, method, args) => near.view(id, method, args), provider, sub);
+    // Retry just the failed FINAL read, before any account, key or payment operation.
+    const derived = await derivedFastAuthKey(async (id, method, args) => {
+        try {
+            return await near.view(id, method, args);
+        } catch (error) {
+            if (!(error instanceof TemporaryRpcError)) throw error;
+            await new Promise(resolve => setTimeout(resolve, 500));
+            return near.view(id, method, args);
+        }
+    }, provider, sub);
     if (typeof derived !== 'string' || !derived.startsWith('ed25519:')) throw new Error('invalid_public_key');
     let raw: Uint8Array;
     try {

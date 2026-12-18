@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getProvider, viewContract } from '@/lib/near';
+import { temporaryViewFailure } from '@/lib/near-view';
 import { signInWithCkd } from '@/lib/near-auth/ckd-sign-in';
 import { ckdGates } from '@/lib/ticket-keys/ckd';
 import { v2Config, type V2Config } from '@/lib/v2/config';
@@ -38,6 +39,8 @@ interface V2AuthContext {
 }
 
 function errorCode(error: unknown): string {
+    if (error instanceof Error && error.message === 'near_view_http_429') return 'rate_limited';
+    if (temporaryViewFailure(error)) return 'rpc_unavailable';
     return error instanceof Error && /^[a-z_]{1,64}$/.test(error.message) ? error.message : 'sign_in_failed';
 }
 
