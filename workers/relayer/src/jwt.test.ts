@@ -45,6 +45,24 @@ describe('id_token verification', () => {
         expect(fetcher).toHaveBeenCalledTimes(2);
     });
 
+    it.each(['timeout', '503', '429'])('recovers one temporary signing key read failure (%s)', async reason => {
+        const key = await keyPair('k1');
+        const fetcher = vi.fn().mockImplementationOnce(async () => {
+            if (reason === 'timeout') throw new DOMException('timeout', 'TimeoutError');
+            return new Response(null, { status: Number(reason) });
+        }).mockResolvedValueOnce(Response.json({ keys: [key.jwk] }));
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => NOW });
+        await expect(verify(await sign(key, claims()))).resolves.toMatchObject({ iss: ISSUER });
+        expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it('bounds a persistent key service outage without accepting the token', async () => {
+        const fetcher = vi.fn().mockRejectedValue(new TypeError('network'));
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => NOW });
+        await expect(verify(await sign(await keyPair('k1'), claims()))).rejects.toThrow('jwks_unavailable');
+        expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
     it('limits forced JWKS refreshes for unknown key ids', async () => {
         const key = await keyPair('k1');
         const stranger = await keyPair('kx');

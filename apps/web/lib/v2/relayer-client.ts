@@ -70,7 +70,7 @@ export function createRelayerClient(options: RelayerClientOptions) {
         return { amountMicro: value.amountMicro, paid: true };
     }
 
-    async function requestCkd(request: Parameters<CkdRequestSubmitter>[0]): Promise<CkdGateResult> {
+    async function requestCkd(request: Pick<Parameters<CkdRequestSubmitter>[0], 'gateAccountId' | 'args'>): Promise<CkdGateResult> {
         const { value } = await post('/v1/ckd', { gate_account_id: request.gateAccountId, args: request.args });
         const result = value.result as CkdGateResult | undefined;
         if (!result || typeof result !== 'object') throw new RelayerError('relayer_failed', 200);
@@ -89,7 +89,8 @@ export function relayerSubmitter(
     options: { inviteCode?: string; onInvite?: (result: InviteResult | { error: string }) => void } = {},
 ): CkdRequestSubmitter {
     return async (request) => {
-        await client.ensureAccount(request.args.jwt);
+        const accountId = await client.ensureAccount(request.args.jwt);
+        if (accountId !== request.expectedAccountId) throw new Error('ckd_account_mismatch');
         if (options.inviteCode) {
             // An invite problem (used, expired, pending) is reported but never blocks sign-in.
             try {

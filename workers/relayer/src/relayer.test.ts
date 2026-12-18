@@ -277,6 +277,28 @@ describe('accounts', () => {
         expect(chain.sent.map(kind)).toEqual(expectedStatus === 200 ? ['transfer', 'functionCall'] : []);
     });
 
+    it('verifies returning users without resolving the same account again during an RPC outage', async () => {
+        const { call, near, chain, verify } = setup();
+        const account = await call('/v1/accounts', { id_token: 'fan' });
+        expect(account.body.ready).toBe(true);
+        const view = vi.spyOn(near, 'view').mockRejectedValue(new Error('rpc_unavailable'));
+        expect(await call('/v1/accounts', { id_token: 'fan|fresh' })).toEqual(account);
+        expect(view).not.toHaveBeenCalled();
+        expect((await call('/v1/accounts', { id_token: 'bad' })).status).toBe(401);
+        expect((await call('/v1/accounts', { id_token: 'another' })).status).toBe(503);
+        expect(verify).toHaveBeenCalledTimes(4);
+        expect(chain.sent).toHaveLength(2);
+    });
+
+    it('does not use an incomplete registration as a ready account', async () => {
+        const { call, values, near } = setup();
+        values.set('identity:' + await identityHash({ iss: ISSUER, sub: 'fan' }), {
+            accountId: await accountOf('fan'), ready: false, createdAtMs: clock,
+        });
+        vi.spyOn(near, 'view').mockRejectedValue(new Error('rpc_unavailable'));
+        expect((await call('/v1/accounts', { id_token: 'fan' })).status).toBe(503);
+    });
+
     it('opens the implicit account and registers it with USDC once per identity', async () => {
         const { call, chain } = setup();
         const accountId = await accountOf('fan');

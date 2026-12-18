@@ -103,7 +103,11 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
                 || !bytes.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
                 throw new Error('rpc_unavailable');
             }
-            return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes as number[]))) as T;
+            try {
+                return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes as number[]))) as T;
+            } catch {
+                throw new Error('rpc_unavailable');
+            }
         },
         async accountExists(accountId) {
             return (await query({ request_type: 'view_account', account_id: accountId }, /UNKNOWN_ACCOUNT|does not exist while viewing/)) !== null;

@@ -174,11 +174,6 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     const verify = deps.verify ?? verifierFor(config);
     const near = deps.near ?? createNearClient(env.NEAR_RPC_URL!);
 
-    async function verifiedAccount(token: unknown) {
-        const identity = await verify(token);
-        return { identity, identityHash: await identityHash(identity), accountId: await fastAuthAccount(near, config!.provider, identity.sub) };
-    }
-
     /**
      * A NEAR Auth approval of one delegate: the token must carry `fatxn`, the rebuilt delegate must
      * equal it byte for byte, and the delegate's nonce and height must still be usable (checks that
@@ -215,8 +210,13 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     try {
         if (url.pathname === '/v1/accounts') {
             if (!exactKeys(body, ['id_token'])) return json({ error: 'invalid_request' }, 400, cors);
-            const account = await verifiedAccount(body.id_token);
-            return forward(env, '/account', { identityHash: account.identityHash, accountId: account.accountId }, cors);
+            const identity = await verify(body.id_token);
+            const hash = await identityHash(identity);
+            // A verified returning user needs no funding or registration. Never use this shortcut for a spend.
+            const known = await forward(env, '/account/ready', { identityHash: hash }, cors);
+            if (known.status !== 404) return known;
+            const accountId = await fastAuthAccount(near, config.provider, identity.sub);
+            return await forward(env, '/account', { identityHash: hash, accountId }, cors);
         }
         if (url.pathname === '/v1/ckd') {
             const args = body.args as Record<string, unknown> | undefined;
@@ -317,9 +317,10 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             if (!exactKeys(body, ['id_token', 'code']) || typeof body.code !== 'string' || !/^yt_[A-Za-z0-9_-]{24}$/.test(body.code)) {
                 return json({ error: 'invalid_request' }, 400, cors);
             }
-            const account = await verifiedAccount(body.id_token);
+            const identity = await verify(body.id_token);
             return forward(env, '/invite/redeem', {
-                identityHash: account.identityHash, accountId: account.accountId, codeHash: await sha256Hex(body.code),
+                identityHash: await identityHash(identity), accountId: await fastAuthAccount(near, config.provider, identity.sub),
+                codeHash: await sha256Hex(body.code),
             }, cors);
         }
         return json({ error: 'not_found' }, 404, cors);
@@ -329,7 +330,7 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
         if (code === 'invalid_request') return json({ error: 'invalid_request' }, 400, cors);
         if (PURCHASE_REJECTIONS[code]) return json({ error: code }, PURCHASE_REJECTIONS[code], cors);
         if (code === 'access_key_missing') return json({ error: 'account_not_ready' }, 409, cors);
-        if (['jwks_unavailable', 'rpc_unavailable', 'provider_configuration_changed'].includes(code)) {
+        if (['jwks_unavailable', 'rpc_unavailable', 'provider_configuration_changed', 'invalid_public_key'].includes(code)) {
             return json({ error: 'dependency_unavailable' }, 503, cors);
         }
         console.error(JSON.stringify({ event: 'relayer_request_failed', path: url.pathname }));

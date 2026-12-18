@@ -179,6 +179,13 @@ export class RelayerControl {
         }
         try {
             switch (path) {
+                case '/account/ready': {
+                    const identity = requireHex64(body.identityHash);
+                    const record = await this.state.storage.get<IdentityRecord>(`identity:${identity}`);
+                    return record?.ready === true
+                        ? json({ accountId: requireHex64(record.accountId), ready: true })
+                        : json({ ready: false }, 404);
+                }
                 case '/account': return await this.ensureAccount(config, body);
                 case '/ckd': return await this.requestCkd(config, body);
                 case '/invite/create': return await this.createInvite(config, body);
