@@ -21,10 +21,10 @@ on:
         default: closed
         options: [closed, acceptance, preview]
       card_path:
-        description: off keeps the payment service's card path at 503; sandbox turns it on with the Cleeng sandbox (acceptance only)
+        description: Auto enables Cleeng Sandbox only for localhost acceptance. Choose off to disable cards.
         type: choice
-        default: 'off'
-        options: ['off', sandbox]
+        default: auto
+        options: [auto, 'off', sandbox]
       confirmation:
         description: Type DEPLOY_V2_TESTNET_ followed by the selected mode
         required: true
@@ -57,6 +57,7 @@ jobs:
       id-token: write
     outputs:
       sha: ${{ steps.authorize.outputs.sha }}
+      card_path: ${{ steps.authorize.outputs.card_path }}
     steps:
       - name: Authorize exact main source and CI before checkout
         id: authorize
@@ -71,8 +72,12 @@ jobs:
           set -euo pipefail
           [[ "$REQUESTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          [[ "$RELEASE_MODE" =~ ^(closed|acceptance|preview)$ ]]
-          [[ "$CARD_PATH" == "off" || ( "$CARD_PATH" == "sandbox" && "$RELEASE_MODE" == "acceptance" ) ]]
+          [[ "$RELEASE_MODE" =~ ^(closed|acceptance|preview)$ ]] || exit 1
+          case "$RELEASE_MODE/$CARD_PATH" in
+            acceptance/auto|acceptance/sandbox) CARD_PATH=sandbox ;;
+            closed/auto|preview/auto|closed/off|preview/off|acceptance/off) CARD_PATH=off ;;
+            *) exit 1 ;;
+          esac
           [[ "$CONFIRMATION" == "DEPLOY_V2_TESTNET_${RELEASE_MODE}" ]]
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}" > "$RUNNER_TEMP/ci.json"
           jq -e --arg sha "$REQUESTED_SHA" --arg repo "$GITHUB_REPOSITORY" '
@@ -81,6 +86,7 @@ jobs:
             .head_repository.full_name == $repo' "$RUNNER_TEMP/ci.json"
           gh api "repos/${GITHUB_REPOSITORY}/compare/${REQUESTED_SHA}...main" --jq '.status' | grep -Ex 'ahead|identical'
           printf 'sha=%s\n' "$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
+          printf 'card_path=%s\n' "$CARD_PATH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ steps.authorize.outputs.sha }}
@@ -113,7 +119,7 @@ jobs:
         env:
           SHA: ${{ steps.authorize.outputs.sha }}
           RELEASE_MODE: ${{ inputs.mode }}
-          CARD_PATH: ${{ inputs.card_path }}
+          CARD_PATH: ${{ steps.authorize.outputs.card_path }}
           READ_MODEL_D1_ID: ${{ vars.V2_READ_MODEL_D1_ID }}
           PAYMENTS_D1_ID: ${{ vars.V2_PAYMENTS_D1_ID }}
         run: |
@@ -139,7 +145,7 @@ jobs:
         env:
           SHA: ${{ steps.authorize.outputs.sha }}
           RELEASE_MODE: ${{ inputs.mode }}
-          CARD_PATH: ${{ inputs.card_path }}
+          CARD_PATH: ${{ steps.authorize.outputs.card_path }}
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs';
@@ -190,7 +196,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.prepare.outputs.sha }}
           RELEASE_MODE: ${{ inputs.mode }}
-          CARD_PATH: ${{ inputs.card_path }}
+          CARD_PATH: ${{ needs.prepare.outputs.card_path }}
         run: |
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/environments/v2-testnet" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length) > 0)'
@@ -234,13 +240,13 @@ jobs:
           VAT_SIGNER_PRIVATE_KEY: ${{ secrets.V2_VAT_SIGNER_PRIVATE_KEY }}
           REFUND_ADMIN_TOKEN: ${{ secrets.V2_REFUND_ADMIN_TOKEN }}
           # Card path only (E8.3); the release refuses missing or malformed ones when card_path is sandbox.
-          PAYMENT_OPERATOR_PRIVATE_KEY: ${{ inputs.card_path == 'sandbox' && secrets.V2_PAYMENT_OPERATOR_CARD_PRIVATE_KEY || '' }}
-          CARD_REFERENCE_SECRET: ${{ inputs.card_path == 'sandbox' && secrets.V2_CARD_REFERENCE_SECRET || '' }}
-          CLEENG_PUBLISHER_TOKEN: ${{ inputs.card_path == 'sandbox' && secrets.V2_CLEENG_PUBLISHER_TOKEN || '' }}
-          CLEENG_WEBHOOK_SECRET: ${{ inputs.card_path == 'sandbox' && secrets.V2_CLEENG_WEBHOOK_SECRET || '' }}
+          PAYMENT_OPERATOR_PRIVATE_KEY: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_PAYMENT_OPERATOR_CARD_PRIVATE_KEY || '' }}
+          CARD_REFERENCE_SECRET: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CARD_REFERENCE_SECRET || '' }}
+          CLEENG_PUBLISHER_TOKEN: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CLEENG_PUBLISHER_TOKEN || '' }}
+          CLEENG_WEBHOOK_SECRET: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CLEENG_WEBHOOK_SECRET || '' }}
           SHA: ${{ needs.prepare.outputs.sha }}
           RELEASE_MODE: ${{ inputs.mode }}
-          CARD_PATH: ${{ inputs.card_path }}
+          CARD_PATH: ${{ needs.prepare.outputs.card_path }}
         run: node scripts/v2-testnet-release.mjs deploy "$SHA" "$RUNNER_TEMP/release" "$RUNNER_TEMP/v2-testnet-workers-receipt.json" "$RELEASE_MODE" "$CARD_PATH"
       - name: Verify unrelated root origin
         run: |

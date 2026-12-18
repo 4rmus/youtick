@@ -98,9 +98,9 @@ The private key is read only by the approving commands and never printed.
 
 ## Card path
 
-Status: Sandbox only, off by default. The provider is Cleeng (merchant of record). Every card
-endpoint answers `503 card_path_disabled` unless `CARD_PATH_ENABLED` is `true` **and** a Cleeng
-sandbox configuration is complete; `CARD_PATH_ENABLED` is `false`.
+Cleeng Sandbox is enabled by default only for localhost testnet acceptance.
+Every card endpoint answers `503 card_path_disabled` unless `CARD_PATH_ENABLED`
+is `true` and the Cleeng sandbox configuration is complete.
 
 | Endpoint | Input | Output |
 |---|---|---|
@@ -215,7 +215,7 @@ An offer stays payable with its order's customer session
 after the order is cancelled; such a payment is stored as `order_not_open` with a ledger sale,
 `card-orders.mjs reconcile` reports `paid_without_ticket`, and it is refunded by hand in Cleeng.
 
-The V2 testnet release turns the path on with `card_path: sandbox` (docs/v2-testnet-runbook.md,
+The V2 testnet workflow resolves `auto` to `sandbox` in `acceptance` and `off` otherwise (docs/v2-testnet-runbook.md,
 "Card path on testnet (E8.3)"). The webhook endpoint is registered once from the owner's machine;
 the signing secret is written to a new 0600 file and never printed:
 

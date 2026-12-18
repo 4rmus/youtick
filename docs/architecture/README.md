@@ -79,7 +79,7 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
 - The Bridge operator key is a function-call key limited to
   `finalize_publication`, `suspend_sales`, `mark_watched` and
   `release_expired`.
-- Card checkout defaults off and supports the Cleeng sandbox only. The payment
+- Card checkout uses Cleeng Sandbox by default for localhost testnet acceptance only. The payment
   operator uses a separate restricted key for `issue_card_ticket` and
   `void_card_ticket` after verified provider events or imported reports.
   A key that also includes both `issue_card_upload` and `void_card_upload`
