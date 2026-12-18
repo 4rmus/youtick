@@ -51,17 +51,23 @@ export function createJwtVerifier(config: JwtVerifierConfig) {
     async function loadKeys(force: boolean): Promise<Map<string, CryptoKey>> {
         if (cache && now() - cache.fetchedAt < (force ? JWKS_FORCED_REFRESH_MS : JWKS_TTL_MS)) return cache.keys;
         // No `cache` option: before compatibility date 2024-11-11 the Workers runtime throws on it.
-        const getKeys = () => fetcher(new URL('.well-known/jwks.json', config.issuer), {
-            signal: AbortSignal.timeout(2_500),
-        }).catch(() => null);
-        let response = await getKeys();
-        if (!response || response.status === 429 || response.status >= 500) {
-            await response?.body?.cancel();
-            await new Promise(resolve => setTimeout(resolve, 300));
-            response = await getKeys();
+        async function getKeys(): Promise<{ keys?: unknown } | null> {
+            const response = await fetcher(new URL('.well-known/jwks.json', config.issuer), {
+                signal: AbortSignal.timeout(2_500),
+            }).catch(() => null);
+            if (!response) return null;
+            if (!response.ok) {
+                await response.body?.cancel().catch(() => undefined);
+                if (response.status >= 500 || (response.status === 429 && !response.headers.has('Retry-After'))) return null;
+                throw new Error('jwks_unavailable');
+            }
+            return response.json<{ keys?: unknown }>().catch(() => null);
         }
-        if (!response?.ok) throw new Error('jwks_unavailable');
-        const body = await response.json().catch(() => null) as { keys?: unknown } | null;
+        let body = await getKeys();
+        if (!body) {
+            await new Promise(resolve => setTimeout(resolve, 300));
+            body = await getKeys();
+        }
         if (!body || !Array.isArray(body.keys)) throw new Error('jwks_unavailable');
         const keys = new Map<string, CryptoKey>();
         for (const jwk of body.keys as Jwk[]) {

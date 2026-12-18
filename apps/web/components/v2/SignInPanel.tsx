@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 
 const ERRORS: Record<string, string> = {
+    ckd_already_requested: 'This sign-in request has ended. Please sign in again.',
     popup_blocked: 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.',
     near_auth_login_cancelled: 'Sign-in was cancelled.',
     near_auth_access_denied: 'Sign-in was declined.',
@@ -14,6 +15,7 @@ const ERRORS: Record<string, string> = {
 };
 
 const ERRORS_TR: Record<string, string> = {
+    ckd_already_requested: 'Bu giriş isteği sona erdi. Lütfen yeniden giriş yap.',
     popup_blocked: 'Giriş penceresi engellendi. Açılır pencerelere izin verip tekrar dene.',
     near_auth_login_cancelled: 'Giriş iptal edildi.',
     near_auth_access_denied: 'Giriş onaylanmadı.',

@@ -44,7 +44,8 @@ export function createRelayerClient(options: RelayerClientOptions) {
             }
             const value = await response.json().catch(() => ({})) as Record<string, unknown>;
             if (response.status === 202 && attempt < retries) {
-                await sleep(RETRY_MS);
+                // Leave room for the ten-per-minute CKD limit during a slow gate response.
+                await sleep(path === '/v1/ckd' ? RETRY_MS * Math.min(attempt + 1, 3) : RETRY_MS);
                 continue;
             }
             if (response.status === 202) throw new RelayerError('relayer_pending', 202);

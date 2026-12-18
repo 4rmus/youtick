@@ -34,11 +34,13 @@ nothing is signed unless `RELAYER_MUTATIONS_ENABLED=true`.
   - The storage deposit is capped (`MAX_STORAGE_DEPOSIT_YOCTO`).
   - Invite amounts come from a fixed list.
 - **Identity.** Records use `sha256("youtick-relayer-identity|iss|sub")`, never the raw subject.
-  - A CKD transaction contains the id_token, so it is kept only until it settles.
-  - After that, only a replay marker for its nonce stays.
+  - After token verification, a ready account can be looked up by its identity hash.
+    The browser checks the returned ID against its independent derivation before requesting
+    CKD or redeeming an invite. New and incomplete registrations still verify the provider.
+    Purchases and invite credits always require their own full checks.
 - **Outbox.** All transactions go through one Durable Object (`RelayerControl`).
-  - Reserving the nonce, signing and broadcasting happen under one lock, and the signed
-    transaction is saved before it is sent.
+  - Reserving the nonce, signing and broadcasting happen under one lock. Before sending,
+    the relayer saves signed bytes for recoverable transfers and only transaction metadata for CKD.
   - Afterwards a record changes only on evidence:
     - a final status from `tx`;
     - a resend rejected because the block hash expired;
@@ -46,15 +48,18 @@ nothing is signed unless `RELAYER_MUTATIONS_ENABLED=true`.
       landing window is over.
   - Any other RPC error or timeout is `unknown` and is never read as "did not happen".
   - **Recovery per operation:**
-    - CKD requests are signed again; that costs only gas.
+    - After a pending CKD response the client polls the original transaction by repeating
+      the same authenticated request. It backs off after each 202. No new CKD transaction
+      is signed during polling.
     - Account funding and USDC registration are signed again only if the chain shows the effect is
       missing.
     - An invite `ft_transfer` is never signed a second time. It becomes `STUCK`
       (`tx_needs_review`) until someone checks the chain.
   - A code goes back to `open` only after a final on-chain `Failure` of its own transaction.
-- **CKD records.** A CKD transaction contains the id_token, so its record is replaced by a replay
-  marker once it settles or fails. An alarm strips the signed transaction from records older than
-  10 minutes.
+- **CKD records.** Concurrent requests for the same nonce share one attempt. A poll can
+  collect the encrypted result once. Neither the signed CKD request nor its result is saved
+  in new records. Cleanup waits ten minutes before retiring an abandoned request. The replay
+  marker retains the transaction hash after delivery, failure or expiry. It does not prove delivery.
 - **Rate limit.** `RELAYER_RATE_LIMITER` limits `/v1/*` per IP. The daily caps alone could still
   be used up by throwaway identities.
 - **Purchases.**

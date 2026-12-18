@@ -26,7 +26,7 @@ const DEVICE_EFFECT_SLACK_MS = 5 * 60 * 1000;
 const RESEND_AFTER_MS = 30 * 1000;
 /** After this, a transaction the chain reports as unknown, with its nonce passed, did not land. */
 const LANDING_WINDOW_MS = 3 * 60 * 1000;
-/** CKD records hold the id_token inside the signed transaction; it is stripped after this. */
+/** Give the authenticated browser time to collect its CKD result before alarm cleanup. */
 const CKD_RECORD_TTL_MS = 10 * 60 * 1000;
 /** A purchase still waiting for its fast-auth signature after this needs a new approval. */
 const SIGN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -44,7 +44,7 @@ interface TxRecord {
     receiverId: string;
     nonce: string;
     blockHash: string;
-    /** Removed once the transaction can no longer be resent usefully (CKD: after the TTL). */
+    /** Absent on new CKD records. Older records may contain signed bytes until cleanup. */
     signedTxBase64?: string;
     txHash: string;
     value?: string | null;
@@ -122,12 +122,13 @@ type Action = ReturnType<typeof actions.transfer>;
 
 /**
  * How a transaction that may not have landed is recovered.
- * - `resign`: signing again is harmless (CKD request: gas only).
+ * - `poll`: only look up the original hash (CKD).
+ * - `resign`: the original approval is still required.
  * - `check`: sign again only if `effectDone` shows the effect is missing on chain.
  * - `manual`: never sign again automatically (money transfers without an on-chain check).
  */
 interface SubmitPolicy {
-    recovery: 'resign' | 'check' | 'manual';
+    recovery: 'poll' | 'resign' | 'check' | 'manual';
     effectDone?: () => Promise<boolean>;
     /** False once signing again could only fail on chain (an expired signature inside the call): the record fails instead. */
     canResign?: () => boolean;
@@ -156,6 +157,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export class RelayerControl {
+    private readonly activeCkd = new Set<string>();
     private lock: Promise<unknown> = Promise.resolve();
     private readonly near: NearClient;
     private readonly now: () => number;
@@ -230,22 +232,17 @@ export class RelayerControl {
         let pending = false;
         for (const [key, record] of await this.state.storage.list<TxRecord>({ prefix: 'tx:ckd:' })) {
             const nonce = key.slice('tx:ckd:'.length);
-            if (record.state !== 'BROADCAST') {
-                await this.finishCkd(nonce, record);
+            if (this.activeCkd.has(nonce) || this.now() - record.createdAtMs < CKD_RECORD_TTL_MS) {
+                pending = true;
                 continue;
             }
-            if (config) {
-                const outcome = await this.near.txStatus(record.txHash, config.accountId);
-                if (outcome.kind === 'success' || outcome.kind === 'failed') {
-                    await this.finishCkd(nonce, record);
-                    continue;
-                }
+            // Expiry ends collection, not proof of success. Preserve the hash even for unknown outcomes.
+            this.activeCkd.add(nonce);
+            try {
+                await this.finishCkd(nonce, record);
+            } finally {
+                this.activeCkd.delete(nonce);
             }
-            if (this.now() - record.createdAtMs > CKD_RECORD_TTL_MS && record.signedTxBase64) {
-                const { signedTxBase64: _drop, ...rest } = record;
-                await this.state.storage.put(key, rest);
-            }
-            pending = true;
         }
         for (const [key, record] of await this.state.storage.list<PurchaseRecord>({ prefix: 'purchase:' })) {
             const id = key.slice('purchase:'.length);
@@ -345,9 +342,24 @@ export class RelayerControl {
         const args = body.args;
         if (typeof gate !== 'string' || !config.ckdGates.includes(gate) || typeof nonce !== 'string'
             || !/^[A-Za-z0-9_-]{43}$/.test(nonce) || !args || typeof args !== 'object') throw new Error('invalid_request');
+        // Serialize just this nonce, without holding the signing lock while waiting for MPC.
+        if (this.activeCkd.has(nonce)) return json({ pending: true }, 202);
+        this.activeCkd.add(nonce);
+        try {
+            return await this.collectCkd(config, identity, gate, nonce, args);
+        } finally {
+            this.activeCkd.delete(nonce);
+        }
+    }
+
+    private async collectCkd(config: RelayerConfig, identity: string, gate: string, nonce: string, args: object): Promise<Response> {
         const key = `tx:ckd:${nonce}`;
         await this.state.storage.transaction(async (txn) => {
-            if (await txn.get(key)) return;
+            const existing = await txn.get<TxRecord>(key);
+            if (existing) {
+                if (this.now() - existing.createdAtMs >= CKD_RECORD_TTL_MS) throw new Error('ckd_already_requested');
+                return;
+            }
             if (await txn.get(`ckd-done:${nonce}`)) throw new Error('ckd_already_requested');
             const day = this.day();
             const identityKey = `count:${day}:ckd:${identity}`;
@@ -360,7 +372,7 @@ export class RelayerControl {
         let result: { done: true; value: string | null } | { done: false };
         try {
             result = await this.submit(config, key, gate, `ckd|${gate}|${JSON.stringify(args)}`,
-                () => [actions.functionCall('request_key', args as Record<string, unknown>, CKD_GAS, 0n)], { recovery: 'resign' });
+                () => [actions.functionCall('request_key', args as Record<string, unknown>, CKD_GAS, 0n)], { recovery: 'poll' });
         } catch (error) {
             if (error instanceof Error && error.message === 'tx_failed') await this.finishCkd(nonce);
             throw error;
@@ -374,12 +386,12 @@ export class RelayerControl {
         }
     }
 
-    /** Replaces a CKD record (which carries the id_token) with a replay marker. */
+    /** Keep only the replay marker after delivery, rejection or expiry. */
     private async finishCkd(nonce: string, record?: TxRecord): Promise<void> {
         await this.state.storage.transaction(async (txn) => {
             const current = await txn.get<TxRecord>(`tx:ckd:${nonce}`);
-            if (record && current && current.txHash !== record.txHash) return;
-            await txn.put(`ckd-done:${nonce}`, { atMs: this.now(), txHash: current?.txHash ?? null });
+            if (!current || (record && current.txHash !== record.txHash)) return;
+            await txn.put(`ckd-done:${nonce}`, { atMs: this.now(), txHash: current.txHash });
             await txn.delete(`tx:ckd:${nonce}`);
         });
     }
@@ -800,7 +812,7 @@ export class RelayerControl {
             const outcome = await this.near.txStatus(record.txHash, config.accountId);
             record = await this.withLock(() => this.reconcile(config, key, record, outcome, build, policy));
             if (record.state !== 'BROADCAST') continue;
-            if (attempt >= POLL_DELAYS_MS.length) return { done: false };
+            if (policy.recovery === 'poll' || attempt >= POLL_DELAYS_MS.length) return { done: false };
             await this.sleep(POLL_DELAYS_MS[attempt]);
         }
     }
@@ -811,7 +823,7 @@ export class RelayerControl {
         const current = await this.state.storage.get<TxRecord>(key);
         if (!current || current.txHash !== record.txHash || current.state !== 'BROADCAST') return current ?? record;
         if (outcome.kind === 'success' || outcome.kind === 'failed') return this.settle(key, current, outcome);
-        if (this.now() - current.broadcastAtMs < RESEND_AFTER_MS) return current;
+        if (policy.recovery === 'poll' || this.now() - current.broadcastAtMs < RESEND_AFTER_MS) return current;
 
         const accessKey = await this.near.accessKey(config.accountId, config.publicKey);
         if (accessKey.nonce < BigInt(current.nonce)) {
@@ -838,6 +850,8 @@ export class RelayerControl {
 
     private async settle(key: string, current: TxRecord, outcome: { kind: 'success'; value: string | null } | { kind: 'failed' }): Promise<TxRecord> {
         const next: TxRecord = outcome.kind === 'success' ? { ...current, state: 'SUCCESS', value: outcome.value } : { ...current, state: 'FAILED' };
+        // A receipt id is not the encrypted gate result. Only the waiting request may consume it.
+        if (key.startsWith('tx:ckd:')) return outcome.kind === 'success' && !outcome.value ? current : next;
         await this.state.storage.put(key, next);
         return next;
     }
@@ -864,14 +878,15 @@ export class RelayerControl {
             await this.state.storage.put('relayer:last-nonce', String(nonce));
             const transaction = createTransaction(config.accountId, publicKey, receiverId, nonce, build(), baseDecode(accessKey.blockHash));
             const signed = await signer.signTransaction(transaction);
+            const signedTxBase64 = bytesToBase64(signed.signedTransaction.encode());
             let record: TxRecord = {
                 state: 'BROADCAST', payloadSha256, receiverId, nonce: String(nonce), blockHash: accessKey.blockHash,
-                signedTxBase64: bytesToBase64(signed.signedTransaction.encode()), txHash: baseEncode(signed.txHash),
+                ...(key.startsWith('tx:ckd:') ? {} : { signedTxBase64 }), txHash: baseEncode(signed.txHash),
                 createdAtMs: this.now(), broadcastAtMs: this.now(),
             };
-            // Stored before sending: a lost response leads to reconciliation, never a blind second signature.
+            // CKD retains the hash for polling, never the signed bytes containing the identity token.
             await this.state.storage.put(key, record);
-            const outcome = await this.near.sendTx(record.signedTxBase64!);
+            const outcome = await this.near.sendTx(signedTxBase64);
             // A brand-new transaction rejected for its nonce or block hash was never accepted: sign once more.
             if ((outcome.kind === 'invalid_nonce' || outcome.kind === 'expired') && attempt === 0) continue;
             if (outcome.kind === 'success' || outcome.kind === 'failed') record = await this.settle(key, record, outcome);

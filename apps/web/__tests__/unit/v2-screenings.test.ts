@@ -210,5 +210,7 @@ it('formats the displayed card amount for the Turkish ticket holder', () => {
 it('explains temporary sign-in failures in both languages without exposing backend details', () => {
     expect(signInErrorMessage('dependency_unavailable', true)).toContain('geçici');
     expect(signInErrorMessage('rpc_unavailable')).toContain('temporarily');
+    expect(signInErrorMessage('ckd_already_requested', true)).toContain('yeniden giriş');
+    expect(signInErrorMessage('ckd_already_requested')).toContain('sign in again');
     expect(signInErrorMessage('raw private error')).not.toContain('private');
 });

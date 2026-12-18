@@ -321,6 +321,14 @@ describe('accounts', () => {
         expect(await call('/v1/accounts', { id_token: 'c' })).toEqual({ status: 429, body: { error: 'daily_limit_reached' } });
     });
 
+    it('fails closed before identity or spending when the limiter is unavailable', async () => {
+        const { env, call, verify, chain } = setup();
+        env.RELAYER_RATE_LIMITER = { limit: async () => { throw new Error('unavailable'); } } as unknown as RateLimit;
+        expect(await call('/v1/accounts', { id_token: 'fan' })).toEqual({ status: 503, body: { error: 'dependency_unavailable' } });
+        expect(verify).not.toHaveBeenCalled();
+        expect(chain.sent).toEqual([]);
+    });
+
     it('applies the per-IP limiter when it is bound', async () => {
         const { env, call } = setup();
         const limit = vi.fn(async () => ({ success: false }));
@@ -347,6 +355,72 @@ describe('CKD requests', () => {
         const nonce = await ckdGateNonce(gate, PK1, PK2);
         return { gate_account_id: gate, args: { jwt: `${sub}|${nonce}`, app_public_key: { pk1: PK1, pk2: PK2 } } };
     }
+
+    it('delivers one pending CKD result when a shared alarm runs before the browser poll', async () => {
+        const { call, chain, alarm, values } = setup();
+        const body = await ckdBody('fan');
+        chain.statusUnavailable = true;
+        expect((await call('/v1/ckd', body)).status).toBe(202);
+        const pending = [...values.entries()].find(([key]) => key.startsWith('tx:ckd:'))![1];
+        chain.statusUnavailable = false;
+        clock += 3000;
+        await alarm();
+        expect(await call('/v1/ckd', body)).toEqual({ status: 200, body: { result: chain.ckdValue } });
+        expect(await call('/v1/ckd', body)).toEqual({ status: 409, body: { error: 'ckd_already_requested' } });
+        expect(pending).not.toHaveProperty('signedTxBase64');
+        expect(pending).not.toHaveProperty('value');
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('keeps overlapping CKD requests single-use without charging the daily limit twice', async () => {
+        const { call, chain, values } = setup();
+        const body = await ckdBody('fan');
+        const results = await Promise.all([call('/v1/ckd', body), call('/v1/ckd', body)]);
+        expect(results.map(r => r.status).sort()).toEqual([200, 202]);
+        expect(results.filter(r => r.body.result)).toHaveLength(1);
+        expect(chain.sent).toHaveLength(1);
+        expect([...values.entries()].filter(([k]) => k.startsWith('count:') && k.includes(':ckd')).map(([, v]) => v))
+            .toEqual(['1', '1']);
+        expect((await call('/v1/ckd', body)).status).toBe(409);
+    });
+
+    it('waits for the gate result instead of consuming a receipt id as an empty CKD response', async () => {
+        const { call, chain, near } = setup();
+        const body = await ckdBody('fan');
+        const status = near.txStatus;
+        near.txStatus = async () => ({ kind: 'success', value: null });
+        expect((await call('/v1/ckd', body)).status).toBe(202);
+        near.txStatus = status;
+        expect((await call('/v1/ckd', body)).body.result).toEqual(chain.ckdValue);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('does not sign a second CKD request after the landing window or accept another identity', async () => {
+        const { call, chain } = setup();
+        const body = await ckdBody('fan');
+        chain.dropSends = true;
+        expect((await call('/v1/ckd', body)).status).toBe(202);
+        expect((await call('/v1/ckd', await ckdBody('other'))).status).toBe(409);
+        clock += 4 * 60_000;
+        chain.keyNonce += 2n;
+        expect((await call('/v1/ckd', body)).status).toBe(202);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('expires an abandoned CKD lookup without polling forever or allowing another send', async () => {
+        const { call, chain, alarm, near, values } = setup();
+        const body = await ckdBody('fan');
+        chain.dropSends = true;
+        expect((await call('/v1/ckd', body)).status).toBe(202);
+        const status = vi.spyOn(near, 'txStatus');
+        clock += 10 * 60_000;
+        await alarm();
+        expect(status).not.toHaveBeenCalled();
+        expect((await call('/v1/ckd', body)).status).toBe(409);
+        expect(chain.sent).toHaveLength(1);
+        const marker = [...values.entries()].find(([key]) => key.startsWith('ckd-done:'));
+        expect(marker?.[1]).toMatchObject({ txHash: chain.sent[0].hash });
+    });
 
     it('submits request_key to the gate and returns the on_ckd value once', async () => {
         const { call, chain, values } = setup();
@@ -1051,14 +1125,13 @@ describe('transaction outbox', () => {
         const pk1 = `bls12381g1:${'4'.repeat(66)}`;
         const pending = await ckdGateNonce(GATE, pk1, PK2);
         expect((await call('/v1/ckd', { gate_account_id: GATE, args: { jwt: `fan|${pending}`, app_public_key: { pk1, pk2: PK2 } } })).status).toBe(202);
-        expect((values.get(`tx:ckd:${pending}`) as Record<string, unknown>).signedTxBase64).toBeTruthy();
+        const legacy = values.get(`tx:ckd:${pending}`) as Record<string, unknown>;
+        expect(legacy.signedTxBase64).toBeUndefined();
+        values.set(`tx:ckd:${pending}`, { ...legacy, signedTxBase64: 'old-fixture' });
         clock += 11 * 60_000;
         await control.alarm();
-        expect((values.get(`tx:ckd:${pending}`) as Record<string, unknown>).signedTxBase64).toBeUndefined();
-        chain.statusUnavailable = false;
-        await control.alarm();
         expect(values.has(`tx:ckd:${pending}`)).toBe(false);
-        expect(values.has(`ckd-done:${pending}`)).toBe(true);
+        expect(values.get(`ckd-done:${pending}`)).toEqual({ atMs: clock, txHash: legacy.txHash });
     });
 
     it('stores no raw subject or id_token outside in-flight CKD transactions', async () => {

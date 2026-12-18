@@ -55,6 +55,16 @@ describe('relayer client', () => {
         expect(calls.map(call => call.url)).toEqual([RELAYER + '/v1/accounts']);
     });
 
+    it('polls the same pending CKD request within the per-minute limit', async () => {
+        const pending: [number, unknown][] = Array.from({ length: 12 }, () => [202, { pending: true }]);
+        const { fetcher, calls } = fakeFetch([...pending, [200, { result: ckdResult }]]);
+        let elapsed = 0;
+        const client = createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher, sleep: async ms => { elapsed += ms; } });
+        await expect(client.requestCkd({ gateAccountId: 'g', args })).resolves.toEqual(ckdResult);
+        expect(elapsed).toBeGreaterThanOrEqual(60_000);
+        expect(new Set(calls.map(call => JSON.stringify(call))).size).toBe(1);
+    });
+
     it('opens the account, redeems the invite and requests the CKD key with the same token', async () => {
         const { fetcher, calls } = fakeFetch([
             [202, { ready: false }], [200, { accountId: 'a'.repeat(64), ready: true }],

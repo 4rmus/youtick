@@ -160,8 +160,12 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, cors);
     if (env.RELAYER_RATE_LIMITER) {
         const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-        if (!(await env.RELAYER_RATE_LIMITER.limit({ key: `${url.pathname}:ip:${ip}` })).success) {
-            return json({ error: 'rate_limited' }, 429, cors);
+        try {
+            if (!(await env.RELAYER_RATE_LIMITER.limit({ key: `${url.pathname}:ip:${ip}` })).success) {
+                return json({ error: 'rate_limited' }, 429, cors);
+            }
+        } catch {
+            return json({ error: 'dependency_unavailable' }, 503, cors);
         }
     }
 

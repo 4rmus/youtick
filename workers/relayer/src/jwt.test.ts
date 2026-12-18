@@ -56,6 +56,17 @@ describe('id_token verification', () => {
         expect(fetcher).toHaveBeenCalledTimes(2);
     });
 
+    it('recovers a timeout during signing key body delivery', async () => {
+        const key = await keyPair('k1');
+        const interrupted = new ReadableStream({ start(controller) {
+            controller.error(new DOMException('timeout', 'TimeoutError'));
+        } });
+        const fetcher = vi.fn().mockResolvedValueOnce(new Response(interrupted)).mockResolvedValueOnce(Response.json({ keys: [key.jwk] }));
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => NOW });
+        await expect(verify(await sign(key, claims()))).resolves.toMatchObject({ iss: ISSUER });
+        expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
     it('bounds a persistent key service outage without accepting the token', async () => {
         const fetcher = vi.fn().mockRejectedValue(new TypeError('network'));
         const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => NOW });
