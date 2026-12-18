@@ -191,7 +191,7 @@ export async function readFinalPublicationById(env: Env, publicationId: string):
     const result = requireObject(payload.result, 'near_finalize_pending');
     if (!Array.isArray(result.result)) throw new Error('near_finalize_pending');
     const raw = new TextDecoder().decode(new Uint8Array(result.result as number[]));
-    if (!raw || raw === 'null') return null;
+    if (raw === 'null') return null;
     let publication: unknown;
     try {
         publication = JSON.parse(raw);

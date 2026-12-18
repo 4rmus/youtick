@@ -299,6 +299,52 @@ describe('Stream publication outbox', () => {
         expect(confirmed).not.toHaveProperty('signedTxBase64');
     });
 
+    it.each(['missing', 'published', 'unreadable', 'empty result', 'nonce consumed', 'RPC timeout', 'nonce race'] as const)(
+        'reconciles a throttled publication after a status timeout with final state %s', async outcome => {
+            const state = createState();
+            const control = new StreamControl(state.state, createEnv());
+            const sent: string[] = [];
+            let timedOut = false;
+            const rpc = operatorRpc();
+            vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+                const { method, params } = JSON.parse(String(init?.body));
+                if (method === 'send_tx') {
+                    sent.push(params.signed_tx_base64);
+                    if (sent.length === 1) return new Response(null, { status: 429 });
+                    if (outcome === 'nonce race') return Response.json({ error: { cause: { name: 'InvalidNonce' } } });
+                }
+                if (method === 'tx') {
+                    timedOut = true;
+                    if (outcome === 'RPC timeout') return Response.json({ error: { cause: { name: 'TIMEOUT_ERROR' } } });
+                    if (outcome === 'nonce race') return Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' } } });
+                    throw new DOMException('Timeout', 'TimeoutError');
+                }
+                if (timedOut && params.method_name === 'get_publication') {
+                    if (outcome === 'unreadable') return new Response(null, { status: 503 });
+                    if (outcome === 'empty result') return Response.json({ result: { result: [] } });
+                    if (outcome === 'published' || (outcome === 'missing' && sent.length === 2)) return rpcResult(contractPublication(publication()));
+                }
+                const response = await rpc(url, init);
+                if (timedOut && ['nonce consumed', 'RPC timeout'].includes(outcome) && params.request_type === 'view_access_key') {
+                    const data = await response.json() as { result: { nonce: number } };
+                    data.result.nonce = 11;
+                    return Response.json(data);
+                }
+                return response;
+            });
+            expect((await control.fetch(await finalizeRequest())).status).toBe(202);
+            const next = await control.fetch(await finalizeRequest());
+            expect(timedOut).toBe(true);
+            expect(sent).toHaveLength(outcome === 'missing' || outcome === 'nonce race' ? 2 : 1);
+            expect(new Set(sent).size).toBe(1);
+            if (outcome === 'missing' || outcome === 'published') {
+                expect(await next.json()).toMatchObject({ finalized: true });
+            } else {
+                expect(state.values.get('outbox:job-001:1:finalize')).toMatchObject({ state: 'BROADCAST', signedTxBase64: sent[0] });
+            }
+        },
+    );
+
     it('rejects another sales suspension before creating an operator outbox', async () => {
         const testState = createState();
         const rpc = operatorRpc();

@@ -584,14 +584,27 @@ async function processOperatorOutbox(
         if (await inspectTransaction(env, record) === 'FAILURE') throw new Error('near_finalize_failed');
         return { confirmed: false, txHash: record.txHash || null, status: 202 };
     }
+    const retrySignedPublication = method === 'finalize_publication' && record.state === 'BROADCAST';
+    if (retrySignedPublication && (!record.signedTxBase64 || !record.nonce || !record.txHash)) {
+        throw new Error('near_finalize_pending');
+    }
     if (record.state === 'BROADCAST' && record.txHash) {
-        const status = await queryTransaction(env, record.txHash);
+        const status = await queryTransaction(env, record.txHash).catch(error => {
+            // A throttled send can leave tx(FINAL) waiting for a transaction that never arrived.
+            if (!retrySignedPublication || !(error instanceof Error) || error.message !== 'near_finalize_pending') throw error;
+            return 'unknown';
+        });
         if (await isConfirmed()) {
             record = await persistConfirmedOperatorRecord(state, env, key, record);
             return { confirmed: true, txHash: record.txHash || null, status: 200 };
         }
         if (status === 'failed') throw new Error('near_finalize_failed');
-        if (status === 'invalid_nonce') {
+        if (retrySignedPublication) {
+            // Only retry identical bytes after a second final publication read and an unused nonce.
+            if (status !== 'unknown') throw new Error('near_finalize_pending');
+            const accessKey = await readOperatorAccessKey(env, publicKey.toString());
+            if (accessKey.nonce >= BigInt(record.nonce!)) throw new Error('near_finalize_pending');
+        } else if (status === 'invalid_nonce') {
             record = clearSignedTransaction(record);
             await state.storage.put(key, record);
         }
@@ -675,6 +688,7 @@ async function processOperatorOutbox(
     }
     if (broadcast === 'failed') throw new Error('near_finalize_failed');
     if (broadcast === 'invalid_nonce') {
+        if (retrySignedPublication) throw new Error('near_finalize_pending');
         await state.storage.put(key, clearSignedTransaction(record));
     }
     if (broadcast !== 'invalid_nonce' && record.nonce) {
