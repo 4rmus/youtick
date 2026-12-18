@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, Clapperboard, CloudUpload, FileVideo, Loader2 } from 'lucide-react';
+import { usesTestnetByteFee } from '../../../../protocol/youtick-market-v2/upload-fee';
 import artistPhoto from '@/components/landing/media/artist.jpg';
 import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
@@ -278,14 +279,15 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: session.accountId }),
     });
     const source = file && validateMediaSourceFile(file);
-    const fee = file && source?.ok ? mediaUploadFeeUsdc(file.size) : null;
+    const byteFee = !byCard && usesTestnetByteFee(NEAR_NETWORK, config.marketContractId);
+    const fee = file && source?.ok ? mediaUploadFeeUsdc(file.size, byteFee) : null;
     const availableBalance = balance.isError ? undefined : balance.data;
     const enough = fee !== null && availableBalance !== undefined && BigInt(availableBalance) >= BigInt(fee);
     const usdc = (micro: string) => tr ? formatUsdc(micro).replace('.', ',') : formatUsdc(micro);
     const priceUsdc = studioPrice(price);
     const titleBytes = new TextEncoder().encode(title.trim()).length;
     const titleValid = validUploadTitle(title);
-    const cardPrice = fee && cardPriceLabel(fee);
+    const cardPrice = byCard && fee && cardPriceLabel(fee);
     const ready = recovery === 'new' && (byCard ? !!cardPrice : enough) && titleValid && priceUsdc !== null;
 
     const fail = useCallback((reason: unknown, feePaid = false) => {
@@ -728,7 +730,10 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                         <dt>{tr ? 'Yükleme ücreti' : 'Upload fee'}</dt><dd className="text-xl font-semibold">{resumable ? (tr ? 'Ödendi' : 'Paid') : byCard && cardPrice ? displayPrice(cardPrice, tr) : fee ? `${usdc(fee)} USDC` : '—'}</dd>
                     </div>
                 </dl>
-                {!resumable && <p className="text-sm text-zinc-300">{tr
+                {!resumable && byteFee && <p className="text-sm text-zinc-300">{tr
+                    ? 'Test ağında yükleme ücreti GB başına 0,30 USDC, en az 0,50 USDC.'
+                    : 'Testnet uploads cost 0.30 USDC per GB with a 0.50 USDC minimum.'}</p>}
+                {!resumable && !byteFee && <p className="text-sm text-zinc-300">{tr
                     ? `İlk 10 GB için 5 ${byCard ? 'USD' : 'USDC'}. Sonrasında başlanan her GB için 0,50 ${byCard ? 'USD' : 'USDC'} eklenir.`
                     : `5 ${byCard ? 'USD' : 'USDC'} covers the first 10 GB. Each additional GB or fraction costs 0.50 ${byCard ? 'USD' : 'USDC'}.`}</p>}
                 {byCard && !resumable && <p className="text-sm text-zinc-400">{tr ? 'Cleeng test ödemesi. Vergiler ödeme ekranında eklenebilir.' : 'Cleeng test payment. Taxes may be added at checkout.'}</p>}

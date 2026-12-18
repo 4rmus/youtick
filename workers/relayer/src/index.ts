@@ -260,6 +260,7 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             }));
             await requireUsdcBalance(approved.key.accountId, fields.args.amount);
             await checkUploadMessage(near, {
+                network: config.network,
                 marketContractId: config.marketContractId, accountId: approved.key.accountId, amount: fields.args.amount, msg: fields.args.msg,
                 nowMs: (deps.now ?? Date.now)(), profileHashAllowlist: config.uploadProfileHashAllowlist,
             });

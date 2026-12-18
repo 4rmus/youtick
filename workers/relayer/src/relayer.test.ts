@@ -61,7 +61,7 @@ interface SentTx { hash: string; nonce: bigint; signerId: string; receiverId: st
 const kind = (tx: SentTx) => Object.keys(tx.action).find((key) => key !== 'enum' && tx.action[key] != null);
 
 /** Applies decoded relayer transactions to a tiny chain model. */
-function createChain() {
+function createChain(market = MARKET) {
     const accounts = new Set<string>();
     const usdcRegistered = new Set<string>();
     const usdcTransfers: { receiver: string; amount: string }[] = [];
@@ -115,12 +115,12 @@ function createChain() {
             if (contractId === USDC && method === 'ft_balance_of') return chain.usdcBalance as T;
             if (method === 'get_publication') return (chain.publications.get(String(args.publication_id)) ?? null) as T;
             if (method === 'get_ticket' && chain.ticketViews.has(String(args.ticket_id))) return structuredClone(chain.ticketViews.get(String(args.ticket_id))) as T;
-            if (contractId === MARKET && method === 'get_ticket') return (chain.tickets.has(String(args.ticket_id)) ? { ticket_id: args.ticket_id } : null) as T;
+            if (contractId === market && method === 'get_ticket') return (chain.tickets.has(String(args.ticket_id)) ? { ticket_id: args.ticket_id } : null) as T;
             if (method === 'get_storage_reserve_status') return { reserve_runway_bytes: chain.storageRunway, reserve_covered: true } as T;
-            if (contractId === MARKET && method === 'get_governance_state') return { new_purchases_paused: chain.purchasesPaused } as T;
-            if (contractId === MARKET && method === 'get_public_testnet_beta_state') return chain.beta as T;
-            if (contractId === MARKET && method === 'get_vat_public_key') return (args.key_version === 1 ? VAT_KEY.getPublicKey().toString() : null) as T;
-            if (contractId === MARKET && method === 'get_media_job') return (chain.mediaJobs.get(String(args.job_id)) ?? null) as T;
+            if (contractId === market && method === 'get_governance_state') return { new_purchases_paused: chain.purchasesPaused } as T;
+            if (contractId === market && method === 'get_public_testnet_beta_state') return chain.beta as T;
+            if (contractId === market && method === 'get_vat_public_key') return (args.key_version === 1 ? VAT_KEY.getPublicKey().toString() : null) as T;
+            if (contractId === market && method === 'get_media_job') return (chain.mediaJobs.get(String(args.job_id)) ?? null) as T;
             throw new Error(`unexpected view ${contractId}.${method}`);
         },
         async accountExists(accountId) { return accounts.has(accountId); },
@@ -202,7 +202,7 @@ let clock = Date.UTC(2026, 9, 7, 12);
 
 function setup(overrides: Partial<Env> = {}) {
     const { state, values, alarms, fireAlarm } = createState();
-    const { chain, near } = createChain();
+    const { chain, near } = createChain(overrides.MARKET_V2_CONTRACT_ID);
     const env: Env = {
         RELAYER_ENABLED: 'true', RELAYER_MUTATIONS_ENABLED: 'true', NEAR_NETWORK: 'testnet', NEAR_RPC_URL: 'https://rpc.test',
         RELAYER_ACCOUNT_ID: RELAYER, RELAYER_PRIVATE_KEY: KeyPair.fromRandom('ed25519').toString(), NEAR_AUTH_CLIENT_ID: 'client-1',
@@ -764,6 +764,19 @@ describe('NEAR Auth uploads', () => {
         // Upload records are not purchases.
         expect(await call('/v1/purchases/status', { purchase_id: first.body.uploadId })).toEqual({ status: 404, body: { error: 'purchase_not_found' } });
         expect(chain.sent).toHaveLength(sentBefore);
+    });
+
+    it('accepts only the deployed byte fee for USDC uploads on the 261215 Market', async () => {
+        const receiver = 'v2-market-261215.youtick-dev-v3.testnet';
+        const { call, chain } = setup({ MARKET_V2_CONTRACT_ID: receiver });
+        const msg = uploadMessage({ expected_source_bytes: '6454719' });
+        for (const amount of ['499999', '500001', '5000000']) {
+            const wrong = await upload('buyer-u2', { receiver, msg, amount });
+            expect(await call('/v1/uploads', wrong.body)).toEqual({ status: 409, body: { error: 'fee_mismatch' } });
+        }
+        expect(chain.relayed).toEqual([]);
+        const paid = await upload('buyer-u2', { receiver, msg, amount: '500000' });
+        expect((await call('/v1/uploads', paid.body)).status).toBe(200);
     });
 
     it('refuses before signing an upload Market V2 would refund or reject', async () => {
