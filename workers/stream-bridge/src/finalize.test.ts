@@ -1,6 +1,7 @@
 import { KeyPair, SignedTransaction } from 'near-api-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StreamControl, type Env } from './index';
+import { controlNamespace, streamJobRecord } from './stream-test-harness';
 
 const RPC_URL = 'https://rpc.testnet.near.org';
 const CONTRACT_ID = 'paid-media-livepeer-v1.testnet';
@@ -179,6 +180,7 @@ function operatorRpc(options?: {
     publicationFor?: (jobId: string) => unknown;
     sendThrowsOnce?: boolean;
     methodNames?: string[];
+    receiver?: string;
 }) {
     let sendCount = 0;
     return vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -194,7 +196,7 @@ function operatorRpc(options?: {
                     permission: {
                         FunctionCall: {
                             allowance: '8000000000000000000000',
-                            receiver_id: CONTRACT_ID,
+                            receiver_id: options?.receiver ?? CONTRACT_ID,
                             method_names: options?.methodNames
                                 ?? ['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired'],
                         },
@@ -297,6 +299,127 @@ describe('Stream publication outbox', () => {
         expect(confirmed).not.toHaveProperty('nonce');
         expect(confirmed).not.toHaveProperty('blockHash');
         expect(confirmed).not.toHaveProperty('signedTxBase64');
+    });
+
+    it.each(['missing', 'published', 'unreadable', 'empty result', 'nonce consumed', 'RPC timeout', 'nonce race', 'changed transaction',
+        'interrupted write', 'extra bytes', 'bad gateway', 'conflicting status', 'malformed result', 'bad nonce', 'stale', 'confirmed'] as const)(
+        'reconciles a throttled publication after a status timeout with final state %s', async outcome => {
+            const state = createState();
+            const control = new StreamControl(state.state, createEnv());
+            const sent: string[] = [];
+            let timedOut = false;
+            const rpc = operatorRpc();
+            vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+                const { method, params } = JSON.parse(String(init?.body));
+                if (method === 'send_tx') {
+                    sent.push(params.signed_tx_base64);
+                    if (sent.length === 1) return new Response(null, { status: 429 });
+                    if (outcome === 'nonce race') return Response.json({ error: { cause: { name: 'InvalidNonce' } } });
+                }
+                if (method === 'tx') {
+                    timedOut = true;
+                    if (outcome === 'bad gateway') return new Response(null, { status: 502 });
+                    if (outcome === 'conflicting status') return Response.json({ error: { message: 'not a timeout' } });
+                    if (outcome === 'malformed result') return new Response('not json');
+                    if (outcome === 'RPC timeout') return Response.json({ error: { cause: { name: 'TIMEOUT_ERROR' } } });
+                    if (outcome === 'nonce race') return Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' } } });
+                    throw new DOMException('Timeout', 'TimeoutError');
+                }
+                if (timedOut && params.method_name === 'get_publication') {
+                    if (outcome === 'unreadable') return new Response(null, { status: 503 });
+                    if (outcome === 'empty result') return Response.json({ result: { result: [] } });
+                    if (outcome === 'published' || (outcome === 'missing' && sent.length === 2)) return rpcResult(contractPublication(publication()));
+                }
+                const response = await rpc(url, init);
+                if (timedOut && ['nonce consumed', 'RPC timeout', 'bad nonce'].includes(outcome) && params.request_type === 'view_access_key') {
+                    const data = await response.json() as { result: { nonce: number } };
+                    data.result.nonce = outcome === 'bad nonce' ? -1 : 11;
+                    return Response.json(data);
+                }
+                return response;
+            });
+            expect((await control.fetch(await finalizeRequest())).status).toBe(202);
+            const record = state.values.get('outbox:job-001:1:finalize') as Record<string, unknown>;
+            if (outcome === 'changed transaction') record.txHash = '1'.repeat(32);
+            if (outcome === 'interrupted write') record.state = 'SIGNED';
+            if (outcome === 'extra bytes') record.signedTxBase64 = btoa(atob(sent[0]) + 'x');
+            if (outcome === 'stale') record.createdAtMs = Date.now() - 24 * 60 * 60_000;
+            if (outcome === 'confirmed') {
+                record.state = 'CONFIRMED';
+                delete record.signedTxBase64;
+            }
+            const next = await control.fetch(await finalizeRequest());
+            if (outcome === 'interrupted write') expect(timedOut).toBe(true);
+            expect(sent).toHaveLength(['missing', 'nonce race', 'interrupted write'].includes(outcome) ? 2 : 1);
+            expect(new Set(sent).size).toBe(1);
+            if (outcome === 'missing' || outcome === 'published') {
+                expect(await next.json()).toMatchObject({ finalized: true });
+            } else if (outcome !== 'confirmed') {
+                expect(state.values.get('outbox:job-001:1:finalize')).toMatchObject({ state: 'BROADCAST', signedTxBase64: record.signedTxBase64 });
+            } else {
+                expect(record.state).toBe('CONFIRMED');
+            }
+        },
+    );
+
+    it('only recovers the pinned, previously broadcast job while public routes stay closed', async () => {
+        const state = createState();
+        const market = 'v2-market-261215.youtick-dev-v3.testnet';
+        const env = createEnv({ VIDEO_ENVIRONMENT: 'v2-testnet', MARKET_CONTRACT_ID: market });
+        let published = false;
+        let status = 'Authorized';
+        const sent: string[] = [];
+        const rpc = operatorRpc({
+            onSend: bytes => sent.push(bytes),
+            receiver: market,
+            publicationFor: () => published ? contractPublication(publication()) : null,
+            sendThrowsOnce: true,
+        });
+        vi.stubGlobal('fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+            const { params } = JSON.parse(String(init?.body));
+            if (params.method_name === 'get_media_job') return rpcResult({ ...publication(), status });
+            if (params.tx_hash) throw new DOMException('Timeout', 'TimeoutError');
+            return rpc(url, init);
+        });
+        const control = new StreamControl(state.state, env);
+        expect((await control.fetch(await finalizeRequest())).status).toBe(202);
+        const job = createState();
+        const { namespace, operatorCalls } = controlNamespace({
+            operator: request => control.fetch(request),
+            admission: { fetch: async request => (await request.json() as {state:string}).state === 'ONCHAIN_PUBLISHED'
+                ? Response.json({ accepted: true }) : new Response(null, { status: 409 }) },
+        });
+        Object.assign(env, {
+            STREAM_CONTROL: namespace, MEDIA_BRIDGE_ENABLED: 'false', MEDIA_NEW_UPLOADS_ENABLED: 'false',
+            MEDIA_PROVIDER_MUTATIONS_ENABLED: 'false', MEDIA_PLAYBACK_ISSUANCE_ENABLED: 'false',
+            MEDIA_PUBLICATION_RECOVERY_SHA256: await sha256('job-002'),
+        });
+        job.values.set('job:v1', streamJobRecord({
+            state: 'FINALIZE_RETRY', contractId: market, creator: 'creator.testnet', publication: publication(),
+        }));
+        const alarm = new StreamControl(job.state, env);
+        await alarm.alarm();
+        expect(operatorCalls).toHaveLength(0);
+        expect((await control.fetch(await finalizeRequest())).ok).toBe(false);
+        env.MEDIA_PUBLICATION_RECOVERY_SHA256 = await sha256('job-001');
+        const empty = createState();
+        expect((await new StreamControl(empty.state, env).fetch(await finalizeRequest())).ok).toBe(false);
+        expect(empty.values.size).toBe(0);
+        status = 'Published';
+        expect((await control.fetch(await finalizeRequest())).ok).toBe(false);
+        expect(sent).toHaveLength(1);
+        status = 'Authorized';
+        await alarm.alarm();
+        expect(sent).toEqual([sent[0], sent[0]]);
+        expect(job.values.get('job:v1')).toMatchObject({ state: 'FINALIZE_QUEUED' });
+        expect(job.alarms.at(-1)).toBeGreaterThan(Date.now());
+        published = true;
+        status = 'Published';
+        await alarm.alarm();
+        expect(job.values.get('job:v1')).toMatchObject({ state: 'ONCHAIN_PUBLISHED' });
+        expect(state.values.get('outbox:job-001:1:finalize')).toMatchObject({ state: 'CONFIRMED' });
+        await alarm.alarm();
+        expect(sent).toHaveLength(2);
     });
 
     it('rejects another sales suspension before creating an operator outbox', async () => {

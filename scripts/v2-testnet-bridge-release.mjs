@@ -337,9 +337,15 @@ export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode
     return out.join('\n').replace('tag = "stream-v1"\nnew_sqlite_classes = ["StreamControl"]', migration);
 }
 
-export function releaseVars(mode) {
+// SHA-256 of the single paid 261215 publication pending on December 18.
+const RECOVERY_JOB = 'e71476e7a603f2e34ac14f4d2b02165514cc13de7a6f7c8dad75dc729b66afc7';
+
+export function releaseVars(mode, recover = false) {
     if (!MODES.includes(mode)) fail('mode_invalid');
-    return Object.fromEntries(FLAGS.map((flag) => [flag, mode === 'closed' ? 'false' : 'true']));
+    const flags = Object.fromEntries(FLAGS.map((flag) => [flag, mode === 'closed' ? 'false' : 'true']));
+    if (!recover) return flags;
+    if (mode !== 'closed') fail('recovery_invalid');
+    return { ...flags, MEDIA_OPERATOR_MUTATIONS_ENABLED: 'true', MEDIA_PUBLICATION_RECOVERY_SHA256: RECOVERY_JOB };
 }
 
 function pemBody(value, label) {
@@ -561,11 +567,11 @@ export async function preflightStreamWebhook(stream, fetchImpl, { secretPrefligh
     return { binding: 'matched', secret: 'matched' };
 }
 
-export function wranglerArgs(releaseDir, sha, mode) {
+export function wranglerArgs(releaseDir, sha, mode, recover = false) {
     return [
         'deploy', join(releaseDir, 'index.js'), '--no-bundle', '--config', join(releaseDir, 'wrangler.toml'),
         '--name', BRIDGE.worker,
-        ...Object.entries(releaseVars(mode)).flatMap(([key, value]) => ['--var', `${key}:${value}`]),
+        ...Object.entries(releaseVars(mode, recover)).flatMap(([key, value]) => ['--var', `${key}:${value}`]),
         '--tag', sha, '--message', `YouTick v2-testnet bridge ${mode} ${sha}`,
     ];
 }
@@ -590,13 +596,14 @@ const ACCEPTANCE_HEALTH = Object.freeze({
  * present, and everything W2 keeps off is not; /v3/playback-tokens passes its flag gate (4xx for an empty
  * body, not 503) and the CORS preflight admits only the acceptance origin.
  */
-export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false } = {}) {
+export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false, recover = false } = {}) {
     const base = `https://${bridgeHost()}`;
     const health = await request(fetchImpl, `${base}/__health`, { method: 'GET' });
     if (health.status !== 200 || health.body?.versionId !== versionId) fail(`smoke_version_${health.status}`);
     if (health.body?.service !== 'stream-bridge' || health.body.operatorEpoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH) fail('smoke_epoch');
     if (health.body?.marketBinding?.market !== MARKET_V2 || health.body?.marketBinding?.network !== 'testnet') fail('smoke_market');
     // A configured Stream adapter on a release that turned it off means the flag did not land.
+    if (health.body.publicationRecovery !== (recover ? RECOVERY_JOB : undefined)) fail('smoke_recovery');
     if (!streamEnabled && health.body.streamConfigured === true) fail('smoke_stream_flag');
     if (streamEnabled) {
         // In both modes: the adapter is configured and its health block echoes the deployed limits.
@@ -639,38 +646,44 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false 
 export async function deployRelease({
     sha, releaseDir, receiptPath, mode, env = process.env, fetchImpl = fetch,
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)), makeRunner, expected = EXPECTED_KEYS,
-    operatorKeySet = DEFAULT_OPERATOR_KEY_SET, streamEnabled = false, secretPreflight = 'compare', transfer = false,
+    operatorKeySet = DEFAULT_OPERATOR_KEY_SET, streamEnabled = false, secretPreflight = 'compare', transfer = false, recover = false,
 }) {
     if (!/^[a-f0-9]{40}$/.test(sha ?? '')) fail('sha_invalid');
     if (!MODES.includes(mode)) fail('mode_invalid');
     operatorKeySetPolicy(operatorKeySet);
     releaseStream(mode, streamEnabled);
     webhookSecretPreflight(secretPreflight);
+    if (recover && (mode !== 'closed' || transfer || !streamEnabled || secretPreflight !== 'provider')) fail('recovery_invalid');
     if (transfer && (mode !== 'closed' || !streamEnabled || secretPreflight !== 'provider')) fail('transfer_invalid');
     // A disabled deployment must still work during an RPC outage or a frozen operator.
     // Wrangler keeps existing bindings. Never provision new signing material on this path.
     const secrets = streamEnabled ? releaseSecrets(env, expected, { streamEnabled }) : { cloudflare: mediaCredentials(env) };
     const keySet = streamEnabled ? await preflight(secrets, fetchImpl, operatorKeySet) : null;
-    const retiredVersion = streamEnabled ? await verifyRetired(secrets.cloudflare, fetchImpl, mode !== 'closed') : null;
+    const retiredVersion = streamEnabled ? await verifyRetired(secrets.cloudflare, fetchImpl, mode !== 'closed' || recover) : null;
     const streamWebhook = streamEnabled ? await preflightStreamWebhook(secrets.stream, fetchImpl, { secretPreflight, transfer }) : null;
     if (streamEnabled) secrets.worker.STREAM_WEBHOOK_SECRET = secrets.stream.webhookSecret;
-    const requireClearBridge = async () => {
+    const verifyBridgeQueue = async () => {
         const { readBridgeCounts } = await import('./check-v2-testnet-queues.mjs');
-        const { activeUploads, unpublished, unconfirmed, invalid } = await readBridgeCounts(env.MEDIA_OPERATOR_TOKEN, fetchImpl);
+        const { activeUploads, unpublished, unconfirmed, invalid, inspections } = await readBridgeCounts(env.MEDIA_OPERATOR_TOKEN, fetchImpl);
+        if (recover) {
+            if (activeUploads > 1 || unpublished !== 1 || unconfirmed !== 1 || invalid !== 0
+                || inspections?.[0] !== 'finalize_publication BROADCAST UNKNOWN') fail('recovery_queue');
+            return;
+        }
         if (activeUploads || unpublished || unconfirmed || invalid) fail('queues_pending');
     };
-    if (mode !== 'closed') {
+    if (mode !== 'closed' || recover) {
         // Never bootstrap an active replacement, even with a valid signing key.
         const prior = await request(fetchImpl, 'https://' + bridgeHost() + '/__health', { method: 'GET', cache: 'no-store' });
         if (prior.status !== 200 || prior.body?.service !== 'stream-bridge' || prior.body.stage !== 'DISABLED'
-            || prior.body.operatorEpoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH || !prior.body.versionId
+            || prior.body.publicationRecovery || prior.body.operatorEpoch !== FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH || !prior.body.versionId
             || prior.body.streamConfigured !== true || prior.body.providerMutationEnabled !== false || prior.body.operatorMutationEnabled !== false
             || prior.body.marketBinding?.market !== MARKET_V2 || prior.body.marketBinding?.network !== 'testnet') fail('closed_release_required');
-        await requireClearBridge();
+        await verifyBridgeQueue();
     }
     const receipt = {
         schema: 'youtick.v2-testnet-bridge-receipt.v1', sha, mode, status: 'IN_PROGRESS',
-        transfer, retiredVersion, operatorEpoch: FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH,
+        transfer, recover, retiredVersion, operatorEpoch: FIXED_VARS.NEAR_OPERATOR_KEY_EPOCH,
         worker: BRIDGE.worker, host: bridgeHost(), operatorKeySetPolicy: operatorKeySet, operatorKeySet: keySet,
         streamEnabled, streamWebhookSecretPreflight: secretPreflight, streamWebhook,
     };
@@ -682,7 +695,7 @@ export async function deployRelease({
         );
         receipt.status = 'DEPLOYING';
         await save();
-        const args = wranglerArgs(releaseDir, sha, mode);
+        const args = wranglerArgs(releaseDir, sha, mode, recover);
         if (secrets.worker) {
             const secretsFile = join(tempRoot, 'bridge-secrets.json');
             await writeFile(secretsFile, JSON.stringify(secrets.worker), { flag: 'wx', mode: 0o600 });
@@ -696,8 +709,8 @@ export async function deployRelease({
         receipt.version_id = event.version_id;
         receipt.status = 'DEPLOYED';
         await save();
-        receipt.smoke = await retry(() => smoke(mode, event.version_id, fetchImpl, { streamEnabled }), SMOKE_DELAYS_MS, sleep);
-        if (transfer) await retry(requireClearBridge, SMOKE_DELAYS_MS, sleep);
+        receipt.smoke = await retry(() => smoke(mode, event.version_id, fetchImpl, { streamEnabled, recover }), SMOKE_DELAYS_MS, sleep);
+        if (transfer) await retry(verifyBridgeQueue, SMOKE_DELAYS_MS, sleep);
         receipt.status = 'PASS';
         await save();
         return receipt;
@@ -728,7 +741,7 @@ async function main(argv) {
         mediaAccount();
         releaseStream(mode, streamFlag(process.env.MEDIA_PROVIDER_STREAM_ENABLED || 'false'));
         const result = await runProcess(resolve(BRIDGE.dir, 'node_modules/.bin/wrangler'),
-            [...wranglerArgs(resolve(releaseDir), sha, mode), '--dry-run'],
+            [...wranglerArgs(resolve(releaseDir), sha, mode, process.env.BRIDGE_OPERATION === 'recover-publication'), '--dry-run'],
             { PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', WRANGLER_SEND_METRICS: 'false' });
         if (result.code !== 0) fail('dry_run_failed');
         return;
@@ -740,13 +753,13 @@ async function main(argv) {
         const secretPreflight = webhookSecretPreflight(process.env.STREAM_WEBHOOK_SECRET_PREFLIGHT);
         const receipt = await deployRelease({
             sha, releaseDir: resolve(releaseDir), receiptPath, mode, operatorKeySet, streamEnabled, secretPreflight,
-            transfer: process.env.BRIDGE_OPERATION === 'transfer',
+            transfer: process.env.BRIDGE_OPERATION === 'transfer', recover: process.env.BRIDGE_OPERATION === 'recover-publication',
         });
         const summary = {
             status: receipt.status, worker: receipt.worker, version_id: receipt.version_id,
             operatorKeySetPolicy: receipt.operatorKeySetPolicy, operatorKeySet: receipt.operatorKeySet,
             streamEnabled: receipt.streamEnabled, streamWebhookSecretPreflight: receipt.streamWebhookSecretPreflight,
-            streamWebhook: receipt.streamWebhook, transfer: receipt.transfer,
+            streamWebhook: receipt.streamWebhook, transfer: receipt.transfer, recover: receipt.recover,
         };
         console.log(JSON.stringify(summary));
         if (process.env.GITHUB_STEP_SUMMARY) {

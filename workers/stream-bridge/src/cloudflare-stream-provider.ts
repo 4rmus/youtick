@@ -257,14 +257,18 @@ export class CloudflareStreamProvider implements MediaProvider {
         }
         if (!response.ok) throw new Error('provider_unavailable');
         try {
-            const result = requireObject(requireObject(await response.json(), 'x').result, 'x');
-            const used = Number(result.totalStorageMinutes);
-            const limit = result.totalStorageMinutesLimit === undefined || result.totalStorageMinutesLimit === null
-                ? null : Number(result.totalStorageMinutesLimit);
-            if (!Number.isFinite(used) || used < 0 || (limit !== null && (!Number.isFinite(limit) || limit < 0))) {
-                throw new Error('x');
-            }
-            return { totalStorageMinutes: used, totalStorageMinutesLimit: limit };
+            const body = requireObject(await response.json(), 'x');
+            if (body.success !== true) throw new Error('x');
+            const result = requireObject(body.result, 'x');
+            const minutes = (value: unknown) => {
+                const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+                if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) throw new Error('x');
+                return n;
+            };
+            return {
+                totalStorageMinutes: minutes(result.totalStorageMinutes),
+                totalStorageMinutesLimit: result.totalStorageMinutesLimit == null ? null : minutes(result.totalStorageMinutesLimit),
+            };
         } catch {
             throw new Error('provider_state_invalid');
         }

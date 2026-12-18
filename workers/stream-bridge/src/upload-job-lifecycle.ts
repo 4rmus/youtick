@@ -278,7 +278,10 @@ export async function advanceFinalization(
     const record = transitionJob(withoutRetry, nextState);
     await state.storage.put(JOB_KEY, record);
     logJobStateTransition(job.state, record.state, job);
-    await updateAdmission(env, record, nextState);
+    // The paid upload's admission lease can expire before the saved transaction settles.
+    if (!env.MEDIA_PUBLICATION_RECOVERY_SHA256 || nextState === 'ONCHAIN_PUBLISHED') {
+        await updateAdmission(env, record, nextState);
+    }
     if (record.state === 'ONCHAIN_PUBLISHED') {
         await ensureReconcileScheduled(state);
     } else {

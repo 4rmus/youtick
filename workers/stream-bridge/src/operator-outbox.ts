@@ -1,5 +1,5 @@
 import { BRIDGE_SCHEMA } from './storage-compatibility';
-import { KeyPairSigner, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
+import { KeyPairSigner, SignedTransaction, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
 import { assertDurableObjectRecordCapacity, DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
 import { inspectTransaction, validOperatorOutboxRecord } from './operator-archive-scan';
 import type { Env } from './env';
@@ -33,6 +33,7 @@ import {
     requireExactKeys,
     canonicalJson,
     sha256Hex,
+    base64Decode,
     bytesToBase64,
     json,
 } from './helpers';
@@ -48,6 +49,7 @@ import {
 import { operatorObjectName } from './object-names';
 import {
     finalTicketStatus,
+    readFinalMediaJob,
     sendTransaction,
     queryTransaction,
     finalPublicationMatches,
@@ -506,13 +508,34 @@ export async function processFinalizeOutbox(
         || input.submission.generation !== 1) {
         throw new Error('operator_unauthorized');
     }
+    let published = false;
+    if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+        const { submission } = input;
+        if (env.VIDEO_ENVIRONMENT !== 'v2-testnet' || env.NEAR_NETWORK !== 'testnet'
+            || env.MARKET_CONTRACT_ID !== 'v2-market-261215.youtick-dev-v3.testnet'
+            || env.MEDIA_BRIDGE_ENABLED !== 'false' || env.MEDIA_NEW_UPLOADS_ENABLED !== 'false'
+            || env.MEDIA_PROVIDER_MUTATIONS_ENABLED !== 'false' || env.MEDIA_PLAYBACK_ISSUANCE_ENABLED !== 'false'
+            || await sha256Hex(submission.job_id) !== env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+            throw new Error('operator_unauthorized');
+        }
+        const { job } = await readFinalMediaJob(env, submission.job_id);
+        if (job.job_id !== submission.job_id || job.creator_id !== submission.creator_id
+            || job.generation !== submission.generation || job.expected_source_bytes !== submission.expected_source_bytes
+            || job.profile_id !== submission.profile_id || job.profile_config_sha256 !== submission.profile_config_sha256
+            || (job.status !== 'Authorized' && job.status !== 'Published')) throw new Error('on_chain_job_mismatch');
+        published = job.status === 'Published';
+    }
     const result = await processOperatorOutbox(
         state,
         env,
         input,
         finalizeMethod(env),
         { submission: input.submission },
-        () => finalPublicationMatches(env, input.submission),
+        async () => {
+            const confirmed = await finalPublicationMatches(env, input.submission);
+            if (published && !confirmed) throw new Error('near_finalize_pending');
+            return confirmed;
+        },
     );
     return json({ accepted: true, finalized: result.confirmed, tx_hash: result.txHash }, result.status);
 }
@@ -550,7 +573,13 @@ async function processOperatorOutbox(
     const key = `outbox:${input.idempotencyKey}`;
     let record = await state.storage.transaction(async (transaction) => {
         const existing = await transaction.get<OperatorRecord>(key);
+        if (env.MEDIA_PUBLICATION_RECOVERY_SHA256 && (method !== 'finalize_publication'
+            || !existing || !['BROADCAST', 'CONFIRMED'].includes(existing.state))) throw new Error('operator_unauthorized');
         if (existing) {
+            if (method === 'finalize_publication' && (!validOperatorOutboxRecord(key, existing)
+                || (['PENDING', 'RESERVED'].includes(existing.state) && (existing.signedTxBase64 || existing.txHash)))) {
+                throw new Error('outbox_conflict');
+            }
             if (existing.payloadSha256 !== input.payloadSha256) throw new Error('outbox_conflict');
             if (existing.method !== undefined && existing.method !== method) throw new Error('outbox_conflict');
             const normalized = normalizeOperatorRecord(existing, method);
@@ -584,14 +613,44 @@ async function processOperatorOutbox(
         if (await inspectTransaction(env, record) === 'FAILURE') throw new Error('near_finalize_failed');
         return { confirmed: false, txHash: record.txHash || null, status: 202 };
     }
-    if (record.state === 'BROADCAST' && record.txHash) {
-        const status = await queryTransaction(env, record.txHash);
+    if (method === 'finalize_publication' && record.state === 'CONFIRMED') throw new Error('near_finalize_pending');
+    const retrySignedPublication = method === 'finalize_publication' && ['BROADCAST', 'SIGNED'].includes(record.state);
+    if (retrySignedPublication && (!record.signedTxBase64 || !record.nonce || !record.txHash)) {
+        throw new Error('near_finalize_pending');
+    }
+    if ((retrySignedPublication || record.state === 'BROADCAST') && record.txHash) {
+        const status = await queryTransaction(env, record.txHash).catch(error => {
+            // A throttled send can leave tx(FINAL) waiting for a transaction that never arrived.
+            if (!retrySignedPublication || !(error instanceof Error)
+                || !(error.cause instanceof DOMException) || error.cause.name !== 'TimeoutError') throw error;
+            return 'unknown';
+        });
         if (await isConfirmed()) {
             record = await persistConfirmedOperatorRecord(state, env, key, record);
             return { confirmed: true, txHash: record.txHash || null, status: 200 };
         }
         if (status === 'failed') throw new Error('near_finalize_failed');
-        if (status === 'invalid_nonce') {
+        if (retrySignedPublication) {
+            // Only retry identical bytes after a second final publication read and an unused nonce.
+            const age = Date.now() - record.createdAtMs;
+            if (status !== 'unknown' || age < 0 || age >= 24 * 60 * 60_000) throw new Error('near_finalize_pending');
+            const signed = SignedTransaction.decode(base64Decode(record.signedTxBase64!));
+            const tx = signed.transaction;
+            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(tx.encode())));
+            const call = tx.actions[0]?.functionCall;
+            if (bytesToBase64(signed.encode()) !== record.signedTxBase64
+                || tx.signerId !== env.NEAR_OPERATOR_ACCOUNT_ID || tx.receiverId !== env.MARKET_CONTRACT_ID
+                || tx.publicKey.toString() !== publicKey.toString() || !signed.signature.ed25519Signature
+                || !publicKey.verify(hash, Uint8Array.from(signed.signature.ed25519Signature.data))
+                || baseEncode(hash) !== record.txHash || baseEncode(Uint8Array.from(tx.blockHash)) !== record.blockHash
+                || String(tx.nonce) !== record.nonce || tx.actions.length !== 1 || call?.methodName !== method
+                || call.deposit !== 0n || call.gas !== FINALIZE_GAS
+                || canonicalJson(JSON.parse(new TextDecoder().decode(Uint8Array.from(call.args)))) !== canonicalJson(args)) {
+                throw new Error('outbox_conflict');
+            }
+            const accessKey = await readOperatorAccessKey(env, publicKey.toString());
+            if (accessKey.nonce >= BigInt(record.nonce!)) throw new Error('near_finalize_pending');
+        } else if (status === 'invalid_nonce') {
             record = clearSignedTransaction(record);
             await state.storage.put(key, record);
         }
@@ -602,6 +661,7 @@ async function processOperatorOutbox(
     }
 
     if (!record.signedTxBase64) {
+        if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) throw new Error('operator_unauthorized');
         if (!record.nonce || !record.blockHash) {
             const accessKey = await readOperatorAccessKey(env, publicKey.toString());
             record = await state.storage.transaction(async (transaction) => {
@@ -675,6 +735,7 @@ async function processOperatorOutbox(
     }
     if (broadcast === 'failed') throw new Error('near_finalize_failed');
     if (broadcast === 'invalid_nonce') {
+        if (retrySignedPublication) throw new Error('near_finalize_pending');
         await state.storage.put(key, clearSignedTransaction(record));
     }
     if (broadcast !== 'invalid_nonce' && record.nonce) {
@@ -709,8 +770,8 @@ async function readOperatorAccessKey(
         || methodNames.some((method) => typeof method !== 'string' || !operatorOutboxMethods(env).has(method as OutboxMethod))
         || Array.from(operatorOutboxMethods(env)).some((method) => !methodNames.includes(method))
         || typeof result.nonce !== 'number'
-        || !Number.isSafeInteger(result.nonce)
-        || typeof result.block_hash !== 'string') {
+        || !Number.isSafeInteger(result.nonce) || result.nonce < 0
+        || typeof result.block_hash !== 'string' || baseDecode(result.block_hash).length !== 32) {
         throw new Error('runtime_not_configured');
     }
     return { nonce: BigInt(result.nonce), blockHash: result.block_hash };

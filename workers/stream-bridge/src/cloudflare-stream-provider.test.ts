@@ -319,6 +319,15 @@ describe('Cloudflare Stream adapter: reads and deletes', () => {
         await expect(provider().deleteAsset(V.UID)).rejects.toThrow('provider_delete_ambiguous');
     });
 
+    it.each([
+        { success: false, result: { totalStorageMinutes: 0, totalStorageMinutesLimit: 1000 } },
+        { success: true, result: { totalStorageMinutes: null, totalStorageMinutesLimit: 1000 } },
+        { success: true, result: { totalStorageMinutes: 7.3, totalStorageMinutesLimit: true } },
+    ])('rejects invalid storage telemetry before payment', async body => {
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json(body)));
+        await expect(provider().readStorageUsage()).rejects.toThrow('provider_state_invalid');
+    });
+
     it('reads storage usage', async () => {
         const body = await streamJson('storage-usage.json');
         vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => (

@@ -35,7 +35,7 @@ import {
     streamMaxDurationSeconds,
 } from './config';
 import { admissionObjectName } from './object-names';
-import { jobProviderKind } from './provider-registry';
+import { jobProviderKind, streamProvider } from './provider-registry';
 
 type AdmissionCandidate = {
     jobId: string;
@@ -315,6 +315,13 @@ export async function preflightAdmission(
         || jobReservationUsdMicros === null
         || monthlyBudgetUsdMicros === null) {
         throw new Error('admission_closed');
+    }
+    // Use the same headroom check as the paid reservation, without booking a slot.
+    if (candidate.reservedSeconds !== undefined) {
+        const usage = await streamProvider(env).readStorageUsage();
+        if (usage.totalStorageMinutesLimit === null) throw new Error('provider_unavailable');
+        candidate.storageMinutesUsed = usage.totalStorageMinutes;
+        candidate.storageMinutesLimit = usage.totalStorageMinutesLimit;
     }
     const now = Date.now();
     const record = await state.storage.get<AdmissionRecord>(ADMISSION_KEY);

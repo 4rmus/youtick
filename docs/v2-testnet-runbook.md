@@ -242,6 +242,30 @@ the webhook before retrying. A completed webhook move is never repeated by the
 transfer. Keep the original Worker retired. Do not roll back across the class
 transfer, delete storage, replay the bootstrap or activate two signers.
 
+### Recover the December 18 Stream publication
+
+Only for the paid 261215 job with SHA-256 of its job ID starting with
+`e71476e7`. Do not pay again, upload a replacement, repeat the transfer or
+replay the bootstrap. Read the final Market job and publication first. If
+already published, verify the matching publication and let the catalog catch up.
+
+1. Keep catalog ingestion running. Deploy the Bridge with `deploy`, `closed`,
+   Stream on, `neutral` and webhook preflight `provider`. Verify the closed
+   version and the disabled upload and playback routes.
+2. On the same approved main revision, select `recover-publication` with
+   those closed settings and `RECOVER_STREAM_PUBLICATION_e71476e7`. Require
+   exactly one unpublished job and one unresolved publication broadcast with
+   no invalid records. The original job alarm can only retry its saved signed
+   bytes after checking the job, final publication, transaction and operator
+   key. No new signing, public operations or scheduled releases are enabled.
+3. Allow up to 15 minutes for the next existing job alarm. A deployment receipt
+   only verifies the release. Verify the final job is `Published`, the exact
+   publication is active and the catalog has caught up. Stop on conflicting
+   state. To disarm recovery, deploy ordinary `closed` again with Stream on.
+4. Verify recovery is absent. Close the other Workers on the same revision
+   with cards off. Require a fresh six-zero queue report before ordinary
+   localhost acceptance. Keep cards off. Never delete the pending record.
+
 ### NEAR Auth creators (E5b, decision D11)
 
 A creator who signed in with Google or a passkey uploads from their implicit account: the fee

@@ -92,8 +92,9 @@ a different provider.
   `PROVIDER_FAILED` with the reason code and an immediate DELETE (even while GET
   still says `inprogress`), `queued`/`inprogress` is processing. Stream has no
   delete event: loss shows as `provider_asset_missing` in reconciliation.
-- Admission: a Stream intent reads `GET /stream/storage-usage`; the admission
-  object then decides, serialized with the budget: a new reservation over
+- Admission: before the fee, Stream preflight reads `GET /stream/storage-usage`
+  and requires a reported storage limit. This reserves no space. The paid intent
+  reads usage again and checks it alongside the budget. A new reservation over
   `STREAM_RESERVATION_SECONDS_BUDGET` is denied with reason
   `reservation_budget` (also on the Stream-only preflight), and one where used
   minutes + our open reservations + the cap exceed
