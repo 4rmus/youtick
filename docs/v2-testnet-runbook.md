@@ -614,6 +614,28 @@ for that deployment. Each run resolves the setting again and records `sandbox` o
 - **Smoke:** an unsigned `POST /webhooks/card` must answer `401 invalid_webhook` with the card path
   on and `503 card_path_disabled` with it off.
 
+### Card upload upgrade on 261215
+
+The original 261215 Market uses a byte-based USDC price. Upgrade the existing Market
+before reopening this revision. Both Studio and the relayer now expect 5 USD or 5 USDC
+through 10 GB and 0.50 per additional started GB. Existing paid jobs keep their fee.
+
+1. Verify the approved main CI checksums and attestations. Deploy the Bridge closed
+   with Stream configured and the other Workers closed with cards off. Require a
+   [fresh queue check](#closed-testnet-queue-check) with six zeros.
+2. The owner pauses purchases, freezes the Bridge and upgrades the Market in place
+   through `propose_code_upgrade` and `execute_code_upgrade` with the verified WASM.
+   Check the final code hash, pending upgrade, published jobs, tickets and balances.
+3. On the payment account, replace the existing ticket key permission in one atomic
+   transaction. Keep the same public key, Market receiver and remaining allowance.
+   Allow exactly the two ticket and two upload methods listed above.
+4. While the Workers are closed, the owner unfreezes the Bridge and unpauses purchases.
+   Require `get_card_upload_fee` to return 500 cents for the small test file and check
+   the operator allowance before enabling localhost acceptance. Verify the Sandbox
+   webhook and use a fresh local web build from the same revision.
+5. On interruption, check final state before any retry. Preserve orders and the
+   original upload job. Never rerun bootstrap or charge a paid upload again.
+
 ### Closed testnet queue check
 
 After verifying the closed Workers and Bridge receipts for the same revision,

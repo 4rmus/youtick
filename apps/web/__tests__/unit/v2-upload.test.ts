@@ -155,8 +155,8 @@ beforeEach(() => { sessionStorage.clear(); localStorage.clear(); intent.request.
 describe('NEAR Auth upload fee', () => {
     it.each([
         [MARKET, 2_000_000_000, '5000000'],
-        ['v2-market-261215.youtick-dev-v3.testnet', 6_454_719, '500000'],
-        ['v2-market-261215.youtick-dev-v3.testnet', 1_666_666_667, '500001'],
+        ['v2-market-261215.youtick-dev-v3.testnet', 6_589_339, '5000000'],
+        ['v2-market-261215.youtick-dev-v3.testnet', 10_000_000_001, '5500000'],
     ] as const)('approves and relays the exact upload amount on %s for %i bytes', async (marketContractId, bytes, amount) => {
         let uploadKey = '';
         const h = harness({ job: (reads) => (reads >= 3 ? { job_id: JOB, creator_id: session.accountId, profile_id: PROFILE_ID, profile_config_sha256: STREAM_PROFILE_HASH, status: 'Authorized', upload_public_key: uploadKey } : null) });

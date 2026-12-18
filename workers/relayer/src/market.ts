@@ -1,4 +1,4 @@
-import { uploadFeeMicro, usesTestnetByteFee } from '../../../protocol/youtick-market-v2/upload-fee';
+import { uploadFeeMicro } from '../../../protocol/youtick-market-v2/upload-fee';
 import { isStreamPublication, STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 // Checks a `buy_ticket_v2` message the way Market V2 does (contracts/market-v2 `buy_ticket_v2`),
 // before the relayer pays for a fast-auth signature and a relay. The Market refunds a message it
@@ -248,7 +248,6 @@ export function uploadExpiresAtMs(msg: string): number {
  * Only Stream may be funded. A configured allowlist can further restrict uploads.
  */
 export async function checkUploadMessage(near: NearClient, input: {
-    network: 'testnet' | 'mainnet';
     marketContractId: string; accountId: string; amount: string; msg: string; nowMs: number;
     profileHashAllowlist?: readonly string[] | null | 'invalid';
 }): Promise<{ jobId: string }> {
@@ -268,8 +267,7 @@ export async function checkUploadMessage(near: NearClient, input: {
     }
     ed25519Key(upload.upload_public_key, 'upload_invalid');
     futureMs(upload.upload_key_expires_at_ms, input.nowMs, 'upload_key_expired');
-    const byteFee = usesTestnetByteFee(input.network, input.marketContractId);
-    if (input.amount !== uploadFeeMicro(BigInt(upload.expected_source_bytes), byteFee).toString()) throw new Error('fee_mismatch');
+    if (input.amount !== uploadFeeMicro(BigInt(upload.expected_source_bytes)).toString()) throw new Error('fee_mismatch');
 
     const [governance, beta, job] = await Promise.all([
         near.view<{ new_purchases_paused?: unknown } | null>(input.marketContractId, 'get_governance_state', {}),

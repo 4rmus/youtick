@@ -324,13 +324,13 @@ function isMediaUploadDraft(value: unknown): value is MediaUploadDraft {
         && /^[0-9a-f]{64}$/.test(draft.sourceFingerprintSha256);
 }
 
-export function mediaUploadFeeUsdc(sourceBytes: number, byteFee = false): string {
+export function mediaUploadFeeUsdc(sourceBytes: number): string {
     if (!Number.isSafeInteger(sourceBytes)
         || sourceBytes < 1
         || sourceBytes > MEDIA_UPLOAD_POLICY.paidSourceMaxBytes) {
         throw new Error('source_limit_exceeded');
     }
-    return uploadFeeMicro(BigInt(sourceBytes), byteFee).toString();
+    return uploadFeeMicro(BigInt(sourceBytes)).toString();
 }
 
 type UploadIntentInput = {
