@@ -101,8 +101,10 @@ What each value does:
   its last seven days. It needs a relayer deployed with `DAILY_DEVICE_LIMIT` and
   `TICKET_DAILY_DEVICE_LIMIT`, which no environment has yet; leave it out until then.
 - `NEXT_PUBLIC_V2_CARD_RAIL=sandbox` shows the test card option for localhost acceptance.
-  Omit it when deploying with `card_path=off`. On the original 261215 Market, use cards for
-  tickets and USDC for Studio uploads until the Market and operator support card uploads.
+  Omit it when deploying with `card_path=off`. Before testing Studio, complete the
+  [261215 card upload upgrade](v2-testnet-runbook.md#card-upload-upgrade-on-261215).
+  Verify a single Sandbox charge, the matching `CARD_USD` job, creator key activation
+  and an active Stream publication. Confirm the creator's USDC balance did not change.
 - Open the app as `http://localhost:3000`, never `127.0.0.1:3000`: the NEAR Auth client allows
   only that origin, and the Claude desktop browser pane blocks the sign-in pop-up, so sign in
   from a normal browser.

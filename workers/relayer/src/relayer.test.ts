@@ -787,16 +787,16 @@ describe('NEAR Auth uploads', () => {
         expect(chain.sent).toHaveLength(sentBefore);
     });
 
-    it('accepts only the deployed byte fee for USDC uploads on the 261215 Market', async () => {
+    it('requires the same upload price as the upgraded 261215 Market', async () => {
         const receiver = 'v2-market-261215.youtick-dev-v3.testnet';
         const { call, chain } = setup({ MARKET_V2_CONTRACT_ID: receiver });
-        const msg = uploadMessage({ expected_source_bytes: '6454719' });
-        for (const amount of ['499999', '500001', '5000000']) {
+        const msg = uploadMessage({ expected_source_bytes: '6589339' });
+        for (const amount of ['500000', '4999999', '5000001']) {
             const wrong = await upload('buyer-u2', { receiver, msg, amount });
             expect(await call('/v1/uploads', wrong.body)).toEqual({ status: 409, body: { error: 'fee_mismatch' } });
         }
         expect(chain.relayed).toEqual([]);
-        const paid = await upload('buyer-u2', { receiver, msg, amount: '500000' });
+        const paid = await upload('buyer-u2', { receiver, msg, amount: '5000000' });
         expect((await call('/v1/uploads', paid.body)).status).toBe(200);
     });
 
