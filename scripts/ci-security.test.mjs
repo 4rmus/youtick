@@ -394,6 +394,35 @@ test('production promote proves the root unchanged unless the promoted web serve
     assert.doesNotMatch(source, /stayed unchanged/);
 });
 
+test('testnet card checkout defaults to Sandbox only for acceptance and respects explicit off', async () => {
+    const workflow = await readFile(new URL('../.github/workflows/deploy-v2-testnet.yml', import.meta.url), 'utf8');
+    const defaultCard = workflow.match(/\n      card_path:\n(?:        .+\n)*?        default: '?(\w+)'?\n/)[1];
+    const authorize = workflowSteps(workflow).find(step => step.name === 'Authorize exact main source and CI before checkout').text;
+    const guard = authorize.slice(authorize.indexOf('[[ "$RELEASE_MODE"'), authorize.indexOf('[[ "$CONFIRMATION"'));
+    const resolve = (mode, card = defaultCard) => execFileSync('bash', ['--noprofile', '--norc', '-eu', '-c', guard + 'echo "$CARD_PATH"'], {
+        env: { RELEASE_MODE: mode, CARD_PATH: card }, encoding: 'utf8',
+    }).trim();
+    assert.equal(resolve('acceptance'), 'sandbox');
+    assert.equal(resolve('acceptance', 'sandbox'), 'sandbox');
+    assert.equal(resolve('acceptance', 'off'), 'off');
+    assert.throws(() => resolve('acceptance', 'production'));
+    assert.throws(() => resolve('production', 'auto'));
+    for (const mode of ['closed', 'preview']) {
+        assert.equal(resolve(mode), 'off');
+        assert.equal(resolve(mode, 'off'), 'off');
+        assert.throws(() => resolve(mode, 'sandbox'));
+    }
+
+    // Use the same decision for the manifest, approval, verification, credentials and deployment.
+    assert.equal(workflow.match(/inputs\.card_path/g)?.length, 1);
+    assert.match(authorize, /printf 'card_path=%s\\n' "\$CARD_PATH" >> "\$GITHUB_OUTPUT"/);
+    assert.match(workflow, /card_path: \$\{\{ steps\.authorize\.outputs\.card_path \}\}/);
+    assert.equal(workflow.match(/CARD_PATH: \$\{\{ steps\.authorize\.outputs\.card_path \}\}/g)?.length, 2);
+    assert.equal(workflow.match(/CARD_PATH: \$\{\{ needs\.prepare\.outputs\.card_path \}\}/g)?.length, 2);
+    assert.equal(workflow.match(/needs\.prepare\.outputs\.card_path == 'sandbox' && secrets\.V2_/g)?.length, 4);
+    assert.match(workflow, /\.card_path == \$card/);
+});
+
 test('Preview access is an explicit protected testnet mode, never the default', async () => {
     for (const file of ['deploy-v2-testnet.yml', 'deploy-v2-testnet-bridge.yml']) {
         const source = await readFile(new URL('../.github/workflows/' + file, import.meta.url), 'utf8');

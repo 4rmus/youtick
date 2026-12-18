@@ -67,6 +67,7 @@ export NEXT_PUBLIC_NEAR_NETWORK=testnet \
   NEXT_PUBLIC_RELAYER_URL=https://relayer-v2-testnet.youtick.net \
   NEXT_PUBLIC_PAYMENT_SERVICE_URL=https://pay-v2-testnet.youtick.net \
   NEXT_PUBLIC_MEDIA_BRIDGE_URL=https://youtick-stream-bridge-v2-testnet.kocoinci.workers.dev \
+  NEXT_PUBLIC_V2_CARD_RAIL=sandbox \
   NEXT_PUBLIC_V2_MEDIA_PROFILE=stream \
   NEXT_PUBLIC_STREAM_CUSTOMER_CODE=7v4my51gigdqb5jn \
   NEXT_PUBLIC_APP_URL=http://localhost:3000 \
@@ -95,9 +96,9 @@ What each value does:
 - `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` shows "Watch on this device" and renews a device in
   its last seven days. It needs a relayer deployed with `DAILY_DEVICE_LIMIT` and
   `TICKET_DAILY_DEVICE_LIMIT`, which no environment has yet; leave it out until then.
-- `NEXT_PUBLIC_V2_CARD_RAIL=sandbox` shows the card option (E8.2). It needs a payment service with
-  the card path on and a Cleeng sandbox configuration, which no environment has yet; leave it out
-  until then.
+- `NEXT_PUBLIC_V2_CARD_RAIL=sandbox` shows the test card option for localhost acceptance.
+  Omit it when deploying with `card_path=off`. On the original 261215 Market, use cards for
+  tickets and USDC for Studio uploads until the Market and operator support card uploads.
 - Open the app as `http://localhost:3000`, never `127.0.0.1:3000`: the NEAR Auth client allows
   only that origin, and the Claude desktop browser pane blocks the sign-in pop-up, so sign in
   from a normal browser.

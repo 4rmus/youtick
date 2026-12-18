@@ -50,7 +50,7 @@ failures and resolve any ambiguous submission by hash. Neither prior plan may be
    read-model start block and refund tool in the cutover PR.
 5. Deploy the Workers and Stream Bridge through their protected testnet workflows.
    Use the localhost acceptance origin, Stream enabled, the neutral operator
-   permission and the card path off. Use funded NEAR Auth test accounts for
+   permission and explicit `card_path=off` during bootstrap. Use funded NEAR Auth test accounts for
    upload and purchase. USDC registration alone does not fund invite credits.
 
 ## What the bootstrap creates
@@ -192,7 +192,8 @@ What the workflow does:
 3. **Run the workflow.** Start *V2 Testnet Workers* on `main` with these inputs, then approve the
    environment:
    - `sha` and `ci_run_id`: the current main commit and its CI run;
-   - `mode`: `acceptance`, or `closed` to shut both Workers;
+   - `mode`: `acceptance`, or `closed` to shut the Workers;
+   - `card_path`: leave `auto` for Sandbox on localhost or select `off` to disable card checkout;
    - `confirmation`: `DEPLOY_V2_TESTNET_<mode>`.
 
 ## Bridge
@@ -200,7 +201,7 @@ What the workflow does:
 The protected `deploy-v2-testnet-bridge.yml` workflow targets the media account.
 Use the exact reviewed main SHA, its successful push CI ID, the neutral operator
 method set and a separate environment approval for each operation. Keep the
-other testnet Workers on the same revision with the card path off.
+other testnet Workers on the same revision. Select `card_path=off` during migration and recovery.
 
 ### Stream Bridge migration
 
@@ -586,8 +587,11 @@ relayer, web, read-model and release-script tests). No step above has run.
 
 ## Card path on testnet (E8.3)
 
-The payment service's card path runs only in an `acceptance` release with `card_path: sandbox`
-(*V2 Testnet Workers*). `off` (the default) keeps every card route at `503 card_path_disabled`.
+In **V2 Testnet Workers**, the default `card_path=auto` selects Cleeng Sandbox for
+`acceptance` and keeps cards off in `closed` and `preview`. The default release mode
+remains `closed`. Explicit `sandbox` requires `acceptance`. Explicit `off` disables cards
+for that deployment. Each run resolves the setting again and records `sandbox` or
+`off` in the approval summary and manifest.
 
 - **What `sandbox` sets:** `CARD_PATH_ENABLED=true`, `PAYMENT_OPERATOR_ID=v2-payments-261215.youtick-dev-v3.testnet`,
   `CLEENG_ENVIRONMENT=sandbox` and `CLEENG_PUBLISHER_ID=154746265` (the owner's Cleeng sandbox
@@ -679,7 +683,8 @@ Each value goes from a file to GitHub; none is printed. All files live in `~/you
    ```
 4. **Deploy** *V2 Testnet Workers* on the merged `main` commit with `mode: acceptance`,
    `card_path: sandbox` and confirmation `DEPLOY_V2_TESTNET_acceptance`, then approve the
-   environment. To turn the card path off again, deploy the same commit with `card_path: off`.
+   environment. A later `acceptance` release can leave `card_path` at `auto`. To disable cards,
+   select `off` and omit `NEXT_PUBLIC_V2_CARD_RAIL` from the local web build.
 5. **Acceptance walk:** the local web (docs/testing.md) with `NEXT_PUBLIC_V2_CARD_RAIL=sandbox`; pay
    with Cleeng's sandbox test card; the ticket counts only when `get_ticket` shows it with rail
    `card`.
