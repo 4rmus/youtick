@@ -10,7 +10,7 @@
 import { relayerConfig, relayerControlId, type Env, type RelayerConfig } from './env';
 import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity } from './jwt';
 import { createNearClient, fastAuthAccount, fastAuthKey, type NearClient } from './near';
-import { checkDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUploadMessage, deviceRequestId, parseDeviceArgs } from './market';
+import { checkDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUploadMessage, parseDeviceArgs } from './market';
 import { MAX_DELEGATE_TTL_BLOCKS, NONCE_RANGE_MULTIPLIER, parsePurchaseFields, purchaseDelegate, sameBytes } from './purchase';
 import { parseUploadFields, parseUploadKeyFields, uploadDelegate, uploadKeyDelegate } from './upload';
 
@@ -225,7 +225,12 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
         if (url.pathname === '/v1/ckd') {
             const args = body.args as Record<string, unknown> | undefined;
             const key = args?.app_public_key as Record<string, unknown> | undefined;
-            if (!exactKeys(body, ['gate_account_id', 'args']) || !exactKeys(args, ['jwt', 'app_public_key'])
+            const device = body.device_key_hash;
+            if (device !== undefined && (!config.devices || typeof device !== 'string' || !/^[0-9a-f]{64}$/.test(device))) {
+                return json({ error: 'invalid_request' }, 400, cors);
+            }
+            if (!exactKeys(body, device === undefined ? ['gate_account_id', 'args'] : ['gate_account_id', 'args', 'device_key_hash'])
+                || !exactKeys(args, ['jwt', 'app_public_key'])
                 || !exactKeys(key, ['pk1', 'pk2']) || typeof body.gate_account_id !== 'string'
                 || !config.ckdGates.includes(body.gate_account_id)
                 || typeof key.pk1 !== 'string' || !BLS_G1.test(key.pk1) || typeof key.pk2 !== 'string' || !BLS_G2.test(key.pk2)) {
@@ -235,8 +240,12 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             const nonce = await ckdGateNonce(body.gate_account_id, key.pk1, key.pk2);
             // Same binding the gate checks; stops tokens that would only burn gas.
             if (identity.nonce !== nonce) return json({ error: 'invalid_token' }, 401, cors);
+            if (device && (!identity.iat || !Number.isSafeInteger(identity.iat) || identity.iat < 0 || identity.iat >= identity.exp)) {
+                return json({ error: 'invalid_token' }, 401, cors);
+            }
             return forward(env, '/ckd', {
-                identityHash: await identityHash(identity), gateAccountId: body.gate_account_id, nonce,
+                identityHash: await identityHash(identity), gateAccountId: body.gate_account_id, nonce, device,
+                issuedAtMs: device ? identity.iat! * 1000 : undefined,
                 args: { jwt: args!.jwt, app_public_key: { pk1: key.pk1, pk2: key.pk2 } },
             }, cors);
         }
@@ -301,15 +310,20 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             }
             return forward(env, '/purchase/status', { purchaseId: body.purchase_id }, cors);
         }
-        if (url.pathname === '/v1/devices' || url.pathname === '/v1/devices/revoke') {
-            // No token: the action-specific ticket signature is the proof of ownership, checked here
-            // and again by the Market. The relayer learns the ticket id, never the holder's account.
+        if (['/v1/devices', '/v1/devices/revoke', '/v1/devices/session'].includes(url.pathname)) {
             if (!config.devices) return json({ error: 'devices_disabled' }, 503, cors);
+            const { device_session: session, ...fields } = body;
+            if (typeof session !== 'string' || !/^[0-9a-f]{64}$/.test(session)) return json({ error: 'device_session_revoked' }, 401, cors);
+            const sessionHash = await sha256Hex(session);
+            if (url.pathname === '/v1/devices/session') {
+                if (Object.keys(fields).length) return json({ error: 'invalid_request' }, 400, cors);
+                return forward(env, '/device/session', { sessionHash }, cors);
+            }
+            // The ticket signature still goes to Market. The login proof stays off chain.
             const revoke = url.pathname === '/v1/devices/revoke';
-            const args = parseDeviceArgs(body, revoke);
+            const args = parseDeviceArgs(fields, revoke);
             const check = await checkDeviceArgs(near, { marketContractId: config.marketContractId, args, nowMs: (deps.now ?? Date.now)() });
-            if (check.listed || check.removed) return json({ deviceRequestId: await deviceRequestId(args), state: check.removed ? 'removed' : 'listed', txHash: null }, 200, cors);
-            return forward(env, revoke ? '/device/revoke' : '/device', { args, evicts: check.evicts, renewal: check.renewal }, cors);
+            return forward(env, revoke ? '/device/revoke' : '/device', { args, sessionHash, ...check }, cors);
         }
         if (url.pathname === '/v1/devices/status') {
             if (!config.devices) return json({ error: 'devices_disabled' }, 503, cors);
