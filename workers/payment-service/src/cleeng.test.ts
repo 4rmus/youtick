@@ -490,8 +490,14 @@ describe('Cleeng adapter in the service', () => {
         expect(approved.headers.get('cache-control')).toBe('no-store');
         expect(await approved.json()).toMatchObject({ outcome: 'applied', accounts: [{ approval: { amount_minor: 287 } }] });
         const record = { ...approve, kind: 'record', receipt_ref: payment.receipt_ref, paid_at_ms: NOW } as const;
-        expect(await (await review(record)).json()).toMatchObject({ outcome: 'applied', history: [{ receipt_ref: 'receipt-1' }] });
-        expect(await (await review(record)).json()).toMatchObject({ outcome: 'duplicate' });
+        const prepare = s.db.prepare.bind(s.db);
+        const stub = vi.spyOn(s.db, 'prepare').mockImplementation(sql => {
+            if (sql.includes('SELECT DISTINCT creator_id')) throw new Error('refresh_unavailable');
+            return prepare(sql);
+        });
+        expect(await (await review(record)).json()).toEqual({ outcome: 'applied', refreshRequired: true });
+        stub.mockRestore();
+        expect(await (await review(record)).json()).toMatchObject({ outcome: 'duplicate', history: [{ receipt_ref: 'receipt-1' }] });
         expect(await read()).toMatchObject({ balances: [{ pending: 0, payable: 0, paid: 287 }] });
         expect(s.wakes()).toBe(1);
         expect(await (await request('earnings', { ...scope, creator: 'b'.repeat(64) })).json()).toMatchObject({ items: [] });

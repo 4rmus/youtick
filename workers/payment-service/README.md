@@ -115,7 +115,8 @@ is `true` and the Cleeng sandbox configuration is complete.
 | `POST /internal/card-costs` | operator tool token, one verified provider report line (below) | `{ outcome }` |
 | `POST /internal/card-earnings` | dedicated read token, no browser origin, `{ market, creator }` | `{ market, creator, items, balances }` |
 | `POST /internal/card-settlements` | operator tool token, one verified provider settlement line | `{ outcome }` |
-| `POST /internal/card-payouts` | payout reviewer token, one externally confirmed receipt | `{ outcome }` |
+| `POST /internal/card-payouts` | legacy token, exact reconciliation of a pre-approval receipt only | `{ outcome: "duplicate" }` |
+| `POST /v1/payout-review` | one fresh reviewer proof for list, approval, cancellation or receipt | account balances and receipt history |
 
 - **Order.** The price comes from Market V2 (`ACTIVE`, at least 5 USDC) in USD cents; a USDC price
   that is not whole cents is refused. The adapter makes the provider order;
@@ -184,8 +185,9 @@ The report covers issued tickets and their reversals. Uploads are excluded.
 ### Creator balances (testnet only)
 
 Migration `0007_creator_balances.sql` keeps provider credits and creator payments in separate
-tables in the payments database. Preserve both in backups. The two recording routes accept
-server requests only. Neither route sends money, signs transactions or changes ticket access.
+tables in the payments database. Migration `0008_payout_approvals.sql` adds the approval
+history and links new receipts. Preserve all three in backups. No screen or route sends
+money, signs transactions or changes ticket access.
 
 1. An issued ticket with verified tax and costs starts pending. When the provider has paid
    YouTick, submit `market`, `creator`, `provider_order_id`, `provider_payment_id`, a unique
@@ -193,13 +195,23 @@ server requests only. Neither route sends money, signs transactions or changes t
    `/internal/card-settlements`. Match the credit to the original charge less VAT and processing
    costs (304 pence above). There is no age threshold. The share (287 pence) becomes payable
    immediately unless held. Unallocated, converted or inconsistent statements need review.
-2. A reviewer verifies the external transfer before sending `market`, `creator`, `currency`,
-   `amount_minor`, `paid_at_ms`, a unique opaque `receipt_ref` and `confirmed: true` to
-   `/internal/card-payouts`. Use the separate `CARD_PAYOUT_TOKEN`. Keep all three internal tokens
-   distinct. No receipt images, names, bank details or payout credentials belong in Studio.
-3. Both writes return `applied` or `duplicate`. Reuse the same reference and facts after a
-   lost response. Reconcile conflicts (409) before recording anything else. Partial receipts
-   are allowed only within the available balance on the payment date and every later date.
+2. On the testnet web app, open `/admin/payouts` and verify the designated reviewer account.
+   Check the full creator ID against the external beneficiary record and approve all or part
+   of the payable balance. Only one approval can be open per creator and currency. An approval
+   leaves the reported payable balance intact until the receipt is recorded.
+3. Complete the transfer separately at the bank. The same reviewer confirms the exact transfer
+   using a unique opaque receipt reference and the local transfer time. The server checks the
+   approval and funds again, including the transfer date and any later payments. If the amount
+   changed, reconcile it first. Cancel an approval only after confirming no transfer was sent.
+4. Check the current approvals and receipt history after any lost response. Never send the
+   transfer again based on a timeout. Exact repeats are idempotent. Conflicts (409) require
+   reconciliation. Keep receipt files and bank details outside YouTick.
+
+The review service is disabled until the card path, testnet `NEAR_AUTH_CLIENT_ID` and one
+`CARD_PAYOUT_REVIEWER_ID` (64 lowercase hex characters) are configured. Each read and write
+verifies a fresh identity proof scoped to the action, origins, market and page. Resolve open
+approvals before changing the reviewer. No operator token belongs in the browser. The old
+`CARD_PAYOUT_TOKEN` can only confirm an exact repeat of a legacy receipt.
 
 The report groups balances by creator and currency across all screenings. Only confirmed
 payments reduce payable credit. A full reversal removes the original share once. An uncovered
@@ -212,12 +224,12 @@ and currency clears that hold. Legacy disputes without case evidence remain unde
 
 `scripts/payment-backup.mjs` handles a **local SQLite image** of the dedicated payments
 database. It never contacts Cloudflare, Cleeng or NEAR. It does not execute SQL dumps.
-Keep the seven migration files with the recovery tooling. A snapshot retains its original
+Keep all migration files with the recovery tooling. A snapshot retains its original
 schema and indexes, including Wrangler's migration history when present. The tool recognizes
 complete migration prefixes and rejects unknown schemas or conflicting histories.
 
 The current schema covers `refund_requests`, `card_orders`, `card_events`, `card_ledger`,
-`card_settlements` and `creator_card_payments`. This includes pending transaction hashes,
+`card_settlements`, `creator_payout_approvals` and `creator_card_payments`. This includes pending transaction hashes,
 charge evidence, decisions and receipts. The separate catalog projection and on-chain
 USDC balances are outside the payments database.
 

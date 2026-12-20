@@ -110,6 +110,18 @@ describe('creator card balances', () => {
         expect((await payoutOverview(db, provider, '')).history).toHaveLength(1);
     });
 
+    it('keeps legacy receipts visible and replayable without permitting a new unapproved write', async () => {
+        const { db, sale, settle, balances } = setup();
+        await settle(await sale(1));
+        await db.prepare(`INSERT INTO creator_card_payments
+            (receipt_ref,provider,creator_id,currency,amount_minor,paid_at_ms,recorded_at_ms)
+            VALUES (?,?,?,'USD',450,?,?)`).bind(payout.receipt_ref, provider, creator, now, now).run();
+        expect(await recordPayout(db, provider, payout, now)).toBe('duplicate');
+        await expect(recordPayout(db, provider, { ...payout, receipt_ref: 'other' }, now)).rejects.toThrow('payout_mismatch');
+        expect((await payoutOverview(db, provider, '')).history).toMatchObject([{ receipt_ref: payout.receipt_ref, approval_id: null }]);
+        expect(await balances()).toMatchObject([{ payable: 0, paid: 450 }]);
+    });
+
     it('requires exact provider credit, no time unlock, and a verified, unique payment receipt', async () => {
         const { db, sale, balances, settle, pay } = setup();
         const line = await sale(1);

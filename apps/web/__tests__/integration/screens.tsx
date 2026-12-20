@@ -11,6 +11,7 @@ import { BuyTicket } from '@/components/v2/BuyTicket';
 import { MyTickets } from '@/components/v2/MyTickets';
 import { loadDeviceKey } from '@/lib/v2/device-key';
 import { UploadForm } from '@/components/v2/UploadForm';
+import { PayoutReview } from '@/components/v2/PayoutReview';
 import { fingerprintMediaSource, setUploadDraftFlag, writeMediaUploadDraft } from '@/lib/media-upload';
 
 async function screen() {
@@ -38,6 +39,7 @@ async function screen() {
 }
 
 async function renderPage() {
+    if (location.pathname === '/admin/payouts') return <PageShell><PayoutReview /></PageShell>;
     if (location.pathname.endsWith('/apply')) {
         const locale = location.pathname === '/tr/apply' ? 'tr' : 'en';
         return <><Navbar /><ApplyPage locale={locale} /><LegalFooter lang={locale} /></>;
