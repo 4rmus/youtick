@@ -39,6 +39,10 @@ it.each([true, false])('explains reversals and playback permissions outside repo
     expect(visible).toContain(tr ? 'Kaldırılan eserler' : 'Removed screenings');
     expect(visible).toContain(tr ? 'Başarılı çekim kaydı yok' : 'No successful withdrawals recorded');
     expect(render(tr)).not.toContain(tr ? 'Hesaplama bekleniyor' : 'Calculation pending');
+    const review = { ...report, items: [{ ...report.items[0], cardEarnings: 'review' as const }] };
+    const warning = renderToStaticMarkup(createElement(CreatorDashboard, { creator, tr, select: vi.fn(), back: vi.fn(), report: review, setReport: vi.fn() }));
+    expect(warning).toContain(tr ? 'İnceleme gerekiyor' : 'Review required');
+    expect(warning).not.toContain(' USD<');
 });
 
 it('shows an empty card section when all tickets were purchased in USDC', () => {

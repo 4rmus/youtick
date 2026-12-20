@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowUpRight, ChevronDown, Coins, CreditCard, LockKeyhole, P
 import { Button } from '@/components/ui/button';
 import { NEAR_NETWORK } from '@/lib/constants';
 import { formatUsdc, readCreatorBalance, type MediaPublication } from '@/lib/media-publication';
-import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport } from '@/lib/v2/creator-dashboard';
+import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport, type ScreeningStats } from '@/lib/v2/creator-dashboard';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
@@ -176,9 +176,23 @@ function displayUsdc(value: string, tr: boolean) {
     return (tr ? amount.replace('.', ',') : amount) + ' USDC';
 }
 
-function SalesBreakdown({ stats, tr }: { stats: ReturnType<typeof reportTotals>; tr: boolean }) {
+function AmountRows({ rows, share, title }: { rows: string[][]; share: string; title: string }) {
+    return <dl className="my-3 space-y-2 border-t border-white/10 pt-3 tabular-nums">
+        {rows.map(([label, value]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <dt className="text-zinc-300">{label}</dt>
+            <dd className="ml-auto font-medium">{value}</dd>
+        </div>)}
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-white/10 pt-3 font-semibold text-indigo-200">
+            <dt>{title}</dt>
+            <dd className="ml-auto">{share}</dd>
+        </div>
+    </dl>;
+}
+
+function SalesBreakdown({ stats, tr }: { stats: Omit<ScreeningStats, 'publication' | 'generation'>; tr: boolean }) {
     const sales = stats.tickets - stats.cards;
     const refunds = stats.reversed - stats.cardVoids;
+    const earnings = stats.cardEarnings;
     const tickets = (n: number) => tr ? `${n} bilet` : `${n} ticket${n === 1 ? '' : 's'}`;
     const rows = [
         [tr ? 'Brüt bilet satışı' : 'Gross ticket sales', stats.gross],
@@ -187,22 +201,15 @@ function SalesBreakdown({ stats, tr }: { stats: ReturnType<typeof reportTotals>;
         [tr ? 'KDV' : 'VAT', stats.vat],
         [tr ? 'YouTick komisyonu (%5)' : 'YouTick fee (5%)', stats.commission],
     ];
-    return <div className="grid gap-3 text-sm md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+    return <div className="grid gap-3 text-sm md:grid-cols-2">
         <div className="rounded-xl border border-white/10 bg-black/20 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 font-semibold"><Coins className="size-4 text-indigo-300" />USDC</h3>
                 <span className="text-zinc-300">{tickets(sales)} · {tr ? `${refunds} iade` : `${refunds} refund${refunds === 1 ? '' : 's'}`}</span>
             </div>
-            <dl className="my-3 space-y-2 border-t border-white/10 pt-3 tabular-nums">
-                {rows.map(([label, value], i) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                    <dt className="text-zinc-300">{label}</dt>
-                    <dd className="ml-auto font-medium">{i > 0 && value !== '0' ? '−' : ''}{displayUsdc(value, tr)}</dd>
-                </div>)}
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-white/10 pt-3 font-semibold text-indigo-200">
-                    <dt>{tr ? 'Payın (bekleyen dahil)' : 'Share incl. pending'}</dt>
-                    <dd className="ml-auto">{displayUsdc(String(BigInt(stats.settled) + BigInt(stats.pending)), tr)}</dd>
-                </div>
-            </dl>
+            <AmountRows title={tr ? 'Payın (bekleyen dahil)' : 'Share incl. pending'}
+                share={displayUsdc(String(BigInt(stats.settled) + BigInt(stats.pending)), tr)}
+                rows={rows.map(([label, value], i) => [label, (i > 0 && value !== '0' ? '−' : '') + displayUsdc(value, tr)])} />
             <p className="text-xs leading-relaxed text-zinc-300">{tr
                 ? 'Komisyon, iade edilmeyen biletlerin KDV hariç fiyatı üzerinden hesaplanır.'
                 : 'The fee applies to the price before VAT on non-refunded tickets.'}</p>
@@ -215,14 +222,33 @@ function SalesBreakdown({ stats, tr }: { stats: ReturnType<typeof reportTotals>;
                 <h3 className="flex items-center gap-2 font-semibold"><CreditCard className="size-4 text-indigo-300" />{tr ? 'Kart' : 'Card'}</h3>
                 <span className="text-zinc-300">{tickets(stats.cards)} · {tr ? `${stats.cardVoids} iptal` : `${stats.cardVoids} void${stats.cardVoids === 1 ? '' : 's'}`}</span>
             </div>
-            <div className="mt-3 border-t border-white/10 pt-3 text-zinc-300">
-                {stats.cards ? <>
+            {Array.isArray(earnings) ? <>
+                {earnings.map(line => {
+                    const money = (value: number, deduct = false) => {
+                        const cents = String(value).padStart(3, '0');
+                        return (deduct && value ? '−' : '') + cents.slice(0, -2) + (tr ? ',' : '.') + cents.slice(-2) + ' ' + line.currency;
+                    };
+                    return <AmountRows key={line.currency} title={tr ? 'Hesaplanan payın' : 'Calculated share'} share={money(line.share)} rows={[
+                        [tr ? 'Brüt tahsilat' : 'Gross charges', money(line.gross)],
+                        [tr ? 'İade ve ters ibraz' : 'Refunds and chargebacks', money(line.refunded, true)],
+                        [tr ? 'KDV' : 'VAT', money(line.vat, true)],
+                        [tr ? 'YouTick komisyonu (%5)' : 'YouTick fee (5%)', money(line.commission, true)],
+                        [tr ? 'İşlem masrafı' : 'Processing fee', money(line.fee, true)],
+                    ]} />;
+                })}
+                <p className="text-xs leading-relaxed text-zinc-300">{tr
+                    ? 'Komisyon KDV hariç tutardan hesaplanır. İşlem masrafı payından bir kez düşülür. Ödeme durumu ayrıca doğrulanır.'
+                    : 'The fee applies before VAT. Processing costs are deducted once. Payout status is verified separately.'}</p>
+            </> : <div className="mt-3 border-t border-white/10 pt-3 text-zinc-300">
+                {!stats.cards ? <p>{tr ? 'Henüz kartla bilet satılmadı.' : 'No card tickets sold yet.'}</p> : earnings === 'review' ? <>
+                    <p className="font-medium text-amber-200">{tr ? 'İnceleme gerekiyor' : 'Review required'}</p>
+                    <p className="mt-2">{tr ? 'Kart kayıtları doğrulanana kadar payın gösterilmez.' : 'Your card share is hidden until records are verified.'}</p>
+                </> : <>
                     <p className="font-medium text-amber-200">{tr ? 'Hesaplama bekleniyor' : 'Calculation pending'}</p>
-                    <p className="mt-2 leading-relaxed">{tr
-                        ? 'Kartla satılan biletler toplam satış adedine dahildir. Kart gelirleri USDC tutarlarına eklenmez.'
-                        : 'Card tickets count towards total sales. Card revenue is excluded from USDC amounts.'}</p>
-                </> : <p>{tr ? 'Henüz kartla bilet satılmadı.' : 'No card tickets sold yet.'}</p>}
-            </div>
+                    <p className="mt-2">{tr ? 'Kart gelirleri, tahsilat ve masraf kayıtları doğrulandığında burada görünür.'
+                        : 'Card earnings appear here once the charges and costs are verified.'}</p>
+                </>}
+            </div>}
         </div>
     </div>;
 }

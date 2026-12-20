@@ -149,7 +149,8 @@ is `true` and the Cleeng sandbox configuration is complete.
   platform's NEAR upload fees, so a leaked operator key can spend them on tickets (never the
   reserve or the storage stake); the guardian's purchase pause stops it.
 - **Ledger.** One ticket sale and at most one confirmed full reversal per order, independent of
-  delivery IDs. Original historical rows stay intact. Review duplicates before reporting.
+  delivery IDs. Original historical rows stay intact. The monthly tool refuses duplicate ticket
+  rows and charges without confirmed amounts. Missing historical charges require manual review.
 - **Stored per order.** Publication, creator, ticket and device public keys, the device
   signature, amounts and transaction hashes. No e-mail, name, IP or card data.
 

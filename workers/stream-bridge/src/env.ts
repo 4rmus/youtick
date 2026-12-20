@@ -42,6 +42,8 @@ export interface Env {
     UPLOAD_JOB_ARCHIVE_ENABLED?: string;
     OPERATOR_OUTBOX_ARCHIVE_ENABLED?: string;
     MARKET_READ_MODEL?: D1Database;
+    /** Optional payment service read-only credential, separate from operator permissions. */
+    CARD_EARNINGS_TOKEN?: string;
     PUBLIC_BETA_RATE_LIMITER?: RateLimit;
     // Cloudflare Stream adapter (M2). New intents select it only with the flag on and the
     // paid-media-v1 Stream descriptor hash; with the flag on, Market V2 is Stream-only (OD19).

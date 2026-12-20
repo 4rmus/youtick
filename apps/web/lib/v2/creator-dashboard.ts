@@ -1,4 +1,5 @@
 import { reportNonce, type CreatorReport, type ScreeningStats } from '../../../../protocol/youtick-market-v2/creator-report';
+import { combineCardEarnings, validCardEarnings, type CardEarnings } from '../../../../protocol/youtick-market-v2/card-earnings';
 import { readMediaPublications, readMediaPublicationsCount, type MediaPublication } from '../media-publication';
 import { checkIdToken } from '../near-auth/id-token';
 import { loginWithNonce, type PopupLike } from '../near-auth/oidc';
@@ -37,6 +38,7 @@ export function parseReport(value: unknown, market: string, creator: string): Cr
         const gross = BigInt(row.gross);
         const refunded = BigInt(row.refunded);
         if (row.cardVoids > row.cards || refunds < 0 || refunds > sales
+            || (row.cardEarnings !== undefined && (!row.cards || !validCardEarnings(row.cardEarnings)))
             || (refunds > 0) !== (refunded > 0n) || (sales > refunds) !== (gross > refunded)
             || gross - refunded !== BigInt(row.excluded) + BigInt(row.vat) + BigInt(row.commission)
                 + BigInt(row.pending) + BigInt(row.settled)) throw new Error('invalid_report');
@@ -53,12 +55,13 @@ export function statsFor(report: CreatorReport, work: MediaPublication) {
 }
 
 export function reportTotals(items: ScreeningStats[]) {
-    const total = { tickets: 0, cards: 0, cardVoids: 0, starts: 0, reversed: 0,
+    const total = { tickets: 0, cards: 0, cardVoids: 0, cardEarnings: undefined as CardEarnings | undefined, starts: 0, reversed: 0,
         gross: '0', refunded: '0', excluded: '0', vat: '0', commission: '0', pending: '0', settled: '0' };
     for (const row of items) {
         total.tickets += row.tickets;
         total.cards += row.cards;
         total.cardVoids += row.cardVoids;
+        if (row.cards) total.cardEarnings = combineCardEarnings(total.cardEarnings ?? [], row.cardEarnings ?? 'pending');
         total.starts += row.starts;
         total.reversed += row.reversed;
         for (const key of amounts) total[key] = String(BigInt(total[key]) + BigInt(row[key]));

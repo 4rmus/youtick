@@ -464,4 +464,26 @@ describe('Cleeng adapter in the service', () => {
             FROM card_ledger WHERE kind='sale'`).run();
         expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
     });
+
+    it('never infers a missing historical charge from the USD offer price', async () => {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const creator = 'c'.repeat(64);
+        const reader = 'r'.repeat(40);
+        const s = service({ CARD_EARNINGS_TOKEN: reader }, creator);
+        const order = await (await s.open()).json() as Record<string, string>;
+        await handle(await signed(transactionCreated({ customerExternalId: order.order_id, transactionPriceInclTax: null })), s.env, s.deps);
+        await s.db.prepare("UPDATE card_orders SET status='issued'").run();
+        const read = await handle(new Request('https://pay.example/internal/card-earnings', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + reader },
+            body: JSON.stringify({ market: 'market.testnet', creator }),
+        }), s.env, s.deps);
+        expect(await read.json()).toMatchObject({ items: [{ cards: 1, earnings: 'review' }] });
+        const refund = await handle(new Request('https://pay.example/internal/card-events', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.env.REFUND_ADMIN_TOKEN },
+            body: JSON.stringify({ provider_event_id: 'report:legacy', kind: 'refund', provider_order_id: OFFER,
+                provider_payment_id: '1536331075', amount_minor: 500, currency: 'USD', occurred_at_ms: NOW }),
+        }), s.env, s.deps);
+        expect(await refund.json()).toEqual({ outcome: 'review_required' });
+        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'issued' });
+    });
 });

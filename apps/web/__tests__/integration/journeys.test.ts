@@ -726,9 +726,10 @@ it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
             return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(result))] } } });
         });
         let valid = true;
+        const cardEarnings = [{ currency: 'USD', gross: 1800, refunded: 600, vat: 200, fee: 64, commission: 50, share: 886 }];
         await page.route('**/v2/creator-report', route => route.fulfill({ json: {
             market: 'market.testnet', creator: valid ? creator : 'other', asOfMs: Date.now(), withdrawn: '7000000',
-            items: [{ publication: 'lp-saved', generation: 1, tickets: 9, starts: 4, reversed: 2, cards: 3, cardVoids: 1,
+            items: [{ publication: 'lp-saved', generation: 1, tickets: 9, starts: 4, reversed: 2, cards: 3, cardVoids: 1, cardEarnings,
                 gross: '36000000', refunded: '6000000', excluded: '0', vat: '5000000', commission: '1250000',
                 pending: '9500000', settled: '14250000' }],
         } }));
@@ -738,7 +739,10 @@ it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
         await check(page.getByText('11 USDC', { exact: true })).toBeVisible();
         await button(tr ? /Raporu aç/ : /Open report/).click();
         const report = page.locator('section').filter({ has: button(tr ? /Raporu yenile/ : /Refresh report/) });
-        await check(report).toContainText(tr ? 'Hesaplama bekleniyor' : 'Calculation pending');
+        await check(report).toContainText(tr ? 'İşlem masrafı' : 'Processing fee');
+        for (const amount of ['18.00', '−6.00', '−2.00', '−0.64', '−0.50', '8.86']) {
+            await check(report.getByText((tr ? amount.replace('.', ',') : amount) + ' USD', { exact: true })).toBeVisible();
+        }
         await check(report).toContainText(tr ? '3 bilet · 1 iptal' : '3 tickets · 1 void');
         expect(await report.getByText('11 USDC', { exact: true }).count()).toBe(0);
         refresh.resolve();
@@ -749,11 +753,13 @@ it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
         await work.locator('summary').focus();
         await page.keyboard.press('Enter');
         await check(work.getByText(tr ? '−1,25 USDC' : '−1.25 USDC')).toBeVisible();
+        await check(work.getByText(tr ? '8,86 USD' : '8.86 USD')).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         valid = false;
         await button(tr ? /Raporu yenile/ : /Refresh report/).click();
         await check(page.getByRole('alert')).toContainText(tr ? 'Rapor alınamadı' : 'report is unavailable');
         await check(page.getByText('36 USDC', { exact: true })).toHaveCount(0);
+        await check(page.getByText(tr ? '8,86 USD' : '8.86 USD')).toHaveCount(0);
     });
 
 it.each([360, 1280])('pays for an upload by card at zero balance, then activates only the paid job at %i px', async width => {

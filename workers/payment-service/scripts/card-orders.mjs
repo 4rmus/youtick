@@ -72,6 +72,9 @@ export function ledgerByCreator(entries, month) {
             seen.add(key);
         }
         if (entry.occurred_at_ms < start || entry.occurred_at_ms >= next.getTime()) continue;
+        if (!entry.is_upload && entry.order_id && (!Number.isSafeInteger(entry.charged_minor) || entry.charged_minor <= 0
+            || !entry.charged_currency || (entry.kind !== 'sale' && (entry.currency !== entry.charged_currency
+                || entry.amount_minor !== -entry.charged_minor)))) fail('unverified_ticket_charge');
         const recipient = entry.is_upload ? '[platform uploads]' : entry.creator_id;
         const charge = !entry.is_upload && entry.kind === 'sale' && entry.charged_minor;
         const currency = charge ? entry.charged_currency : entry.currency;
@@ -83,6 +86,7 @@ export function ledgerByCreator(entries, month) {
         } else {
             total.returns_minor += entry.amount_minor;
         }
+        if (!Number.isSafeInteger(total.sales_minor) || !Number.isSafeInteger(total.returns_minor)) fail('amount_overflow');
         totals.set(key, total);
     }
     return [...totals.values()].sort((a, b) => a.creator_id.localeCompare(b.creator_id) || a.currency.localeCompare(b.currency));

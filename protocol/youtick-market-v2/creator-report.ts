@@ -1,9 +1,12 @@
+import type { CardEarnings } from './card-earnings';
+
 export type ScreeningStats = {
     publication: string;
     generation: number;
     tickets: number;
     cards: number;
     cardVoids: number;
+    cardEarnings?: CardEarnings;
     starts: number;
     reversed: number;
     // All amounts are micro-USDC. Gross includes refunds and excluded (unsettled takedown) sales.

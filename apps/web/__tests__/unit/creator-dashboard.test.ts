@@ -12,6 +12,19 @@ const row = { publication: 'film', generation: 3, tickets: 5, starts: 3, cards: 
 const data = { creator, market, asOfMs: Date.now(), withdrawn: '1000000', items: [row] };
 
 describe('Studio report', () => {
+    it('never mixes currencies or publishes partial card totals', () => {
+        const line = { currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 };
+        const paid = { ...row, cards: 2, cardVoids: 0, reversed: 1, cardEarnings: [line] };
+        const usd = { ...line, currency: 'USD' };
+        expect(reportTotals([paid, { ...paid, cardEarnings: [usd] }]).cardEarnings).toEqual([line, usd]);
+        expect(reportTotals([paid, paid]).cardEarnings).toMatchObject([{ gross: 800, fee: 58, share: 574 }]);
+        expect(reportTotals([paid, row]).cardEarnings).toBe('pending');
+        expect(reportTotals([paid, { ...row, cardEarnings: 'review' }]).cardEarnings).toBe('review');
+        for (const invalid of [[line, line], [{ ...line, share: 288 }], [{ ...line, fee: -1 }], [{ ...line, currency: 'XXX' }], []]) {
+            expect(() => parseReport({ ...data, items: [{ ...paid, cardEarnings: invalid }] }, market, creator)).toThrow();
+        }
+    });
+
     it('validates scope, counts, decimal amounts and duplicate rows before display', () => {
         expect(parseReport(data, market, creator)).toEqual(data);
         for (const bad of [{ creator: 'other' }, { market: 'other' }, { asOfMs: 0 }, { items: [row, row] },

@@ -54,8 +54,11 @@ test('the monthly ledger uses charged amounts, rejects duplicate history and fla
     const item = { ...sale, order_id: 'sale', currency: 'USD', charged_minor: 600, charged_currency: 'USD', occurred_at_ms: NOW };
     const month = new Date(NOW).toISOString().slice(0, 7);
     assert.equal(ledgerByCreator([item], month)[0].sales_minor, 600);
+    assert.throws(() => ledgerByCreator([{ ...item, charged_minor: null, charged_currency: null }], month), /unverified/);
     assert.throws(() => ledgerByCreator([item, item], month), /duplicate/);
-    assert.throws(() => ledgerByCreator([item, { ...item, kind: 'refund' }, { ...item, kind: 'chargeback' }], month), /duplicate/);
+    const debit = { ...item, kind: 'refund', amount_minor: -600 };
+    assert.equal(ledgerByCreator([item, debit], month)[0].returns_minor, -600);
+    assert.throws(() => ledgerByCreator([item, debit, { ...debit, kind: 'chargeback' }], month), /duplicate/);
     const result = reconcileOrder(order({ finance_review: 1 }), ticket('purchased'), [sale], NOW);
     assert.deepEqual(result.map(row => row.code), ['ticket_finance_review']);
 });
