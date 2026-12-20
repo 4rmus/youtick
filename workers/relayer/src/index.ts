@@ -33,7 +33,7 @@ const PURCHASE_REJECTIONS: Record<string, number> = {
     profile_not_allowed: 400, uploads_misconfigured: 503,
     approval_mismatch: 400, delegate_stale: 409, insufficient_balance: 409,
     // Device links: refused before the relayer pays gas.
-    device_invalid: 400, ticket_not_found: 404, ticket_not_playable: 409, device_epoch_stale: 409, storage_unavailable: 503,
+    device_invalid: 400, ticket_not_found: 404, ticket_not_playable: 409, device_epoch_stale: 409, eviction_not_confirmed: 409, storage_unavailable: 503,
 };
 
 export interface RelayerDeps {

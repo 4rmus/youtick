@@ -316,7 +316,7 @@ export const ADD_DEVICE_KEYS = ['ticket_id', 'session_public_key', 'certificate_
 const REVOKE_DEVICE_KEYS = ['ticket_id', 'session_public_key', 'device_epoch', 'expires_at_ms', 'signature'] as const;
 export type DeviceArgs = Record<(typeof REVOKE_DEVICE_KEYS)[number], string> & { certificate_sha256?: string };
 
-/** Market V2 `MAX_TICKET_DEVICES`: a fourth device replaces the oldest. */
+/** Market V2 `MAX_TICKET_DEVICES`: a fourth device requires a prior removal. */
 const MAX_TICKET_DEVICES = 3;
 /** A device listed for longer than this needs no transaction; the web renews within this window. */
 export const DEVICE_RENEW_WITHIN_MS = 7 * 86_400_000;
@@ -386,8 +386,8 @@ export function ticketDevices(ticket: unknown): DeviceView[] {
  * a signature expiring between one minute and one hour from now, a playable ticket whose publication
  * is not taken down, the ticket key's `add_device` signature, the current device epoch and enough
  * storage runway. `listed` means the device is already linked for more than seven days, so no
- * transaction is needed; `renewal` means it is linked but expires within seven days; `evicts` is
- * the device a fourth link would replace.
+ * transaction is needed; `renewal` means it is linked but expires within seven days.
+ * Removal requires a separate ticket signature and never needs storage runway.
  */
 export async function checkDeviceArgs(near: NearClient, input: {
     marketContractId: string; args: DeviceArgs; nowMs: number;
@@ -427,16 +427,14 @@ export async function checkDeviceArgs(near: NearClient, input: {
     if (!publication || publication.publication_id !== ticket.publication_id || publication.availability === 'TAKEDOWN') {
         throw new Error('publication_unavailable');
     }
-    // Checked before the epoch: a holder retrying a link that already landed (and evicted a device,
-    // which moves the epoch) gets "listed", not a request to sign again.
+    // A link that already landed needs no new transaction even if the epoch has since changed.
     const active = devices.filter((device) => Number(device.expires_at_ms) > nowMs);
     const own = active.find((device) => device.session_public_key === args.session_public_key);
     if (own && Number(own.expires_at_ms) > nowMs + DEVICE_RENEW_WITHIN_MS) return { listed: true, renewal: false, evicts: null };
     if (Number(args.device_epoch) !== ticket.device_epoch) throw new Error('device_epoch_stale');
+    if (!own && active.length >= MAX_TICKET_DEVICES) throw new Error('eviction_not_confirmed');
     const reserve = await near.view<{ reserve_runway_bytes?: unknown } | null>(input.marketContractId, 'get_storage_reserve_status', {});
     if (typeof reserve?.reserve_runway_bytes !== 'string' || !DECIMAL.test(reserve.reserve_runway_bytes)) throw new Error('rpc_unavailable');
     if (BigInt(reserve.reserve_runway_bytes) < DEVICE_MIN_RUNWAY_BYTES) throw new Error('storage_unavailable');
-    // A renewal removes the same key first and never evicts.
-    const others = active.filter((device) => device.session_public_key !== args.session_public_key);
-    return { listed: false, renewal: Boolean(own), evicts: others.length >= MAX_TICKET_DEVICES ? others[0].session_public_key : null };
+    return { listed: false, renewal: Boolean(own), evicts: null };
 }

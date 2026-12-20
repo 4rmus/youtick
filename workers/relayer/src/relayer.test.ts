@@ -177,15 +177,15 @@ function createChain(market = MARKET) {
                     outcomes.set(hash, { kind: 'success', value: '' });
                 }
             } else if (call?.methodName === 'add_device') {
-                // Market V2 `add_device`: current epoch only; drop expired devices and this key; a fourth evicts the oldest.
+                // Market V2 `add_device`: current epoch only; drop expired devices and this key before checking capacity.
                 const ticket = chain.ticketViews.get(args.ticket_id);
                 if (!ticket || args.device_epoch !== String(ticket.device_epoch)) {
                     outcomes.set(hash, { kind: 'failed' });
                 } else {
                     const devices = ticket.devices.filter((device) => Number(device.expires_at_ms) > clock && device.session_public_key !== args.session_public_key);
                     if (devices.length === 3) {
-                        devices.shift();
-                        ticket.device_epoch += 1;
+                        outcomes.set(hash, { kind: 'failed' });
+                        return { kind: 'unknown' };
                     }
                     const device = {
                         session_public_key: args.session_public_key, certificate_sha256: args.certificate_sha256,
@@ -1408,7 +1408,7 @@ describe('device links', () => {
         expect(view.devices[1].expires_at_ms).toBe(String(clock + 30 * DAY));
     });
 
-    it('names the device a fourth link replaces, ignoring expired ones', async () => {
+    it('ignores expired devices and blocks a fourth link without evicting any device', async () => {
         const { call, chain } = deviceSetup();
         const [oldest, middle, newest, expired] = [sessionKey(), sessionKey(), sessionKey(), sessionKey()];
         const { ticket, ticketId } = await ticketOnChain(chain, {
@@ -1416,9 +1416,24 @@ describe('device links', () => {
         });
         expect((await call('/v1/devices', linkArgs(ticket, ticketId, { session: newest }))).body).not.toHaveProperty('evicts_session_public_key');
         const fourth = linkArgs(ticket, ticketId);
-        expect(await call('/v1/devices', fourth)).toMatchObject({ status: 200, body: { state: 'submitted', evicts_session_public_key: oldest } });
+        expect(await call('/v1/devices', fourth)).toMatchObject({ status: 409, body: { error: 'eviction_not_confirmed' } });
+        expect(addDevices(chain)).toHaveLength(1);
         const view = chain.ticketViews.get(ticketId)!;
-        expect([view.device_epoch, view.devices.map((entry) => entry.session_public_key)]).toEqual([1, [middle, newest, fourth.session_public_key]]);
+        expect([view.device_epoch, view.devices.map((entry) => entry.session_public_key)]).toEqual([0, [oldest, middle, newest]]);
+    });
+
+    it('keeps the three approved devices if another link takes the final slot before execution', async () => {
+        const { call, chain } = deviceSetup();
+        const original = [device(sessionKey(), clock), device(sessionKey(), clock)];
+        const { ticket, ticketId, view } = await ticketOnChain(chain, { devices: original });
+        const approved = [...original, device(sessionKey(), clock)];
+        chain.beforeSend = () => { view.devices = [...approved]; };
+        const args = linkArgs(ticket, ticketId);
+        expect(await call('/v1/devices', args)).toMatchObject({ status: 409, body: { error: 'eviction_not_confirmed' } });
+        expect(view.devices).toEqual(approved);
+        expect(view.device_epoch).toBe(0);
+        expect((await call('/v1/devices', args)).status).toBe(409);
+        expect(addDevices(chain)).toHaveLength(1);
     });
 
     it('sends one transaction and charges once for concurrent requests of one link', async () => {
@@ -1434,7 +1449,7 @@ describe('device links', () => {
 
     it('limits device links per ticket and per day', async () => {
         const { call, chain } = deviceSetup({ DAILY_DEVICE_LIMIT: '3', TICKET_DAILY_DEVICE_LIMIT: '2' });
-        const first = await ticketOnChain(chain);
+        const first = await ticketOnChain(chain, { devices: [] });
         const second = await ticketOnChain(chain);
         const third = await ticketOnChain(chain);
         for (let index = 0; index < 2; index += 1) {
@@ -1568,13 +1583,13 @@ describe('device links', () => {
 
     it('answers listed when the link failed because another request linked the same device first', async () => {
         const { call, chain } = deviceSetup();
-        const [a, b, c] = [sessionKey(), sessionKey(), sessionKey()];
-        const { ticket, ticketId } = await ticketOnChain(chain, { devices: [device(a, clock - 3 * DAY), device(b, clock - 2 * DAY), device(c, clock - DAY)] });
+        const [a, b] = [sessionKey(), sessionKey()];
+        const { ticket, ticketId } = await ticketOnChain(chain, { devices: [device(a, clock - 3 * DAY), device(b, clock - 2 * DAY)] });
         const args = linkArgs(ticket, ticketId);
-        // A second tab's link of this device landed first: it evicted the oldest device and moved the epoch.
+        // Another tab removed one device and linked this one first.
         chain.beforeSend = () => {
             const view = chain.ticketViews.get(ticketId)!;
-            view.devices = [view.devices[1], view.devices[2], device(args.session_public_key, clock)];
+            view.devices = [view.devices[1], device(args.session_public_key, clock)];
             view.device_epoch = 1;
         };
         const linked = await call('/v1/devices', args);
@@ -1596,13 +1611,15 @@ describe('device links', () => {
         expect((values.get(`device:${pending.body.deviceRequestId}`) as { state: string }).state).toBe('submitted');
     });
 
-    it('replaces an oldest device whose key is shorter than the Bridge plays', async () => {
+    it('removes a short but canonical session key only with an explicit revocation', async () => {
         const { call, chain } = deviceSetup();
         const short = shortKey();
         const { ticket, ticketId } = await ticketOnChain(chain, {
             devices: [device(short, clock - 3 * DAY), device(sessionKey(), clock - 2 * DAY), device(sessionKey(), clock - DAY)],
         });
-        expect(await call('/v1/devices', linkArgs(ticket, ticketId))).toMatchObject({ status: 200, body: { state: 'submitted', evicts_session_public_key: short } });
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId))).status).toBe(409);
+        expect((await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, short))).status).toBe(200);
+        expect(chain.ticketViews.get(ticketId)!.devices).toHaveLength(2);
     });
 
     it('never signs a link again once its signature has expired', async () => {

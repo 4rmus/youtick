@@ -101,7 +101,7 @@ interface DeviceRecord {
 
 /** What the pre-check reports again after an `add_device` transaction failed on chain. */
 const DEVICE_FAILURES = new Set(['device_invalid', 'ticket_not_found', 'ticket_not_playable', 'publication_unavailable',
-    'device_epoch_stale', 'signature_expired', 'storage_unavailable']);
+    'device_epoch_stale', 'eviction_not_confirmed', 'signature_expired', 'storage_unavailable']);
 
 interface IdentityRecord {
     accountId: string;
@@ -213,7 +213,7 @@ export class RelayerControl {
                 approval_expired: 409, relay_failed: 502, signature_expired: 409, upload_not_found: 404, upload_key_expired: 409,
                 devices_disabled: 503, device_request_not_found: 404, ticket_limit_reached: 429, device_add_failed: 502, device_revoke_failed: 502,
                 device_invalid: 400, ticket_not_found: 404, ticket_not_playable: 409, publication_unavailable: 409,
-                device_epoch_stale: 409, storage_unavailable: 503,
+                device_epoch_stale: 409, eviction_not_confirmed: 409, storage_unavailable: 503,
             };
             if (known[code]) return json({ error: code }, known[code]);
             // The object only reads the relayer's own access key.
