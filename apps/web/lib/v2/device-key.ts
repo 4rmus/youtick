@@ -72,7 +72,7 @@ function indexedDbBackend(): DeviceKeyBackend {
             return await new Promise<T>((resolve, reject) => {
                 const request = action(db.transaction('keys', mode).objectStore('keys'));
                 request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(new Error('device_key_unavailable'));
+                request.onerror = () => reject(request.error?.name === 'ConstraintError' ? request.error : new Error('device_key_unavailable'));
             });
         } finally {
             db.close();

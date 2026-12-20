@@ -370,6 +370,24 @@ it('keeps the unused card key for a manual retry only after a confirmed pre-orde
     expect(requests).toEqual([]);
 }, 12000);
 
+it('recovers the browser key when another tab wins the first IndexedDB insert', async () => {
+    await open('/tickets?card');
+    await check(button(/Sign in with Google/)).toBeVisible();
+    const first = await page.evaluate(() => document.documentElement.dataset.device);
+    // Simulate one stale read. The duplicate insert and recovery use the real IndexedDB store.
+    await page.addInitScript(() => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (key) {
+            if (this.name !== 'keys') return get.call(this, key);
+            IDBObjectStore.prototype.get = get;
+            return get.call(this, 'missing');
+        };
+    });
+    await open('/tickets?card');
+    await check(button(/Sign in with Google/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.dataset.device)).toBe(first);
+});
+
 it('removes a second browser, keeps the first signed in and requires a new sign-in before linking again', async () => {
     const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
         gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'watched_in_escrow', rail: 'crypto',
