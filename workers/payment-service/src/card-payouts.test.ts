@@ -2,10 +2,11 @@ import { describe, it, expect } from 'vitest';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
 import { applyCardEvent } from './card-events';
-import { recordSettlement, recordPayout } from './card-payouts';
+import { approvePayout, cancelApproval, payoutOverview, recordSettlement, recordPayout } from './card-payouts';
 
 const creator = 'a'.repeat(64);
 const provider = 'cleeng';
+const reviewer = 'd'.repeat(64);
 const now = 1_791_000_000_000;
 const payout = { creator, currency: 'USD', amount_minor: 450, receipt_ref: 'bank-1', paid_at_ms: now, confirmed: true };
 
@@ -28,11 +29,87 @@ function setup() {
     }
     const balances = async () => (await readCardEarnings(db, provider, creator)).balances;
     const settle = (line: Record<string, unknown>) => recordSettlement(db, provider, line, now);
-    const pay = (changes: Record<string, unknown> = {}) => recordPayout(db, provider, { ...payout, ...changes }, now);
+    const pay = async (changes: Record<string, unknown> = {}) => {
+        const entry = { ...payout, ...changes };
+        const approval_id = entry.receipt_ref.padEnd(32, '0');
+        await approvePayout(db, provider, { creator, currency: 'USD', amount_minor: entry.amount_minor, approval_id, confirmed: true },
+            entry.paid_at_ms, reviewer);
+        return recordPayout(db, provider, { ...entry, approval_id }, now, reviewer);
+    };
     return { db, sale, balances, settle, pay };
 }
 
 describe('creator card balances', () => {
+    const approval = { creator, amount_minor: 300, currency: 'USD', approval_id: 'a'.repeat(32), confirmed: true };
+    const receipt = { ...payout, ...approval };
+
+    it('requires one matching, current approval before a receipt can consume it', async () => {
+        const { db, sale, settle, balances } = setup();
+        await settle(await sale(1));
+        const approve = (changes = {}) => approvePayout(db, provider, { ...approval, ...changes }, now, reviewer);
+        const record = (changes = {}) => recordPayout(db, provider, { ...receipt, ...changes }, now + 1, reviewer);
+        await expect(record()).rejects.toThrow();
+        await expect(approve({ amount_minor: 451 })).rejects.toThrow();
+        await expect(approve({ confirmed: false })).rejects.toThrow();
+        expect(await approve()).toBe('applied');
+        expect(await approve()).toBe('duplicate');
+        await expect(approve({ amount_minor: 100 })).rejects.toThrow();
+        await expect(approve({ approval_id: 'b'.repeat(32), amount_minor: 100 })).rejects.toThrow();
+        expect(await balances()).toMatchObject([{ payable: 450, paid: 0 }]);
+        for (const change of [{ paid_at_ms: now - 1 }, { amount_minor: 301 }, { currency: 'EUR' }, { creator: 'f'.repeat(64) }]) {
+            await expect(record(change)).rejects.toThrow();
+        }
+        await expect(recordPayout(db, provider, receipt, now, 'e'.repeat(64))).rejects.toThrow();
+        expect(await record()).toBe('applied');
+        expect(await record()).toBe('duplicate');
+        await expect(record({ receipt_ref: 'another' })).rejects.toThrow();
+        await expect(cancelApproval(db, provider, { approval_id: approval.approval_id, not_sent: true }, now, reviewer)).rejects.toThrow();
+        expect(await balances()).toMatchObject([{ payable: 150, paid: 300 }]);
+        const report = await payoutOverview(db, provider, '');
+        expect(report.accounts).toMatchObject([{ creator, currency: 'USD', payable: 150, paid: 300 }]);
+        expect(report.history).toMatchObject([{ receipt_ref: 'bank-1', amount_minor: 300, approved_at_ms: now }]);
+    });
+
+    it('holds an approval after a reversal and cancels only an explicitly unsent transfer', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await approvePayout(db, provider, approval, now, reviewer);
+        await applyCardEvent(db, provider, { providerOrderId: 'offer-1', providerPaymentId: '1', providerEventId: 'report:lost',
+            kind: 'chargeback_lost', amountMinor: 600, currency: 'USD', occurredAtMs: now }, now);
+        await expect(recordPayout(db, provider, receipt, now, reviewer)).rejects.toThrow();
+        const cancel = (not_sent: boolean) => cancelApproval(db, provider, { approval_id: approval.approval_id, not_sent }, now, reviewer);
+        await expect(cancel(false)).rejects.toThrow();
+        expect(await cancel(true)).toBe('applied');
+        expect(await cancel(true)).toBe('duplicate');
+        await settle(await sale(2));
+        await expect(recordPayout(db, provider, receipt, now, reviewer)).rejects.toThrow();
+        expect((await payoutOverview(db, provider, '')).history).toMatchObject([{ cancelled_at_ms: now }]);
+    });
+
+    it('reconciles a transfer made before a confirmed reversal without permitting a transfer after it', async () => {
+        const { db, sale, settle, balances } = setup();
+        await settle(await sale(1));
+        await approvePayout(db, provider, approval, now, reviewer);
+        await applyCardEvent(db, provider, { providerOrderId: 'offer-1', providerPaymentId: '1', providerEventId: 'report:later',
+            kind: 'refund', amountMinor: 600, currency: 'USD', occurredAtMs: now + 2000 }, now + 3000);
+        await db.prepare("UPDATE card_orders SET status='voided'").run();
+        await expect(recordPayout(db, provider, { ...receipt, paid_at_ms: now + 2500 }, now + 4000, reviewer)).rejects.toThrow();
+        expect(await recordPayout(db, provider, { ...receipt, paid_at_ms: now + 1000 }, now + 4000, reviewer)).toBe('applied');
+        expect(await balances()).toMatchObject([{ paid: 300, offset: 300, payable: 0 }]);
+    });
+
+    it('permits only one outcome when cancellation and receipt race', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await approvePayout(db, provider, approval, now, reviewer);
+        const results = await Promise.allSettled([
+            cancelApproval(db, provider, { approval_id: approval.approval_id, not_sent: true }, now, reviewer),
+            recordPayout(db, provider, receipt, now, reviewer),
+        ]);
+        expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+        expect((await payoutOverview(db, provider, '')).history).toHaveLength(1);
+    });
+
     it('requires exact provider credit, no time unlock, and a verified, unique payment receipt', async () => {
         const { db, sale, balances, settle, pay } = setup();
         const line = await sale(1);

@@ -6,6 +6,7 @@ import { buyerEmail, cleengProvider, minorUnits, UNKNOWN_CURRENCY, type CleengCo
 import { handle, type Env } from './index';
 import type { View } from './market';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
+import { payoutNonce, type PayoutAction } from '../../../protocol/youtick-market-v2/payout-review';
 
 // Payload shapes follow Cleeng's documented examples (developers.cleeng.com, read 2026-10-15), with
 // the missing commas of the published transactionCreated example restored. They are not captured
@@ -411,6 +412,19 @@ describe('Cleeng adapter in the service', () => {
         const creator = 'c'.repeat(64);
         const reviewer = 'z'.repeat(40);
         const s = service({ CARD_EARNINGS_TOKEN: reader, CARD_PAYOUT_TOKEN: reviewer }, creator);
+        const origin = 'http://localhost:3000';
+        const salt = '1'.repeat(32);
+        const review = async (action: PayoutAction, authorized: PayoutAction = action, issued = NOW, account = '0'.repeat(64)) => {
+            const nonce = await payoutNonce('https://pay.example', 'market.testnet', origin, issued, salt, '', 0, authorized);
+            const view: View = async <T,>(_contract: string, method: string) => ({
+                paused: false, mpc_address: 'v1.signer-prod.testnet', mpc_domain_id: 1, derived_public_key: 'ed25519:' + '1'.repeat(32),
+            } as Record<string, unknown>)[method] as T;
+            return handle(new Request('https://pay.example/v1/payout-review', {
+                method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action, issued, salt, after: '', historyPage: 0, id_token: 'simulated' }),
+            }), { ...s.env, CARD_PAYOUT_REVIEWER_ID: account, NEAR_AUTH_CLIENT_ID: 'test' },
+            { ...s.deps, view, verifyReviewer: async () => ({ sub: 'synthetic', nonce }) });
+        };
         const order = await (await s.open()).json() as Record<string, string>;
         await handle(await signed(transactionCreated({ customerExternalId: order.order_id })), s.env, s.deps);
         await s.db.prepare("UPDATE card_orders SET status='issued'").run();
@@ -463,8 +477,21 @@ describe('Cleeng adapter in the service', () => {
         expect(await read()).toMatchObject({ balances: [{ pending: 0, payable: 287, paid: 0 }] });
         expect((await request('payouts', { ...payment, confirmed: false }, reviewer)).status).toBe(400);
         expect((await request('payouts', { ...payment, market: 'other.testnet' }, reviewer)).status).toBe(400);
-        expect(await (await request('payouts', payment, reviewer)).json()).toEqual({ outcome: 'applied' });
-        expect(await (await request('payouts', payment, reviewer)).json()).toEqual({ outcome: 'duplicate' });
+        expect((await request('payouts', payment, reviewer)).status).toBe(409);
+        const list = { kind: 'list' } as const;
+        const approve = { kind: 'approve', creator, approval_id: '1'.repeat(32), currency: 'GBP', amount_minor: 287, confirmed: true } as const;
+        expect((await review(list, list, NOW, '')).status).toBe(503);
+        expect((await review(list, list, NOW, creator)).status).toBe(403);
+        expect((await review(approve, list)).status).toBe(401);
+        expect((await review({ ...approve, amount_minor: 286 }, approve)).status).toBe(401);
+        expect((await review(approve, approve, NOW - 600000)).status).toBe(401);
+        expect(await (await review(list)).json()).toMatchObject({ accounts: [{ creator, payable: 287 }], history: [] });
+        const approved = await review(approve);
+        expect(approved.headers.get('cache-control')).toBe('no-store');
+        expect(await approved.json()).toMatchObject({ outcome: 'applied', accounts: [{ approval: { amount_minor: 287 } }] });
+        const record = { ...approve, kind: 'record', receipt_ref: payment.receipt_ref, paid_at_ms: NOW } as const;
+        expect(await (await review(record)).json()).toMatchObject({ outcome: 'applied', history: [{ receipt_ref: 'receipt-1' }] });
+        expect(await (await review(record)).json()).toMatchObject({ outcome: 'duplicate' });
         expect(await read()).toMatchObject({ balances: [{ pending: 0, payable: 0, paid: 287 }] });
         expect(s.wakes()).toBe(1);
         expect(await (await request('earnings', { ...scope, creator: 'b'.repeat(64) })).json()).toMatchObject({ items: [] });

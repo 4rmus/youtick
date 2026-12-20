@@ -35,6 +35,7 @@ export const ticketAccruals = `WITH facts AS (
         o.provider_payment_id, o.paid_at_ms, o.cost_report_id, o.charged_currency, o.charged_minor, o.vat_minor,
         o.processing_fee_minor, o.charged_minor-o.vat_minor-o.processing_fee_minor AS credit,
         (o.charged_minor-o.vat_minor+10)/20 AS cut,
+        MAX(CASE WHEN l.kind<>'sale' THEN l.occurred_at_ms END) AS reversed_at_ms,
         COUNT(CASE WHEN l.kind='sale' THEN 1 END) AS sales, COUNT(CASE WHEN l.kind<>'sale' THEN 1 END) AS reversals,
         COUNT(CASE WHEN l.provider=o.provider AND l.creator_id=o.creator_id AND l.publication_id=o.publication_id AND (
             (l.kind='sale' AND l.amount_minor=o.gross_minor AND l.currency=o.currency) OR

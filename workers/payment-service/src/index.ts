@@ -16,6 +16,7 @@ import {
     refundStatus, storeRefundRequest, verifyRefundRequest,
 } from './refunds';
 import { attestVat } from './vat';
+import { payoutReview, type ReviewerVerifier } from './payout-review';
 
 export type { Env } from './env';
 export { CardOperator };
@@ -27,6 +28,7 @@ export interface PaymentDeps {
     cardProvider?: CardProvider;
     uploadOperatorReady?: () => Promise<boolean>;
     wakeCardOperator?: () => Promise<void>;
+    verifyReviewer?: ReviewerVerifier;
 }
 
 /** Everything the card routes need, or null while the card path is off. */
@@ -151,7 +153,8 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
         if (!card) return json({ error: 'card_path_disabled' }, 503);
         return handleCardWebhook(request, card);
     }
-    const isCard = isCardPublicPath(url.pathname);
+    const review = url.pathname === '/v1/payout-review';
+    const isCard = review || isCardPublicPath(url.pathname);
     if (!PUBLIC_PATHS.includes(url.pathname) && !isCard) return json({ error: 'not_found' }, 404);
     const origin = request.headers.get('origin') ?? '';
     if (!config.allowedOrigins.includes(origin)) return json({ error: 'origin_denied' }, 403);
@@ -160,11 +163,11 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
         'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600', Vary: 'Origin',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (request.method !== 'POST' && !(isCard && request.method === 'GET')) return json({ error: 'method_not_allowed' }, 405, cors);
+    if (request.method !== 'POST' && !(isCard && !review && request.method === 'GET')) return json({ error: 'method_not_allowed' }, 405, cors);
     if (env.PAYMENT_RATE_LIMITER) {
         const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
         // The IP is only a limiter key here; it is never written anywhere.
-        const scope = isCard ? 'card' : url.pathname === '/v1/funnel' ? 'funnel' : url.pathname === '/v1/refund-requests' ? 'refund' : url.pathname === '/v1/refund-requests/status' ? 'refund-status' : 'vat';
+        const scope = review ? 'payout-review' : isCard ? 'card' : url.pathname === '/v1/funnel' ? 'funnel' : url.pathname === '/v1/refund-requests' ? 'refund' : url.pathname === '/v1/refund-requests/status' ? 'refund-status' : 'vat';
         if (!(await env.PAYMENT_RATE_LIMITER.limit({ key: `${scope}:ip:${ip}` })).success) return json({ error: 'rate_limited' }, 429, cors);
     }
 
@@ -174,11 +177,12 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
         let cardBody: Record<string, unknown> | null = null;
         if (request.method === 'POST') {
             try {
-                cardBody = await readJson(request, 2_048);
+                cardBody = await readJson(request, review ? 10_240 : 2_048);
             } catch {
                 return json({ error: 'invalid_request' }, 400, cors);
             }
         }
+        if (review) return payoutReview(request, cardBody!, env, card, cors, deps.verifyReviewer);
         return handleCardPublic(request, url, cardBody, card, cors);
     }
 

@@ -9,13 +9,14 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { wrapSqlite } from './test-support/sqlite-d1.mjs';
 import { applyCardEvent } from './card-events';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
-import { recordPayout, recordSettlement } from './card-payouts';
+import { approvePayout, recordPayout, recordSettlement } from './card-payouts';
 
 const cli = fileURLToPath(new URL('../scripts/payment-backup.mjs', import.meta.url));
-const tables = ['refund_requests', 'card_orders', 'card_events', 'card_ledger', 'card_settlements', 'creator_card_payments'];
+const tables = ['refund_requests', 'card_orders', 'card_events', 'card_ledger', 'card_settlements', 'creator_card_payments', 'creator_payout_approvals'];
 const creator = 'a'.repeat(64);
 const now = 1791000000000;
-const payment = { creator, currency: 'USD', amount_minor: 150, receipt_ref: 'private-receipt', paid_at_ms: now, confirmed: true };
+const reviewer = 'd'.repeat(64);
+const payment = { creator, approval_id: 'approval-1', currency: 'USD', amount_minor: 150, receipt_ref: 'private-receipt', paid_at_ms: now, confirmed: true };
 let dir, source, archive, restored, key, db;
 
 beforeEach(() => {
@@ -46,6 +47,10 @@ function run(command, input, output, secret = key) {
     return result;
 }
 
+function approve(d1, currency = 'USD', approval_id = payment.approval_id) {
+    return approvePayout(d1, 'cleeng', { creator, currency, amount_minor: 150, approval_id, confirmed: true }, now, reviewer);
+}
+
 async function sale(n, currency = 'USD') {
     const order = String(n).padStart(32, '0');
     db.prepare(`INSERT INTO card_orders (order_id,provider,provider_order_id,provider_payment_id,payment_reference_hmac,
@@ -67,11 +72,14 @@ it('recovers the committed snapshot, balances, constraints and replay protection
     const d1 = wrapSqlite(db);
     const { event, settlement } = await sale(1);
     await recordSettlement(d1, 'cleeng', settlement, now);
-    await recordPayout(d1, 'cleeng', payment, now);
+    await approve(d1);
+    await recordPayout(d1, 'cleeng', payment, now, reviewer);
     await sale(2);
     const eur = await sale(3, 'EUR');
     await recordSettlement(d1, 'cleeng', eur.settlement, now);
-    await recordPayout(d1, 'cleeng', { ...payment, receipt_ref: 'other', currency: 'EUR' }, now);
+    await approve(d1, 'EUR', 'approval-2');
+    await recordPayout(d1, 'cleeng', { ...payment, approval_id: 'approval-2', receipt_ref: 'other', currency: 'EUR' }, now, reviewer);
+    await approve(d1, 'USD', 'approval-3');
     await applyCardEvent(d1, 'cleeng', { ...eur.event, kind: 'refund', providerEventId: 'report:full',
         amountMinor: 600, currency: 'EUR' }, now);
     db.exec("UPDATE card_orders SET status='voided' WHERE provider_payment_id='3'");
@@ -107,8 +115,8 @@ it('recovers the committed snapshot, balances, constraints and replay protection
     db.exec("BEGIN; UPDATE card_orders SET pending_tx_hash='uncommitted'");
     const saved = run('backup', source, archive);
     expect(saved.status, saved.stderr).toBe(0);
-    expect(JSON.parse(saved.stdout)).toMatchObject({ schemaThrough: '0007_creator_balances.sql', counts: {
-        refund_requests: 3, card_orders: 6, card_events: 9, card_ledger: 8, card_settlements: 2, creator_card_payments: 2,
+    expect(JSON.parse(saved.stdout)).toMatchObject({ schemaThrough: '0008_payout_approvals.sql', counts: {
+        refund_requests: 3, card_orders: 6, card_events: 9, card_ledger: 8, card_settlements: 2, creator_card_payments: 2, creator_payout_approvals: 3,
     } });
     db.exec("ROLLBACK; UPDATE creator_card_payments SET amount_minor=99");
     expect(statSync(archive).mode & 0o777).toBe(0o600);
@@ -124,8 +132,8 @@ it('recovers the committed snapshot, balances, constraints and replay protection
         expect(await readCardEarnings(recoveredDb, 'cleeng', creator)).toEqual(before);
         expect(await applyCardEvent(recoveredDb, 'cleeng', event, now)).toBe('duplicate');
         expect(await recordSettlement(recoveredDb, 'cleeng', settlement, now)).toBe('duplicate');
-        expect(await recordPayout(recoveredDb, 'cleeng', payment, now)).toBe('duplicate');
-        await expect(recordPayout(recoveredDb, 'cleeng', { ...payment, amount_minor: 1 }, now)).rejects.toThrow('payout_mismatch');
+        expect(await recordPayout(recoveredDb, 'cleeng', payment, now, reviewer)).toBe('duplicate');
+        await expect(recordPayout(recoveredDb, 'cleeng', { ...payment, amount_minor: 1 }, now, reviewer)).rejects.toThrow('payout_mismatch');
         expect(() => copy.prepare("UPDATE refund_requests SET status='invalid'").run()).toThrow();
         expect(() => copy.prepare(`INSERT INTO refund_requests SELECT ?, ticket_id, publication_id, refund_to,
             expires_at_ms, signature, reason, status, created_at_ms, decided_at_ms, decision_note, tx_hash
@@ -242,14 +250,15 @@ it('opens the restored file in isolated local D1 and preserves subsequent receip
     expect(run('restore', archive, database).status).toBe(0);
     await withLocalD1(home, async d1 => {
         expect((await readCardEarnings(d1, 'cleeng', creator)).balances).toMatchObject([{ payable: 450, paid: 0 }]);
-        expect(await recordPayout(d1, 'cleeng', payment, now)).toBe('applied');
+        await approve(d1);
+        expect(await recordPayout(d1, 'cleeng', payment, now, reviewer)).toBe('applied');
     });
     const next = join(dir, 'second.ytb');
     expect(run('backup', database, next).status).toBe(0);
     expect(run('restore', next, restored).status).toBe(0);
     const copy = new DatabaseSync(restored);
     try {
-        expect(await recordPayout(wrapSqlite(copy), 'cleeng', payment, now)).toBe('duplicate');
+        expect(await recordPayout(wrapSqlite(copy), 'cleeng', payment, now, reviewer)).toBe('duplicate');
         expect((await readCardEarnings(wrapSqlite(copy), 'cleeng', creator)).balances).toMatchObject([{ payable: 300, paid: 150 }]);
     } finally { copy.close(); }
 }, 15000);

@@ -25,7 +25,7 @@ export interface CardContext {
 }
 
 const ERRORS: Record<string, number> = {
-    settlement_mismatch: 409, payout_mismatch: 409, cost_report_mismatch: 409, report_unavailable: 503,
+    settlement_mismatch: 409, payout_mismatch: 409, approval_mismatch: 409, cost_report_mismatch: 409, report_unavailable: 503,
     upload_unavailable: 503, invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
     price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, purchase_pending: 409, card_order_closed: 409,
