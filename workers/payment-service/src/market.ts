@@ -2,24 +2,38 @@ import { isStreamPublication } from '../../../protocol/paid-media-v1/stream';
 // Final-state reads from Market V2.
 export type View = <T>(contractId: string, method: string, args: Record<string, unknown>) => Promise<T>;
 
+export class TemporaryRpcError extends Error {
+    constructor(readonly reason: 'network' | 'timeout' | 'rate_limit' | 'upstream' | 'node') {
+        super('rpc_unavailable');
+    }
+}
+
 export function rpcView(rpcUrl: string, fetcher: typeof fetch = (...args) => fetch(...args), blockHash?: string): View {
     return async <T>(contractId: string, method: string, args: Record<string, unknown>): Promise<T> => {
-        let body: { result?: { result?: unknown; block_hash?: string }; error?: unknown } | null;
+        let body: { result?: { result?: unknown; block_hash?: string; error?: unknown }; error?: { name?: string; cause?: { name?: string } } } | null;
+        const signal = AbortSignal.timeout(6_000);
         try {
             const response = await fetcher(rpcUrl, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(6_000),
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
                 body: JSON.stringify({ jsonrpc: '2.0', id: 'payment-service', method: 'query', params: {
                     request_type: 'call_function', ...(blockHash ? { block_id: blockHash } : { finality: 'final' }),
                     account_id: contractId, method_name: method,
                     args_base64: btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(args)))),
                 } }),
             });
+            if (response.status === 429) throw new TemporaryRpcError('rate_limit');
+            if (response.status >= 500) throw new TemporaryRpcError('upstream');
             body = response.ok ? await response.json() : null;
-        } catch {
+        } catch (error) {
+            if (error instanceof TemporaryRpcError) throw error;
+            if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) throw new TemporaryRpcError('timeout');
+            if (error instanceof TypeError) throw new TemporaryRpcError('network');
             throw new Error('rpc_unavailable');
         }
+        const cause = body?.error?.cause?.name ?? body?.error?.name;
+        if (cause === 'TIMEOUT_ERROR' || cause === 'INTERNAL_ERROR') throw new TemporaryRpcError('node');
         const bytes = body?.result?.result;
-        if (!body || body.error || (blockHash && body.result?.block_hash !== blockHash) || !Array.isArray(bytes)
+        if (!body || body.error || body.result?.error || (blockHash && body.result?.block_hash !== blockHash) || !Array.isArray(bytes)
             || bytes.length > 64 * 1024 || !bytes.every(b => Number.isInteger(b) && b >= 0 && b <= 255)) throw new Error('rpc_unavailable');
         return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes as number[]))) as T;
     };

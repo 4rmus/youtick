@@ -4,6 +4,7 @@ import { uploadFeeMicro } from '../../../protocol/youtick-market-v2/upload-fee';
 import { paymentReferenceHmac } from './card-orders';
 import type { CardContext } from './card-routes';
 import type { CardConfig, PaymentConfig } from './env';
+import { TemporaryRpcError } from './market';
 
 // A ticket-only operator key cannot fulfill an upload. Check before exposing a payable offer.
 export async function uploadOperatorReady(config: PaymentConfig, card: CardConfig): Promise<boolean> {
@@ -62,7 +63,14 @@ export async function openUploadOrder(context: CardContext, body: Record<string,
         if (existing.status !== 'awaiting_payment' || existing.provider_payment_id) return publicUpload(existing);
     }
     const grossMinor = Number(uploadFeeMicro(BigInt(request.expected_source_bytes)) / 10_000n);
-    const amount = await context.view<string>(context.config.marketContractId, 'get_card_upload_fee', { request, operator_id: context.card.operatorId });
+    // Only repeat the final quote. A checkout or order write may already have succeeded.
+    const quote = () => context.view<string>(context.config.marketContractId, 'get_card_upload_fee', { request, operator_id: context.card.operatorId });
+    const amount = await quote().catch(async error => {
+        if (!(error instanceof TemporaryRpcError)) throw error;
+        console.warn(JSON.stringify({ event: 'card_upload_fee_retry', reason: error.reason }));
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return quote();
+    });
     if (amount !== String(grossMinor) || !await context.uploadOperatorReady().catch(() => false)) throw new Error('upload_unavailable');
     if (existing) {
         if (!context.provider.checkoutSession || existing.gross_minor !== grossMinor) throw new Error('provider_unavailable');
