@@ -48,6 +48,21 @@ describe('relayer client', () => {
     const args = { jwt: 'h.p.s', app_public_key: { pk1: 'bls12381g1:a', pk2: 'bls12381g2:b' } };
     const ckdResult = { account_id: 'a'.repeat(64), derivation_path: `v1/${'a'.repeat(64)}`, response: { big_y: 'y', big_c: 'c' } };
 
+    it('binds the CKD poll to one browser outside gate args and requires its session', async () => {
+        const session = 'b'.repeat(64);
+        const deviceKeyHash = vi.fn(async () => 'c'.repeat(64));
+        const { fetcher, calls } = fakeFetch([[202, {}], [200, { result: ckdResult, device_session: session }],
+            [200, { result: ckdResult }], [200, { result: ckdResult, device_session: 'invalid' }]]);
+        const client = createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher, deviceKeyHash, sleep: async () => {} });
+        const request = () => client.requestCkd({ gateAccountId: 'g', args });
+        await expect(request()).resolves.toEqual({ ...ckdResult, deviceSession: session });
+        expect(deviceKeyHash).toHaveBeenCalledTimes(1);
+        expect(calls[0].body).toEqual({ gate_account_id: 'g', args, device_key_hash: 'c'.repeat(64) });
+        expect(calls[1]).toEqual(calls[0]);
+        await expect(request()).rejects.toThrow('relayer_failed');
+        await expect(request()).rejects.toThrow('relayer_failed');
+    });
+
     it('rejects a mismatched returning account before redeeming an invite or requesting a key', async () => {
         const { fetcher, calls } = fakeFetch([[200, { ready: true, accountId: 'b'.repeat(64) }]]);
         const submit = relayerSubmitter(createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher }), { inviteCode: 'invite' });
@@ -110,6 +125,17 @@ function memoryBackend(): DeviceKeyBackend & { values: Map<string, CryptoKeyPair
 
 describe('V2 device key', () => {
     const scope = { network: 'testnet', contractId: MARKET, origin: ORIGIN };
+
+    it('reuses the first key if two tabs create the browser identity at once', async () => {
+        const backend = memoryBackend();
+        const put = backend.put;
+        backend.put = async (name, pair) => {
+            if (backend.values.has(name)) throw new DOMException('Already added', 'ConstraintError');
+            return put(name, pair);
+        };
+        const [first, second] = await Promise.all([loadDeviceKey(scope, backend), loadDeviceKey(scope, backend)]);
+        expect(first.sessionPublicKey).toBe(second.sessionPublicKey);
+    });
 
     it('creates one non-extractable key per scope, hashes its certificate and signs playback messages', async () => {
         const backend = memoryBackend();

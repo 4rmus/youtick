@@ -101,7 +101,7 @@ export function MyTickets() {
 function TicketLibrary() {
     const { turkish } = useBrowserLanguages();
     const title = turkish ? 'Biletlerim' : 'My tickets';
-    const { config, session, view, pendingGates, unlockGate, signOut } = useNearAuthV2();
+    const { config, session, view, pendingGates, unlockGate, signOut, deviceRemoved } = useNearAuthV2();
     const [device, setDevice] = useState<DeviceKey | null>(null);
     const [deviceError, setDeviceError] = useState(false);
     const [open, setOpen] = useState<string | null>(null);
@@ -110,6 +110,7 @@ function TicketLibrary() {
     const [renewing, setRenewing] = useState<string | null>(null);
     const [renewFailed, setRenewFailed] = useState<string | null>(null);
     const signedIn = session.status === 'signed_in';
+    const deviceSession = signedIn && DEVICE_LINK_ENABLED ? session.deviceSession : undefined;
 
     useEffect(() => {
         if (!signedIn) return;
@@ -168,6 +169,11 @@ function TicketLibrary() {
                     || next.publication_id !== previous.publication_id || next.rail !== previous.rail) return;
                 if (next.status === previous.status && next.device_epoch === previous.device_epoch
                     && JSON.stringify(next.devices) === JSON.stringify(previous.devices)) return;
+                if (DEVICE_LINK_ENABLED && device && playableStatus(next.status) && next.device_epoch > previous.device_epoch
+                    && deviceIsListed(previous, device.sessionPublicKey, Date.now())
+                    && !next.devices.some(d => d.session_public_key === device.sessionPublicKey)) {
+                    deviceRemoved();
+                }
                 client.setQueryData<typeof library>(queryKey, current => current && current === library ? {
                     ...current, tickets: current.tickets.map(item => item === entry ? { ...item, ticket: next } : item),
                 } : undefined);
@@ -193,14 +199,14 @@ function TicketLibrary() {
             clearInterval(timer);
             document.removeEventListener('visibilitychange', resume);
         };
-    }, [client, config.marketContractId, device, open, queryKey, signedIn, tickets.data, view]);
+    }, [client, config.marketContractId, device, deviceRemoved, open, queryKey, signedIn, tickets.data, view]);
 
     /**
      * Watch. A device in its last seven days is renewed first, silently: no confirmation, because a
      * renewal never unlinks another device. If the renewal fails the device still plays until it expires.
      */
     async function watch(ticketId: string, key: TicketKey, plan: DevicePlan) {
-        if (!DEVICE_LINK_ENABLED || plan.kind !== 'renew' || !device) {
+        if (!deviceSession || plan.kind !== 'renew' || !device) {
             setOpen(ticketId);
             return;
         }
@@ -210,11 +216,12 @@ function TicketLibrary() {
         setRenewing(ticketId);
         setRenewFailed(null);
         try {
-            await linkDevice({ config, ticketKey: key, device, deps: { view }, renewOnly: true, signal: controller.signal });
+            await linkDevice({ config, ticketKey: key, device, deviceSession, deps: { view }, renewOnly: true, signal: controller.signal });
             if (controller.signal.aborted) return;
             await tickets.refetch();
         } catch (error) {
             if (controller.signal.aborted) return;
+            if (error instanceof DeviceLinkError && error.message === 'device_session_revoked') return deviceRemoved();
             if (error instanceof DeviceLinkError && ['device_removed', 'ticket_not_playable', 'ticket_not_found'].includes(error.message)) {
                 setOpen(null);
                 await tickets.refetch();
@@ -278,8 +285,8 @@ function TicketLibrary() {
                 </p>}
             </div>)}
         </Card>}
-        {DEVICE_LINK_ENABLED && device && tickets.data && !tickets.isError && !pendingGates.length &&
-            <LinkedDevices tickets={tickets.data.tickets} current={device.sessionPublicKey} tr={turkish}
+        {deviceSession && device && tickets.data && !tickets.isError && !pendingGates.length &&
+            <LinkedDevices deviceSession={deviceSession} tickets={tickets.data.tickets} current={device.sessionPublicKey} tr={turkish}
                 updatedAt={tickets.dataUpdatedAt} refresh={async () => {
                     const result = await tickets.refetch({ throwOnError: true });
                     if (!result.data) throw new Error('tickets_unavailable');
@@ -316,13 +323,13 @@ function TicketLibrary() {
                     </span>}
                 </div>
                 <div className="flex flex-wrap items-center gap-3 [--ticket-inset:1rem] empty:hidden sm:[--ticket-inset:1.25rem] [&>div]:w-full">
-                    {playable && plan && device && <TicketDeviceArea turkish={turkish} linkEnabled={DEVICE_LINK_ENABLED} plan={plan}
+                    {playable && plan && device && <TicketDeviceArea turkish={turkish} linkEnabled={!!deviceSession} plan={plan}
                         open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
                         onWatch={() => void watch(ticket.ticket_id, key, plan)}
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
                             ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
                             title={name} cover={<ScreeningCover item={item} />} onTicketChange={() => refreshPlayer.current?.()} />}
-                        link={(linkPlan) => <DeviceLink tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
+                        link={(linkPlan) => deviceSession && <DeviceLink deviceSession={deviceSession} onRemoved={deviceRemoved} tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
                             onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
                             onStale={async () => { await tickets.refetch(); }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}

@@ -37,7 +37,8 @@ Bridge -- mark_watched before the first token --> Market V2
 Bridge -- short-lived signed token --> Viewer browser
 Viewer browser -- token in the URL path --> Cloudflare Stream
 
-Viewer browser -- add_device signed by the ticket key --> Relayer --> Market V2
+Viewer browser -- YouTick session + ticket-signed device action --> Relayer
+Relayer -- add_device or revoke_device with the ticket signature --> Market V2
 Viewer browser -- refund request signed by the ticket key --> Payment service
 Payment operator -- refund_ticket after youtick approves --> Market V2
 Bridge (scheduled) -- release_expired for tickets older than 30 days --> Market V2
@@ -72,7 +73,11 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
   requires a free slot. The viewer chooses a browser in My tickets and confirms
   its removal across the recovered library. Each ticket signs a separate
   `revoke_device` call. The app checks final state and reports incomplete removal.
-  Removing playback access does not sign out a NEAR Auth session.
+  The relayer invalidates existing YouTick sessions for the selected browser and
+  viewer after confirmed removal. The app closes playback and requires another
+  sign-in before linking. The external identity provider keeps its own session.
+  This is an app and relayer policy. Market still uses ticket signatures and the
+  device epoch directly, with no new identity fields on chain.
 - Cloudflare Stream receives plaintext video and owns processing, storage and
   delivery. Every upload requires signed URLs. The Bridge reaches it only
   through the `MediaProvider` boundary; source video and HLS bytes never pass

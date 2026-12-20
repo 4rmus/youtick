@@ -18,6 +18,8 @@ export function DeviceLink(props: {
     view: ViewContract;
     ticketKey: TicketKey;
     device: DeviceKey;
+    deviceSession: string;
+    onRemoved: () => void;
     plan: Extract<DevicePlan, { kind: 'link' }>;
     onLinked: (ticket: MarketTicket) => void | Promise<void>;
     /** Reloads the ticket when its devices changed after the page read them, before a new click. */
@@ -38,12 +40,13 @@ export function DeviceLink(props: {
         try {
             const ticket = await linkDevice({
                 config: props.config, ticketKey: props.ticketKey, device: props.device, deps: { view: props.view },
-                signal: controller.signal,
+                deviceSession: props.deviceSession, signal: controller.signal,
             });
             if (!controller.signal.aborted) await props.onLinked(ticket);
         } catch (failure) {
             const code = failure instanceof DeviceLinkError ? failure.message : '';
             if (controller.signal.aborted) return;
+            if (code === 'device_session_revoked') return props.onRemoved();
             setError(code);
             if (code === 'eviction_not_confirmed' || code === 'device_epoch_stale') await props.onStale?.();
         } finally {

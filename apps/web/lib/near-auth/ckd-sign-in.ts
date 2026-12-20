@@ -15,10 +15,11 @@ export type CkdRequestSubmitter = (request: {
     expectedAccountId: string;
     gateAccountId: string;
     args: ReturnType<typeof requestKeyArgs>;
-}) => Promise<CkdGateResult>;
+}) => Promise<CkdGateResult & { deviceSession?: string }>;
 
 export interface CkdSignInResult {
     accountId: string;
+    deviceSession?: string;
     /** The fast-auth key of the account, `ed25519:…`. */
     publicKey: string;
     ckdKey: Uint8Array;
@@ -71,5 +72,5 @@ export async function signInWithCkd(input: CkdSignInInput): Promise<CkdSignInRes
     const ckdKey = createCkdDecryptor(roots)({
         network: config.network, gateAccountId, accountId: account.accountId, result, scalar: ephemeral.scalar,
     });
-    return { accountId: account.accountId, publicKey: account.publicKey, ckdKey, gateAccountId };
+    return { accountId: account.accountId, publicKey: account.publicKey, ckdKey, gateAccountId, deviceSession: result.deviceSession };
 }

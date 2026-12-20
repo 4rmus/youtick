@@ -48,6 +48,10 @@ the browser with the device epoch read from final state; the relayer's `POST /v1
 it from its own account, so there is no approval window and no fee. A fourth device needs a free
 slot. Linked devices groups sessions within the signed-in library and asks once before
 removing a browser from all affected tickets. Each ticket signs a separate removal.
+With device linking enabled, sign-in requests `prompt=login` and keeps a browser-bound
+relayer session in memory. Visible tabs check it every 30 seconds and on resume.
+Removal signs that viewer out on the selected browser. Linking again requires a new
+sign-in. A temporary read error or a refund does not trigger sign-out.
 A stale action requires a fresh click. The link counts only once `get_ticket` lists the device. The flag needs a relayer with `DAILY_DEVICE_LIMIT` and
 `TICKET_DAILY_DEVICE_LIMIT` set; without the flag the page shows a neutral notice and renews
 nothing, so a device stops playing 30 days after its last link.

@@ -99,11 +99,15 @@ What each value does:
   The V2 ticket player accepts only Stream responses on the configured customer host.
 - `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` enables device linking, renewal and removal.
   Keep it off until the Market refuses implicit eviction and the relayer supports
-  `/v1/devices/revoke` with both device limits set. Verify the Market first, then the
-  relayer, then the web client. Test two browsers with the same account and a separate
+  `/v1/devices/revoke`, `/v1/devices/session` and CKD browser binding with both device
+  limits set. Verify the Market first, then the relayer, then the web client. Reload
+  old tabs and sign in again. Test two browsers with the same account and a separate
   account on the same browser. Listing tickets must not link a device. Check cancellation,
   partial removal, a full ticket and a refund during playback. A removed device may use
-  its current playback token until expiry. Signing out of the account is separate.
+  its current playback token until expiry. Confirm that only the removed browser signs
+  out of YouTick for that viewer, including a resumed tab. Check that the old session
+  cannot link again and the other browser still plays. Sign in again on the removed
+  browser and verify that linking requires an explicit click and no second payment.
 - `NEXT_PUBLIC_V2_CARD_RAIL=sandbox` shows the test card option for localhost acceptance.
   Omit it when deploying with `card_path=off`. Before testing Studio, complete the
   [261215 card upload upgrade](v2-testnet-runbook.md#card-upload-upgrade-on-261215).

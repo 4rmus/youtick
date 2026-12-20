@@ -64,6 +64,7 @@ function relayer(responses: Array<[number, unknown]>) {
 }
 
 const ID = 'f'.repeat(64);
+const deviceSession = 'b'.repeat(64);
 
 describe('device plan', () => {
     it('watches a device listed for more than seven days, renews one that expires sooner and links an unlisted one', () => {
@@ -102,7 +103,7 @@ describe('linkDevice', () => {
             return ticket([]) as T;
         };
         const sign = vi.fn(key.sign);
-        await expect(linkDevice({ config, ticketKey: { ...key, sign }, device: deviceKey(secondSession), signal: controller.signal,
+        await expect(linkDevice({ deviceSession, config, ticketKey: { ...key, sign }, device: deviceKey(secondSession), signal: controller.signal,
             deps: { view, fetch: fetcher, now: () => NOW } })).rejects.toMatchObject({ name: 'AbortError' });
         expect(sign).not.toHaveBeenCalled();
         expect(calls).toHaveLength(0);
@@ -112,7 +113,7 @@ describe('linkDevice', () => {
         const old = ticket([device(secondSession, NOW - 24 * DAY)]);
         const removed = ticket([], 1);
         const { fetcher, calls } = relayer([[409, { error: 'device_epoch_stale' }]]);
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession), renewOnly: true,
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession), renewOnly: true,
             deps: { view: chain(stale ? [old, removed] : [removed]), fetch: fetcher, now: () => NOW } })).rejects.toThrow('device_removed');
         expect(calls).toHaveLength(stale ? 1 : 0);
     });
@@ -120,7 +121,7 @@ describe('linkDevice', () => {
     it('does not sign for a refunded ticket or a different owner', async () => {
         const { fetcher, calls } = relayer([]);
         for (const invalid of [{ status: 'refunded' as const }, { ticket_public_key: 'wrong' }]) {
-            await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+            await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
                 deps: { view: chain([{ ...ticket([]), ...invalid }]), fetch: fetcher, now: () => NOW } })).rejects.toThrow('ticket_not_playable');
         }
         expect(calls).toEqual([]);
@@ -131,9 +132,9 @@ describe('linkDevice', () => {
         const sleep = vi.fn(async () => undefined);
         const linked = ticket([device(purchaseSession, NOW - DAY), device(secondSession, NOW)]);
         const view = chain([ticket([device(purchaseSession, NOW - DAY)]), linked]);
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession), deps: { view, fetch: fetcher, sleep, now: () => NOW } }))
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession), deps: { view, fetch: fetcher, sleep, now: () => NOW } }))
             .resolves.toEqual(linked);
-        expect(calls).toEqual([{ url: `${RELAYER}/v1/devices`, body: vectors.calls.add_device_args }]);
+        expect(calls).toEqual([{ url: `${RELAYER}/v1/devices`, body: { ...vectors.calls.add_device_args, device_session: deviceSession } }]);
         // The ticket key stays in the browser: only the protocol arguments leave it.
         expect(JSON.stringify(calls)).not.toContain(key.publicKey);
         expect(sleep).not.toHaveBeenCalled();
@@ -146,8 +147,8 @@ describe('linkDevice', () => {
         ] as const) {
             const { fetcher, calls } = relayer([[200, { deviceRequestId: ID, state: 'submitted', txHash: 'tx' }]]);
             const after = ticket([...before.filter((entry) => entry.session_public_key !== session), device(session, NOW)], 1);
-            await linkDevice({ config, ticketKey: key, device: deviceKey(session), deps: { view: chain([ticket([...before], 1), after]), fetch: fetcher, now: () => NOW } });
-            expect(calls.map((call) => call.body)).toEqual([vectors.device_link[name].add_device_args]);
+            await linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(session), deps: { view: chain([ticket([...before], 1), after]), fetch: fetcher, now: () => NOW } });
+            expect(calls.map((call) => call.body)).toEqual([{ ...vectors.device_link[name].add_device_args, device_session: deviceSession }]);
         }
     });
 
@@ -159,7 +160,7 @@ describe('linkDevice', () => {
         const sleep = vi.fn<(ms: number) => Promise<void>>(async () => undefined);
         const before = ticket([]);
         const view = chain([before, before, before, ticket([device(secondSession, NOW)])]);
-        await linkDevice({ config, ticketKey: key, device: deviceKey(secondSession), deps: { view, fetch: fetcher, sleep, now: () => NOW } });
+        await linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession), deps: { view, fetch: fetcher, sleep, now: () => NOW } });
         expect(calls.map((call) => [call.url, call.body.device_request_id])).toEqual([
             [`${RELAYER}/v1/devices`, undefined], [`${RELAYER}/v1/devices/status`, ID], [`${RELAYER}/v1/devices/status`, ID],
         ]);
@@ -169,7 +170,7 @@ describe('linkDevice', () => {
     it('requires a fresh click after a revocation instead of re-signing for the newer epoch', async () => {
         const { fetcher, calls } = relayer([[409, { error: 'device_epoch_stale' }], [200, { state: 'submitted' }]]);
         const view = chain([ticket([]), ticket([], 1), ticket([device(secondSession, NOW)], 1)]);
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
             deps: { view, fetch: fetcher, now: () => NOW } })).rejects.toThrow('device_epoch_stale');
         expect(calls.map(call => call.body.device_epoch)).toEqual(['0']);
     });
@@ -177,7 +178,7 @@ describe('linkDevice', () => {
     it('stops without signing again when the re-read shows the device already linked', async () => {
         const { fetcher, calls } = relayer([[409, { error: 'device_epoch_stale' }]]);
         const linked = ticket([device(secondSession, NOW)], 1);
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
             deps: { view: chain([ticket([]), linked]), fetch: fetcher, now: () => NOW } })).resolves.toEqual(linked);
         expect(calls).toHaveLength(1);
     });
@@ -185,21 +186,21 @@ describe('linkDevice', () => {
     it('accepts the relayer\'s "listed" for a device the browser clock sees within seven days', async () => {
         const { fetcher } = relayer([[200, { deviceRequestId: ID, state: 'listed', txHash: null }]]);
         const edge = ticket([device(secondSession, NOW - 23 * DAY + 60_000)]);
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
             deps: { view: chain([edge]), fetch: fetcher, now: () => NOW + 2 * 60_000 } })).resolves.toEqual(edge);
     });
 
     it('requires explicit device removal when a fresh read finds a full ticket', async () => {
         const full = ticket(['ed25519:A', 'ed25519:B', 'ed25519:C'].map(session => device(session, NOW)));
         const { fetcher, calls } = relayer([]);
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
             deps: { view: chain([full]), fetch: fetcher, now: () => NOW } })).rejects.toThrow('eviction_not_confirmed');
         expect(calls).toEqual([]);
     });
 
     it('reports relayer refusals, an unconfirmed link and an unknown ticket with fixed codes', async () => {
         const run = (responses: Array<[number, unknown]>, reads: (MarketTicket | null)[] = [ticket([])]) => linkDevice({
-            config, ticketKey: key, device: deviceKey(secondSession),
+            deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
             deps: { view: chain(reads as MarketTicket[]), fetch: relayer(responses).fetcher, sleep: async () => undefined, now: () => NOW },
         });
         await expect(run([[429, { error: 'ticket_limit_reached' }]])).rejects.toThrow('ticket_limit_reached');
@@ -208,7 +209,7 @@ describe('linkDevice', () => {
         await expect(run([[200, { deviceRequestId: ID, state: 'submitted' }]])).rejects.toThrow('device_link_not_confirmed');
         await expect(run([], [null])).rejects.toThrow('ticket_not_found');
         const offline = vi.fn(async () => { throw new TypeError('offline'); }) as unknown as typeof fetch;
-        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+        await expect(linkDevice({ deviceSession, config, ticketKey: key, device: deviceKey(secondSession),
             deps: { view: chain([ticket([])]), fetch: offline, now: () => NOW } })).rejects.toThrow('relayer_unavailable');
         expect(deviceLinkErrorMessage('ticket_limit_reached')).toContain('tomorrow');
         expect(deviceLinkErrorMessage('<b>')).toBe('This device could not be linked. Please try again.');
@@ -219,7 +220,7 @@ describe('revokeDevice', () => {
     const before = ticket([device(purchaseSession, NOW - DAY), device(secondSession, NOW)]);
     const removed = ticket([before.devices[0]], 1);
     const run = (reads: MarketTicket[], fetcher: typeof fetch) => revokeDevice({
-        config, sessionPublicKey: secondSession, tickets: [{ key, ticket: before, gateAccountId: 'gate.testnet' }],
+        deviceSession, config, sessionPublicKey: secondSession, tickets: [{ key, ticket: before, gateAccountId: 'gate.testnet' }],
         deps: { view: chain(reads), fetch: fetcher, sleep: async () => undefined, now: () => NOW },
     });
 
@@ -227,7 +228,7 @@ describe('revokeDevice', () => {
         const { fetcher, calls } = relayer([[202, { deviceRequestId: ID }], [200, { state: 'submitted' }]]);
         await run([before, before, removed], fetcher);
         expect(calls).toEqual([
-            { url: RELAYER + '/v1/devices/revoke', body: vectors.calls.revoke_device_args },
+            { url: RELAYER + '/v1/devices/revoke', body: { ...vectors.calls.revoke_device_args, device_session: deviceSession } },
             { url: RELAYER + '/v1/devices/status', body: { device_request_id: ID } },
         ]);
     });
@@ -244,7 +245,7 @@ describe('revokeDevice', () => {
 describe('device link UI', () => {
     const plan = (full = false) => ({ kind: 'link' as const, full });
     const link = (full = false) => React.createElement(DeviceLink, {
-        config, view: chain([ticket([])]), ticketKey: key, device: deviceKey(secondSession), plan: plan(full), onLinked: () => undefined,
+        config, deviceSession, onRemoved: () => undefined, view: chain([ticket([])]), ticketKey: key, device: deviceKey(secondSession), plan: plan(full), onLinked: () => undefined,
     });
     const area = (props: Partial<React.ComponentProps<typeof TicketDeviceArea>>) => renderToStaticMarkup(React.createElement(TicketDeviceArea, {
         linkEnabled: true, plan: { kind: 'watch', expiresAtMs: NOW + 20 * DAY }, open: false, renewing: false, renewFailed: false,

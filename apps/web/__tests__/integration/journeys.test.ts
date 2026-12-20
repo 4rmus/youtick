@@ -45,10 +45,11 @@ beforeAll(async () => {
                 export function notFound() { throw new Error('Unexpected 404'); }` }));
             b.onLoad({ filter: /\.jpg$/ }, () => ({ contents: 'export default { src: "/artist.jpg", width: 640, height: 360 }' }));
             b.onLoad({ filter: /near-auth\/ckd-sign-in\.ts$/ }, () => ({ contents: `
-                export async function signInWithCkd({popup, gateAccountId}) {
+                export async function signInWithCkd({popup, gateAccountId, prompt}) {
                     popup.close();
+                    document.documentElement.dataset.loginPrompt = prompt ?? '';
                     return {accountId: location.search === '?new' ? 'a'.repeat(64) : 'viewer.testnet', publicKey: 'ed25519:11111111111111111111111111111112',
-                        ckdKey: new Uint8Array(32), gateAccountId};
+                        ckdKey: new Uint8Array(32), gateAccountId, deviceSession: crypto.randomUUID().replaceAll('-', '').repeat(2)};
                 }` }));
             b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
                 export function loginWithNonce() { throw new Error('Unexpected login'); }
@@ -101,6 +102,7 @@ async function newViewerPage() {
             return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(views[params.method_name]))] } } });
         }
         if (pathname === '/v1/funnel') return route.fulfill({ status: 204 });
+        if (pathname === '/v1/devices/session') return route.fulfill({ json: { active: true } });
         if (request.method() !== 'POST') return route.abort();
         requests.push(pathname);
         if (pathname === '/v1/vat-attestations') {
@@ -368,7 +370,7 @@ it('keeps the unused card key for a manual retry only after a confirmed pre-orde
     expect(requests).toEqual([]);
 }, 12000);
 
-it('recovers a ticket in a second browser and links it only when the viewer asks to watch', async () => {
+it('removes a second browser, keeps the first signed in and requires a new sign-in before linking again', async () => {
     const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
         gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'watched_in_escrow', rail: 'crypto',
         device_epoch: 0, devices: [] as { session_public_key: string; authorized_at_ms: string; expires_at_ms: string }[],
@@ -390,7 +392,7 @@ it('recovers a ticket in a second browser and links it only when the viewer asks
     };
     const first = await signIn();
     await check(button(/^Watch$/)).toBeVisible();
-    await page.close();
+    const desktop = page;
     await newViewerPage();
     const second = await signIn();
     expect(second).not.toEqual(first);
@@ -398,7 +400,7 @@ it('recovers a ticket in a second browser and links it only when the viewer asks
     expect(requests).toEqual([]);
     await page.route('**/v1/devices', route => {
         const args = route.request().postDataJSON();
-        if (args.ticket_id !== key.ticketId || args.session_public_key !== second) return route.abort();
+        if (args.ticket_id !== key.ticketId || args.session_public_key !== second || !args.device_session) return route.abort();
         link(second);
         return route.fulfill({ json: { state: 'submitted' } });
     });
@@ -406,14 +408,79 @@ it('recovers a ticket in a second browser and links it only when the viewer asks
     await check(button(/^Play$/)).toBeVisible();
     expect(ticket.devices.map(d => d.session_public_key)).toEqual([first, second]);
     expect(requests).toEqual([]);
-    await button(/Sign out/).click();
+    let expired = false;
+    await page.route('**/v1/devices/session', route => expired
+        ? route.fulfill({ status: 401, json: { error: 'device_session_revoked' } }) : route.fallback());
+    await desktop.route('**/v1/devices/revoke', route => {
+        const args = route.request().postDataJSON();
+        if (args.ticket_id !== key.ticketId || args.session_public_key !== second || !args.device_session) return route.abort();
+        ticket.devices = ticket.devices.filter(d => d.session_public_key !== second);
+        ticket.device_epoch++;
+        expired = true;
+        return route.fulfill({ json: { state: 'submitted' } });
+    });
+    await desktop.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await desktop.getByText('Linked devices', { exact: true }).click();
+    await desktop.getByRole('button', { name: 'Remove ' + second.slice(-8) }).click();
+    await desktop.getByRole('button', { name: 'Remove from all tickets' }).click();
+    await check(desktop.getByText('Device removed.', { exact: true })).toBeVisible();
+    await desktop.getByRole('button', { name: 'Watch', exact: true }).click();
+    await check(desktop.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+    await desktop.close();
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
     await check(button(/Sign in with Google/)).toBeVisible();
+    await check(page.getByRole('alert')).toContainText('Sign in again');
+    await check(button(/Watch on this device/)).toHaveCount(0);
+    await check(button(/^Play$/)).toHaveCount(0);
+    expect(ticket.devices).toHaveLength(1);
+    expired = false;
+    await button(/Sign in with Google/).click();
+    await check(button(/Watch on this device/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.dataset.loginPrompt)).toBe('login');
+    await button(/Watch on this device/).click();
+    await check(button(/^Play$/)).toBeVisible();
+    expect(ticket.devices).toHaveLength(2);
+    await button(/Sign out/).click();
     await button(/Sign in with Google/).click();
     await check(button(/^Watch$/)).toBeVisible();
     await check(button(/^Play$/)).toHaveCount(0);
 }, 15000);
 
-it.each([[360, false], [1280, false], [1280, true]] as const)('removes a device across tickets at %i px (interrupted: %s)', async (width, interrupted) => {
+it('signs out a checkout tab after removal, not after a temporary status error', async () => {
+    await page.clock.install();
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await check(button(/Sign out/)).toBeVisible();
+    let reads = 0;
+    await page.route('**/v1/devices/session', route => {
+        const session = route.request().postDataJSON().device_session;
+        if (!/^[a-f0-9]{64}$/.test(session)) return route.abort();
+        return ++reads === 1 ? route.fulfill({ status: 503, json: { error: 'rpc_unavailable' } })
+            : route.fulfill({ status: 401, json: { error: 'device_session_revoked' } });
+    });
+    const response = page.waitForResponse('**/v1/devices/session');
+    await page.clock.fastForward(30_001);
+    await response;
+    await check(button(/Sign out/)).toBeVisible();
+    await page.clock.fastForward(30_001);
+    await check(button(/Sign in with Google/)).toBeVisible();
+    expect(reads).toBe(2);
+    expect(requests).toEqual([]);
+});
+
+it('signs out instead of linking when the session was removed before the next status check', async () => {
+    ownsTicket = true;
+    await open('/tickets?card');
+    await button(/Sign in with Google/).click();
+    await page.route('**/v1/devices', route => route.fulfill({ status: 401, json: { error: 'device_session_revoked' } }));
+    await button(/Watch on this device/).click();
+    await check(button(/Sign in with Google/)).toBeVisible();
+    await check(button(/Watch on this device/)).toHaveCount(0);
+    expect(requests).toEqual([]);
+});
+
+it.each([[360, false, false], [1280, false, false], [1280, true, false], [360, false, true], [1280, true, true]] as const)(
+    'removes a device across tickets at %i px (interrupted: %s, self: %s)', async (width, interrupted, self) => {
     const tr = width === 360;
     await page.setViewportSize({ width, height: 780 });
     if (tr) await page.addInitScript(() => Object.defineProperty(navigator, 'languages', { value: ['tr-TR'] }));
@@ -421,6 +488,7 @@ it.each([[360, false], [1280, false], [1280, true]] as const)('removes a device 
     await check(button(/Google/)).toBeVisible();
     const current = await page.evaluate(() => document.documentElement.dataset.device!);
     const remote = ticketKey(deriveRootKey(new Uint8Array(32).fill(9)), 0).publicKey;
+    const target = self ? current : remote;
     const linked = (session: string) => ({ session_public_key: session,
         authorized_at_ms: String(Date.now() - 1000), expires_at_ms: String(Date.now() + 864000000) });
     const tickets = [key, ticketKey(deriveRootKey(new Uint8Array(32)), 1)].map(owner => ({
@@ -439,16 +507,16 @@ it.each([[360, false], [1280, false], [1280, true]] as const)('removes a device 
     await page.route('**/v1/devices/revoke', route => {
         const args = route.request().postDataJSON();
         const ticket = tickets.find(t => t.ticket_id === args.ticket_id);
-        if (!ticket || args.session_public_key !== remote || args.device_epoch !== '0') return route.abort();
+        if (!ticket || args.session_public_key !== target || args.device_epoch !== '0' || !args.device_session) return route.abort();
         if (interrupted && ticket === tickets[1]) return route.fulfill({ status: 503, json: { error: 'rpc_unavailable' } });
         removed.push(ticket.ticket_id);
-        ticket.devices = ticket.devices.filter(d => d.session_public_key !== remote);
+        ticket.devices = ticket.devices.filter(d => d.session_public_key !== target);
         ticket.device_epoch++;
         return route.fulfill({ json: { state: 'submitted' } });
     });
     await button(/Google/).click();
     await page.getByText(tr ? 'Bağlı cihazlar' : 'Linked devices', { exact: true }).click();
-    const remove = button(new RegExp(remote.slice(-8) + '$'));
+    const remove = button(new RegExp(target.slice(-8) + '$'));
     await remove.click();
     await check(page.getByRole('alertdialog')).toContainText(tr ? '2 bilet' : '2 tickets');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -456,6 +524,13 @@ it.each([[360, false], [1280, false], [1280, true]] as const)('removes a device 
     expect(removed).toEqual([]);
     await remove.click();
     await button(tr ? /Tüm biletlerden kaldır/ : /Remove from all tickets/).click();
+    if (self) {
+        await check(button(/Google/)).toBeVisible();
+        await check(page.getByRole('alert')).toContainText(interrupted ? 'remaining tickets' : 'yeniden giriş');
+        expect(removed).toEqual(interrupted ? [key.ticketId] : tickets.map(t => t.ticket_id));
+        expect(tickets.every(t => t.devices.some(d => d.session_public_key === remote))).toBe(true);
+        return;
+    }
     if (interrupted) {
         await check(page.getByRole('alert')).toContainText('could not be confirmed');
         await check(page.getByText('Device removed.', { exact: true })).toHaveCount(0);
@@ -578,7 +653,8 @@ it.each(['voided', 'refunded', 'unlinked'])('stops a playing video and clears it
     });
     if (reason === 'unlinked') {
         library.unlink();
-        await check(button(/Watch on this device/)).toBeVisible({ timeout: 7000 });
+        await check(button(/Sign in with Google/)).toBeVisible({ timeout: 7000 });
+        await check(button(/Watch on this device/)).toHaveCount(0);
         expect(requests).not.toContain('/v1/devices');
     } else {
         library.cancel();

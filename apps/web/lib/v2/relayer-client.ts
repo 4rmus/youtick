@@ -6,6 +6,7 @@ import type { CkdGateResult } from '../ticket-keys/ckd';
 
 export interface RelayerClientOptions {
     relayerUrl: string;
+    deviceKeyHash?: () => Promise<string>;
     fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     /** Number of follow-up requests while the relayer answers 202 (transaction still settling). */
@@ -71,11 +72,14 @@ export function createRelayerClient(options: RelayerClientOptions) {
         return { amountMicro: value.amountMicro, paid: true };
     }
 
-    async function requestCkd(request: Pick<Parameters<CkdRequestSubmitter>[0], 'gateAccountId' | 'args'>): Promise<CkdGateResult> {
-        const { value } = await post('/v1/ckd', { gate_account_id: request.gateAccountId, args: request.args });
+    async function requestCkd(request: Pick<Parameters<CkdRequestSubmitter>[0], 'gateAccountId' | 'args'>) {
+        const device = await options.deviceKeyHash?.();
+        const { value } = await post('/v1/ckd', { gate_account_id: request.gateAccountId, args: request.args, device_key_hash: device });
         const result = value.result as CkdGateResult | undefined;
         if (!result || typeof result !== 'object') throw new RelayerError('relayer_failed', 200);
-        return result;
+        if (!device) return result;
+        if (typeof value.device_session !== 'string' || !/^[0-9a-f]{64}$/.test(value.device_session)) throw new RelayerError('relayer_failed', 200);
+        return { ...result, deviceSession: value.device_session };
     }
 
     return { ensureAccount, redeemInvite, requestCkd };
