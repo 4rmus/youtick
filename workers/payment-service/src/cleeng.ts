@@ -29,7 +29,7 @@ const DELIVERY_ID = /^[A-Za-z0-9-]{8,64}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 /** Never a real country: unknown, Tor and Cloudflare's own codes. */
 const NOT_A_COUNTRY = new Set(['XX', 'T1', 'A1', 'A2', 'O1', 'EU', 'AP']);
-/** Cleeng's Refunds webhook names no currency; the ledger keeps the amount under ISO 4217 `XXX` until the report import (E8.4). */
+/** A currency-less ticket refund needs confirmation from the provider report. */
 export const UNKNOWN_CURRENCY = 'XXX';
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -169,7 +169,16 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
                 if (!/^[A-Z]{3}$/.test(currency)) rejectWebhook('offer_currency');
                 const customerOrderId = data.customerExternalId ?? undefined;
                 if (customerOrderId !== undefined && (typeof customerOrderId !== 'string' || !/^[a-f0-9]{32}$/.test(customerOrderId))) rejectWebhook('customer');
-                return [{ ...base, customerOrderId, kind: 'purchase', amountMinor, currency, occurredAtMs: seconds(data.transactionDate, now()) } satisfies CardEvent];
+                const gross = minorUnits(data.transactionPriceInclTax);
+                const vat = minorUnits(data.applicableTax);
+                const net = minorUnits(data.transactionPriceExclTax);
+                const chargedCurrency = data.transactionCurrency;
+                // An incomplete tax breakdown must not block an otherwise verified ticket purchase.
+                const charge = gross && typeof chargedCurrency === 'string'
+                    && ['USD', 'GBP', 'EUR', 'TRY'].includes(chargedCurrency)
+                    ? { gross, vat: vat !== null && net && gross - vat === net ? vat : null, currency: chargedCurrency } : undefined;
+                return [{ ...base, customerOrderId, kind: 'purchase', amountMinor, currency, charge,
+                    occurredAtMs: seconds(data.transactionDate, now()) } satisfies CardEvent];
             }
             const amountMinor = minorUnits(data.amount);
             if (amountMinor === null || amountMinor <= 0) rejectWebhook('refund_amount');

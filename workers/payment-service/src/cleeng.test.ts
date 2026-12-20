@@ -151,8 +151,16 @@ describe('Cleeng webhooks', () => {
             providerEventId: '6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:0', kind: 'purchase', providerOrderId: OFFER,
             alternateProviderOrderId: 'S229081230', customerOrderId: ORDER_ID,
             providerCustomerId: '332442553', providerPaymentId: '1536331075',
+            charge: { gross: 400, vat: 67, currency: 'GBP' },
             amountMinor: 500, currency: 'USD', occurredAtMs: 1_628_085_830_000,
         }]);
+    });
+
+    it('retains the charged amount for refunds when the signed VAT breakdown is incomplete', async () => {
+        const [event] = await provider.parseWebhook(await signed(transactionCreated({ applicableTax: null })));
+        expect(event.charge).toEqual({ gross: 400, vat: null, currency: 'GBP' });
+        const [yen] = await provider.parseWebhook(await signed(transactionCreated({ transactionCurrency: 'JPY' })));
+        expect(yen.charge).toBeUndefined();
     });
 
     it('maps paymentRefunded to a refund whose currency the report settles later', async () => {
@@ -257,7 +265,7 @@ describe('Cleeng adapter in the service', () => {
         }
     });
 
-    it('opens an order with a checkout session and applies the signed purchase and refund', async () => {
+    it('keeps the charged price apart from the offer and waits for a currency-confirmed full refund', async () => {
         vi.stubGlobal('fetch', cleengFetch().fetcher);
         const s = service();
         const created = await s.open();
@@ -280,11 +288,23 @@ describe('Cleeng adapter in the service', () => {
 
         const refunded = await handle(await signed(paymentRefunded(), { deliveryId: 'a0000000-0000-4000-8000-000000000002' }), s.env, s.deps);
         expect(refunded.status).toBe(200);
-        // Paid but never sent: the refund cancels the order.
+        expect(await s.db.prepare('SELECT status, charged_minor, charged_currency, vat_minor FROM card_orders').first())
+            .toEqual({ status: 'paid', charged_minor: 400, charged_currency: 'GBP', vat_minor: 67 });
+        expect(await s.db.prepare("SELECT outcome, amount_minor, currency FROM card_events WHERE kind='refund'").first())
+            .toEqual({ outcome: 'review_required', amount_minor: 400, currency: 'XXX' });
+        const confirm = (amount: number, payment = '1536331075') => handle(new Request('https://pay.example/internal/card-events', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.env.REFUND_ADMIN_TOKEN },
+            body: JSON.stringify({ provider_event_id: 'report:refund-' + payment + '-' + amount, kind: 'refund',
+                provider_order_id: OFFER, provider_payment_id: payment, amount_minor: amount, currency: 'GBP', occurred_at_ms: NOW }),
+        }), s.env, s.deps);
+        expect(await (await confirm(400, '1')).json()).toEqual({ outcome: 'unknown_order' });
+        expect(await (await confirm(399)).json()).toEqual({ outcome: 'review_required' });
+        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'paid' });
+        expect(await (await confirm(400)).json()).toEqual({ outcome: 'applied' });
         expect(await s.db.prepare('SELECT status, void_reason FROM card_orders WHERE order_id = ?').bind(order.order_id).first())
             .toEqual({ status: 'cancelled', void_reason: 'refund' });
         const ledger = await s.db.prepare('SELECT kind, amount_minor, currency FROM card_ledger ORDER BY occurred_at_ms').all();
-        expect(ledger.results).toEqual([{ kind: 'sale', amount_minor: 500, currency: 'USD' }, { kind: 'refund', amount_minor: -400, currency: 'XXX' }]);
+        expect(ledger.results).toEqual([{ kind: 'sale', amount_minor: 500, currency: 'USD' }, { kind: 'refund', amount_minor: -400, currency: 'GBP' }]);
 
         const closed = await handle(new Request(`https://pay.example/v1/card-orders/${order.order_id}/checkout`, {
             method: 'POST', headers: { Origin: 'http://localhost:3000', 'Content-Type': 'application/json' }, body: '{}',
@@ -321,6 +341,7 @@ describe('Cleeng adapter in the service', () => {
         await post(transactionCreated({ offerId: 'R123456789', customerExternalId: 'f'.repeat(32) }), 'other-customer');
         expect(await check()).toEqual({ status: 'created' });
         await post(transactionCreated({ offerId: 'R123456789', customerExternalId: order.order_id }), 'purchase-1');
+        await post(transactionCreated({ offerId: 'R123456789', customerExternalId: order.order_id }), 'purchase-2');
         expect(await check()).toEqual({ status: 'paid' });
         await post(paymentRefunded({ offerId: 'R123456789_GB' }), 'other-country');
         await post(paymentRefunded({ offerId: 'R123456789_US', paymentId: 1000000001 }), 'other-payment');
@@ -330,10 +351,10 @@ describe('Cleeng adapter in the service', () => {
         const refund = paymentRefunded({ offerId: 'R123456789_US', amount: '218.88' });
         await post(refund, 'refund-1');
         await post(refund, 'refund-1');
-        expect(await check()).toEqual({ status: 'void_pending' });
+        expect(await check()).toEqual({ status: 'issued' });
         expect((await s.db.prepare('SELECT kind FROM card_ledger ORDER BY occurred_at_ms').all()).results)
-            .toEqual([{ kind: 'sale' }, { kind: 'refund' }]);
-        expect(s.wakes()).toBe(2);
+            .toEqual([{ kind: 'sale' }]);
+        expect(s.wakes()).toBe(1);
     });
 
     it('rechecks a racing sale before processing the refund for the same payment', async () => {
@@ -347,7 +368,8 @@ describe('Cleeng adapter in the service', () => {
                 SELECT RAISE(IGNORE);
             END`).run();
         await handle(await signed(paymentRefunded()), s.env, s.deps);
-        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'cancelled' });
+        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'paid' });
+        expect(await s.db.prepare('SELECT outcome FROM card_events').first()).toEqual({ outcome: 'review_required' });
     });
 
     it('does not let a refund claim a paid legacy ticket without a payment binding', async () => {
@@ -372,8 +394,8 @@ describe('Cleeng adapter in the service', () => {
         await s.db.prepare("UPDATE card_orders SET provider_order_id='S987654321_US' WHERE order_id != ?").bind(first.order_id).run();
         await handle(await signed(refund, { deliveryId: 'unambiguous-2' }), s.env, s.deps);
         expect(await s.db.prepare('SELECT status FROM card_orders WHERE order_id = ?').bind(first.order_id).first())
-            .toEqual({ status: 'cancelled' });
-        expect(s.wakes()).toBe(1);
+            .toEqual({ status: 'created' });
+        expect(s.wakes()).toBe(0);
     });
 
     it('refuses an order without a buyer country', async () => {

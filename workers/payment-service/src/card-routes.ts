@@ -128,7 +128,11 @@ function parseReportEvent(body: Record<string, unknown>): CardEvent {
         providerEventId: body.provider_event_id, kind: body.kind, providerOrderId: body.provider_order_id,
         amountMinor: body.amount_minor, currency: body.currency, occurredAtMs: body.occurred_at_ms,
     } as CardEvent;
-    if (Object.keys(body).sort().join(',') !== 'amount_minor,currency,kind,occurred_at_ms,provider_event_id,provider_order_id'
+    if ('provider_payment_id' in body) {
+        if (typeof body.provider_payment_id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(body.provider_payment_id)) throw new Error('invalid_event');
+        event.providerPaymentId = body.provider_payment_id;
+    }
+    if (Object.keys(body).filter(key => key !== 'provider_payment_id').sort().join(',') !== 'amount_minor,currency,kind,occurred_at_ms,provider_event_id,provider_order_id'
         || !validCardEvent(event) || !String(event.providerEventId).startsWith('report:') || event.kind === 'purchase') {
         throw new Error('invalid_event');
     }

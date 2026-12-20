@@ -613,6 +613,32 @@ describe('card events and operator', () => {
         expect(chain.sent).toHaveLength(0);
     });
 
+    it('records different deliveries once, parks partial or mismatched reversals and never reverses twice', async () => {
+        const h = harness();
+        const { order, providerOrderId } = await paidOrder(h);
+        const apply = (id: string, kind: CardEvent['kind'], amount = 500, currency = 'USD') =>
+            applyCardEvent(h.db, 'test', { ...purchase(id, providerOrderId, amount), kind, currency }, NOW);
+        expect(await apply('delivery-two', 'purchase')).toBe('duplicate');
+        await operate(h, chainSigner(h).sign);
+        expect(await apply('small', 'refund', 50)).toBe('review_required');
+        expect(await apply('foreign', 'chargeback_lost', 500, 'EUR')).toBe('review_required');
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'issued' });
+        expect(await apply('all', 'refund')).toBe('applied');
+        expect(await apply('all-again', 'refund')).toBe('duplicate');
+        expect(await apply('also-lost', 'chargeback_lost')).toBe('review_required');
+        expect((await h.db.prepare('SELECT amount_minor FROM card_ledger ORDER BY amount_minor').all()).results)
+            .toEqual([{ amount_minor: -500 }, { amount_minor: 500 }]);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', void_reason: 'refund' });
+    });
+
+    it('recovers after a ledger insert without repeating the sale', async () => {
+        const h = harness();
+        await paidOrder(h);
+        await h.db.prepare("UPDATE card_orders SET status='awaiting_payment'").run();
+        expect(await applyCardEvent(h.db, 'test', purchase('retry-sale', 'po-1'), NOW)).toBe('applied');
+        expect((await h.db.prepare('SELECT kind FROM card_ledger').all()).results).toEqual([{ kind: 'sale' }]);
+    });
+
     it('applies a chargeback from the provider report through the operator token only', async () => {
         const h = harness();
         const { order, providerOrderId } = await paidOrder(h);

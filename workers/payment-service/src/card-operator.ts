@@ -281,8 +281,20 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
 
 async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown> {
     if (!['refund', 'chargeback'].includes(order.void_reason ?? '') || !await deps.db.prepare(
-        'SELECT 1 FROM card_ledger WHERE order_id = ? AND kind = ? AND amount_minor < 0 LIMIT 1',
+        `SELECT 1 FROM card_ledger l JOIN card_orders o USING (order_id)
+         WHERE l.order_id = ? AND l.kind = ? AND l.amount_minor < 0 AND l.provider = o.provider
+         AND (o.upload_request IS NOT NULL OR (
+             (o.provider <> 'cleeng' OR (o.charged_minor IS NOT NULL AND o.provider_payment_id IS NOT NULL))
+             AND l.currency = COALESCE(o.charged_currency, o.currency)
+             AND -l.amount_minor = COALESCE(o.charged_minor, o.gross_minor)
+             AND (SELECT COUNT(*) FROM card_ledger WHERE order_id = o.order_id AND kind <> 'sale') = 1)) LIMIT 1`,
     ).bind(order.order_id, order.void_reason).first()) {
+        if (order.pending_tx_hash && order.issue_tx_hash) {
+            const final = await readFulfillment(deps, order);
+            if (final?.status === 'voided' && ours(final, order)) {
+                return update(deps, order, { status: 'voided', void_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
+            }
+        }
         return update(deps, order, { last_error: 'review_required' });
     }
     const before = await readFulfillment(deps, order);
