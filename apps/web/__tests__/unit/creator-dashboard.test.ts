@@ -7,22 +7,27 @@ vi.mock('@/lib/media-publication', () => ({ readMediaPublications: vi.fn(), read
 const creator = 'a'.repeat(64);
 const market = 'market.testnet';
 const work = { publication_id: 'film', generation: 3, creator_id: creator, availability: 'ACTIVE' } as MediaPublication;
-const row = { publication: 'film', generation: 3, tickets: 5, starts: 3, cards: 1, reversed: 2, settled: '99999999999999999999', pending: '500001' };
-const data = { creator, market, asOfMs: Date.now(), items: [row] };
+const row = { publication: 'film', generation: 3, tickets: 5, starts: 3, cards: 1, reversed: 2, cardVoids: 1,
+    gross: '23000000', refunded: '5000000', excluded: '0', vat: '3000000', commission: '750000', settled: '4750000', pending: '9500000' };
+const data = { creator, market, asOfMs: Date.now(), withdrawn: '1000000', items: [row] };
 
 describe('Studio report', () => {
     it('validates scope, counts, decimal amounts and duplicate rows before display', () => {
         expect(parseReport(data, market, creator)).toEqual(data);
         for (const bad of [{ creator: 'other' }, { market: 'other' }, { asOfMs: 0 }, { items: [row, row] },
-            ...[{ tickets: -1 }, { starts: 6 }, { reversed: 6 }, { cards: 6 }, { pending: 500 }, { settled: '1.1' }]
+            { withdrawn: -1 }, { withdrawn: undefined },
+            ...[{ tickets: -1 }, { starts: 6 }, { reversed: 6 }, { cards: 6 }, { pending: 500 }, { settled: '1.1' },
+                { cardVoids: 2 }, { reversed: 0 }, { reversed: 1 }, { cards: 4 }, { cards: 5 }, { gross: '23000001' }, { vat: -1 },
+                { commission: undefined }, { refunded: '5.00' }, { excluded: '-1' }]
                 .map(changes => ({ items: [{ ...row, ...changes }] }))]) {
             expect(() => parseReport({ ...data, ...bad }, market, creator)).toThrow();
         }
     });
 
     it('keeps recorded totals exact and never applies another generation or creator to a work', () => {
-        expect(reportTotals([row, { ...row, publication: 'two', settled: '1' }])).toMatchObject({
-            tickets: 10, starts: 6, cards: 2, reversed: 4, settled: '100000000000000000000', pending: '1000002',
+        expect(reportTotals([row, { ...row, publication: 'two', settled: '99999999999999999999', gross: '100000000000018249999' }])).toMatchObject({
+            tickets: 10, starts: 6, cards: 2, reversed: 4, cardVoids: 2, settled: '100000000000004749999', pending: '19000000',
+            gross: '100000000000041249999', refunded: '10000000', vat: '6000000', commission: '1500000', excluded: '0',
         });
         expect(statsFor(data, work)).toEqual(row);
         for (const changes of [{ creator_id: 'other' }, { generation: 4 }, { publication_id: 'new' }]) {

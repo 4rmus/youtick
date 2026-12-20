@@ -14,7 +14,9 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 async function setup() {
     const batch = vi.fn().mockResolvedValue([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
-        { success: true, results: [{ publication_id: 'film', generation: 1, tickets: 2, starts: 1, rail: 'crypto', share: '5000000', settled: 0 }] }]);
+        { success: true, results: [{ publication_id: 'film', generation: 1, tickets: 2, starts: 1, rail: 'crypto',
+            gross: '6000000', vat: '1000000', commission: '250000', share: '4750000', settled: 0 }] },
+        { success: true, results: [{ amount: '1500000', withdrawals: 2 }] }]);
     const env = {
         MEDIA_BRIDGE_ENABLED: 'true', MARKET_PROTOCOL: 'v2', NEAR_NETWORK: 'testnet', VIDEO_ENVIRONMENT: 'v2-testnet',
         MARKET_CONTRACT_ID: market, NEAR_AUTH_CLIENT_ID: 'test-client', NEAR_RPC_URL: 'https://rpc.example.org',
@@ -43,8 +45,10 @@ describe('private creator report', () => {
         const response = await call();
         expect(response.headers.get('cache-control')).toBe('no-store');
         expect(response.headers.get('access-control-allow-origin')).toBe(origin);
-        expect(await response.json()).toMatchObject({ creator, market, asOfMs: now, items: [{ publication: 'film', tickets: 2, starts: 1, pending: '10000000' }] });
+        expect(await response.json()).toMatchObject({ creator, market, asOfMs: now, withdrawn: '3000000',
+            items: [{ publication: 'film', tickets: 2, starts: 1, gross: '12000000', vat: '2000000', commission: '500000', pending: '9500000' }] });
         expect(batch.mock.calls[0][0][1]).toContain(creator);
+        expect(batch.mock.calls[0][0][2]).toEqual(['testnet', market, creator]);
     });
 
     it('never touches D1 for an invalid origin, expired request, login nonce, other identity or disabled Bridge', async () => {
@@ -64,7 +68,11 @@ describe('private creator report', () => {
         const { call, batch } = await setup();
         batch.mockResolvedValueOnce([{ success: true, results: [] }, { success: true, results: [] }]);
         expect((await call()).status).toBe(503);
-        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 54, block_hash: 'different' }] }, { success: true, results: [] }]);
+        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 54, block_hash: 'different' }] },
+            { success: true, results: [] }, { success: true, results: [] }]);
+        expect((await call()).status).toBe(503);
+        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
+            { success: true, results: [] }, { success: false, results: [] }]);
         expect((await call()).status).toBe(503);
     });
 });

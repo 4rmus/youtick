@@ -50,7 +50,7 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
             || typeof header.timestamp_nanosec !== 'string' || !/^\d{16,20}$/.test(header.timestamp_nanosec)) return fail(503);
         const asOfMs = Number(BigInt(header.timestamp_nanosec) / 1_000_000n);
         if (asOfMs > Date.now() || asOfMs <= 0) return fail(503);
-        return withCors(json({ market, creator, asOfMs, items: report.items }), origin);
+        return withCors(json({ market, creator, asOfMs, withdrawn: report.withdrawn, items: report.items }), origin);
     } catch (error) {
         return fail(error instanceof Error && error.message === 'invalid_token' ? 401 : 503);
     }

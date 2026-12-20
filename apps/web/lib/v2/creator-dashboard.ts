@@ -6,6 +6,9 @@ import type { V2Config } from './config';
 
 export type { CreatorReport, ScreeningStats };
 
+const amounts = ['gross', 'refunded', 'excluded', 'vat', 'commission', 'pending', 'settled'] as const;
+const validAmount = (value: unknown) => typeof value === 'string' && /^\d{1,56}$/.test(value);
+
 // Discover drops suspended and removed works. Page backwards through Market's final publication index instead.
 export async function creatorPage(creator: string, cursor: number | null) {
     const end = cursor ?? await readMediaPublicationsCount();
@@ -21,14 +24,22 @@ export function parseReport(value: unknown, market: string, creator: string): Cr
     const report = value as CreatorReport;
     if (report?.market !== market || report.creator !== creator || !Number.isSafeInteger(report.asOfMs)
         || report.asOfMs <= 0 || report.asOfMs > Date.now() + 30_000 || !Array.isArray(report.items)
-        || report.items.length > 1000) throw new Error('invalid_report');
+        || report.items.length > 1000 || !validAmount(report.withdrawn)) throw new Error('invalid_report');
     const ids = new Set<string>();
     let tickets = 0;
     for (const row of report.items) {
         if (!row || typeof row.publication !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(row.publication)
             || ids.has(row.publication) || !Number.isSafeInteger(row.generation) || row.generation < 1
-            || ![row.tickets, row.cards, row.starts, row.reversed].every(n => Number.isSafeInteger(n) && n >= 0 && n <= row.tickets)
-            || ![row.pending, row.settled].every(n => typeof n === 'string' && /^\d{1,56}$/.test(n))) throw new Error('invalid_report');
+            || ![row.tickets, row.cards, row.starts, row.reversed, row.cardVoids].every(n => Number.isSafeInteger(n) && n >= 0 && n <= row.tickets)
+            || !amounts.every(key => validAmount(row[key]))) throw new Error('invalid_report');
+        const sales = row.tickets - row.cards;
+        const refunds = row.reversed - row.cardVoids;
+        const gross = BigInt(row.gross);
+        const refunded = BigInt(row.refunded);
+        if (row.cardVoids > row.cards || refunds < 0 || refunds > sales
+            || (refunds > 0) !== (refunded > 0n) || (sales > refunds) !== (gross > refunded)
+            || gross - refunded !== BigInt(row.excluded) + BigInt(row.vat) + BigInt(row.commission)
+                + BigInt(row.pending) + BigInt(row.settled)) throw new Error('invalid_report');
         tickets += row.tickets;
         if (!Number.isSafeInteger(tickets)) throw new Error('invalid_report');
         ids.add(row.publication);
@@ -42,16 +53,17 @@ export function statsFor(report: CreatorReport, work: MediaPublication) {
 }
 
 export function reportTotals(items: ScreeningStats[]) {
-    const total = { tickets: 0, cards: 0, starts: 0, reversed: 0, pending: 0n, settled: 0n };
+    const total = { tickets: 0, cards: 0, cardVoids: 0, starts: 0, reversed: 0,
+        gross: '0', refunded: '0', excluded: '0', vat: '0', commission: '0', pending: '0', settled: '0' };
     for (const row of items) {
         total.tickets += row.tickets;
         total.cards += row.cards;
+        total.cardVoids += row.cardVoids;
         total.starts += row.starts;
         total.reversed += row.reversed;
-        total.pending += BigInt(row.pending);
-        total.settled += BigInt(row.settled);
+        for (const key of amounts) total[key] = String(BigInt(total[key]) + BigInt(row[key]));
     }
-    return { ...total, pending: String(total.pending), settled: String(total.settled) };
+    return total;
 }
 
 export async function loadCreatorReport(config: V2Config, creator: string, popup: PopupLike) {

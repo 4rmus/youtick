@@ -27,8 +27,9 @@ afterEach(() => {
 
 it.each([true, false])('explains reversals and playback permissions outside report details (tr=%s)', tr => {
     details.mockReturnValue({ data: null });
-    const report = { creator, market: 'market.testnet', asOfMs: 1000, items: [
-        { publication: work.publication_id, generation: 1, tickets: 4, starts: 2, reversed: 2, cards: 0, pending: '0', settled: '0' },
+    const report = { creator, market: 'market.testnet', asOfMs: 1000, withdrawn: '0', items: [
+        { publication: work.publication_id, generation: 1, tickets: 4, starts: 2, reversed: 2, cards: 2, cardVoids: 1,
+            gross: '12000000', refunded: '6000000', excluded: '6000000', vat: '0', commission: '0', pending: '0', settled: '0' },
     ] };
     const html = renderToStaticMarkup(createElement(CreatorDashboard, { creator, tr, select: vi.fn(), back: vi.fn(), report, setReport: vi.fn() }));
     const visible = html.split('<details')[0];

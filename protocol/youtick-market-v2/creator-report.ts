@@ -3,8 +3,15 @@ export type ScreeningStats = {
     generation: number;
     tickets: number;
     cards: number;
+    cardVoids: number;
     starts: number;
     reversed: number;
+    // All amounts are micro-USDC. Gross includes refunds and excluded (unsettled takedown) sales.
+    gross: string;
+    refunded: string;
+    excluded: string;
+    vat: string;
+    commission: string;
     pending: string;
     settled: string;
 };
@@ -13,6 +20,7 @@ export type CreatorReport = {
     market: string;
     creator: string;
     asOfMs: number;
+    withdrawn: string;
     items: ScreeningStats[];
 };
 
