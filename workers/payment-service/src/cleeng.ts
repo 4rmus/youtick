@@ -4,6 +4,7 @@
 // address (`<order id>@buyers.youtick.invalid`, externalId = order id), so youtick never sends or
 // stores a buyer's e-mail and no ticket is tied to a person. The buyer pays in Cleeng's hosted
 // checkout with that customer's short-lived session, which goes to the browser and is not stored.
+import { cardCurrencies } from '../../../protocol/youtick-market-v2/card-earnings';
 import type { CardEvent } from './card-events';
 import { verifyCleengSignature, type CardProvider, type CheckoutSession } from './card-provider';
 
@@ -175,7 +176,7 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
                 const chargedCurrency = data.transactionCurrency;
                 // An incomplete tax breakdown must not block an otherwise verified ticket purchase.
                 const charge = gross && typeof chargedCurrency === 'string'
-                    && ['USD', 'GBP', 'EUR', 'TRY'].includes(chargedCurrency)
+                    && cardCurrencies.includes(chargedCurrency)
                     ? { gross, vat: vat !== null && net && gross - vat === net ? vat : null, currency: chargedCurrency } : undefined;
                 return [{ ...base, customerOrderId, kind: 'purchase', amountMinor, currency, charge,
                     occurredAtMs: seconds(data.transactionDate, now()) } satisfies CardEvent];

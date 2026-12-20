@@ -3,6 +3,7 @@ import { KeyPair } from 'near-api-js';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
 import { describe, expect, it } from 'vitest';
 import type { CardEvent } from './card-events';
+import { readCardEarnings, recordCardCosts } from './card-earnings';
 import { applyCardEvent } from './card-events';
 import { MAX_SEND_ATTEMPTS, RESERVE_HEADROOM_REFUSAL, outcomeOf, runCardOperator, type SendOutcome, type SignCall, type TxStatus } from './card-operator';
 import { cardPurchaseMessage, paymentReferenceHmac, ticketIdOf } from './card-orders';
@@ -637,6 +638,28 @@ describe('card events and operator', () => {
         await h.db.prepare("UPDATE card_orders SET status='awaiting_payment'").run();
         expect(await applyCardEvent(h.db, 'test', purchase('retry-sale', 'po-1'), NOW)).toBe('applied');
         expect((await h.db.prepare('SELECT kind FROM card_ledger').all()).results).toEqual([{ kind: 'sale' }]);
+    });
+
+    it('rounds a half cent per ticket before deducting each documented cost exactly once', async () => {
+        const h = harness({ price: '5100000' });
+        const read = () => readCardEarnings(h.db, 'test', 'creator.testnet');
+        for (let n = 1; n <= 2; n++) {
+            const { order } = await openOrder(h);
+            const sale = { ...purchase('sale-' + n, 'po-' + n, 510), providerPaymentId: String(n),
+                charge: { gross: 612, vat: 102, currency: 'USD' } };
+            await applyCardEvent(h.db, 'test', sale, NOW);
+            await h.db.prepare("UPDATE card_orders SET status='issued' WHERE order_id=?").bind(order.order_id).run();
+            expect(await read()).toMatchObject([{ earnings: 'pending' }]);
+            const costs = { report_id: 'line-' + n, provider_order_id: sale.providerOrderId, provider_payment_id: String(n),
+                gross_minor: 612, vat_minor: 102, fee_minor: 10, currency: 'USD' };
+            const outcomes = await Promise.all([recordCardCosts(h.db, 'test', costs), recordCardCosts(h.db, 'test', costs)]);
+            expect(outcomes.sort()).toEqual(['applied', 'duplicate']);
+        }
+        expect(await read()).toMatchObject([{ cards: 2, earnings: [
+            { currency: 'USD', gross: 1224, refunded: 0, vat: 204, commission: 52, fee: 20, share: 948 },
+        ] }]);
+        await h.db.prepare("UPDATE card_orders SET upload_request='{}' WHERE provider_order_id='po-1'").run();
+        expect(await read()).toMatchObject([{ cards: 1, earnings: [{ gross: 612, commission: 26, fee: 10, share: 474 }] }]);
     });
 
     it('applies a chargeback from the provider report through the operator token only', async () => {

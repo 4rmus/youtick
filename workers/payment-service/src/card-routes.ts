@@ -2,6 +2,7 @@
 // one webhook endpoint the adapter authenticates. Internal (operator tool token): list orders and
 // the ledger, and apply an event taken from a provider report (chargebacks have no webhook).
 import { openUploadOrder, uploadOrderStatus } from './card-uploads';
+import { readCardEarnings, recordCardCosts } from './card-earnings';
 import { applyCardEvent, validCardEvent, type CardEvent } from './card-events';
 import { createCardOrder, parseDevice, parseOrderRequest, publicOrderView, signCardOrder, type CardOrderRow } from './card-orders';
 import type { CardProvider } from './card-provider';
@@ -23,6 +24,7 @@ export interface CardContext {
 }
 
 const ERRORS: Record<string, number> = {
+    cost_report_mismatch: 409, report_unavailable: 503,
     upload_unavailable: 503, invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
     price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, purchase_pending: 409, card_order_closed: 409,
@@ -142,6 +144,16 @@ function parseReportEvent(body: Record<string, unknown>): CardEvent {
 /** Internal routes behind the operator tool token (checked by the caller). */
 export async function handleCardInternal(request: Request, url: URL, readBody: () => Promise<Record<string, unknown>>, context: CardContext): Promise<Response> {
     try {
+        if (request.method === 'POST' && url.pathname === '/internal/card-costs') {
+            return json({ outcome: await recordCardCosts(context.db, context.provider.name, await readBody()) });
+        }
+        if (request.method === 'POST' && url.pathname === '/internal/card-earnings') {
+            const body = await readBody();
+            const { creator, market } = body;
+            if (Object.keys(body).length !== 2 || typeof creator !== 'string' || !/^[0-9a-f]{64}$/.test(creator)
+                || market !== context.config.marketContractId) throw new Error('invalid_request');
+            return json({ creator, market, items: await readCardEarnings(context.db, context.provider.name, creator) });
+        }
         if (request.method === 'GET' && url.pathname === '/internal/card-orders') {
             const status = url.searchParams.get('status') ?? 'paid';
             const after = Number(url.searchParams.get('after') ?? '0');
@@ -150,12 +162,16 @@ export async function handleCardInternal(request: Request, url: URL, readBody: (
             }
             const result = await context.db.prepare(`SELECT order_id, provider, provider_order_id, payment_reference_hmac, publication_id, creator_id,
                 upload_request IS NOT NULL AS is_upload, ticket_id, consent_version, gross_minor, currency, status, void_reason, pending_tx_hash, issue_tx_hash, void_tx_hash, attempts, last_error,
+                charged_minor, charged_currency, (upload_request IS NULL AND EXISTS (SELECT 1 FROM card_events e
+                    WHERE e.order_id=card_orders.order_id AND e.outcome='review_required'
+                    AND (e.kind='purchase' OR card_orders.status NOT IN ('voided','cancelled')))) AS finance_review,
                 created_at_ms, updated_at_ms, paid_at_ms FROM card_orders WHERE status = ? AND created_at_ms > ? ORDER BY created_at_ms LIMIT 100`)
                 .bind(status, after).all();
             return json({ orders: result.results ?? [] });
         }
         if (request.method === 'GET' && url.pathname === '/internal/card-ledger') {
-            const result = await context.db.prepare(`SELECT l.*, o.upload_request IS NOT NULL AS is_upload FROM card_ledger l JOIN card_orders o USING (order_id) ORDER BY l.occurred_at_ms LIMIT 10001`).all();
+            const result = await context.db.prepare(`SELECT l.*, o.charged_minor, o.charged_currency, o.upload_request IS NOT NULL AS is_upload
+                FROM card_ledger l JOIN card_orders o USING (order_id) ORDER BY l.occurred_at_ms LIMIT 10001`).all();
             const entries = result.results ?? [];
             // The operator tool refuses a partial ledger rather than reconcile against it.
             if (entries.length > 10_000) return json({ error: 'ledger_too_large' }, 507);

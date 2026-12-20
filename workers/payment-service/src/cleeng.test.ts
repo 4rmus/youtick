@@ -192,11 +192,11 @@ describe('Cleeng webhooks', () => {
 describe('Cleeng adapter in the service', () => {
     afterEach(() => vi.unstubAllGlobals());
 
-    function service(cleeng: Partial<Env> = {}) {
+    function service(cleeng: Partial<Env> = {}, creator = 'creator.testnet') {
         const db = sqliteD1();
         const view: View = async <T,>(_contract: string, method: string) => {
             if (method === 'get_card_upload_fee') return '500' as T;
-            if (method === 'get_publication') return { ...STREAM_PROFILE, publication_id: 'lp-job', price_usdc: '5000000', availability: 'ACTIVE', creator_id: 'creator.testnet' } as T;
+            if (method === 'get_publication') return { ...STREAM_PROFILE, publication_id: 'lp-job', price_usdc: '5000000', availability: 'ACTIVE', creator_id: creator } as T;
             if (method === 'get_ticket') return null as T;
             throw new Error(`unexpected ${method}`);
         };
@@ -403,5 +403,65 @@ describe('Cleeng adapter in the service', () => {
         const response = await service().open(null);
         expect(response.status).toBe(403);
         expect(await response.json()).toEqual({ error: 'buyer_country_unknown' });
+    });
+
+    it('matches actual card costs to a single payment and only exposes scoped aggregates to the report reader', async () => {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const reader = 'r'.repeat(40);
+        const creator = 'c'.repeat(64);
+        const s = service({ CARD_EARNINGS_TOKEN: reader }, creator);
+        const order = await (await s.open()).json() as Record<string, string>;
+        await handle(await signed(transactionCreated({ customerExternalId: order.order_id })), s.env, s.deps);
+        await s.db.prepare("UPDATE card_orders SET status='issued'").run();
+        const request = (path: string, body: unknown, token = reader) => handle(new Request('https://pay.example/internal/card-' + path, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify(body),
+        }), s.env, s.deps);
+        const costs = { report_id: 'cost:line-1', provider_order_id: OFFER, provider_payment_id: '1536331075',
+            gross_minor: 400, vat_minor: 67, fee_minor: 29, currency: 'GBP' };
+        const submit = (changes = {}) => request('costs', { ...costs, ...changes }, s.env.REFUND_ADMIN_TOKEN);
+        const scope = { creator, market: 'market.testnet' };
+        const read = async () => (await request('earnings', scope)).json();
+        expect((await request('costs', costs)).status).toBe(401);
+        expect((await request('earnings', scope, s.env.REFUND_ADMIN_TOKEN)).status).toBe(401);
+        expect((await request('earnings', { ...scope, market: 'other.testnet' })).status).toBe(400);
+        expect((await handle(new Request('https://pay.example/internal/queue-status', {
+            headers: { Authorization: 'Bearer ' + reader },
+        }), { ...s.env, PAYMENT_SERVICE_ENABLED: 'false', CARD_PATH_ENABLED: 'false', REFUND_ADMIN_TOKEN: reader }, s.deps)).status).toBe(401);
+        expect(await read()).toMatchObject({ items: [{ earnings: 'pending' }] });
+        for (const invalid of [{ fee_minor: -1 }, { fee_minor: 317 }, { vat_minor: 67.5 }, { fee_minor: '29' }, { share: 100 }]) {
+            expect((await submit(invalid)).status).toBe(400);
+        }
+        for (const invalid of [{ currency: 'USD' }, { provider_payment_id: '1' }, { vat_minor: 68 }, { gross_minor: 401 }]) {
+            expect((await submit(invalid)).status).toBe(409);
+        }
+        expect(await (await submit()).json()).toEqual({ outcome: 'applied' });
+        expect(await (await submit()).json()).toEqual({ outcome: 'duplicate' });
+        expect((await submit({ fee_minor: 30 })).status).toBe(409);
+        expect((await submit({ report_id: 'cost:new' })).status).toBe(409);
+        const line = { publication: 'lp-job', cards: 1, cardVoids: 0 };
+        expect(await read()).toEqual({ ...scope, items: [{ ...line, earnings: [
+            { currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 },
+        ] }] });
+        expect(await (await request('earnings', { ...scope, creator: 'b'.repeat(64) })).json()).toMatchObject({ items: [] });
+        for (const kind of ['chargeback_opened', 'chargeback_won']) {
+            await request('events', { provider_event_id: 'report:' + kind, provider_order_id: OFFER, provider_payment_id: '1536331075',
+                kind, amount_minor: kind === 'chargeback_opened' ? 400 : 1, currency: 'GBP', occurred_at_ms: NOW }, s.env.REFUND_ADMIN_TOKEN);
+        }
+        expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
+        await handle(await signed(paymentRefunded({ amount: 1 }), { deliveryId: 'small-return' }), s.env, s.deps);
+        expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
+        const reversal = { provider_event_id: 'report:full', provider_order_id: OFFER, provider_payment_id: '1536331075',
+            kind: 'chargeback_lost', amount_minor: 400, currency: 'GBP', occurred_at_ms: NOW };
+        expect((await request('events', reversal, s.env.REFUND_ADMIN_TOKEN)).status).toBe(200);
+        expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
+        await s.db.prepare("UPDATE card_orders SET status='voided'").run();
+        expect(await read()).toEqual({ ...scope, items: [{ ...line, cardVoids: 1, earnings: [
+            { currency: 'GBP', gross: 400, refunded: 400, vat: 0, fee: 0, commission: 0, share: 0 },
+        ] }] });
+        await s.db.prepare(`INSERT INTO card_ledger (provider, provider_event_id, order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms)
+            SELECT provider, 'legacy-duplicate', order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms
+            FROM card_ledger WHERE kind='sale'`).run();
+        expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
     });
 });

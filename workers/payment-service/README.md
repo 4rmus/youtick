@@ -111,7 +111,9 @@ is `true` and the Cleeng sandbox configuration is complete.
 | `POST /webhooks/card` | the provider's delivery, authenticated by the adapter | `{ received }` |
 | `GET /internal/card-orders?status=&after=` | operator tool token | `{ orders }` (at most 100; no keys or signatures) |
 | `GET /internal/card-ledger` | operator tool token | `{ entries }` |
-| `POST /internal/card-events` | operator tool token; `{ provider_event_id: "report:…", kind, provider_order_id, amount_minor, currency, occurred_at_ms }` | `{ outcome }` |
+| `POST /internal/card-events` | operator tool token, `{ provider_event_id: "report:…", kind, provider_order_id, provider_payment_id, amount_minor, currency, occurred_at_ms }` | `{ outcome }` |
+| `POST /internal/card-costs` | operator tool token, one verified provider report line (below) | `{ outcome }` |
+| `POST /internal/card-earnings` | dedicated read token, no browser origin, `{ market, creator }` | `{ market, creator, items }` |
 
 - **Order.** The price comes from Market V2 (`ACTIVE`, at least 5 USDC) in USD cents; a USDC price
   that is not whole cents is refused. The adapter makes the provider order;
@@ -124,7 +126,7 @@ is `true` and the Cleeng sandbox configuration is complete.
 - **Events.** Only an adapter-authenticated webhook or an operator-imported report event changes
   an order; a browser redirect never does. Each event is stored once under the provider's id (for
   Cleeng the delivery id). A purchase for another amount or currency than the order is refused
-  (`amount_mismatch`). A refund or lost chargeback cancels an order before any send and turns an
+  (`amount_mismatch`). A confirmed full refund or lost chargeback cancels an order before any send and turns an
   issued (or in-flight) one into `void_pending`. Opened and won chargebacks are recorded only.
 - **Operator.** One Durable Object (`CardOperator`) sends `issue_card_ticket` and
   `void_card_ticket`, both without a deposit: the ticket's storage comes from the Market's reserve
@@ -146,10 +148,35 @@ is `true` and the Cleeng sandbox configuration is complete.
   the fix is NEAR on the Market account, not on the operator. That headroom also holds the
   platform's NEAR upload fees, so a leaked operator key can spend them on tickets (never the
   reserve or the storage stake); the guardian's purchase pause stops it.
-- **Ledger.** `card_ledger` keeps the provider's money facts per event (sale, refund, chargeback).
-  No creator share is computed: the card split is an open owner decision (roadmap D4).
+- **Ledger.** One ticket sale and at most one confirmed full reversal per order, independent of
+  delivery IDs. Original historical rows stay intact. Review duplicates before reporting.
 - **Stored per order.** Publication, creator, ticket and device public keys, the device
   signature, amounts and transaction hashes. No e-mail, name, IP or card data.
+
+### Ticket earnings (testnet only)
+
+Migration `0006_ticket_finance.sql` preserves the USD offer separately from the actual payment.
+Import one reconciled provider report line per payment via `/internal/card-costs`. The input is
+normalized by the operator, with a unique line reference and integer amounts in the charged
+currency. No fee is assumed when the report is missing. Example with synthetic values:
+
+```json
+{"report_id":"cost:line-1","provider_order_id":"S229081230_US","provider_payment_id":"1536331075","currency":"GBP","gross_minor":400,"vat_minor":67,"fee_minor":29}
+```
+
+The provider payment, order, charged price, currency, available tax evidence and single sale
+must match. Identical repeats are safe. Conflicts return 409 without replacing the first line.
+The example gives 333 pence before VAT, a 17 pence commission (5%, half cents round up per
+ticket) and a 287 pence creator share after one 29 pence processing fee. USD, EUR, GBP and TRY
+stay separate. A confirmed full reversal removes the entire share and commission without
+deducting another fee. These figures do not initiate transfers or determine payout dates.
+
+After verifying the creator, the testnet Bridge can request per-screening summaries using a
+separate `CARD_EARNINGS_TOKEN` shared only by the two services. Keep it distinct from
+`REFUND_ADMIN_TOKEN`. No payment database, signing key, operator permission or buyer identity
+is shared. The reader is off without this secret. Missing fees keep figures pending. Ambiguous
+payments, unsupported currencies, conflicting rows and open disputes require reconciliation.
+The report covers issued tickets and their reversals. Uploads are excluded.
 
 ### Studio uploads (sandbox only)
 
@@ -202,10 +229,12 @@ refund was unmatched. The first rejection's precise cause was not recorded.
   refund cannot void an issued legacy ticket without a matching payment ID. Reconcile such
   transactions with the provider report before taking any action.
   - `transactionCreated` → `purchase` at `offerPrice` / `offerCurrency`: the price the ticket key
-    signed. The charged amount (`transactionPriceInclTax`, in the buyer's currency, with tax) is
-    the report's business (E8.4).
+    signed. Store `transactionPriceInclTax` with `transactionCurrency` for supported ticket charges.
+    Accept `applicableTax` when it agrees with `transactionPriceExclTax`.
   - `paymentRefunded` → `refund` with `amount` and currency `XXX`: the webhook names no currency.
-    The ledger keeps it under `XXX` until the refunds report import settles it.
+    For tickets, retain the notice in `card_events` for review. Confirm the full charge and currency
+    with a payment-bound `report:` event before voiding. Partial refunds never revoke access.
+    An early or unmatched report needs review and a distinct confirmation after matching the sale.
   - Every other topic is acknowledged and ignored. Chargebacks have no webhook (report import).
 - **Configuration.** `CLEENG_ENVIRONMENT` (only `sandbox` is accepted), `CLEENG_PUBLISHER_ID`, and
   the secrets `CLEENG_PUBLISHER_TOKEN` and `CLEENG_WEBHOOK_SECRET`. A Cleeng error body is never

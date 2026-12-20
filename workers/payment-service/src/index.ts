@@ -88,7 +88,11 @@ async function readJson(request: Request, limit: number): Promise<Record<string,
 
 /** The operator tool's endpoints: no browser origin, a bearer token instead. */
 async function handleInternal(request: Request, env: Env, config: PaymentConfig, url: URL, deps: PaymentDeps): Promise<Response> {
-    if (!adminAuthorized(request.headers.get('authorization'), env.REFUND_ADMIN_TOKEN)) return json({ error: 'unauthorized' }, 401);
+    const reader = url.pathname === '/internal/card-earnings';
+    const token = reader ? env.CARD_EARNINGS_TOKEN : env.REFUND_ADMIN_TOKEN;
+    if ((reader && request.headers.has('Origin')) || !adminAuthorized(request.headers.get('authorization'), token)) {
+        return json({ error: 'unauthorized' }, 401);
+    }
     if (url.pathname.startsWith('/internal/card-')) {
         const card = cardContext(request, env, config, deps);
         if (!card) return json({ error: 'card_path_disabled' }, 503);
@@ -114,6 +118,9 @@ async function handleInternal(request: Request, env: Env, config: PaymentConfig,
 
 export async function handle(request: Request, env: Env, deps: PaymentDeps = {}): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/internal/') && env.CARD_EARNINGS_TOKEN && env.CARD_EARNINGS_TOKEN === env.REFUND_ADMIN_TOKEN) {
+        return json({ error: 'unauthorized' }, 401);
+    }
     if (request.method === 'GET' && url.pathname === '/internal/queue-status' && !request.headers.has('Origin')
         && env.NEAR_NETWORK === 'testnet' && env.PAYMENT_SERVICE_ENABLED === 'false' && env.CARD_PATH_ENABLED === 'false') {
         if (!adminAuthorized(request.headers.get('authorization'), env.REFUND_ADMIN_TOKEN)) return json({ error: 'unauthorized' }, 401);

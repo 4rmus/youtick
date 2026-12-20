@@ -22,6 +22,8 @@ export interface Env {
     REFUNDS?: D1Database;
     /** Secret. Bearer token of the operator tools for `/internal/*`; at least 32 characters. */
     REFUND_ADMIN_TOKEN?: string;
+    /** Optional Bridge reader. Must be distinct from the operator token. */
+    CARD_EARNINGS_TOKEN?: string;
     /** Card path (roadmap E8). Off unless exactly `true` and a provider adapter exists. */
     CARD_PATH_ENABLED?: string;
     /** The Market V2 payment operator account the card path signs as. */
