@@ -52,7 +52,12 @@ beforeAll(async () => {
                         ckdKey: new Uint8Array(32), gateAccountId, deviceSession: crypto.randomUUID().replaceAll('-', '').repeat(2)};
                 }` }));
             b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
-                export function loginWithNonce() { throw new Error('Unexpected login'); }
+                export async function loginWithNonce(popup, { issuer, clientId, nonce }) {
+                    if (location.pathname !== '/studio') throw new Error('Unexpected login');
+                    popup.close();
+                    const claims = { iss: issuer, aud: clientId, sub: 'artist', nonce, exp: Math.floor(Date.now()/1000) + 300 };
+                    return 'eyJhbGciOiJSUzI1NiJ9.' + btoa(JSON.stringify(claims)).split('=')[0] + '.simulated';
+                }
                 export async function requestDelegateApproval(popup) { popup.close(); return 'local'; }` }));
         } }],
     });
@@ -698,6 +703,58 @@ it('checks for a refund receipt after a lost response without resubmitting', asy
     await check(send).toHaveCount(0);
     expect(requests).toEqual(['/v1/refund-requests/status', '/v1/refund-requests', '/v1/refund-requests/status']);
 });
+
+it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
+    'separates Studio earnings, balance, withdrawals and cards at %i px in %s', async (width, language) => {
+        const tr = language === 'tr';
+        const creator = 'a'.repeat(64);
+        await page.setViewportSize({ width, height: 850 });
+        await page.addInitScript(lang => Object.defineProperty(navigator, 'languages', { value: [lang] }), language);
+        await page.route('**/v1/screening?*', route => route.fulfill({ json: {
+            name: 'Deniz', bio: '', synopsis: '', cover: false, trailer: null, revision: 1,
+        } }));
+        const refresh = Promise.withResolvers<void>();
+        let firstBalance = true;
+        await page.route('**/api/near-rpc', async route => {
+            const method = route.request().postDataJSON().params.method_name;
+            if (!['get_publications', 'get_creator_balance'].includes(method)) return route.fallback();
+            if (method === 'get_creator_balance' && !firstBalance) await refresh.promise;
+            const result = method === 'get_creator_balance' ? (firstBalance ? '11000000' : '7250000') : [{ ...STREAM_PROFILE, publication_id: 'lp-saved',
+                creator_id: creator, title: 'Encore', generation: 1, price_usdc: '6000000', availability: 'ACTIVE',
+                playback_id: 'screening', published_at_ms: 1791360000000 }];
+            if (method === 'get_creator_balance') firstBalance = false;
+            return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(result))] } } });
+        });
+        let valid = true;
+        await page.route('**/v2/creator-report', route => route.fulfill({ json: {
+            market: 'market.testnet', creator: valid ? creator : 'other', asOfMs: Date.now(), withdrawn: '7000000',
+            items: [{ publication: 'lp-saved', generation: 1, tickets: 9, starts: 4, reversed: 2, cards: 3, cardVoids: 1,
+                gross: '36000000', refunded: '6000000', excluded: '0', vat: '5000000', commission: '1250000',
+                pending: '9500000', settled: '14250000' }],
+        } }));
+        await open('/studio?new');
+        await button(/Google/).click();
+        await button(tr ? /Sanatçı paneli/ : /Artist dashboard/).click();
+        await check(page.getByText('11 USDC', { exact: true })).toBeVisible();
+        await button(tr ? /Raporu aç/ : /Open report/).click();
+        const report = page.locator('section').filter({ has: button(tr ? /Raporu yenile/ : /Refresh report/) });
+        await check(report).toContainText(tr ? 'Hesaplama bekleniyor' : 'Calculation pending');
+        await check(report).toContainText(tr ? '3 bilet · 1 iptal' : '3 tickets · 1 void');
+        expect(await report.getByText('11 USDC', { exact: true }).count()).toBe(0);
+        refresh.resolve();
+        for (const amount of ['36', '−6', '−5', '−1.25', '23.75', '9.5', '14.25', '7.25', '7']) {
+            await check(report.getByText((tr ? amount.replace('.', ',') : amount) + ' USDC', { exact: true })).toBeVisible();
+        }
+        const work = page.getByRole('article', { name: 'Encore' });
+        await work.locator('summary').focus();
+        await page.keyboard.press('Enter');
+        await check(work.getByText(tr ? '−1,25 USDC' : '−1.25 USDC')).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        valid = false;
+        await button(tr ? /Raporu yenile/ : /Refresh report/).click();
+        await check(page.getByRole('alert')).toContainText(tr ? 'Rapor alınamadı' : 'report is unavailable');
+        await check(page.getByText('36 USDC', { exact: true })).toHaveCount(0);
+    });
 
 it.each([360, 1280])('pays for an upload by card at zero balance, then activates only the paid job at %i px', async width => {
     balance = '0';

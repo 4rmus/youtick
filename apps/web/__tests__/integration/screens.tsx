@@ -5,6 +5,7 @@ import V2Layout from '@/app/(site)/(viewer)/(v2)/layout';
 import DiscoverPage from '@/app/(site)/(viewer)/discover/page';
 import { ApplyPage } from '@/components/apply/ApplyPage';
 import { Navbar } from '@/components/Navbar';
+import { PageShell } from '@/components/PageShell';
 import { LegalFooter } from '@/components/legal/LegalFooter';
 import { BuyTicket } from '@/components/v2/BuyTicket';
 import { MyTickets } from '@/components/v2/MyTickets';
@@ -14,7 +15,7 @@ import { fingerprintMediaSource, setUploadDraftFlag, writeMediaUploadDraft } fro
 
 async function screen() {
     if (location.pathname === '/studio') {
-        if (location.search === '?new') return <UploadForm />;
+        if (location.search === '?new') return <PageShell><UploadForm /></PageShell>;
         // A fee was submitted in a previous tab. Only its recovery marker survives.
         const file = new File(['movie'], 'film.mp4', { type: 'video/mp4' });
         writeMediaUploadDraft('viewer.testnet', {
