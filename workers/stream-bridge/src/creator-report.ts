@@ -1,6 +1,6 @@
 import { baseEncode } from 'near-api-js';
 import { reportNonce, type ScreeningStats } from '../../../protocol/youtick-market-v2/creator-report';
-import { validCardEarnings, type CardScreening } from '../../../protocol/youtick-market-v2/card-earnings';
+import { validCardBalances, validCardEarnings, type CardScreening } from '../../../protocol/youtick-market-v2/card-earnings';
 import { derivedFastAuthKey, FAST_AUTH_PROVIDERS } from '../../../protocol/youtick-market-v2/fast-auth';
 import { readCreatorReport } from '../../../read-model/creator-report';
 import { createJwtVerifier, type VerifiedIdentity } from '../../relayer/src/jwt';
@@ -23,16 +23,19 @@ async function addCardEarnings(items: ScreeningStats[], market: string, creator:
             body: JSON.stringify({ market, creator }),
         });
         if (!response.ok) throw new Error('unavailable');
-        const data = await response.json<{ market: string; creator: string; items: CardScreening[] }>();
+        const data = await response.json<{ market: string; creator: string; items: CardScreening[]; balances?: unknown }>();
         if (data.market !== market || data.creator !== creator || !Array.isArray(data.items)
             || data.items.length !== works.length) throw new Error('invalid');
         const rows = new Map(data.items.map(row => [row.publication, row]));
         if (rows.size !== works.length || works.some(work => !rows.has(work.publication))) throw new Error('invalid');
         for (const work of works) {
             const row = rows.get(work.publication);
-            work.cardEarnings = row && row.cards === work.cards && row.cardVoids === work.cardVoids
-                && validCardEarnings(row.earnings) ? row.earnings : 'review';
+            if (!row || row.cards !== work.cards || row.cardVoids !== work.cardVoids || !validCardEarnings(row.earnings)) throw new Error('invalid');
+            work.cardEarnings = row.earnings;
         }
+        if (data.balances === undefined) return;
+        if (!validCardBalances(data.balances, works)) throw new Error('invalid');
+        return data.balances;
     } catch {
         for (const work of works) work.cardEarnings = response?.ok ? 'review' : 'pending';
     }
@@ -78,8 +81,8 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
             || typeof header.timestamp_nanosec !== 'string' || !/^\d{16,20}$/.test(header.timestamp_nanosec)) return fail(503);
         const asOfMs = Number(BigInt(header.timestamp_nanosec) / 1_000_000n);
         if (asOfMs > Date.now() || asOfMs <= 0) return fail(503);
-        await addCardEarnings(report.items, market, creator, env.CARD_EARNINGS_TOKEN);
-        return withCors(json({ market, creator, asOfMs, withdrawn: report.withdrawn, items: report.items }), origin);
+        const cardBalances = await addCardEarnings(report.items, market, creator, env.CARD_EARNINGS_TOKEN);
+        return withCors(json({ market, creator, asOfMs, withdrawn: report.withdrawn, items: report.items, cardBalances }), origin);
     } catch (error) {
         return fail(error instanceof Error && error.message === 'invalid_token' ? 401 : 503);
     }

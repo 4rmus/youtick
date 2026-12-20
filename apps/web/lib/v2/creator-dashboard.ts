@@ -1,5 +1,5 @@
 import { reportNonce, type CreatorReport, type ScreeningStats } from '../../../../protocol/youtick-market-v2/creator-report';
-import { combineCardEarnings, validCardEarnings, type CardEarnings } from '../../../../protocol/youtick-market-v2/card-earnings';
+import { combineCardEarnings, validCardBalances, validCardEarnings, type CardEarnings } from '../../../../protocol/youtick-market-v2/card-earnings';
 import { readMediaPublications, readMediaPublicationsCount, type MediaPublication } from '../media-publication';
 import { checkIdToken } from '../near-auth/id-token';
 import { loginWithNonce, type PopupLike } from '../near-auth/oidc';
@@ -46,6 +46,7 @@ export function parseReport(value: unknown, market: string, creator: string): Cr
         if (!Number.isSafeInteger(tickets)) throw new Error('invalid_report');
         ids.add(row.publication);
     }
+    if (report.cardBalances !== undefined && !validCardBalances(report.cardBalances, report.items)) throw new Error('invalid_report');
     return report;
 }
 

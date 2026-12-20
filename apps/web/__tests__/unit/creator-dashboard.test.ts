@@ -16,6 +16,18 @@ describe('Studio report', () => {
         const line = { currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 };
         const paid = { ...row, cards: 2, cardVoids: 0, reversed: 1, cardEarnings: [line] };
         const usd = { ...line, currency: 'USD' };
+        const balance = { currency: 'GBP', pending: 0, payable: 0, paid: 300, offset: 13, review: true };
+        const snapshot = { ...data, items: [paid], cardBalances: [balance] };
+        expect(parseReport(snapshot, market, creator)).toEqual(snapshot);
+        const pending = { ...row, publication: 'other', cardEarnings: 'pending' as const };
+        for (const changes of [{ payable: 99999 }, { currency: 'USD', payable: 287 }]) {
+            const inflated = { ...balance, offset: 0, paid: 0, ...changes };
+            expect(() => parseReport({ ...snapshot, items: [paid, pending], cardBalances: [inflated] }, market, creator)).toThrow();
+        }
+        for (const invalid of [[balance, balance], [{ ...balance, paid: 299 }], [{ ...balance, review: false }],
+            [{ ...balance, payable: 1, paid: 299 }], [{ ...balance, currency: 'USD' }], [{ ...balance, offset: -1 }]]) {
+            expect(() => parseReport({ ...snapshot, cardBalances: invalid }, market, creator)).toThrow();
+        }
         expect(reportTotals([paid, { ...paid, cardEarnings: [usd] }]).cardEarnings).toEqual([line, usd]);
         expect(reportTotals([paid, paid]).cardEarnings).toMatchObject([{ gross: 800, fee: 58, share: 574 }]);
         expect(reportTotals([paid, row]).cardEarnings).toBe('pending');

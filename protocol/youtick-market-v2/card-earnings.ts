@@ -8,6 +8,37 @@ export type CardBalance = {
     currency: string; pending: number; payable: number; paid: number; offset: number; review: boolean;
 };
 
+/** Payments span screenings. Reconcile complete ticket shares by currency, never by individual work. */
+export function validCardBalances(value: unknown, items: { cards: number; cardEarnings?: CardEarnings }[]): value is CardBalance[] {
+    if (!Array.isArray(value) || value.length > cardCurrencies.length) return false;
+    const shares = new Map<string, bigint>();
+    let incomplete = false;
+    for (const item of items) {
+        if (!item.cards) continue;
+        if (!Array.isArray(item.cardEarnings)) {
+            incomplete = true;
+            continue;
+        }
+        for (const line of item.cardEarnings) {
+            shares.set(line.currency, (shares.get(line.currency) ?? 0n) + BigInt(line.share));
+        }
+    }
+    const seen = new Set<string>();
+    for (const row of value as CardBalance[]) {
+        if (!row || Object.keys(row).length !== 6 || !cardCurrencies.includes(row.currency) || seen.has(row.currency)
+            || typeof row.review !== 'boolean' || (row.offset > 0 && (!row.review || row.payable > 0 || row.offset > row.paid))
+            || ![row.pending, row.payable, row.paid, row.offset].every(n => Number.isSafeInteger(n) && n >= 0)) return false;
+        const net = BigInt(row.pending) + BigInt(row.payable) + BigInt(row.paid) - BigInt(row.offset);
+        const known = shares.get(row.currency);
+        if (incomplete && row.review) {
+            // Held or unpriced sales may explain additional pending amounts, never payable ones.
+            if (BigInt(row.payable) > (known ?? 0n) || net < (known ?? 0n)) return false;
+        } else if (net !== known) return false;
+        seen.add(row.currency);
+    }
+    return [...shares.keys()].every(currency => seen.has(currency));
+}
+
 export function validCardEarnings(value: unknown): value is CardEarnings {
     if (value === 'pending' || value === 'review') return true;
     if (!Array.isArray(value) || !value.length || value.length > cardCurrencies.length) return false;

@@ -103,6 +103,9 @@ describe('creator card balances', () => {
         expect(await pay()).toBe('duplicate');
         expect(await balances()).toMatchObject([{ paid: 450, payable: 0, offset: 450, review: true }]);
         const second = await sale(2, 'USD', 75);
+        await db.prepare("UPDATE card_orders SET processing_fee_minor=NULL WHERE provider_payment_id='2'").run();
+        expect(await balances()).toMatchObject([{ pending: 0, offset: 450, review: true }]);
+        await db.prepare("UPDATE card_orders SET processing_fee_minor=75 WHERE provider_payment_id='2'").run();
         expect(await balances()).toMatchObject([{ pending: 400, offset: 450 }]);
         await settle(second);
         expect(await balances()).toMatchObject([{ paid: 450, payable: 0, offset: 50 }]);

@@ -94,22 +94,48 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
             </div>
             {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
             {total && report ? <div role="status" className="space-y-4 [overflow-wrap:anywhere]">
-                <dl className="grid grid-cols-2 gap-4 border-y border-white/15 py-4 lg:grid-cols-4">
-                    {[
-                        [tr ? 'Kesinleşen pay' : 'Settled share', usdc(total.settled)],
-                        [tr ? 'Bekleyen pay' : 'Pending share', usdc(total.pending)],
-                        [tr ? 'Sözleşme bakiyesi' : 'Contract balance', balanceValue],
-                        [tr ? 'Başarılı çekimler' : 'Successful withdrawals', report.withdrawn === '0'
-                            ? <span className="text-sm font-normal text-zinc-300">{tr ? 'Başarılı çekim kaydı yok' : 'No successful withdrawals recorded'}</span>
-                            : usdc(report.withdrawn)],
-                    ].map(([label, value]) => <div key={String(label)} className="flex min-w-0 flex-col justify-between">
-                        <dt className="text-sm text-zinc-300">{label}</dt>
-                        <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</dd>
-                    </div>)}
-                </dl>
-                <p className="text-sm leading-relaxed text-zinc-300">{tr
-                    ? 'Kesinleşen pay önceki çekimlerini de içerir. Sözleşme bakiyesi ayrı güncellenir. İadeler bekleyen payı değiştirebilir.'
-                    : 'Settled share includes previous withdrawals. The contract balance updates separately. Refunds can change your pending share.'}</p>
+                <table className="w-full table-fixed border-y border-white/15 text-right text-sm tabular-nums sm:text-base">
+                    <caption className="pb-2 text-left text-base font-semibold">{tr ? 'Hakedişler' : 'Creator balances'}</caption>
+                    <thead className="text-xs text-zinc-300 sm:text-sm">
+                        <tr>
+                            <th scope="col" className="w-[21%] py-3 text-left font-normal">{tr ? 'Yöntem' : 'Method'}</th>
+                            <th scope="col" className="font-normal">{tr ? 'Bekleyen' : 'Pending'}</th>
+                            <th scope="col" className="font-normal text-emerald-200">{tr ? 'Ödenebilir' : 'Payable'}</th>
+                            <th scope="col" className="font-normal">{tr ? 'Ödenmiş' : 'Paid'}</th>
+                        </tr>
+                    </thead>
+                    <tbody className="font-semibold max-sm:text-xs sm:text-lg [&_td]:pl-2">
+                        <tr className="border-t border-white/10">
+                            <th scope="row" className="py-3 text-left font-medium sm:text-sm">USDC</th>
+                            <td>{usdc(total.pending)}</td>
+                            <td className="text-emerald-200">{balanceValue}</td>
+                            <td>{report.withdrawn === '0' ? '—' : usdc(report.withdrawn)}</td>
+                        </tr>
+                        {report.cardBalances?.map(row => <tr key={row.currency} className="border-t border-white/10">
+                            <th scope="row" className="py-3 text-left font-medium sm:text-sm">{tr ? 'Kart' : 'Card'} · {row.currency}</th>
+                            <td>{row.review && !row.pending && !row.offset ? '—' : cardAmount(row.pending, row.currency, tr)}</td>
+                            <td className="text-emerald-200">{cardAmount(row.payable, row.currency, tr)}</td>
+                            <td>{cardAmount(row.paid, row.currency, tr)}</td>
+                        </tr>)}
+                    </tbody>
+                </table>
+                <div className="space-y-1 text-sm leading-relaxed text-zinc-300">
+                    {report.cardBalances?.map(row => row.review && <p key={row.currency} className="text-amber-200">
+                        {row.offset ? (tr
+                            ? `İade sonrası kalan ${cardAmount(row.offset, row.currency, tr)} incelenmeli. Bu tutar aynı para birimindeki sonraki hakedişten düşülecek.`
+                            : `Review the remaining ${cardAmount(row.offset, row.currency, tr)} after reversals. It will reduce future earnings in this currency.`)
+                            : (tr ? `${row.currency} kayıtları incelemede. Yalnızca doğrulanan tutarlar gösterilir.`
+                                : `${row.currency} records are under review. Only verified amounts are shown.`)}
+                    </p>)}
+                    <p>{tr ? 'Kesinleşen USDC payın' : 'Settled USDC share'} <strong>{usdc(total.settled)}</strong>. {tr
+                        ? 'Ödenebilir tutar sözleşme bakiyen, ödenmiş tutar kayda geçen başarılı çekimlerindir.'
+                        : 'Payable is your contract balance. Paid includes recorded successful withdrawals.'}
+                        {report.withdrawn === '0' && (tr ? ' Başarılı çekim kaydı yok.' : ' No successful withdrawals recorded.')}</p>
+                    {total.cards > 0 && <p>{report.cardBalances?.length ? (tr
+                        ? 'Kart payın, sağlayıcının YouTick’e ödemesi doğrulandığında ödenebilir. İade veya itiraz incelemesi süren paylar bekler.'
+                        : 'Card shares become payable when the provider’s payment to YouTick is confirmed. Disputed shares remain on hold.')
+                        : (tr ? 'Kart hakediş bilgisi henüz alınamadı.' : 'Card balances are not available yet.')}</p>}
+                </div>
                 {report.items.length ? <SalesBreakdown stats={total} tr={tr} />
                     : <p>{tr ? 'Raporda henüz eser kaydı yok.' : 'No screenings in the report yet.'}</p>}
                 <div className="space-y-1 text-sm text-zinc-300">
@@ -176,6 +202,11 @@ function displayUsdc(value: string, tr: boolean) {
     return (tr ? amount.replace('.', ',') : amount) + ' USDC';
 }
 
+function cardAmount(value: number, currency: string, tr: boolean) {
+    const cents = String(value).padStart(3, '0');
+    return cents.slice(0, -2) + (tr ? ',' : '.') + cents.slice(-2) + ' ' + currency;
+}
+
 function AmountRows({ rows, share, title }: { rows: string[][]; share: string; title: string }) {
     return <dl className="my-3 space-y-2 border-t border-white/10 pt-3 tabular-nums">
         {rows.map(([label, value]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -224,10 +255,7 @@ function SalesBreakdown({ stats, tr }: { stats: Omit<ScreeningStats, 'publicatio
             </div>
             {Array.isArray(earnings) ? <>
                 {earnings.map(line => {
-                    const money = (value: number, deduct = false) => {
-                        const cents = String(value).padStart(3, '0');
-                        return (deduct && value ? '−' : '') + cents.slice(0, -2) + (tr ? ',' : '.') + cents.slice(-2) + ' ' + line.currency;
-                    };
+                    const money = (value: number, deduct = false) => (deduct && value ? '−' : '') + cardAmount(value, line.currency, tr);
                     return <AmountRows key={line.currency} title={tr ? 'Hesaplanan payın' : 'Calculated share'} share={money(line.share)} rows={[
                         [tr ? 'Brüt tahsilat' : 'Gross charges', money(line.gross)],
                         [tr ? 'İade ve ters ibraz' : 'Refunds and chargebacks', money(line.refunded, true)],

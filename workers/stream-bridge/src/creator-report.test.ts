@@ -52,17 +52,22 @@ describe('private creator report', () => {
         expect(payments).not.toHaveBeenCalled();
         const earnings = [{ currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 }];
         const row = { publication: 'film', cards: 1, cardVoids: 0, earnings };
-        const response = { market, creator, items: [row] };
+        const balance = { currency: 'GBP', pending: 0, payable: 187, paid: 100, offset: 0, review: false };
+        const response = { market, creator, items: [row], balances: [balance] };
         payments.mockResolvedValueOnce(Response.json(response));
-        expect(await read()).toMatchObject({ items: [{ cardEarnings: earnings, pending: '9500000' }] });
+        expect(await read()).toMatchObject({ cardBalances: [balance], items: [{ cardEarnings: earnings, pending: '9500000' }] });
         const init = payments.mock.calls[0][0];
         expect(JSON.parse(String(init.body))).toEqual({ market, creator });
         expect(init.redirect).toBe('error');
         for (const bad of [{ creator: 'another' }, { market: 'another' }, { items: [row, row] },
+            { balances: [balance, balance] }, { balances: [{ ...balance, paid: 101 }] },
+            { balances: [{ ...balance, receipt_ref: 'private' }] },
             { items: [{ ...row, cards: 2 }] }, { items: [{ ...row, cardVoids: 1 }] },
             { items: [{ ...row, earnings: [{ ...earnings[0], private: 'hidden' }] }] }]) {
             payments.mockResolvedValueOnce(Response.json({ ...response, ...bad }));
-            expect(await read()).toMatchObject({ items: [{ cardEarnings: 'review', pending: '9500000' }] });
+            const result = await read();
+            expect(result).toMatchObject({ items: [{ cardEarnings: 'review', pending: '9500000' }] });
+            expect(result).not.toHaveProperty('cardBalances');
         }
         expect(await read()).toMatchObject({ items: [{ cardEarnings: 'pending', pending: '9500000' }] });
         batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },

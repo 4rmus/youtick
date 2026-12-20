@@ -729,6 +729,7 @@ it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
         const cardEarnings = [{ currency: 'USD', gross: 1800, refunded: 600, vat: 200, fee: 64, commission: 50, share: 886 }];
         await page.route('**/v2/creator-report', route => route.fulfill({ json: {
             market: 'market.testnet', creator: valid ? creator : 'other', asOfMs: Date.now(), withdrawn: '7000000',
+            cardBalances: [{ currency: 'USD', pending: 443, payable: 243, paid: 200, offset: 0, review: false }],
             items: [{ publication: 'lp-saved', generation: 1, tickets: 9, starts: 4, reversed: 2, cards: 3, cardVoids: 1, cardEarnings,
                 gross: '36000000', refunded: '6000000', excluded: '0', vat: '5000000', commission: '1250000',
                 pending: '9500000', settled: '14250000' }],
@@ -740,6 +741,10 @@ it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
         await button(tr ? /Raporu aç/ : /Open report/).click();
         const report = page.locator('section').filter({ has: button(tr ? /Raporu yenile/ : /Refresh report/) });
         await check(report).toContainText(tr ? 'İşlem masrafı' : 'Processing fee');
+        const balances = report.getByRole('table', { name: tr ? 'Hakedişler' : 'Creator balances' });
+        await check(balances.getByRole('columnheader', { name: tr ? 'Ödenebilir' : 'Payable' })).toBeVisible();
+        await check(balances.getByRole('row').filter({ hasText: /USD$/ })).toContainText(
+            tr ? '4,43 USD2,43 USD2,00 USD' : '4.43 USD2.43 USD2.00 USD');
         for (const amount of ['18.00', '−6.00', '−2.00', '−0.64', '−0.50', '8.86']) {
             await check(report.getByText((tr ? amount.replace('.', ',') : amount) + ' USD', { exact: true })).toBeVisible();
         }
@@ -760,6 +765,7 @@ it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
         await check(page.getByRole('alert')).toContainText(tr ? 'Rapor alınamadı' : 'report is unavailable');
         await check(page.getByText('36 USDC', { exact: true })).toHaveCount(0);
         await check(page.getByText(tr ? '8,86 USD' : '8.86 USD')).toHaveCount(0);
+        await check(balances).toHaveCount(0);
     });
 
 it.each([360, 1280])('pays for an upload by card at zero balance, then activates only the paid job at %i px', async width => {

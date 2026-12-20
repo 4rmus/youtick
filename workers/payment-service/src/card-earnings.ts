@@ -95,7 +95,7 @@ export async function readCardEarnings(db: D1Database, provider: string, creator
         .bind(provider, creator, provider, provider, creator).all<Ticket>();
     if (!results || results.length > 10000) throw new Error('report_unavailable');
     const items = new Map<string, CardScreening>();
-    const accounts = new Map<string, CardBalance & { held: number }>();
+    const accounts = new Map<string, CardBalance & { held: number; uncertain: boolean }>();
     for (const ticket of results) {
         const { publication_id: publication, charged_currency: currency, state, share, paid } = ticket;
         const item = items.get(publication) ?? { publication, cards: 0, cardVoids: 0, earnings: [] };
@@ -104,8 +104,9 @@ export async function readCardEarnings(db: D1Database, provider: string, creator
         item.earnings = combineCardEarnings(item.earnings, ticketEarnings(ticket));
         items.set(publication, item);
         if (!cardCurrencies.includes(currency)) continue;
-        const account = accounts.get(currency) ?? { currency, pending: 0, payable: 0, paid, held: 0, offset: 0, review: false };
+        const account = accounts.get(currency) ?? { currency, pending: 0, payable: 0, paid, held: 0, offset: 0, review: false, uncertain: false };
         if (state === 'review' || state === 'held' || state === 'unpriced') account.review = true;
+        if (ticket.received_at_ms !== null && (state === 'review' || state === 'unpriced')) account.uncertain = true;
         if (state === 'payable') account.payable += share!;
         if (state === 'pending') account.pending += share!;
         if (state === 'held' && share !== null && share > 0) {
@@ -114,12 +115,12 @@ export async function readCardEarnings(db: D1Database, provider: string, creator
         }
         accounts.set(currency, account);
     }
-    const balances = Array.from(accounts.values(), ({ held, ...account }) => {
+    const balances = Array.from(accounts.values(), ({ held, uncertain, ...account }) => {
         // Voided tickets already contribute zero. Subtract each receipt once across all screenings.
         const remaining = account.payable - account.paid;
         account.payable = Math.max(0, remaining);
         account.pending += Math.max(0, held + Math.min(0, remaining));
-        account.offset = account.review ? 0 : Math.max(0, -remaining);
+        account.offset = uncertain ? 0 : Math.max(0, -remaining - held);
         account.review ||= account.offset > 0;
         if (![account.paid, account.payable, account.pending, account.offset].every(Number.isSafeInteger)) throw new Error('report_unavailable');
         return account;

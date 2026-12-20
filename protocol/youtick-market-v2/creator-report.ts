@@ -1,4 +1,4 @@
-import type { CardEarnings } from './card-earnings';
+import type { CardBalance, CardEarnings } from './card-earnings';
 
 export type ScreeningStats = {
     publication: string;
@@ -24,6 +24,7 @@ export type CreatorReport = {
     creator: string;
     asOfMs: number;
     withdrawn: string;
+    cardBalances?: CardBalance[];
     items: ScreeningStats[];
 };
 
