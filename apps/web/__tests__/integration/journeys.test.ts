@@ -528,6 +528,25 @@ it('backs off on read limits without reporting a false cancellation', async () =
     expect(reads).toBe(2);
 }, 12000);
 
+it('never loads media when a startup authorization retry finds access revoked', async () => {
+    await openCardLibrary();
+    let checks = 0;
+    let media = 0;
+    await page.route('**/v3/playback-tokens', route => route.fulfill(++checks === 1
+        ? { status: 503, json: { error: 'playback_authorization_unavailable' } }
+        : { status: 403, json: { error: 'playback_denied' } }));
+    await page.route('https://customer-fixture1.cloudflarestream.com/**', route => {
+        media++;
+        return route.abort();
+    });
+    await button(/^Watch$/).click();
+    await button(/^Play$/).click();
+    await check(page.getByRole('alert')).toContainText('This device may no longer be linked');
+    expect(checks).toBe(2);
+    expect(media).toBe(0);
+    expect(requests).toEqual([]);
+}, 12000);
+
 it.each(['voided', 'refunded', 'unlinked'])('stops a playing video and clears its source when %s', async reason => {
     const library = await openCardLibrary(reason === 'refunded');
     const host = 'https://customer-fixture1.cloudflarestream.com';
@@ -536,6 +555,12 @@ it.each(['voided', 'refunded', 'unlinked'])('stops a playing video and clears it
         token: 'eyJabc.bbb.ccc', expires_at_ms: String(Date.now() + 180000),
         hls_url: host + '/eyJabc.bbb.ccc/manifest/video.m3u8',
     } }));
+    if (reason === 'unlinked') {
+        // Reproduce the Android authorization failure before any manifest request.
+        await page.route('**/v3/playback-tokens', route => route.fulfill({
+            status: 503, json: { error: 'playback_authorization_unavailable' },
+        }), { times: 1 });
+    }
     await page.route(host + '/**', async route => {
         const file = new URL(route.request().url()).pathname.split('/').at(-1)!;
         if (!['video.m3u8', 'init.mp4', 'part0.mp4'].includes(file)) return route.abort();

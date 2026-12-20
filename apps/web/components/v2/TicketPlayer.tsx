@@ -136,9 +136,9 @@ export function TicketPlayer(props: {
         };
         const events = new AbortController();
         cleanup.current = () => events.abort();
-        const request = () => requestPlaybackV3Token({
+        const request = (phase: 'start' | 'renewal') => requestPlaybackV3Token({
             bridgeUrl: props.bridgeUrl, network: props.network, contractId: props.contractId, ticketId: props.ticketId,
-            origin: window.location.origin, device: props.device, signal: events.signal,
+            origin: window.location.origin, device: props.device, signal: events.signal, phase,
         }).catch(error => {
             if (!stale() && error instanceof Error && error.message === 'playback_denied') props.onTicketChange?.();
             throw error;
@@ -149,7 +149,7 @@ export function TicketPlayer(props: {
             if (stale()) return;
             const native = !Hls.isSupported();
             if (native && !video.canPlayType('application/vnd.apple.mpegurl')) return fail(copy.unsupported);
-            const access: PlaybackV3Token = await request();
+            const access: PlaybackV3Token = await request('start');
             if (stale()) return;
             // The first token follows mark_watched. Refresh the library from Market, not on Watch.
             if (firstPlay) props.onTicketChange?.();
@@ -171,7 +171,7 @@ export function TicketPlayer(props: {
             };
             const renewal = startPlaybackRenewal({
                 initial: access,
-                request,
+                request: () => request('renewal'),
                 refreshBeforeExpiryMs: REFRESH_BEFORE_EXPIRY_MS,
                 transient: isTransientPlaybackError,
                 apply: (next) => {

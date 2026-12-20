@@ -377,14 +377,17 @@ describe('playback v3 client', () => {
         return loadDeviceKey({ network: 'testnet', contractId: MARKET, origin: ORIGIN }, memoryBackend());
     }
 
-    it('sends a device-signed request the Bridge can verify and retries while the ticket settles', async () => {
+    it.each(['playback_pending', 'playback_authorization_unavailable'])('signs a fresh startup request after %s', async error => {
         const key = await device();
         const token = answer();
-        const { fetcher, calls } = fakeFetch([[503, { error: 'playback_pending' }], [200, token]]);
+        const { fetcher, calls } = fakeFetch([[503, { error }], [200, token]]);
+        const sleep = vi.fn(async () => undefined);
         const access = await requestPlaybackV3Token({
             bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: key,
-            fetch: fetcher, sleep: async () => undefined, now: () => NOW, streamCustomerCode: CODE,
+            fetch: fetcher, sleep, now: () => NOW, streamCustomerCode: CODE,
         });
+        expect(sleep.mock.calls).toEqual([[2000]]);
+        expect(calls).toHaveLength(2);
         expect(access).toEqual({ playbackId: token.playback_id, token: TOKEN, hlsUrl: HLS, expiresAtMs: NOW + 180_000, provider: 'cloudflare-stream' });
         expect(calls[0].url).toBe(`${BRIDGE}/v3/playback-tokens`);
         const body = calls[1].body as { request: Parameters<typeof playbackMessage>[0]; signature: string };
@@ -395,14 +398,38 @@ describe('playback v3 client', () => {
             baseDecode(key.sessionPublicKey.slice(8)))).toBe(true);
     });
 
-    it('stops retrying a pending first play after the viewer closes the player', async () => {
+    it.each(['playback_pending', 'playback_authorization_unavailable'])('stops on close during %s', async error => {
         const controller = new AbortController();
-        const { fetcher, calls } = fakeFetch([[503, { error: 'playback_pending' }]]);
+        const { fetcher, calls } = fakeFetch([[503, { error }]]);
         await expect(requestPlaybackV3Token({
             bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: await device(),
             fetch: fetcher, signal: controller.signal, sleep: async () => controller.abort(), now: () => NOW,
         })).rejects.toMatchObject({ name: 'AbortError' });
         expect(calls).toHaveLength(1);
+    });
+
+    it('bounds authorization retries separately from settlement and respects a later denial', async () => {
+        const unavailable: [number, unknown] = [503, { error: 'playback_authorization_unavailable' }];
+        const pending: [number, unknown] = [503, { error: 'playback_pending' }];
+        const denied: [number, unknown] = [403, { error: 'playback_denied' }];
+        const key = await device();
+        const run = async (replies: Array<[number, unknown]>, error: string, phase: 'start' | 'renewal' = 'start') => {
+            const { fetcher, calls } = fakeFetch([...replies, [200, answer()]]);
+            await expect(requestPlaybackV3Token({
+                bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN,
+                device: key, phase, fetch: fetcher, sleep: async () => undefined, now: () => NOW, pendingRetries: 1, streamCustomerCode: CODE,
+            })).rejects.toThrow(error);
+            expect(calls).toHaveLength(replies.length);
+        };
+        await run([unavailable, unavailable], 'playback_authorization_unavailable');
+        await run([unavailable, pending, denied], 'playback_denied');
+        await run([pending, unavailable, unavailable], 'playback_authorization_unavailable');
+        await run([unavailable], 'playback_authorization_unavailable', 'renewal');
+        await run([[429, { error: 'playback_authorization_unavailable' }]], 'playback_authorization_unavailable');
+        await run([[403, { error: 'playback_pending' }]], 'playback_pending');
+        await run([[429, { error: 'playback_pending' }]], 'playback_pending');
+        await run([[503, { error: 'provider_unavailable' }]], 'provider_unavailable');
+        await run([denied], 'playback_denied');
     });
 
     it('surfaces denials and refuses malformed token responses', async () => {
