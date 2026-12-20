@@ -69,7 +69,10 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
   described or takedown. The ticket key signs where the refund goes; the
   payment operator cannot change the recipient.
 - A ticket holds at most three devices, each valid for 30 days. A fourth
-  replaces the oldest.
+  requires a free slot. The viewer chooses a browser in My tickets and confirms
+  its removal across the recovered library. Each ticket signs a separate
+  `revoke_device` call. The app checks final state and reports incomplete removal.
+  Removing playback access does not sign out a NEAR Auth session.
 - Cloudflare Stream receives plaintext video and owns processing, storage and
   delivery. Every upload requires signed URLs. The Bridge reaches it only
   through the `MediaProvider` boundary; source video and HLS bytes never pass

@@ -35,6 +35,7 @@ beforeAll(async () => {
                 NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID: ckdGates('testnet').current!.gateAccountId, NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID: 'test',
                 NEXT_PUBLIC_RELAYER_URL: origin, NEXT_PUBLIC_PAYMENT_SERVICE_URL: origin, NEXT_PUBLIC_MEDIA_BRIDGE_URL: origin,
                 NEXT_PUBLIC_V2_CARD_RAIL: 'sandbox', NEXT_PUBLIC_V2_MEDIA_PROFILE: 'stream', NEXT_PUBLIC_STREAM_CUSTOMER_CODE: 'fixture1',
+                NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED: 'true',
             }),
         },
         // No Next server or identity provider runs in the local browser.
@@ -66,6 +67,10 @@ beforeEach(async () => {
     errors = [];
     confirmPurchase = false;
     ownsTicket = false;
+    await newViewerPage();
+});
+
+async function newViewerPage() {
     const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
         gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'purchased', rail: 'crypto',
         device_epoch: 0, devices: [], purchased_at_ms: String(Date.now()) };
@@ -117,7 +122,7 @@ beforeEach(async () => {
         // Drop purchase and refund responses after submission.
         return route.abort();
     });
-});
+}
 
 afterEach(async () => {
     await page?.close();
@@ -363,14 +368,117 @@ it('keeps the unused card key for a manual retry only after a confirmed pre-orde
     expect(requests).toEqual([]);
 }, 12000);
 
-async function openCardLibrary() {
+it('recovers a ticket in a second browser and links it only when the viewer asks to watch', async () => {
+    const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
+        gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'watched_in_escrow', rail: 'crypto',
+        device_epoch: 0, devices: [] as { session_public_key: string; authorized_at_ms: string; expires_at_ms: string }[],
+        purchased_at_ms: String(Date.now()) };
+    const link = (session: string) => ticket.devices.push({ session_public_key: session,
+        authorized_at_ms: String(Date.now()), expires_at_ms: String(Date.now() + 864000000) });
+    const signIn = async () => {
+        await page.route('**/api/near-rpc', route => {
+            const { params } = route.request().postDataJSON();
+            if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) return route.fallback();
+            return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
+        });
+        await open('/tickets?card');
+        await check(button(/Sign in with Google/)).toBeVisible();
+        const session = await page.evaluate(() => document.documentElement.dataset.device!);
+        if (!ticket.devices.length) link(session);
+        await button(/Sign in with Google/).click();
+        return session;
+    };
+    const first = await signIn();
+    await check(button(/^Watch$/)).toBeVisible();
+    await page.close();
+    await newViewerPage();
+    const second = await signIn();
+    expect(second).not.toEqual(first);
+    await check(button(/Watch on this device/)).toBeVisible();
+    expect(requests).toEqual([]);
+    await page.route('**/v1/devices', route => {
+        const args = route.request().postDataJSON();
+        if (args.ticket_id !== key.ticketId || args.session_public_key !== second) return route.abort();
+        link(second);
+        return route.fulfill({ json: { state: 'submitted' } });
+    });
+    await button(/Watch on this device/).click();
+    await check(button(/^Play$/)).toBeVisible();
+    expect(ticket.devices.map(d => d.session_public_key)).toEqual([first, second]);
+    expect(requests).toEqual([]);
+    await button(/Sign out/).click();
+    await check(button(/Sign in with Google/)).toBeVisible();
+    await button(/Sign in with Google/).click();
+    await check(button(/^Watch$/)).toBeVisible();
+    await check(button(/^Play$/)).toHaveCount(0);
+}, 15000);
+
+it.each([[360, false], [1280, false], [1280, true]] as const)('removes a device across tickets at %i px (interrupted: %s)', async (width, interrupted) => {
+    const tr = width === 360;
+    await page.setViewportSize({ width, height: 780 });
+    if (tr) await page.addInitScript(() => Object.defineProperty(navigator, 'languages', { value: ['tr-TR'] }));
+    await open('/tickets?card');
+    await check(button(/Google/)).toBeVisible();
+    const current = await page.evaluate(() => document.documentElement.dataset.device!);
+    const remote = ticketKey(deriveRootKey(new Uint8Array(32).fill(9)), 0).publicKey;
+    const linked = (session: string) => ({ session_public_key: session,
+        authorized_at_ms: String(Date.now() - 1000), expires_at_ms: String(Date.now() + 864000000) });
+    const tickets = [key, ticketKey(deriveRootKey(new Uint8Array(32)), 1)].map(owner => ({
+        ticket_id: owner.ticketId, ticket_public_key: owner.publicKey, publication_id: 'lp-saved',
+        gross_usdc_micro: '0', creator_id: 'artist.testnet', status: 'watched', rail: 'card',
+        card: { currency: 'USD', gross_minor: '500' }, device_epoch: 0, purchased_at_ms: String(Date.now()),
+        devices: [linked(current), linked(remote)],
+    }));
+    await page.route('**/api/near-rpc', route => {
+        const { params } = route.request().postDataJSON();
+        if (params.method_name !== 'get_ticket') return route.fallback();
+        const ticket = tickets.find(t => t.ticket_id === JSON.parse(atob(params.args_base64)).ticket_id);
+        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket ?? null))] } } });
+    });
+    const removed: string[] = [];
+    await page.route('**/v1/devices/revoke', route => {
+        const args = route.request().postDataJSON();
+        const ticket = tickets.find(t => t.ticket_id === args.ticket_id);
+        if (!ticket || args.session_public_key !== remote || args.device_epoch !== '0') return route.abort();
+        if (interrupted && ticket === tickets[1]) return route.fulfill({ status: 503, json: { error: 'rpc_unavailable' } });
+        removed.push(ticket.ticket_id);
+        ticket.devices = ticket.devices.filter(d => d.session_public_key !== remote);
+        ticket.device_epoch++;
+        return route.fulfill({ json: { state: 'submitted' } });
+    });
+    await button(/Google/).click();
+    await page.getByText(tr ? 'Bağlı cihazlar' : 'Linked devices', { exact: true }).click();
+    const remove = button(new RegExp(remote.slice(-8) + '$'));
+    await remove.click();
+    await check(page.getByRole('alertdialog')).toContainText(tr ? '2 bilet' : '2 tickets');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await button(tr ? /Vazgeç/ : /Cancel/).click();
+    expect(removed).toEqual([]);
+    await remove.click();
+    await button(tr ? /Tüm biletlerden kaldır/ : /Remove from all tickets/).click();
+    if (interrupted) {
+        await check(page.getByRole('alert')).toContainText('could not be confirmed');
+        await check(page.getByText('Device removed.', { exact: true })).toHaveCount(0);
+        await remove.click();
+        await check(page.getByRole('alertdialog')).toContainText('1 ticket?');
+        expect(removed).toEqual([key.ticketId]);
+        return;
+    }
+    await check(page.getByText(tr ? 'Cihaz kaldırıldı.' : 'Device removed.', { exact: true })).toBeVisible();
+    expect(removed).toEqual(tickets.map(t => t.ticket_id));
+    await check(remove).toHaveCount(0);
+    await check(button(tr ? /^İzle$/ : /^Watch$/)).toHaveCount(2);
+    expect(requests).toEqual([]);
+}, 15000);
+
+async function openCardLibrary(crypto = false) {
     await open('/tickets?card');
     await check(button(/Sign in with Google/)).toBeVisible();
     const device = await page.evaluate(() => document.documentElement.dataset.device);
     const ticket = {
         ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
-        gross_usdc_micro: '0', creator_id: 'artist.testnet', status: 'watched', rail: 'card',
-        card: { currency: 'USD', gross_minor: '500' }, device_epoch: 0, purchased_at_ms: String(Date.now()),
+        gross_usdc_micro: crypto ? '5000000' : '0', creator_id: 'artist.testnet', status: crypto ? 'watched_in_escrow' : 'watched', rail: crypto ? 'crypto' : 'card',
+        card: crypto ? null : { currency: 'USD', gross_minor: '500' }, device_epoch: 0, purchased_at_ms: String(Date.now()),
         devices: [{ session_public_key: device, authorized_at_ms: '1', expires_at_ms: String(Date.now() + 864000000) }],
     };
     let otherReads = 0;
@@ -386,9 +494,10 @@ async function openCardLibrary() {
     await check(button(/^Watch$/)).toBeVisible();
     const initial = otherReads;
     return {
-        cancel() { ticket.status = 'voided'; ticket.devices = []; },
+        cancel() { ticket.status = crypto ? 'refunded' : 'voided'; ticket.devices = []; },
+        unlink() { ticket.devices = []; ticket.device_epoch++; },
         async checkCancelled() {
-            await check(page.getByText('Cancelled', { exact: true })).toBeVisible({ timeout: 7000 });
+            await check(page.getByText(crypto ? 'Ticket inactive' : 'Cancelled', { exact: true })).toBeVisible({ timeout: 7000 });
             await check(button(/^Watch$/)).toHaveCount(0);
             expect(otherReads).toBe(initial);
         },
@@ -419,8 +528,8 @@ it('backs off on read limits without reporting a false cancellation', async () =
     expect(reads).toBe(2);
 }, 12000);
 
-it('stops a playing video and clears its source when the ticket is voided', async () => {
-    const library = await openCardLibrary();
+it.each(['voided', 'refunded', 'unlinked'])('stops a playing video and clears its source when %s', async reason => {
+    const library = await openCardLibrary(reason === 'refunded');
     const host = 'https://customer-fixture1.cloudflarestream.com';
     await page.route('**/v3/playback-tokens', route => route.fulfill({ json: {
         schema: 'youtick.livepeer-playback-token.v3', provider: 'cloudflare-stream', playback_id: 'screening',
@@ -442,8 +551,14 @@ it('stops a playing video and clears its source when the ticket is voided', asyn
         const player = document.querySelector('video');
         return player && !player.paused && player.currentTime > 0 ? player : null;
     });
-    library.cancel();
-    await library.checkCancelled();
+    if (reason === 'unlinked') {
+        library.unlink();
+        await check(button(/Watch on this device/)).toBeVisible({ timeout: 7000 });
+        expect(requests).not.toContain('/v1/devices');
+    } else {
+        library.cancel();
+        await library.checkCancelled();
+    }
     await check(page.locator('video')).toHaveCount(0);
     await check.poll(() => video.evaluate(player => player?.paused && !player.hasAttribute('src'))).toBe(true);
 }, 15000);

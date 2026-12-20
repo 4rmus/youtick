@@ -114,7 +114,10 @@ export async function findOwnedTickets(view: ViewContract, contractId: string, k
     let nextIndex = 0;
     for (const [position, { gateAccountId, ckdKey }] of keys.entries()) {
         const result = await scanTickets(ckdKey, (ticketId) => readTicket(view, contractId, ticketId));
-        tickets.push(...result.tickets.map(({ key, ticket }) => ({ key, ticket, gateAccountId })));
+        for (const { key, ticket } of result.tickets) {
+            if (ticket.ticket_public_key !== key.publicKey) throw new Error('invalid_ticket');
+            tickets.push({ key, ticket, gateAccountId });
+        }
         if (position === 0) nextIndex = result.nextIndex;
     }
     return { tickets, nextIndex };
