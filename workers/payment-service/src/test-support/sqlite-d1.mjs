@@ -9,6 +9,10 @@ export function sqliteD1() {
     for (const name of readdirSync(migrations).filter((file) => file.endsWith('.sql')).sort()) {
         sqlite.exec(readFileSync(new URL(name, migrations), 'utf8'));
     }
+    return wrapSqlite(sqlite);
+}
+
+export function wrapSqlite(sqlite) {
     return {
         prepare(sql) {
             let values = [];

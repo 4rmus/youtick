@@ -208,6 +208,44 @@ reversal or open dispute alone cannot create an offset. Report chargebacks with 
 `dispute_id` on opening and resolution. Only a later win matching the payment, case, amount
 and currency clears that hold. Legacy disputes without case evidence remain under review.
 
+### Local payment backup and recovery
+
+`scripts/payment-backup.mjs` handles a **local SQLite image** of the dedicated payments
+database. It never contacts Cloudflare, Cleeng or NEAR. It does not execute SQL dumps.
+Keep the seven migration files with the recovery tooling. A snapshot retains its original
+schema and indexes, including Wrangler's migration history when present. The tool recognizes
+complete migration prefixes and rejects unknown schemas or conflicting histories.
+
+The current schema covers `refund_requests`, `card_orders`, `card_events`, `card_ledger`,
+`card_settlements` and `creator_card_payments`. This includes pending transaction hashes,
+charge evidence, decisions and receipts. The separate catalog projection and on-chain
+USDC balances are outside the payments database.
+
+Run from `workers/payment-service` under Node 24. Supply a dedicated random 32-byte key as
+64 hexadecimal characters through a private stdin pipe on each invocation. Keep the same key
+available independently of the archive. Never put it in arguments, logs or the repository.
+The commands below show the receiving side of the pipe.
+
+```sh
+node scripts/payment-backup.mjs backup /private/source.sqlite /private/new-backup.ytb
+node scripts/payment-backup.mjs restore /private/new-backup.ytb /private/new-recovery.sqlite
+```
+
+- Use private, encrypted, unsynced local storage for temporary files and the restored database.
+  Both destinations must be new files outside the checkout. Use a filesystem supporting hard
+  links. Keep the source beside its SQLite journal files. Do not copy the main file alone.
+- Backup reads a consistent committed snapshot, seals it with AES-256-GCM and rehearses
+  recovery before publishing the archive. Restore authenticates the archive before opening
+  the recovered database. Both operations check the schema, integrity and foreign keys.
+  Compare the creation time, migration name and per-table counts printed on success.
+  An older snapshot can legitimately lack the settlement and receipt tables.
+- The recovered SQLite file is **plaintext**, restricted to the file owner. Normal completion
+  and handled failures remove temporary copies. After an abrupt stop, check the private
+  temporary directory for `youtick-verification-*` and the destination for `.youtick-backup-*`.
+- Do not attach a recovered database to an active payment operator. First reconcile all
+  provider activity, receipts and chain results since the snapshot, including pending hashes,
+  before considering any retry. A local drill does not authorize remote D1 access or activation.
+
 ### Studio uploads (sandbox only)
 
 Migration `0005_card_uploads.sql` adds an optional upload request to the original order book.

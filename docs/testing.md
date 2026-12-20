@@ -248,6 +248,15 @@ and a fake chain. The Cleeng adapter tests (E8.1) feed it Cleeng's documented we
 shapes through a fake `fetch`; they show the mapping matches the documentation, not that Cleeng
 sends it (EXTERNAL_NOT_RUN until the sandbox). No RPC, signer secret or provider is used.
 
+For an isolated recovery drill, run `npm test -- --run src/payment-backup.test.mjs` in
+`workers/payment-service`. It is also part of the payment service suite. The test uses
+temporary SQLite and Miniflare D1 databases, synthetic payments and an ephemeral key. It
+compares all payment rows and creator balances, checks replay protection after restoration
+and takes a second snapshot after recording a synthetic receipt in local D1. Corrupt archives,
+wrong keys, conflicting schemas and occupied destinations must fail without publishing a copy.
+See `workers/payment-service/README.md` for the local recovery procedure.
+Hosted D1 backup and restoration are EXTERNAL_NOT_RUN.
+
 ## Market v2 protocol
 
 The V2 byte formats live in `protocol/youtick-market-v2`. The checker rebuilds every golden

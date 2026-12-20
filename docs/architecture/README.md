@@ -96,8 +96,9 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
 - `ckd-gate` holds no access key. It has not been audited.
 - The catalog D1 in `read-model/` can be rebuilt from final events. The payment
   service's `REFUNDS` D1 holds original refund requests, decisions, card orders,
-  events and ledger entries. Preserve these records. Chain replay cannot
-  reconstruct them. See `workers/payment-service/migrations/`.
+  events, ledger entries, provider settlements and creator payment receipts.
+  Chain replay cannot reconstruct these records. See the local recovery procedure
+  in `workers/payment-service/README.md` and the schema in `workers/payment-service/migrations/`.
 
 ### V2 activation
 
