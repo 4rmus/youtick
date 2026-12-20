@@ -16,6 +16,7 @@ export interface CardEvent {
     customerOrderId?: string;
     providerCustomerId?: string;
     providerPaymentId?: string;
+    disputeId?: string;
     /** The signed offer or the reported reversal, in minor units. */
     amountMinor: number;
     currency: string;
@@ -166,8 +167,9 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
         // An opened or won chargeback changes no ticket; it is kept for reconciliation.
         outcome = 'recorded';
     }
-    await db.prepare(`INSERT OR IGNORE INTO card_events (provider, provider_event_id, kind, order_id, outcome, received_at_ms, amount_minor, currency)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(provider, event.providerEventId, event.kind, order?.order_id ?? null, outcome, nowMs,
-            event.amountMinor, event.currency).run();
+    await db.prepare(`INSERT OR IGNORE INTO card_events (provider, provider_event_id, kind, order_id, outcome, received_at_ms,
+        amount_minor, currency, dispute_id, occurred_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(provider, event.providerEventId, event.kind, order?.order_id ?? null, outcome, nowMs,
+            event.amountMinor, event.currency, event.disputeId ?? null, event.occurredAtMs).run();
     return outcome;
 }

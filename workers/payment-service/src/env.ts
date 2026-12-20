@@ -24,6 +24,8 @@ export interface Env {
     REFUND_ADMIN_TOKEN?: string;
     /** Optional Bridge reader. Must be distinct from the operator token. */
     CARD_EARNINGS_TOKEN?: string;
+    /** Records verified external creator transfers only. No provider or ticket permissions. */
+    CARD_PAYOUT_TOKEN?: string;
     /** Card path (roadmap E8). Off unless exactly `true` and a provider adapter exists. */
     CARD_PATH_ENABLED?: string;
     /** The Market V2 payment operator account the card path signs as. */

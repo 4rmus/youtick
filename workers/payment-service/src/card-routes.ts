@@ -3,6 +3,7 @@
 // the ledger, and apply an event taken from a provider report (chargebacks have no webhook).
 import { openUploadOrder, uploadOrderStatus } from './card-uploads';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
+import { recordPayout, recordSettlement } from './card-payouts';
 import { applyCardEvent, validCardEvent, type CardEvent } from './card-events';
 import { createCardOrder, parseDevice, parseOrderRequest, publicOrderView, signCardOrder, type CardOrderRow } from './card-orders';
 import type { CardProvider } from './card-provider';
@@ -24,7 +25,7 @@ export interface CardContext {
 }
 
 const ERRORS: Record<string, number> = {
-    cost_report_mismatch: 409, report_unavailable: 503,
+    settlement_mismatch: 409, payout_mismatch: 409, cost_report_mismatch: 409, report_unavailable: 503,
     upload_unavailable: 503, invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
     price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, purchase_pending: 409, card_order_closed: 409,
@@ -134,7 +135,12 @@ function parseReportEvent(body: Record<string, unknown>): CardEvent {
         if (typeof body.provider_payment_id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(body.provider_payment_id)) throw new Error('invalid_event');
         event.providerPaymentId = body.provider_payment_id;
     }
-    if (Object.keys(body).filter(key => key !== 'provider_payment_id').sort().join(',') !== 'amount_minor,currency,kind,occurred_at_ms,provider_event_id,provider_order_id'
+    if ('dispute_id' in body) {
+        if (!event.providerPaymentId || !['chargeback_opened', 'chargeback_won'].includes(event.kind)
+            || typeof body.dispute_id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(body.dispute_id)) throw new Error('invalid_event');
+        event.disputeId = body.dispute_id;
+    }
+    if (Object.keys(body).filter(key => key !== 'provider_payment_id' && key !== 'dispute_id').sort().join(',') !== 'amount_minor,currency,kind,occurred_at_ms,provider_event_id,provider_order_id'
         || !validCardEvent(event) || !String(event.providerEventId).startsWith('report:') || event.kind === 'purchase') {
         throw new Error('invalid_event');
     }
@@ -152,7 +158,13 @@ export async function handleCardInternal(request: Request, url: URL, readBody: (
             const { creator, market } = body;
             if (Object.keys(body).length !== 2 || typeof creator !== 'string' || !/^[0-9a-f]{64}$/.test(creator)
                 || market !== context.config.marketContractId) throw new Error('invalid_request');
-            return json({ creator, market, items: await readCardEarnings(context.db, context.provider.name, creator) });
+            return json({ creator, market, ...await readCardEarnings(context.db, context.provider.name, creator) });
+        }
+        if (request.method === 'POST' && (url.pathname === '/internal/card-settlements' || url.pathname === '/internal/card-payouts')) {
+            const { market, ...body } = await readBody();
+            if (market !== context.config.marketContractId) throw new Error('invalid_request');
+            const record = url.pathname === '/internal/card-settlements' ? recordSettlement : recordPayout;
+            return json({ outcome: await record(context.db, context.provider.name, body, context.nowMs) });
         }
         if (request.method === 'GET' && url.pathname === '/internal/card-orders') {
             const status = url.searchParams.get('status') ?? 'paid';

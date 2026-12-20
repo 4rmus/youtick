@@ -4,6 +4,9 @@ const fields = ['gross', 'refunded', 'vat', 'fee', 'commission', 'share'] as con
 export type CardTotals = { currency: string } & Record<typeof fields[number], number>;
 export type CardEarnings = 'pending' | 'review' | CardTotals[];
 export type CardScreening = { publication: string; cards: number; cardVoids: number; earnings: CardEarnings };
+export type CardBalance = {
+    currency: string; pending: number; payable: number; paid: number; offset: number; review: boolean;
+};
 
 export function validCardEarnings(value: unknown): value is CardEarnings {
     if (value === 'pending' || value === 'review') return true;

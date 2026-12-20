@@ -642,7 +642,7 @@ describe('card events and operator', () => {
 
     it('rounds a half cent per ticket before deducting each documented cost exactly once', async () => {
         const h = harness({ price: '5100000' });
-        const read = () => readCardEarnings(h.db, 'test', 'creator.testnet');
+        const read = async () => (await readCardEarnings(h.db, 'test', 'creator.testnet')).items;
         for (let n = 1; n <= 2; n++) {
             const { order } = await openOrder(h);
             const sale = { ...purchase('sale-' + n, 'po-' + n, 510), providerPaymentId: String(n),

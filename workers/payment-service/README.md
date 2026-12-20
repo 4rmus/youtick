@@ -113,7 +113,9 @@ is `true` and the Cleeng sandbox configuration is complete.
 | `GET /internal/card-ledger` | operator tool token | `{ entries }` |
 | `POST /internal/card-events` | operator tool token, `{ provider_event_id: "report:…", kind, provider_order_id, provider_payment_id, amount_minor, currency, occurred_at_ms }` | `{ outcome }` |
 | `POST /internal/card-costs` | operator tool token, one verified provider report line (below) | `{ outcome }` |
-| `POST /internal/card-earnings` | dedicated read token, no browser origin, `{ market, creator }` | `{ market, creator, items }` |
+| `POST /internal/card-earnings` | dedicated read token, no browser origin, `{ market, creator }` | `{ market, creator, items, balances }` |
+| `POST /internal/card-settlements` | operator tool token, one verified provider settlement line | `{ outcome }` |
+| `POST /internal/card-payouts` | payout reviewer token, one externally confirmed receipt | `{ outcome }` |
 
 - **Order.** The price comes from Market V2 (`ACTIVE`, at least 5 USDC) in USD cents; a USDC price
   that is not whole cents is refused. The adapter makes the provider order;
@@ -178,6 +180,33 @@ separate `CARD_EARNINGS_TOKEN` shared only by the two services. Keep it distinct
 is shared. The reader is off without this secret. Missing fees keep figures pending. Ambiguous
 payments, unsupported currencies, conflicting rows and open disputes require reconciliation.
 The report covers issued tickets and their reversals. Uploads are excluded.
+
+### Creator balances (testnet only)
+
+Migration `0007_creator_balances.sql` keeps provider credits and creator payments in separate
+tables in the payments database. Preserve both in backups. The two recording routes accept
+server requests only. Neither route sends money, signs transactions or changes ticket access.
+
+1. An issued ticket with verified tax and costs starts pending. When the provider has paid
+   YouTick, submit `market`, `creator`, `provider_order_id`, `provider_payment_id`, a unique
+   `settlement_ref` per statement line, `currency`, `amount_minor` and `received_at_ms` to
+   `/internal/card-settlements`. Match the credit to the original charge less VAT and processing
+   costs (304 pence above). There is no age threshold. The share (287 pence) becomes payable
+   immediately unless held. Unallocated, converted or inconsistent statements need review.
+2. A reviewer verifies the external transfer before sending `market`, `creator`, `currency`,
+   `amount_minor`, `paid_at_ms`, a unique opaque `receipt_ref` and `confirmed: true` to
+   `/internal/card-payouts`. Use the separate `CARD_PAYOUT_TOKEN`. Keep all three internal tokens
+   distinct. No receipt images, names, bank details or payout credentials belong in Studio.
+3. Both writes return `applied` or `duplicate`. Reuse the same reference and facts after a
+   lost response. Reconcile conflicts (409) before recording anything else. Partial receipts
+   are allowed only within the available balance on the payment date and every later date.
+
+The report groups balances by creator and currency across all screenings. Only confirmed
+payments reduce payable credit. A full reversal removes the original share once. An uncovered
+amount appears as `offset` for review and reduces later credits in the same currency. A pending
+reversal or open dispute alone cannot create an offset. Report chargebacks with the same
+`dispute_id` on opening and resolution. Only a later win matching the payment, case, amount
+and currency clears that hold. Legacy disputes without case evidence remain under review.
 
 ### Studio uploads (sandbox only)
 

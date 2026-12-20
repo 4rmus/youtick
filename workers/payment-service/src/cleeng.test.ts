@@ -409,7 +409,8 @@ describe('Cleeng adapter in the service', () => {
         vi.stubGlobal('fetch', cleengFetch().fetcher);
         const reader = 'r'.repeat(40);
         const creator = 'c'.repeat(64);
-        const s = service({ CARD_EARNINGS_TOKEN: reader }, creator);
+        const reviewer = 'z'.repeat(40);
+        const s = service({ CARD_EARNINGS_TOKEN: reader, CARD_PAYOUT_TOKEN: reviewer }, creator);
         const order = await (await s.open()).json() as Record<string, string>;
         await handle(await signed(transactionCreated({ customerExternalId: order.order_id })), s.env, s.deps);
         await s.db.prepare("UPDATE card_orders SET status='issued'").run();
@@ -440,9 +441,32 @@ describe('Cleeng adapter in the service', () => {
         expect((await submit({ fee_minor: 30 })).status).toBe(409);
         expect((await submit({ report_id: 'cost:new' })).status).toBe(409);
         const line = { publication: 'lp-job', cards: 1, cardVoids: 0 };
-        expect(await read()).toEqual({ ...scope, items: [{ ...line, earnings: [
+        expect(await read()).toEqual({ ...scope, balances: [
+            { currency: 'GBP', pending: 287, payable: 0, paid: 0, offset: 0, review: false },
+        ], items: [{ ...line, earnings: [
             { currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 },
         ] }] });
+        const credit = { ...scope, currency: 'GBP', amount_minor: 304, settlement_ref: 'credit-1',
+            provider_order_id: OFFER, provider_payment_id: '1536331075', received_at_ms: NOW };
+        const payment = { ...scope, currency: 'GBP', amount_minor: 287, paid_at_ms: NOW, receipt_ref: 'receipt-1', confirmed: true };
+        expect((await request('settlements', credit)).status).toBe(401);
+        expect((await request('settlements', credit, reviewer)).status).toBe(401);
+        expect((await request('payouts', payment)).status).toBe(401);
+        expect((await request('payouts', payment, s.env.REFUND_ADMIN_TOKEN)).status).toBe(401);
+        for (const headers of [{}, { Origin: 'http://localhost:3000', Authorization: 'Bearer ' + reviewer }] as Record<string, string>[]) {
+            expect((await handle(new Request('https://pay.example/internal/card-payouts', {
+                method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(payment),
+            }), s.env, s.deps)).status).toBe(401);
+        }
+        expect((await request('payouts', payment, reviewer)).status).toBe(409);
+        expect((await request('settlements', credit, s.env.REFUND_ADMIN_TOKEN)).status).toBe(200);
+        expect(await read()).toMatchObject({ balances: [{ pending: 0, payable: 287, paid: 0 }] });
+        expect((await request('payouts', { ...payment, confirmed: false }, reviewer)).status).toBe(400);
+        expect((await request('payouts', { ...payment, market: 'other.testnet' }, reviewer)).status).toBe(400);
+        expect(await (await request('payouts', payment, reviewer)).json()).toEqual({ outcome: 'applied' });
+        expect(await (await request('payouts', payment, reviewer)).json()).toEqual({ outcome: 'duplicate' });
+        expect(await read()).toMatchObject({ balances: [{ pending: 0, payable: 0, paid: 287 }] });
+        expect(s.wakes()).toBe(1);
         expect(await (await request('earnings', { ...scope, creator: 'b'.repeat(64) })).json()).toMatchObject({ items: [] });
         for (const kind of ['chargeback_opened', 'chargeback_won']) {
             await request('events', { provider_event_id: 'report:' + kind, provider_order_id: OFFER, provider_payment_id: '1536331075',
@@ -456,7 +480,9 @@ describe('Cleeng adapter in the service', () => {
         expect((await request('events', reversal, s.env.REFUND_ADMIN_TOKEN)).status).toBe(200);
         expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
         await s.db.prepare("UPDATE card_orders SET status='voided'").run();
-        expect(await read()).toEqual({ ...scope, items: [{ ...line, cardVoids: 1, earnings: [
+        expect(await read()).toEqual({ ...scope, balances: [
+            { currency: 'GBP', pending: 0, payable: 0, paid: 287, offset: 287, review: true },
+        ], items: [{ ...line, cardVoids: 1, earnings: [
             { currency: 'GBP', gross: 400, refunded: 400, vat: 0, fee: 0, commission: 0, share: 0 },
         ] }] });
         await s.db.prepare(`INSERT INTO card_ledger (provider, provider_event_id, order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms)
