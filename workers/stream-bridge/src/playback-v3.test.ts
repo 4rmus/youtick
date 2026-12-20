@@ -89,6 +89,7 @@ async function setup(input: {
     unavailableReads?: number;
     publicationDown?: boolean;
     voidOnRetry?: boolean;
+    change?: 'voided' | 'refunded' | 'removed' | 'takedown' | 'purchased';
 }) {
     const keys = await createStreamKeys();
     const device = KeyPair.fromRandom('ed25519');
@@ -111,13 +112,16 @@ async function setup(input: {
             || (input.publicationDown && rpc.params.method_name === 'get_publication')) {
             return Response.json({ error: { name: 'INTERNAL_ERROR' } });
         }
+        const change = views.length > 2 ? input.change : undefined;
+        const status = markWatched.mock.calls.length ? 'watched' : input.status;
         const value = rpc.params.method_name === 'get_ticket'
             ? {
-                ticket_id: TICKET_ID, publication_id: 'job-001', status: input.voidOnRetry && views.length > 1 ? 'voided' : input.status,
-                devices: [{ session_public_key: session, expires_at_ms: String(Date.now() + 86_400_000) }],
+                ticket_id: TICKET_ID, publication_id: 'job-001', status: input.voidOnRetry && views.length > 1 ? 'voided'
+                    : change === 'voided' || change === 'refunded' || change === 'purchased' ? change : status,
+                devices: change === 'removed' ? [] : [{ session_public_key: session, expires_at_ms: String(Date.now() + 86_400_000) }],
             }
             : {
-                publication_id: 'job-001', availability: input.availability ?? 'ACTIVE', playback_id: PLAYBACK_ID,
+                publication_id: 'job-001', availability: change === 'takedown' ? 'TAKEDOWN' : input.availability ?? 'ACTIVE', playback_id: PLAYBACK_ID,
                 profile_id: input.profileId ?? 'paid-media-v1', profile_config_sha256: STREAM_PROFILE_HASH,
             };
         return rpcValue(value);
@@ -156,7 +160,7 @@ describe('/v3/playback-tokens', () => {
     it('recovers one transient authorization read without repeating the first watch', async () => {
         const recovered = await setup({ status: 'purchased', unavailableReads: 1 });
         expect((await recovered.call()).status).toBe(200);
-        expect(recovered.views).toEqual(['get_ticket', 'get_ticket', 'get_publication']);
+        expect(recovered.views).toEqual(['get_ticket', 'get_ticket', 'get_publication', 'get_ticket', 'get_publication']);
         expect(recovered.markWatched).toHaveBeenCalledTimes(1);
         const revoked = await setup({ status: 'voided', unavailableReads: 1 });
         expect((await revoked.call()).status).toBe(403);
@@ -177,6 +181,23 @@ describe('/v3/playback-tokens', () => {
         expect(await response.json()).toEqual({ error: 'playback_authorization_unavailable' });
         expect(down.views).toEqual(['get_ticket', 'get_ticket']);
         expect(down.markWatched).not.toHaveBeenCalled();
+    });
+
+    it.each(['voided', 'refunded', 'removed', 'takedown'] as const)('denies access changed during processing: %s', async change => {
+        const status = change === 'removed' ? 'watched' : 'purchased';
+        const run = await setup({ status, change });
+        const response = await run.call();
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: 'playback_denied' });
+        expect(run.markWatched).toHaveBeenCalledTimes(status === 'purchased' ? 1 : 0);
+    });
+
+    it('waits for a final watch even after a successful operator response', async () => {
+        const run = await setup({ status: 'purchased', change: 'purchased' });
+        const response = await run.call();
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: 'playback_pending' });
+        expect(run.markWatched).toHaveBeenCalledOnce();
     });
 
     it('finalizes mark_watched before the first token and skips it afterwards', async () => {

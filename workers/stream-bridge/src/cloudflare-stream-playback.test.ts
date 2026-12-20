@@ -46,7 +46,7 @@ async function v3(options: {
         views.push(String(body.params.method_name));
         if (body.params.method_name === 'get_ticket') {
             return rpcValue({
-                ticket_id: TICKET_ID, publication_id: 'job-001', status: options.status ?? 'watched',
+                ticket_id: TICKET_ID, publication_id: 'job-001', status: markWatched.mock.calls.length ? 'watched' : options.status ?? 'watched',
                 devices: [{ session_public_key: session, expires_at_ms: String(Date.now() + 86_400_000) }],
             });
         }
