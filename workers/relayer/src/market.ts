@@ -391,7 +391,7 @@ export function ticketDevices(ticket: unknown): DeviceView[] {
  */
 export async function checkDeviceArgs(near: NearClient, input: {
     marketContractId: string; args: DeviceArgs; nowMs: number;
-}): Promise<{ listed: boolean; removed?: boolean; renewal: boolean; evicts: string | null }> {
+}): Promise<{ listed: boolean; removed?: boolean; linkedAtMs?: number; renewal: boolean; evicts: string | null }> {
     const { args, nowMs } = input;
     const cert = args.certificate_sha256;
     if (!HEX64.test(args.ticket_id) || (cert !== undefined && (!HEX64.test(cert) || !SESSION_KEY.test(args.session_public_key)))
@@ -417,9 +417,9 @@ export async function checkDeviceArgs(near: NearClient, input: {
     if (!await verifyEd25519(args.signature, message, ticketKey)) throw new Error('device_invalid');
     if (cert === undefined) {
         // A repeated removal must not consume gas or advance the epoch a second time.
-        const removed = !devices.some(device => device.session_public_key === args.session_public_key);
-        if (!removed && Number(args.device_epoch) !== ticket.device_epoch) throw new Error('device_epoch_stale');
-        return { removed, listed: false, renewal: false, evicts: null };
+        const target = devices.find(device => device.session_public_key === args.session_public_key);
+        if (target && Number(args.device_epoch) !== ticket.device_epoch) throw new Error('device_epoch_stale');
+        return { removed: !target, linkedAtMs: target && Number(target.authorized_at_ms), listed: false, renewal: false, evicts: null };
     }
     if (!PLAYABLE_STATUSES.has(ticket.status as string)) throw new Error('ticket_not_playable');
     const publication = await near.view<{ publication_id?: unknown; availability?: unknown } | null>(

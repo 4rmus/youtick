@@ -5,6 +5,7 @@ export interface VerifiedIdentity {
     iss: string;
     sub: string;
     exp: number;
+    iat?: number;
     nonce: string | null;
     /** fast-auth's approved payload: the exact bytes the user saw on the NEAR Auth approval screen. */
     fatxn: Uint8Array | null;
@@ -131,7 +132,7 @@ export function createJwtVerifier(config: JwtVerifierConfig) {
                 || !value.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new Error('invalid_token');
             fatxn = Uint8Array.from(value as number[]);
         }
-        return { iss: config.issuer, sub, exp: claims.exp, nonce: (claims.nonce as string | undefined) ?? null, fatxn };
+        return { iss: config.issuer, sub, exp: claims.exp, iat: claims.iat, nonce: (claims.nonce as string | undefined) ?? null, fatxn };
     };
 }
 

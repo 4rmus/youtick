@@ -44,6 +44,7 @@ export async function requestPlaybackV3Token(input: {
     fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
+    phase?: 'start' | 'renewal';
     pendingRetries?: number;
     /** Public delivery code a Stream answer's host must use; defaults to the build's value. */
     streamCustomerCode?: string;
@@ -51,8 +52,10 @@ export async function requestPlaybackV3Token(input: {
     const fetcher = input.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
     const sleep = input.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
     const now = input.now ?? (() => Date.now());
-    const retries = input.pendingRetries ?? 10;
-    for (let attempt = 0; ; attempt += 1) {
+    let pendingRetries = input.pendingRetries ?? 10;
+    // Renewals already back off. At startup allow one fresh signed check after an unavailable final read.
+    let retryAuthorization = input.phase !== 'renewal';
+    for (;;) {
         input.signal?.throwIfAborted();
         const nowMs = now();
         const body = await buildPlaybackV3Body({
@@ -88,10 +91,13 @@ export async function requestPlaybackV3Token(input: {
             return { ...access, provider: 'cloudflare-stream' };
         }
         const code = typeof value.error === 'string' && /^[a-z_]{1,64}$/.test(value.error) ? value.error : 'playback_unavailable';
-        if (code === 'playback_pending' && attempt < retries) {
-            await sleep(2_000);
-            continue;
+        if (response.status === 503 && code === 'playback_authorization_unavailable' && retryAuthorization) {
+            retryAuthorization = false;
+        } else if (response.status === 503 && code === 'playback_pending' && pendingRetries > 0) {
+            pendingRetries--;
+        } else {
+            throw new PlaybackV3Error(code, response.status);
         }
-        throw new PlaybackV3Error(code, response.status);
+        await sleep(2_000);
     }
 }

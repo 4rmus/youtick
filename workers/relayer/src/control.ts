@@ -34,6 +34,7 @@ const SIGN_TIMEOUT_MS = 10 * 60 * 1000;
 const RELAY_EXPIRY_MARGIN_MS = 30 * 1000;
 /** Finished purchases and device links stay readable on the status route for this long. */
 const PURCHASE_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
+const DEVICE_SESSION_TTL_MS = 30 * 86_400_000;
 const POLL_DELAYS_MS = [1_000, 2_000, 3_000, 4_000];
 
 type TxState = 'BROADCAST' | 'SUCCESS' | 'FAILED' | 'STUCK';
@@ -80,11 +81,11 @@ interface PurchaseRecord {
     updatedAtMs: number;
 }
 
-/**
- * One device action signed by the ticket key, keyed by `deviceRequestId`. The relayer
- * learns no account: only the ticket id and the device's public key and certificate hash.
- */
+/** A ticket-signed device action. Session metadata is private to the outbox. */
 interface DeviceRecord {
+    loginHash?: string;
+    revokeScope?: string;
+    selfHash?: string;
     /** `listed`: the transaction failed, but the ticket lists the device anyway (another request linked it). */
     state: 'submitting' | 'submitted' | 'listed' | 'removed' | 'failed';
     ticketId: string;
@@ -97,6 +98,25 @@ interface DeviceRecord {
     error?: string;
     createdAtMs: number;
     updatedAtMs: number;
+}
+
+interface DeviceSession {
+    viewer: string;
+    scope: string;
+    startedAtMs: number;
+}
+
+interface Removal {
+    startedAtMs: number;
+    selfHash?: string;
+}
+
+async function ticketSessionKey(args: DeviceArgs) {
+    return `session:ticket:${await sha256Hex(`${args.ticket_id}|${args.session_public_key}`)}`;
+}
+
+async function pendingRemovalKeys(scope: string, args: DeviceArgs) {
+    return [`removing:${scope}`, `removing:${await ticketSessionKey(args)}`];
 }
 
 /** What the pre-check reports again after an `add_device` transaction failed on chain. */
@@ -132,6 +152,8 @@ interface SubmitPolicy {
     effectDone?: () => Promise<boolean>;
     /** False once signing again could only fail on chain (an expired signature inside the call): the record fails instead. */
     canResign?: () => boolean;
+    /** A pending device link may outlive the login that requested it. */
+    authorizeSend?: () => Promise<void>;
     /** Allow a new attempt after a final on-chain failure (nothing moved). */
     retryFailed?: boolean;
 }
@@ -198,6 +220,9 @@ export class RelayerControl {
                 case '/upload': return await this.relayDelegate(config, body, 'upload');
                 case '/upload-key': return await this.relayDelegate(config, body, 'upload_key');
                 case '/upload/status': return await this.advancePurchase(config, requireHex64(body.uploadId), 'upload');
+                case '/device/session':
+                    await this.deviceSession(this.state.storage, body.sessionHash);
+                    return json({ active: true });
                 case '/device':
                 case '/device/revoke': return await this.linkDevice(config, body, path === '/device/revoke');
                 case '/device/status': return await this.advanceDevice(config, requireHex64(body.deviceRequestId));
@@ -211,7 +236,7 @@ export class RelayerControl {
                 tx_needs_review: 503, mutations_disabled: 503, relayer_key_invalid: 503, rpc_unavailable: 503,
                 payload_conflict: 409, invalid_request: 400, purchase_not_found: 404, approval_rejected: 409,
                 approval_expired: 409, relay_failed: 502, signature_expired: 409, upload_not_found: 404, upload_key_expired: 409,
-                devices_disabled: 503, device_request_not_found: 404, ticket_limit_reached: 429, device_add_failed: 502, device_revoke_failed: 502,
+                devices_disabled: 503, device_session_revoked: 401, device_request_not_found: 404, ticket_limit_reached: 429, device_add_failed: 502, device_revoke_failed: 502,
                 device_invalid: 400, ticket_not_found: 404, ticket_not_playable: 409, publication_unavailable: 409,
                 device_epoch_stale: 409, eviction_not_confirmed: 409, storage_unavailable: 503,
             };
@@ -286,7 +311,23 @@ export class RelayerControl {
                 // Recorded on the device link; the status route reports it.
             }
         }
-        if (pending) await this.state.storage.setAlarm(this.now() + CKD_RECORD_TTL_MS);
+        // Check expiry on every use. Sweep the longer-lived session records at most daily.
+        const sweep = await this.state.storage.get<number>('next-session-sweep');
+        let sessions = false;
+        if (sweep && sweep > this.now()) sessions = true;
+        else {
+            const oldest = this.now() - DEVICE_SESSION_TTL_MS;
+            for (const [key, value] of await this.state.storage.list<Removal>({ prefix: 'session:' })) {
+                if (value.startedAtMs > oldest) { sessions = true; continue; }
+                await this.state.storage.transaction(async txn => {
+                    const current = await txn.get<Removal>(key);
+                    if (current && current.startedAtMs <= oldest) await txn.delete(key);
+                });
+            }
+            if (sessions) await this.state.storage.put('next-session-sweep', this.now() + 86_400_000);
+            else if (sweep) await this.state.storage.delete('next-session-sweep');
+        }
+        if (pending || sessions) await this.state.storage.setAlarm(this.now() + CKD_RECORD_TTL_MS);
     }
 
     /** Keeps the earliest scheduled alarm instead of pushing it back on every request. */
@@ -347,19 +388,22 @@ export class RelayerControl {
         if (this.activeCkd.has(nonce)) return json({ pending: true }, 202);
         this.activeCkd.add(nonce);
         try {
-            return await this.collectCkd(config, identity, gate, nonce, args);
+            if (body.device !== undefined && !Number.isSafeInteger(body.issuedAtMs)) throw new Error('invalid_request');
+            const login = body.device === undefined ? undefined : { device: requireHex64(body.device), issuedAtMs: Number(body.issuedAtMs) };
+            return await this.collectCkd(config, identity, gate, nonce, args, login);
         } finally {
             this.activeCkd.delete(nonce);
         }
     }
 
-    private async collectCkd(config: RelayerConfig, identity: string, gate: string, nonce: string, args: object): Promise<Response> {
+    private async collectCkd(config: RelayerConfig, identity: string, gate: string, nonce: string, args: object,
+        login?: { device: string; issuedAtMs: number }): Promise<Response> {
         const key = `tx:ckd:${nonce}`;
-        await this.state.storage.transaction(async (txn) => {
+        const startedAtMs = await this.state.storage.transaction(async (txn) => {
             const existing = await txn.get<TxRecord>(key);
             if (existing) {
                 if (this.now() - existing.createdAtMs >= CKD_RECORD_TTL_MS) throw new Error('ckd_already_requested');
-                return;
+                return existing.createdAtMs;
             }
             if (await txn.get(`ckd-done:${nonce}`)) throw new Error('ckd_already_requested');
             const day = this.day();
@@ -368,11 +412,14 @@ export class RelayerControl {
             if (used >= BigInt(config.identityDailyCkdLimit)) throw new Error('identity_limit_reached');
             await this.consumeDaily(txn, 'ckd', 1n, BigInt(config.dailyCkdLimit));
             await txn.put(identityKey, String(used + 1n));
+            return this.now();
         });
         await this.ensureAlarm();
         let result: { done: true; value: string | null } | { done: false };
         try {
-            result = await this.submit(config, key, gate, `ckd|${gate}|${JSON.stringify(args)}`,
+            // Bind polls to the original browser without adding its identifier to the chain call.
+            const binding = login ? `|${login.device}` : '';
+            result = await this.submit(config, key, gate, `ckd|${gate}|${JSON.stringify(args)}${binding}`,
                 () => [actions.functionCall('request_key', args as Record<string, unknown>, CKD_GAS, 0n)], { recovery: 'poll' });
         } catch (error) {
             if (error instanceof Error && error.message === 'tx_failed') await this.finishCkd(nonce);
@@ -380,11 +427,24 @@ export class RelayerControl {
         }
         if (!result.done) return json({ pending: true }, 202);
         await this.finishCkd(nonce);
+        let value;
         try {
-            return json({ result: JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.value ?? ''), (char) => char.charCodeAt(0)))) });
+            value = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(result.value ?? ''), (char) => char.charCodeAt(0))));
         } catch {
             throw new Error('tx_failed');
         }
+        if (!login) return json({ result: value });
+        if (!config.devices || !value?.response?.big_y || !value?.response?.big_c) throw new Error('tx_failed');
+        const viewer = await sha256Hex(`viewer|${config.marketContractId}|${identity}`);
+        const scope = await sha256Hex(`${viewer}|${login.device}`);
+        const session = await sha256Hex(crypto.getRandomValues(new Uint8Array(32)));
+        const hash = await sha256Hex(session);
+        await this.state.storage.transaction(async txn => {
+            await txn.put(`session:login:${hash}`, { viewer, scope, startedAtMs: Math.min(startedAtMs, login.issuedAtMs) });
+            await this.deviceSession(txn, hash);
+        });
+        await this.ensureAlarm();
+        return json({ result: value, device_session: session });
     }
 
     /** Keep only the replay marker after delivery, rejection or expiry. */
@@ -573,6 +633,20 @@ export class RelayerControl {
 
     // --- Device links ------------------------------------------------------------------------
 
+    private async deviceSession(storage: Pick<DurableObjectTransaction, 'get'>, hash: unknown,
+        removing?: { target: string; linkedAtMs: unknown }) {
+        const session = await storage.get<DeviceSession>(`session:login:${requireHex64(hash)}`);
+        if (!session || this.now() - session.startedAtMs >= DEVICE_SESSION_TTL_MS) throw new Error('device_session_revoked');
+        const cutoff = await storage.get<Removal>(`session:revoked:${session.scope}`);
+        if (cutoff && session.startedAtMs <= cutoff.startedAtMs) {
+            // Only the initiating tab can finish removing its own pre-existing links.
+            if (!removing || hash !== cutoff.selfHash || this.now() - cutoff.startedAtMs >= SIGN_TIMEOUT_MS
+                || typeof removing.linkedAtMs !== 'number' || removing.linkedAtMs >= cutoff.startedAtMs
+                || await sha256Hex(`${session.viewer}|${removing.target}`) !== session.scope) throw new Error('device_session_revoked');
+        }
+        return session;
+    }
+
     /**
      * Records a device link the front Worker pre-checked and charges the daily and per-ticket
      * limits in the same storage transaction, so a repeated or concurrent request of the same link
@@ -587,9 +661,24 @@ export class RelayerControl {
         if ((evicts !== null && (typeof evicts !== 'string' || !isCanonicalEd25519(evicts))) || typeof renewal !== 'boolean') {
             throw new Error('invalid_request');
         }
-        if (!config.mutationsEnabled) throw new Error('mutations_disabled');
         const id = await deviceRequestId(args);
-        await this.state.storage.transaction(async (txn) => {
+        const target = await sha256Hex(args.session_public_key);
+        const loginHash = requireHex64(body.sessionHash);
+        const already = await this.state.storage.transaction(async (txn) => {
+            const session = await this.deviceSession(txn, loginHash, revoke ? { target, linkedAtMs: body.linkedAtMs } : undefined);
+            const scope = await sha256Hex(`${session.viewer}|${target}`);
+            // A final ticket read can already show the new epoch while the outbox is still polling.
+            const pendingKeys = await pendingRemovalKeys(scope, args);
+            for (const key of pendingKeys) {
+                const pending = await txn.get<string>(key);
+                if (pending && pending !== id) throw new Error('device_epoch_stale');
+            }
+            if (!revoke) {
+                const cutoff = await txn.get<Removal>(await ticketSessionKey(args));
+                if (session.scope !== scope || (cutoff && session.startedAtMs <= cutoff.startedAtMs)) throw new Error('device_session_revoked');
+            }
+            if (body.listed || body.removed) return body.removed ? 'removed' : 'listed';
+            if (!config.mutationsEnabled) throw new Error('mutations_disabled');
             if (await txn.get(`device:${id}`)) return;
             const ticketKey = `count:${this.day()}:device:${args.ticket_id}`;
             const used = BigInt(await txn.get<string>(ticketKey) ?? '0');
@@ -600,9 +689,12 @@ export class RelayerControl {
             await txn.put(ticketKey, String(used + 1n));
             const record: DeviceRecord = {
                 state: 'submitting', ticketId: args.ticket_id, args, evicts, renewal, txHash: null, createdAtMs: this.now(), updatedAtMs: this.now(),
+                ...(revoke ? { revokeScope: scope, selfHash: scope === session.scope ? loginHash : undefined } : { loginHash }),
             };
+            if (revoke) for (const key of pendingKeys) await txn.put(key, id);
             await txn.put(`device:${id}`, record);
         });
+        if (already) return json({ deviceRequestId: id, state: already, txHash: null });
         await this.ensureAlarm();
         return this.advanceDevice(config, id);
     }
@@ -633,10 +725,16 @@ export class RelayerControl {
                 && Number(device.authorized_at_ms) >= record.createdAtMs - DEVICE_EFFECT_SLACK_MS);
         };
         let done: { done: boolean };
+        const authorizeSend = revoke ? undefined : async () => {
+            if (!record.loginHash) throw new Error('device_session_revoked');
+            const session = await this.deviceSession(this.state.storage, record.loginHash);
+            if (await this.state.storage.get(`removing:${session.scope}`)) throw new Error('device_epoch_stale');
+        };
         try {
             done = await this.submit(config, txKey, config.marketContractId, `device|${id}|${JSON.stringify(record.args)}`,
-                () => [deviceAction(record.args)], { recovery: 'check', effectDone, canResign: () => !revoke && signable() });
+                () => [deviceAction(record.args)], { recovery: 'check', effectDone, authorizeSend, canResign: () => !revoke && signable() });
         } catch (error) {
+            if (error instanceof Error && error.message === 'device_session_revoked') return this.failDevice(id, error.message);
             if (!(error instanceof Error) || error.message !== 'tx_failed') throw error;
             // The chain gives no reason; the pre-check, run again, usually names it (a moved epoch, a refund).
             if (revoke && await effectDone()) return this.confirmDeviceState(id, 'removed');
@@ -644,17 +742,8 @@ export class RelayerControl {
             return reason === 'listed' ? this.confirmDeviceState(id, 'listed') : this.failDevice(id, reason);
         }
         const tx = await this.state.storage.get<TxRecord>(txKey);
-        if (!done.done) return json({ deviceRequestId: id, state: 'pending', txHash: tx?.txHash ?? null }, 202);
-        const submitted = await this.state.storage.transaction(async (txn) => {
-            const current = await txn.get<DeviceRecord>(`device:${id}`);
-            if (current?.state !== 'submitting') return current;
-            const next: DeviceRecord = { ...current, state: 'submitted', txHash: tx?.txHash ?? null, updatedAtMs: this.now() };
-            await txn.put(`device:${id}`, next);
-            return next;
-        });
-        if (submitted?.state === 'failed') throw new Error(submitted.error ?? 'device_add_failed');
-        // Another request settled it as listed meanwhile; the reply follows the record.
-        return RelayerControl.deviceReply(id, submitted ?? record);
+        if (!done.done || (revoke && !await effectDone())) return json({ deviceRequestId: id, state: 'pending', txHash: tx?.txHash ?? null }, 202);
+        return this.confirmDeviceState(id, 'submitted', tx?.txHash ?? null);
     }
 
     private static deviceReply(id: string, record: DeviceRecord): Response {
@@ -675,11 +764,22 @@ export class RelayerControl {
         return record.args.certificate_sha256 === undefined ? 'device_revoke_failed' : 'device_add_failed';
     }
 
-    private async confirmDeviceState(id: string, state: 'listed' | 'removed'): Promise<Response> {
+    private async confirmDeviceState(id: string, state: 'listed' | 'removed' | 'submitted', txHash: string | null = null): Promise<Response> {
         const current = await this.state.storage.transaction(async (txn) => {
             const record = await txn.get<DeviceRecord>(`device:${id}`);
             if (!record || record.state !== 'submitting') return record;
-            const listed: DeviceRecord = { ...record, state, txHash: null, evicts: null, updatedAtMs: this.now() };
+            const listed: DeviceRecord = { ...record, state, txHash, evicts: state === 'submitted' ? record.evicts : null, updatedAtMs: this.now() };
+            delete listed.loginHash;
+            delete listed.selfHash;
+            delete listed.revokeScope;
+            if (record.revokeScope) {
+                const key = `session:revoked:${record.revokeScope}`;
+                const previous = await txn.get<Removal>(key);
+                const startedAtMs = record.selfHash && previous?.selfHash === record.selfHash ? previous.startedAtMs : listed.updatedAtMs;
+                await txn.put(key, { startedAtMs, selfHash: record.selfHash });
+                await txn.put(await ticketSessionKey(record.args), { startedAtMs });
+                await txn.delete(await pendingRemovalKeys(record.revokeScope, record.args));
+            }
             await txn.put(`device:${id}`, listed);
             return listed;
         });
@@ -693,6 +793,10 @@ export class RelayerControl {
             const record = await txn.get<DeviceRecord>(`device:${id}`);
             if (!record || record.state !== 'submitting') return record;
             const failed: DeviceRecord = { ...record, state: 'failed', error, updatedAtMs: this.now() };
+            delete failed.loginHash;
+            delete failed.selfHash;
+            delete failed.revokeScope;
+            if (record.revokeScope) await txn.delete(await pendingRemovalKeys(record.revokeScope, record.args));
             await txn.put(`device:${id}`, failed);
             return failed;
         });
@@ -809,6 +913,7 @@ export class RelayerControl {
                 if (existing.state !== 'FAILED' || !policy.retryFailed) return existing;
             }
             if (!config.mutationsEnabled) throw new Error('mutations_disabled');
+            await policy.authorizeSend?.();
             return this.signAndBroadcast(config, key, receiverId, payloadSha256, build);
         });
 
@@ -836,6 +941,13 @@ export class RelayerControl {
         if (accessKey.nonce < BigInt(current.nonce)) {
             // Our nonce is unused at final state, so this transaction has not landed yet.
             if (!current.signedTxBase64) return current;
+            try {
+                await policy.authorizeSend?.();
+            } catch (error) {
+                // Keep polling an uncertain broadcast without sending the bytes again.
+                if (error instanceof Error && error.message === 'device_session_revoked') return current;
+                throw error;
+            }
             const resent = await this.near.sendTx(current.signedTxBase64);
             if (resent.kind === 'success' || resent.kind === 'failed') return this.settle(key, current, resent);
             // An expired block hash means it can never land: safe to sign again for every policy.
@@ -867,6 +979,7 @@ export class RelayerControl {
         // The earlier transaction did not land and a new one could only fail: nothing happened on chain.
         if (policy.canResign && !policy.canResign()) return this.settle(key, current, { kind: 'failed' });
         if (!config.mutationsEnabled) throw new Error('mutations_disabled');
+        await policy.authorizeSend?.();
         console.warn(JSON.stringify({ event: 'relayer_tx_resigned', kind: key.split(':')[1], previous: current.txHash }));
         return this.signAndBroadcast(config, key, current.receiverId, current.payloadSha256, build);
     }

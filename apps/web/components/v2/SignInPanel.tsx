@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 
 const ERRORS: Record<string, string> = {
+    device_session_revoked: 'Your YouTick session on this device ended. Sign in again to link it.',
+    device_removal_partial: 'You were signed out. Sign in again to check the remaining tickets.',
     ckd_already_requested: 'This sign-in request has ended. Please sign in again.',
     popup_blocked: 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.',
     near_auth_login_cancelled: 'Sign-in was cancelled.',
@@ -15,6 +17,8 @@ const ERRORS: Record<string, string> = {
 };
 
 const ERRORS_TR: Record<string, string> = {
+    device_session_revoked: 'Bu cihazdaki YouTick oturumun kapandı. Tekrar bağlamak için yeniden giriş yap.',
+    device_removal_partial: 'Oturum kapandı. Kalan biletlerin bağlantısını kontrol etmek için yeniden giriş yap.',
     ckd_already_requested: 'Bu giriş isteği sona erdi. Lütfen yeniden giriş yap.',
     popup_blocked: 'Giriş penceresi engellendi. Açılır pencerelere izin verip tekrar dene.',
     near_auth_login_cancelled: 'Giriş iptal edildi.',

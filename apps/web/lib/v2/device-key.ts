@@ -37,7 +37,14 @@ export async function loadDeviceKey(
         do {
             pair = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']) as CryptoKeyPair;
         } while (baseEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))).length < 43);
-        await backend.put(name, pair);
+        try {
+            await backend.put(name, pair);
+        } catch (error) {
+            // Another tab may have bound its login to this browser while we generated a key.
+            if (!(error instanceof DOMException) || error.name !== 'ConstraintError') throw error;
+            pair = await backend.get(name);
+            if (!pair) throw error;
+        }
     }
     const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
     const sessionPublicKey = `ed25519:${baseEncode(raw)}`;
@@ -65,7 +72,7 @@ function indexedDbBackend(): DeviceKeyBackend {
             return await new Promise<T>((resolve, reject) => {
                 const request = action(db.transaction('keys', mode).objectStore('keys'));
                 request.onsuccess = () => resolve(request.result);
-                request.onerror = () => reject(new Error('device_key_unavailable'));
+                request.onerror = () => reject(request.error?.name === 'ConstraintError' ? request.error : new Error('device_key_unavailable'));
             });
         } finally {
             db.close();
@@ -73,6 +80,6 @@ function indexedDbBackend(): DeviceKeyBackend {
     };
     return {
         get: (name) => run('readonly', (store) => store.get(name) as IDBRequest<CryptoKeyPair | undefined>),
-        put: async (name, value) => { await run('readwrite', (store) => store.put(value, name)); },
+        put: async (name, value) => { await run('readwrite', (store) => store.add(value, name)); },
     };
 }

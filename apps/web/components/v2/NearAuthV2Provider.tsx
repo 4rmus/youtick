@@ -1,6 +1,9 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { hexEncode } from '@/lib/crypto/codec';
+import { loadDeviceKey } from '@/lib/v2/device-key';
+import { DEVICE_LINK_ENABLED } from '@/lib/v2/devices';
 import { getProvider, viewContract } from '@/lib/near';
 import { temporaryViewFailure } from '@/lib/near-view';
 import { signInWithCkd } from '@/lib/near-auth/ckd-sign-in';
@@ -16,6 +19,7 @@ export type V2Session =
     | { status: 'signing_in' }
     | {
         status: 'signed_in'; accountId: string; publicKey: string;
+        deviceSession?: string;
         /** The current gate's secret: new purchases use it. */
         ckdKey: Uint8Array;
         /** Every secret this session holds, current gate first; retired gates are added by `unlockGate`. */
@@ -36,6 +40,8 @@ interface V2AuthContext {
     /** One more NEAR Auth sign-in, bound to a retired gate, to find tickets bought with its secret. */
     unlockGate: (gateAccountId: string) => void;
     signOut: () => void;
+    deviceRemoved: () => void;
+    beginSelfRemoval: () => (removed: boolean, partial: boolean) => void;
 }
 
 function errorCode(error: unknown): string {
@@ -57,6 +63,7 @@ export function NearAuthV2Provider({ children }: { children: ReactNode }) {
     const [invite, setInvite] = useState<InviteResult | { error: string } | null>(null);
     const [unlocking, setUnlocking] = useState<UnlockState>({});
     const generation = useRef(0);
+    const removingSelf = useRef<{ revoked: boolean } | null>(null);
     const gates = useMemo(() => (config ? ckdGates(config.auth.network) : { current: null, retired: [] }), [config]);
 
     const signIn = useCallback((options: { inviteCode?: string } = {}) => {
@@ -77,16 +84,23 @@ export function NearAuthV2Provider({ children }: { children: ReactNode }) {
         setSession({ status: 'signing_in' });
         setInvite(null);
         setUnlocking({});
-        const client = createRelayerClient({ relayerUrl: config.relayerUrl });
+        const client = createRelayerClient({
+            relayerUrl: config.relayerUrl,
+            deviceKeyHash: DEVICE_LINK_ENABLED ? async () => {
+                const device = await loadDeviceKey({ network: config.auth.network, contractId: config.marketContractId, origin: window.location.origin });
+                return hexEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(device.sessionPublicKey))));
+            } : undefined,
+        });
         void signInWithCkd({
             config: config.auth, gateAccountId: config.gateAccountId, popup, redirectUri: window.location.origin, view,
             submit: relayerSubmitter(client, { inviteCode: options.inviteCode, onInvite: setInvite }),
-            prompt: signInPrompt(),
+            // A removed browser must not silently reuse the provider session, even in a fresh tab.
+            prompt: DEVICE_LINK_ENABLED ? 'login' : signInPrompt(),
         }).then((result) => {
             if (current === generation.current) {
                 setForceLogin(false);
                 setSession({
-                    status: 'signed_in', accountId: result.accountId, publicKey: result.publicKey, ckdKey: result.ckdKey,
+                    status: 'signed_in', accountId: result.accountId, publicKey: result.publicKey, ckdKey: result.ckdKey, deviceSession: result.deviceSession,
                     gateKeys: [{ gateAccountId: result.gateAccountId, ckdKey: result.ckdKey }],
                 });
             }
@@ -133,18 +147,75 @@ export function NearAuthV2Provider({ children }: { children: ReactNode }) {
 
     const signOut = useCallback(() => {
         generation.current += 1;
+        removingSelf.current = null;
         setForceLogin(true);
         setSession({ status: 'signed_out' });
         setInvite(null);
         setUnlocking({});
     }, []);
 
+    const deviceRemoved = useCallback((partial = false) => {
+        if (removingSelf.current) {
+            removingSelf.current.revoked = true;
+            return;
+        }
+        signOut();
+        setSession({ status: 'error', error: partial ? 'device_removal_partial' : 'device_session_revoked' });
+    }, [signOut]);
+
+    // A self-removal signs one request per ticket. Finish the batch before dropping the keys.
+    const beginSelfRemoval = useCallback(() => {
+        const batch = { revoked: false };
+        removingSelf.current = batch;
+        return (removed: boolean, partial: boolean) => {
+            if (removingSelf.current !== batch) return;
+            removingSelf.current = null;
+            if (batch.revoked || removed) deviceRemoved(partial);
+        };
+    }, [deviceRemoved]);
+
+    // The provider spans Discover, Studio and checkout as well as the ticket library.
+    useEffect(() => {
+        if (!config || session.status !== 'signed_in' || !session.deviceSession) return;
+        const controller = new AbortController();
+        let busy = false;
+        const check = async () => {
+            if (busy || document.hidden) return;
+            busy = true;
+            try {
+                const response = await fetch(config.relayerUrl + '/v1/devices/session', {
+                    method: 'POST', credentials: 'omit', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ device_session: session.deviceSession }),
+                    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+                });
+                if (response.status === 401 && (await response.json()).error === 'device_session_revoked'
+                    && !controller.signal.aborted) deviceRemoved();
+            } catch {
+                // The relayer checks each link independently. A lost status read does not prove removal.
+            } finally {
+                busy = false;
+            }
+        };
+        // Leave room for three browsers and resume events under the per-IP read limit.
+        const timer = setInterval(check, 30_000);
+        window.addEventListener('pageshow', check);
+        window.addEventListener('online', check);
+        document.addEventListener('visibilitychange', check);
+        return () => {
+            controller.abort();
+            clearInterval(timer);
+            window.removeEventListener('pageshow', check);
+            window.removeEventListener('online', check);
+            document.removeEventListener('visibilitychange', check);
+        };
+    }, [config, session, deviceRemoved]);
+
     const pendingGates = useMemo<PendingGate[]>(() => {
         return session.status === 'signed_in' ? pendingGatesOf(gates.retired, session.gateKeys, unlocking) : [];
     }, [gates, session, unlocking]);
 
     if (!config) return null;
-    return <Context.Provider value={{ config, session, invite, view, pendingGates, signIn, unlockGate, signOut }}>{children}</Context.Provider>;
+    return <Context.Provider value={{ config, session, invite, view, pendingGates, signIn, unlockGate, signOut, deviceRemoved, beginSelfRemoval }}>{children}</Context.Provider>;
 }
 
 export function useNearAuthV2(): V2AuthContext {

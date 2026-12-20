@@ -91,7 +91,8 @@ async function relayDevice(url: string, path: '/v1/devices' | '/v1/devices/revok
 
 /** Remove only the sessions the viewer confirmed. Never re-sign a stale or uncertain removal. */
 export async function revokeDevice(input: {
-    config: V2Config; sessionPublicKey: string; tickets: readonly OwnedTicket[]; deps: DeviceLinkDeps; signal?: AbortSignal;
+    config: V2Config; deviceSession: string; sessionPublicKey: string; tickets: readonly OwnedTicket[]; deps: DeviceLinkDeps; signal?: AbortSignal;
+    onConfirmed?: () => void;
 }) {
     const { config, sessionPublicKey, deps, signal } = input;
     const sleep = deps.sleep ?? ((ms: number) => new Promise(resolve => setTimeout(resolve, ms)));
@@ -118,7 +119,7 @@ export async function revokeDevice(input: {
             binding: { network: config.auth.network, contractId: config.marketContractId },
             ticket: key, sessionPublicKey, deviceEpoch: String(current.device_epoch), expiresAtMs: signatureExpiry(now()),
         });
-        const response = await relayDevice(config.relayerUrl, '/v1/devices/revoke', args, deps.fetch ?? fetch, sleep, signal);
+        const response = await relayDevice(config.relayerUrl, '/v1/devices/revoke', { ...args, device_session: input.deviceSession }, deps.fetch ?? fetch, sleep, signal);
         if (response.status !== 200) throw new DeviceLinkError(errorCode(response.value, 'device_revoke_failed'));
         let confirmed = false;
         for (const delay of CONFIRM_DELAYS_MS) {
@@ -131,6 +132,7 @@ export async function revokeDevice(input: {
             }
         }
         if (!confirmed) throw new DeviceLinkError('device_removal_unconfirmed');
+        input.onConfirmed?.();
     }
 }
 
@@ -141,7 +143,7 @@ export async function revokeDevice(input: {
  * A full ticket must be managed across the library before a new device can be linked.
  */
 export async function linkDevice(input: {
-    config: V2Config; ticketKey: TicketKey; device: DeviceKey; deps: DeviceLinkDeps; renewOnly?: boolean; signal?: AbortSignal;
+    config: V2Config; deviceSession: string; ticketKey: TicketKey; device: DeviceKey; deps: DeviceLinkDeps; renewOnly?: boolean; signal?: AbortSignal;
 }): Promise<MarketTicket> {
     const { config, ticketKey, device, deps } = input;
     const fetcher = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
@@ -170,7 +172,7 @@ export async function linkDevice(input: {
         deviceEpoch: String(current.device_epoch),
         expiresAtMs: signatureExpiry(now()),
     });
-    const relayed = await relayDevice(config.relayerUrl, '/v1/devices', args, fetcher, sleep, input.signal);
+    const relayed = await relayDevice(config.relayerUrl, '/v1/devices', { ...args, device_session: input.deviceSession }, fetcher, sleep, input.signal);
     if (relayed.status !== 200) {
         const code = errorCode(relayed.value, 'device_link_failed');
         if (code === 'device_epoch_stale') {

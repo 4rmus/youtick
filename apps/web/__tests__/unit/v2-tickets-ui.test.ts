@@ -48,6 +48,21 @@ describe('relayer client', () => {
     const args = { jwt: 'h.p.s', app_public_key: { pk1: 'bls12381g1:a', pk2: 'bls12381g2:b' } };
     const ckdResult = { account_id: 'a'.repeat(64), derivation_path: `v1/${'a'.repeat(64)}`, response: { big_y: 'y', big_c: 'c' } };
 
+    it('binds the CKD poll to one browser outside gate args and requires its session', async () => {
+        const session = 'b'.repeat(64);
+        const deviceKeyHash = vi.fn(async () => 'c'.repeat(64));
+        const { fetcher, calls } = fakeFetch([[202, {}], [200, { result: ckdResult, device_session: session }],
+            [200, { result: ckdResult }], [200, { result: ckdResult, device_session: 'invalid' }]]);
+        const client = createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher, deviceKeyHash, sleep: async () => {} });
+        const request = () => client.requestCkd({ gateAccountId: 'g', args });
+        await expect(request()).resolves.toEqual({ ...ckdResult, deviceSession: session });
+        expect(deviceKeyHash).toHaveBeenCalledTimes(1);
+        expect(calls[0].body).toEqual({ gate_account_id: 'g', args, device_key_hash: 'c'.repeat(64) });
+        expect(calls[1]).toEqual(calls[0]);
+        await expect(request()).rejects.toThrow('relayer_failed');
+        await expect(request()).rejects.toThrow('relayer_failed');
+    });
+
     it('rejects a mismatched returning account before redeeming an invite or requesting a key', async () => {
         const { fetcher, calls } = fakeFetch([[200, { ready: true, accountId: 'b'.repeat(64) }]]);
         const submit = relayerSubmitter(createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher }), { inviteCode: 'invite' });
@@ -110,6 +125,17 @@ function memoryBackend(): DeviceKeyBackend & { values: Map<string, CryptoKeyPair
 
 describe('V2 device key', () => {
     const scope = { network: 'testnet', contractId: MARKET, origin: ORIGIN };
+
+    it('reuses the first key if two tabs create the browser identity at once', async () => {
+        const backend = memoryBackend();
+        const put = backend.put;
+        backend.put = async (name, pair) => {
+            if (backend.values.has(name)) throw new DOMException('Already added', 'ConstraintError');
+            return put(name, pair);
+        };
+        const [first, second] = await Promise.all([loadDeviceKey(scope, backend), loadDeviceKey(scope, backend)]);
+        expect(first.sessionPublicKey).toBe(second.sessionPublicKey);
+    });
 
     it('creates one non-extractable key per scope, hashes its certificate and signs playback messages', async () => {
         const backend = memoryBackend();
@@ -377,14 +403,17 @@ describe('playback v3 client', () => {
         return loadDeviceKey({ network: 'testnet', contractId: MARKET, origin: ORIGIN }, memoryBackend());
     }
 
-    it('sends a device-signed request the Bridge can verify and retries while the ticket settles', async () => {
+    it.each(['playback_pending', 'playback_authorization_unavailable'])('signs a fresh startup request after %s', async error => {
         const key = await device();
         const token = answer();
-        const { fetcher, calls } = fakeFetch([[503, { error: 'playback_pending' }], [200, token]]);
+        const { fetcher, calls } = fakeFetch([[503, { error }], [200, token]]);
+        const sleep = vi.fn(async () => undefined);
         const access = await requestPlaybackV3Token({
             bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: key,
-            fetch: fetcher, sleep: async () => undefined, now: () => NOW, streamCustomerCode: CODE,
+            fetch: fetcher, sleep, now: () => NOW, streamCustomerCode: CODE,
         });
+        expect(sleep.mock.calls).toEqual([[2000]]);
+        expect(calls).toHaveLength(2);
         expect(access).toEqual({ playbackId: token.playback_id, token: TOKEN, hlsUrl: HLS, expiresAtMs: NOW + 180_000, provider: 'cloudflare-stream' });
         expect(calls[0].url).toBe(`${BRIDGE}/v3/playback-tokens`);
         const body = calls[1].body as { request: Parameters<typeof playbackMessage>[0]; signature: string };
@@ -395,14 +424,38 @@ describe('playback v3 client', () => {
             baseDecode(key.sessionPublicKey.slice(8)))).toBe(true);
     });
 
-    it('stops retrying a pending first play after the viewer closes the player', async () => {
+    it.each(['playback_pending', 'playback_authorization_unavailable'])('stops on close during %s', async error => {
         const controller = new AbortController();
-        const { fetcher, calls } = fakeFetch([[503, { error: 'playback_pending' }]]);
+        const { fetcher, calls } = fakeFetch([[503, { error }]]);
         await expect(requestPlaybackV3Token({
             bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN, device: await device(),
             fetch: fetcher, signal: controller.signal, sleep: async () => controller.abort(), now: () => NOW,
         })).rejects.toMatchObject({ name: 'AbortError' });
         expect(calls).toHaveLength(1);
+    });
+
+    it('bounds authorization retries separately from settlement and respects a later denial', async () => {
+        const unavailable: [number, unknown] = [503, { error: 'playback_authorization_unavailable' }];
+        const pending: [number, unknown] = [503, { error: 'playback_pending' }];
+        const denied: [number, unknown] = [403, { error: 'playback_denied' }];
+        const key = await device();
+        const run = async (replies: Array<[number, unknown]>, error: string, phase: 'start' | 'renewal' = 'start') => {
+            const { fetcher, calls } = fakeFetch([...replies, [200, answer()]]);
+            await expect(requestPlaybackV3Token({
+                bridgeUrl: BRIDGE, network: 'testnet', contractId: MARKET, ticketId: 'a'.repeat(64), origin: ORIGIN,
+                device: key, phase, fetch: fetcher, sleep: async () => undefined, now: () => NOW, pendingRetries: 1, streamCustomerCode: CODE,
+            })).rejects.toThrow(error);
+            expect(calls).toHaveLength(replies.length);
+        };
+        await run([unavailable, unavailable], 'playback_authorization_unavailable');
+        await run([unavailable, pending, denied], 'playback_denied');
+        await run([pending, unavailable, unavailable], 'playback_authorization_unavailable');
+        await run([unavailable], 'playback_authorization_unavailable', 'renewal');
+        await run([[429, { error: 'playback_authorization_unavailable' }]], 'playback_authorization_unavailable');
+        await run([[403, { error: 'playback_pending' }]], 'playback_pending');
+        await run([[429, { error: 'playback_pending' }]], 'playback_pending');
+        await run([[503, { error: 'provider_unavailable' }]], 'provider_unavailable');
+        await run([denied], 'playback_denied');
     });
 
     it('surfaces denials and refuses malformed token responses', async () => {

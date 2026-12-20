@@ -316,6 +316,7 @@ describe('CKD sign-in (option C2)', () => {
         const trustRoots = { testnet: [{ gateAccountId: GATE, mpcPublicKey: network.mpcPublicKey, role: 'current' as const }], mainnet: [] };
         const keys: string[] = [];
         for (let attempt = 0; attempt < 2; attempt += 1) {
+            const deviceSession = attempt ? 'a'.repeat(64) : undefined;
             let nonce = '';
             const oidc = fakeOidc((url) => {
                 nonce = url.searchParams.get('nonce')!;
@@ -326,7 +327,7 @@ describe('CKD sign-in (option C2)', () => {
                     .update(`ckd-gate|${GATE}|${args.app_public_key.pk1}|${args.app_public_key.pk2}`).digest('base64url');
                 expect(nonce).toBe(expectedNonce);
                 expect(args).not.toHaveProperty('account_id');
-                return { account_id: ACCOUNT, derivation_path: ckdGatePath(ACCOUNT), response: network.respond(args.app_public_key.pk1, ACCOUNT) };
+                return { account_id: ACCOUNT, derivation_path: ckdGatePath(ACCOUNT), response: network.respond(args.app_public_key.pk1, ACCOUNT), deviceSession };
             });
             const popup = new FakePopup();
             const pending = signInWithCkd({
@@ -338,6 +339,7 @@ describe('CKD sign-in (option C2)', () => {
             oidc.deliver(popup);
             const result = await pending;
             expect(result).toMatchObject({ accountId: ACCOUNT, gateAccountId: GATE });
+            expect(result.deviceSession).toBe(deviceSession);
             keys.push(hexEncode(result.ckdKey));
         }
         expect(keys[0]).toHaveLength(64);

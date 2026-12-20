@@ -21,10 +21,10 @@ function linkedDevices(tickets: OwnedTicket[], now: number) {
     return devices;
 }
 
-export function LinkedDevices({ tickets, current, tr, updatedAt, refresh }: {
-    tickets: OwnedTicket[]; current: string; tr: boolean; updatedAt: number; refresh: () => Promise<OwnedTicket[]>;
+export function LinkedDevices({ tickets, current, tr, updatedAt, refresh, deviceSession }: {
+    tickets: OwnedTicket[]; deviceSession: string; current: string; tr: boolean; updatedAt: number; refresh: () => Promise<OwnedTicket[]>;
 }) {
-    const { config, view } = useNearAuthV2();
+    const { config, view, deviceRemoved, beginSelfRemoval } = useNearAuthV2();
     const [choice, setChoice] = useState<{ session: string; tickets: OwnedTicket[] } | null>(null);
     const [status, setStatus] = useState<'idle' | 'removing' | 'removed' | 'error'>('idle');
     const operation = useRef<AbortController | null>(null);
@@ -38,13 +38,18 @@ export function LinkedDevices({ tickets, current, tr, updatedAt, refresh }: {
         operation.current = controller;
         setStatus('removing');
         setChoice(null);
-        const complete = await revokeDevice({ config, sessionPublicKey: choice.session, tickets: choice.tickets,
-            deps: { view }, signal: controller.signal }).then(() => true, () => false);
+        const finish = choice.session === current ? beginSelfRemoval() : undefined;
+        let removed = false;
+        const error = await revokeDevice({ config, deviceSession, sessionPublicKey: choice.session, tickets: choice.tickets,
+            onConfirmed: () => { removed = true; }, deps: { view }, signal: controller.signal }).then(() => null, (reason: unknown) => reason);
+        finish?.(removed || !error, !!error);
         if (controller.signal.aborted) return;
+        if (finish && (removed || !error)) return;
+        if (error instanceof Error && error.message === 'device_session_revoked') return deviceRemoved();
         // Keep actions locked until the library reflects any removals that did succeed.
         const latest = await refresh().catch(() => null);
         operation.current = null;
-        setStatus(complete && latest && !linkedDevices(latest, Date.now()).has(choice.session) ? 'removed' : 'error');
+        setStatus(!error && latest && !linkedDevices(latest, Date.now()).has(choice.session) ? 'removed' : 'error');
     }
 
     if (!devices.size && status === 'idle') return null;
@@ -65,8 +70,8 @@ export function LinkedDevices({ tickets, current, tr, updatedAt, refresh }: {
             {choice && <div role="alertdialog" aria-label={tr ? 'Cihazı kaldır' : 'Remove device'} className="space-y-3 rounded-xl bg-white/5 p-3">
                 <p>{tr ? `${choice.session.slice(-8)} kodlu cihaz ${choice.tickets.length} biletten kaldırılacak.`
                     : `Remove device ${choice.session.slice(-8)} from ${choice.tickets.length} ${choice.tickets.length === 1 ? 'ticket' : 'tickets'}?`}</p>
-                <p className="text-zinc-300">{tr ? 'Mevcut izleme izni en fazla 3 dakika daha geçerlidir. Hesap açık kalırsa cihaz tekrar bağlanabilir.'
-                    : 'Current playback access can last up to 3 more minutes. A signed-in browser can link again.'}</p>
+                <p className="text-zinc-300">{tr ? 'Bu cihazda YouTick oturumu kapanacak. Tekrar bağlamak için yeniden giriş gerekecek. Mevcut izleme izni en fazla 3 dakika daha sürebilir.'
+                    : 'YouTick will sign out on that device. Linking it again requires a new sign-in. Current playback access may last up to 3 more minutes.'}</p>
                 <div className="flex flex-wrap gap-2">
                     <Button variant="outline" className="min-h-11" onClick={() => setChoice(null)}>{tr ? 'Vazgeç' : 'Cancel'}</Button>
                     <Button className="min-h-11" onClick={() => void remove()}>{tr ? 'Tüm biletlerden kaldır' : 'Remove from all tickets'}</Button>

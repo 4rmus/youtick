@@ -241,7 +241,7 @@ function setup(overrides: Partial<Env> = {}) {
         if (options?.audience) throw new Error('invalid_token');
         const [sub, nonce] = String(token).split('|');
         if (!sub || sub === 'bad') throw new Error('invalid_token');
-        return { iss: ISSUER, sub, exp: clock / 1000 + 600, nonce: nonce || null, fatxn: null };
+        return { iss: ISSUER, sub, exp: clock / 1000 + 600, iat: Math.floor(clock / 1000), nonce: nonce || null, fatxn: null };
     });
     const call = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
         const response = await handle(new Request(`https://relayer.test${path}`, {
@@ -1171,7 +1171,24 @@ describe('device links', () => {
         const key = `ed25519:${baseEncode(raw)}`;
         return key.length === 'ed25519:'.length + 42 ? key : shortKey();
     };
-    const deviceSetup = (overrides: Partial<Env> = {}) => setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '3', ...overrides });
+    // Device protocol tests start with a signed-in browser. Session issuance is tested through /v1/ckd below.
+    const deviceSetup = (overrides: Partial<Env> = {}) => {
+        const h = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '3', ...overrides });
+        const fixtureSession = async (session: string) => {
+            const device = await hex(new TextEncoder().encode(session));
+            const hash = await hex(new TextEncoder().encode(device));
+            const scope = await accountOf('fixture|' + device);
+            if (!h.values.has('session:login:' + hash)) h.values.set('session:login:' + hash, { viewer: 'fixture', scope, startedAtMs: clock });
+            return { device, hash };
+        };
+        const call: typeof h.call = async (path, body, headers) => {
+            if (path !== '/v1/devices' && path !== '/v1/devices/revoke') return h.call(path, body, headers);
+            const fields = body as Record<string, unknown>;
+            const session = await fixtureSession(path === '/v1/devices' ? String(fields.session_public_key) : 'desktop');
+            return h.call(path, { ...fields, device_session: session.device }, headers);
+        };
+        return { ...h, call, fixtureSession };
+    };
     const addDevices = (chain: ReturnType<typeof setup>['chain']) =>
         chain.sent.filter((tx) => (tx.action.functionCall as { methodName?: string } | undefined)?.methodName === 'add_device');
 
@@ -1208,6 +1225,120 @@ describe('device links', () => {
         return { ticket_id: ticketId, session_public_key: session, device_epoch: '0', expires_at_ms: expires,
             signature: b64(ticket.sign(new TextEncoder().encode(message)).signature) };
     }
+
+    it('does not relay a new epoch link with a ticket signature alone after removal', async () => {
+        const { call, chain } = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '3' });
+        const { ticket, ticketId } = await ticketOnChain(chain, { device_epoch: 1, devices: [] });
+        const response = await call('/v1/devices', linkArgs(ticket, ticketId, { epoch: '1' }));
+        expect(response.status).toBe(401);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('ends every login on the removed browser for this viewer and rejects a fresh ticket signature until sign-in', async () => {
+        const { call, chain, values } = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '4', IDENTITY_DAILY_CKD_LIMIT: '5' });
+        const phone = sessionKey();
+        const mac = sessionKey();
+        const { ticket, ticketId, view } = await ticketOnChain(chain, { devices: [device(mac, clock), device(phone, clock)] });
+        let next = 1;
+        const login = async (sub: string, browser: string) => {
+            const pk1 = 'bls12381g1:' + String(++next).repeat(66);
+            const nonce = await ckdGateNonce(GATE, pk1, PK2);
+            const args = { jwt: sub + '|' + nonce, app_public_key: { pk1, pk2: PK2 } };
+            const result = await call('/v1/ckd', { gate_account_id: GATE, args, device_key_hash: await hex(new TextEncoder().encode(browser)) });
+            expect(result.status).toBe(200);
+            expect(result.body.device_session).toEqual(expect.stringMatching(/^[a-f0-9]{64}$/));
+            return result.body.device_session as string;
+        };
+        const active = (session: string) => call('/v1/devices/session', { device_session: session });
+        const left = await login('viewer', phone);
+        const right = await login('viewer', phone);
+        const other = await login('other', phone);
+        const desktop = await login('viewer', mac);
+        expect((await active(left)).status).toBe(200);
+        expect(JSON.stringify([...values])).not.toContain(left);
+        expect(JSON.stringify([...values])).not.toContain(phone);
+        clock += 1000;
+        const remove = { ...revokeArgs(ticket, ticketId, phone), device_session: desktop };
+        expect((await call('/v1/devices/revoke', remove)).status).toBe(200);
+        expect(view.device_epoch).toBe(1);
+        const link = linkArgs(ticket, ticketId, { session: phone, epoch: '1' });
+        for (const old of [left, right]) {
+            expect(await active(old)).toEqual({ status: 401, body: { error: 'device_session_revoked' } });
+            expect((await call('/v1/devices', { ...link, device_session: old })).status).toBe(401);
+        }
+        expect((await active(other)).status).toBe(200);
+        expect((await active(desktop)).status).toBe(200);
+        expect((await call('/v1/devices', { ...link, device_session: other })).status).toBe(401);
+        expect((await call('/v1/devices', link)).status).toBe(401);
+        expect((await call('/v1/devices', { ...link, device_session: desktop })).status).toBe(401);
+        expect(addDevices(chain)).toHaveLength(0);
+        clock += 1000;
+        const fresh = await login('viewer', phone);
+        expect((await call('/v1/devices', { ...link, device_session: fresh })).status).toBe(200);
+        expect((await active(left)).status).toBe(401);
+        expect(addDevices(chain)).toHaveLength(1);
+        expect(view.devices).toHaveLength(2);
+        const action = addDevices(chain)[0].action.functionCall as { args: ArrayLike<number> };
+        expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(action.args)))).toEqual(link);
+    });
+
+    it('only lets the initiating self-removal finish existing tickets, never later links', async () => {
+        const { call, chain } = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '4' });
+        const phone = sessionKey();
+        const login = async (pk1: string) => {
+            const nonce = await ckdGateNonce(GATE, pk1, PK2);
+            const result = await call('/v1/ckd', { gate_account_id: GATE, device_key_hash: await accountOf(phone),
+                args: { jwt: 'fan|' + nonce, app_public_key: { pk1, pk2: PK2 } } });
+            expect(result.status).toBe(200);
+            return result.body.device_session as string;
+        };
+        const old = await login(PK1);
+        const remove = async (linkedAt: number) => {
+            const { ticket, ticketId } = await ticketOnChain(chain, { devices: [device(phone, linkedAt)] });
+            return call('/v1/devices/revoke', { ...revokeArgs(ticket, ticketId, phone), device_session: old });
+        };
+        const first = clock;
+        chain.failMethod = 'revoke_device';
+        expect((await remove(first)).status).toBe(502);
+        expect((await call('/v1/devices/session', { device_session: old })).status).toBe(200);
+        chain.failMethod = '';
+        clock += 1000;
+        expect((await remove(first)).status).toBe(200);
+        expect((await call('/v1/devices/session', { device_session: old })).status).toBe(401);
+        clock += 2000;
+        const fresh = await login('bls12381g1:' + '4'.repeat(66));
+        expect((await remove(first)).status).toBe(200);
+        expect((await call('/v1/devices/session', { device_session: fresh })).status).toBe(200);
+        expect((await remove(clock)).status).toBe(401);
+        clock += 601_000;
+        expect((await remove(first)).status).toBe(401);
+    });
+
+    it('rejects delayed and pending sign-ins started before removal and keeps the browser binding on polls', async () => {
+        const { chain, call, verify } = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '3', IDENTITY_DAILY_CKD_LIMIT: '5' });
+        const phone = sessionKey();
+        const request = async (pk1: string, browser: string) => ({
+            gate_account_id: GATE, device_key_hash: await accountOf(browser),
+            args: { jwt: 'fan|' + await ckdGateNonce(GATE, pk1, PK2), app_public_key: { pk1, pk2: PK2 } },
+        });
+        const auth = await call('/v1/ckd', await request(PK1, sessionKey()));
+        const pending = await request('bls12381g1:' + '4'.repeat(66), phone);
+        const delayed = await request('bls12381g1:' + '5'.repeat(66), phone);
+        const earlier = await verify(delayed.args.jwt);
+        chain.statusUnavailable = true;
+        expect((await call('/v1/ckd', pending)).status).toBe(202);
+        chain.statusUnavailable = false;
+        const { ticket, ticketId } = await ticketOnChain(chain, { devices: [device(phone, clock)] });
+        clock += 2000;
+        expect((await call('/v1/devices/revoke', { ...revokeArgs(ticket, ticketId, phone), device_session: auth.body.device_session })).status).toBe(200);
+        clock += 2000;
+        expect((await call('/v1/ckd', { ...pending, device_key_hash: '0'.repeat(64) })).status).toBe(409);
+        expect((await call('/v1/ckd', pending)).status).toBe(401);
+        verify.mockResolvedValueOnce({ ...earlier, iat: undefined });
+        expect((await call('/v1/ckd', delayed)).status).toBe(401);
+        verify.mockResolvedValueOnce(earlier);
+        expect((await call('/v1/ckd', delayed)).status).toBe(401);
+    });
 
     it('requires a scoped removal signature and refuses stale, altered or cross-action requests before spending gas', async () => {
         const { call, chain } = deviceSetup();
@@ -1246,6 +1377,49 @@ describe('device links', () => {
         expect(view.devices.map(entry => entry.session_public_key)).toEqual([keep]);
         expect(await call('/v1/devices', linkArgs(ticket, ticketId, { epoch: '1' }))).toMatchObject({ status: 429 });
         expect(chain.sent).toHaveLength(1);
+    });
+
+    it('does not retry a pending link on another ticket after this browser was removed', async () => {
+        const { call, chain } = deviceSetup();
+        const phone = sessionKey();
+        const first = await ticketOnChain(chain, { devices: [device(phone, clock - DAY)] });
+        const second = await ticketOnChain(chain, { devices: [] });
+        chain.dropSends = true;
+        const pending = await call('/v1/devices', linkArgs(second.ticket, second.ticketId, { session: phone }));
+        expect(pending.status).toBe(202);
+        chain.dropSends = false;
+        clock += 1000;
+        expect((await call('/v1/devices/revoke', revokeArgs(first.ticket, first.ticketId, phone))).status).toBe(200);
+        clock += 4 * 60_000;
+        const status = await call('/v1/devices/status', { device_request_id: pending.body.deviceRequestId });
+        expect(status).toEqual({ status: 401, body: { error: 'device_session_revoked' } });
+        expect(addDevices(chain)).toHaveLength(1);
+        expect(second.view.devices).toHaveLength(0);
+    });
+
+    it('signs out only after the final ticket confirms removal, even when the original caller stops polling', async () => {
+        const { call, chain, fixtureSession, alarm, values } = deviceSetup();
+        const { ticket, ticketId, view } = await ticketOnChain(chain);
+        const phone = view.devices[0].session_public_key;
+        const session = await fixtureSession(phone);
+        const active = () => call('/v1/devices/session', { device_session: session.device });
+        chain.dropSends = true;
+        const removal = await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, phone));
+        chain.outcomes.set(String(removal.body.txHash), { kind: 'success', value: '' });
+        expect((await call('/v1/devices/status', { device_request_id: removal.body.deviceRequestId })).status).toBe(202);
+        expect((await active()).status).toBe(200);
+        view.device_epoch++;
+        view.devices = [];
+        chain.dropSends = false;
+        const link = linkArgs(ticket, ticketId, { session: phone, epoch: '1' });
+        expect((await call('/v1/devices', link)).status).toBe(409);
+        expect(addDevices(chain)).toHaveLength(0);
+        await alarm();
+        expect((await active()).status).toBe(401);
+        expect((await call('/v1/devices', link)).status).toBe(401);
+        clock += 31 * DAY;
+        await alarm();
+        expect([...values.keys()].filter(key => key.startsWith('session:'))).toEqual([]);
     });
 
     it('confirms a lost removal from a newer epoch with the target absent and never removes a later link', async () => {
@@ -1313,8 +1487,8 @@ describe('device links', () => {
         const before = clock;
         try {
             const { fixture } = vectors;
-            clock = Number(fixture.issued_at_ms);
-            const { call, chain } = deviceSetup({ MARKET_V2_CONTRACT_ID: fixture.contract_id, TICKET_DAILY_DEVICE_LIMIT: '4' });
+            clock = Number(fixture.issued_at_ms) - 1;
+            const { call, chain, values, fixtureSession } = deviceSetup({ MARKET_V2_CONTRACT_ID: fixture.contract_id, TICKET_DAILY_DEVICE_LIMIT: '4' });
             const ticket = vectors.key_derivation.tickets[0];
             const purchaseSession = vectors.purchase.msg.device.session_public_key;
             // The purchase device expires within seven days, so its renewal is sent.
@@ -1334,6 +1508,10 @@ describe('device links', () => {
             expect(await remove()).toMatchObject({ status: 200, body: { state: 'removed', deviceRequestId: removed.body.deviceRequestId } });
             expect(chain.sent).toHaveLength(2);
             expect(await call('/v1/devices', vectors.calls.add_device_args)).toEqual({ status: 409, body: { error: 'device_epoch_stale' } });
+            expect((await call('/v1/devices', vectors.device_link.link_at_epoch_1.add_device_args)).status).toBe(401);
+            // Model a fresh login before exercising the next wire vector.
+            clock++;
+            values.delete('session:login:' + (await fixtureSession(revoked)).hash);
             for (const name of ['link_at_epoch_1', 'renewal'] as const) {
                 const linked = await call('/v1/devices', vectors.device_link[name].add_device_args);
                 expect(linked).toMatchObject({ status: 200, body: { state: 'submitted' } });
@@ -1554,13 +1732,14 @@ describe('device links', () => {
     });
 
     it('fails a link whose signature expired before anything was sent', async () => {
-        const { call, chain, control, values } = deviceSetup();
+        const { call, chain, control, values, fixtureSession } = deviceSetup();
         const { ticket, ticketId } = await ticketOnChain(chain);
         const args = linkArgs(ticket, ticketId, { expiresAtMs: clock + 70_000 });
         // The front pre-check passed; the Durable Object sees it 45 seconds later, too close to the expiry to land.
         clock += 45_000;
         const response = await control.fetch(new Request('https://relayer-control/device', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ args, evicts: null, renewal: false }),
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ args, evicts: null, renewal: false, sessionHash: (await fixtureSession(args.session_public_key)).hash }),
         }));
         expect([response.status, await response.json()]).toEqual([409, { error: 'signature_expired' }]);
         expect(addDevices(chain)).toEqual([]);

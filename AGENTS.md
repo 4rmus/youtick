@@ -29,7 +29,15 @@ Shared by Codex and Claude Code. Keep this as the root instruction file. Do not 
 - **Features and fixes** — state assumptions and a short plan, reproduce bugs with a test, implement and run focused checks.
 - **Money, contracts, security or releases** — define the goal, allowed and excluded paths, acceptance criteria and checks for each gate. Seek independent read-only review when available and permitted. Disclose any review gap.
 
-Proceed through gates unless asked to pause after each one. Stop for missing authorization, a decision affecting the outcome or an unresolved blocker. The lead owns integration and verification. Use one writer at a time, at most three subagents, each with explicit scope, limits and output.
+Proceed through gates unless asked to pause after each one. Stop for missing authorization, a decision affecting the outcome or an unresolved blocker.
+
+## Parallel work
+
+- Use at most five subagents. Give each an explicit scope, limits and expected output. Keep non-writers read-only.
+- Default to two writers for independent changes. Allow a third only if all three changes can be tested independently. The three-writer limit includes the lead when editing.
+- Use one writer for small edits, dependent changes and critical work on payments, smart contracts or authentication.
+- Before parallel edits, agree on shared APIs and data formats. Assign each file, including tests, to one writer. If scopes overlap or a dependency emerges, pause the affected writers and have the lead reassign or sequence the work.
+- After writers finish, the lead alone integrates changes, runs final checks, stages files and commits.
 
 ## Permissions
 
