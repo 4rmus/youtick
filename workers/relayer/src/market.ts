@@ -313,7 +313,8 @@ export async function checkUploadKeyArgs(near: NearClient, input: {
 
 /** `add_device_args` in protocol order (protocol/youtick-market-v2 schema). */
 export const ADD_DEVICE_KEYS = ['ticket_id', 'session_public_key', 'certificate_sha256', 'device_epoch', 'expires_at_ms', 'signature'] as const;
-export type AddDeviceArgs = Record<(typeof ADD_DEVICE_KEYS)[number], string>;
+const REVOKE_DEVICE_KEYS = ['ticket_id', 'session_public_key', 'device_epoch', 'expires_at_ms', 'signature'] as const;
+export type DeviceArgs = Record<(typeof REVOKE_DEVICE_KEYS)[number], string> & { certificate_sha256?: string };
 
 /** Market V2 `MAX_TICKET_DEVICES`: a fourth device replaces the oldest. */
 const MAX_TICKET_DEVICES = 3;
@@ -351,17 +352,21 @@ export function isCanonicalEd25519(value: string): boolean {
     }
 }
 
-/** The six string arguments in protocol order, nothing else. */
-export function parseAddDeviceArgs(value: unknown): AddDeviceArgs {
-    if (!exactStrings(value, [...ADD_DEVICE_KEYS])) throw new Error('invalid_request');
-    return Object.fromEntries(ADD_DEVICE_KEYS.map((key) => [key, value[key]])) as AddDeviceArgs;
+/** The route fixes the signed action and its exact protocol fields. */
+export function parseDeviceArgs(value: unknown, revoke: boolean): DeviceArgs {
+    const keys = revoke ? REVOKE_DEVICE_KEYS : ADD_DEVICE_KEYS;
+    if (!exactStrings(value, [...keys])) throw new Error('invalid_request');
+    return Object.fromEntries(keys.map((key) => [key, value[key]])) as DeviceArgs;
 }
 
 /**
  * The record key of one device link. The signature is left out (protocol rule 3: no deduplication by
  * signature bytes), so a second encoding of the same signature cannot start a second transaction.
  */
-export function deviceRequestId(args: AddDeviceArgs): Promise<string> {
+export function deviceRequestId(args: DeviceArgs): Promise<string> {
+    if (args.certificate_sha256 === undefined) {
+        return sha256Hex(['revoke_device', args.ticket_id, args.session_public_key, args.device_epoch, args.expires_at_ms].join('|'));
+    }
     return sha256Hex(['device', args.ticket_id, args.session_public_key, args.certificate_sha256, args.device_epoch, args.expires_at_ms].join('|'));
 }
 
@@ -384,11 +389,12 @@ export function ticketDevices(ticket: unknown): DeviceView[] {
  * transaction is needed; `renewal` means it is linked but expires within seven days; `evicts` is
  * the device a fourth link would replace.
  */
-export async function checkAddDeviceArgs(near: NearClient, input: {
-    marketContractId: string; args: AddDeviceArgs; nowMs: number;
-}): Promise<{ listed: boolean; renewal: boolean; evicts: string | null }> {
+export async function checkDeviceArgs(near: NearClient, input: {
+    marketContractId: string; args: DeviceArgs; nowMs: number;
+}): Promise<{ listed: boolean; removed?: boolean; renewal: boolean; evicts: string | null }> {
     const { args, nowMs } = input;
-    if (!HEX64.test(args.ticket_id) || !HEX64.test(args.certificate_sha256) || !SESSION_KEY.test(args.session_public_key)
+    const cert = args.certificate_sha256;
+    if (!HEX64.test(args.ticket_id) || (cert !== undefined && (!HEX64.test(cert) || !SESSION_KEY.test(args.session_public_key)))
         || !U32.test(args.device_epoch) || Number(args.device_epoch) > 0xffff_ffff || !BASE64_SIGNATURE.test(args.signature)) {
         throw new Error('device_invalid');
     }
@@ -402,20 +408,25 @@ export async function checkAddDeviceArgs(near: NearClient, input: {
         throw new Error('rpc_unavailable');
     }
     const devices = ticketDevices(ticket);
-    if (!PLAYABLE_STATUSES.has(ticket.status as string)) throw new Error('ticket_not_playable');
     const ticketKey = ed25519Key(ticket.ticket_public_key, 'device_invalid');
     if (await sha256Hex(ticketKey) !== args.ticket_id) throw new Error('device_invalid');
+    const message = signedLines([
+        TICKET_SIGNATURE_DOMAIN, networkOf(input.marketContractId), input.marketContractId, cert === undefined ? 'revoke_device' : 'add_device',
+        args.ticket_id, args.expires_at_ms, args.session_public_key, ...(cert === undefined ? [] : [cert]), args.device_epoch,
+    ], 'device_invalid');
+    if (!await verifyEd25519(args.signature, message, ticketKey)) throw new Error('device_invalid');
+    if (cert === undefined) {
+        // A repeated removal must not consume gas or advance the epoch a second time.
+        const removed = !devices.some(device => device.session_public_key === args.session_public_key);
+        if (!removed && Number(args.device_epoch) !== ticket.device_epoch) throw new Error('device_epoch_stale');
+        return { removed, listed: false, renewal: false, evicts: null };
+    }
+    if (!PLAYABLE_STATUSES.has(ticket.status as string)) throw new Error('ticket_not_playable');
     const publication = await near.view<{ publication_id?: unknown; availability?: unknown } | null>(
         input.marketContractId, 'get_publication', { publication_id: ticket.publication_id });
     if (!publication || publication.publication_id !== ticket.publication_id || publication.availability === 'TAKEDOWN') {
         throw new Error('publication_unavailable');
     }
-    const message = signedLines([
-        TICKET_SIGNATURE_DOMAIN, networkOf(input.marketContractId), input.marketContractId, 'add_device', args.ticket_id, args.expires_at_ms,
-        args.session_public_key, args.certificate_sha256, args.device_epoch,
-    ], 'device_invalid');
-    if (!await verifyEd25519(args.signature, message, ticketKey)) throw new Error('device_invalid');
-
     // Checked before the epoch: a holder retrying a link that already landed (and evicted a device,
     // which moves the epoch) gets "listed", not a request to sign again.
     const active = devices.filter((device) => Number(device.expires_at_ms) > nowMs);

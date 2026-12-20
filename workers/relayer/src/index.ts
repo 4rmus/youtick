@@ -4,13 +4,13 @@
 // - pays invite credits (single-use codes, one per identity) and records invited creators,
 // - relays NEAR Auth ticket purchases signed through fast-auth (roadmap E7b),
 // - relays NEAR Auth upload fee payments and upload-key replacements for invited creators (roadmap E5b),
-// - submits `add_device` signed by a ticket key, so a viewer links or renews a playback device with no
+// - submits ticket-signed device links, renewals and removals with no
 //   NEAR transaction of their own (decision O12).
 // It never sees ticket keys or CKD secrets; the CKD response is encrypted to the browser's key.
 import { relayerConfig, relayerControlId, type Env, type RelayerConfig } from './env';
 import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity } from './jwt';
 import { createNearClient, fastAuthAccount, fastAuthKey, type NearClient } from './near';
-import { checkAddDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUploadMessage, deviceRequestId, parseAddDeviceArgs } from './market';
+import { checkDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUploadMessage, deviceRequestId, parseDeviceArgs } from './market';
 import { MAX_DELEGATE_TTL_BLOCKS, NONCE_RANGE_MULTIPLIER, parsePurchaseFields, purchaseDelegate, sameBytes } from './purchase';
 import { parseUploadFields, parseUploadKeyFields, uploadDelegate, uploadKeyDelegate } from './upload';
 
@@ -301,14 +301,15 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             }
             return forward(env, '/purchase/status', { purchaseId: body.purchase_id }, cors);
         }
-        if (url.pathname === '/v1/devices') {
-            // No token: the ticket key's `add_device` signature is the proof of ownership, checked here
+        if (url.pathname === '/v1/devices' || url.pathname === '/v1/devices/revoke') {
+            // No token: the action-specific ticket signature is the proof of ownership, checked here
             // and again by the Market. The relayer learns the ticket id, never the holder's account.
             if (!config.devices) return json({ error: 'devices_disabled' }, 503, cors);
-            const args = parseAddDeviceArgs(body);
-            const check = await checkAddDeviceArgs(near, { marketContractId: config.marketContractId, args, nowMs: (deps.now ?? Date.now)() });
-            if (check.listed) return json({ deviceRequestId: await deviceRequestId(args), state: 'listed', txHash: null }, 200, cors);
-            return forward(env, '/device', { args, evicts: check.evicts, renewal: check.renewal }, cors);
+            const revoke = url.pathname === '/v1/devices/revoke';
+            const args = parseDeviceArgs(body, revoke);
+            const check = await checkDeviceArgs(near, { marketContractId: config.marketContractId, args, nowMs: (deps.now ?? Date.now)() });
+            if (check.listed || check.removed) return json({ deviceRequestId: await deviceRequestId(args), state: check.removed ? 'removed' : 'listed', txHash: null }, 200, cors);
+            return forward(env, revoke ? '/device/revoke' : '/device', { args, evicts: check.evicts, renewal: check.renewal }, cors);
         }
         if (url.pathname === '/v1/devices/status') {
             if (!config.devices) return json({ error: 'devices_disabled' }, 503, cors);
