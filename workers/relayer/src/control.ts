@@ -6,8 +6,8 @@ import type { Env } from './env';
 import { relayerConfig, relayerControlId, type RelayerConfig } from './env';
 import { createNearClient, type NearClient, type TxOutcome } from './near';
 import {
-    checkAddDeviceArgs, deviceRequestId, isCanonicalEd25519, parseAddDeviceArgs, purchaseExpiresAtMs, ticketDevices, uploadExpiresAtMs,
-    type AddDeviceArgs,
+    checkDeviceArgs, deviceRequestId, isCanonicalEd25519, parseDeviceArgs, purchaseExpiresAtMs, ticketDevices, uploadExpiresAtMs,
+    type DeviceArgs,
 } from './market';
 import { parsePurchaseFields, purchaseDelegate, sameBytes, type PurchaseFields } from './purchase';
 import { parseUploadFields, parseUploadKeyFields, uploadDelegate, uploadKeyDelegate, type UploadFields, type UploadKeyFields } from './upload';
@@ -18,8 +18,8 @@ const FT_TRANSFER_GAS = 30_000_000_000_000n;
 /** fast-auth `sign` forwards to the MPC network; the spike used the full 300 TGas and 1 yocto. */
 const FAST_AUTH_SIGN_GAS = 300_000_000_000_000n;
 const ONE_YOCTO = 1n;
-/** `add_device`, the relayer's one direct Market call. 1 to 2 devices used under 10 TGas in the sandbox; the eviction case is unmeasured. */
-const ADD_DEVICE_GAS = 30_000_000_000_000n;
+/** Fixed gas for ticket-signed device calls to Market V2. */
+const DEVICE_GAS = 30_000_000_000_000n;
 /** A device listed with `authorized_at_ms` this close to the request (block time vs. this clock) counts as its effect. */
 const DEVICE_EFFECT_SLACK_MS = 5 * 60 * 1000;
 /** Before this, an unconfirmed transaction is simply still in flight. */
@@ -81,14 +81,14 @@ interface PurchaseRecord {
 }
 
 /**
- * One device link (`add_device` signed by the ticket key), keyed by `deviceRequestId`. The relayer
+ * One device action signed by the ticket key, keyed by `deviceRequestId`. The relayer
  * learns no account: only the ticket id and the device's public key and certificate hash.
  */
 interface DeviceRecord {
     /** `listed`: the transaction failed, but the ticket lists the device anyway (another request linked it). */
-    state: 'submitting' | 'submitted' | 'listed' | 'failed';
+    state: 'submitting' | 'submitted' | 'listed' | 'removed' | 'failed';
     ticketId: string;
-    args: AddDeviceArgs;
+    args: DeviceArgs;
     /** The device this link replaces, as the pre-check read it. */
     evicts: string | null;
     /** The device was already linked; renewals are not charged against the daily limit. */
@@ -101,7 +101,7 @@ interface DeviceRecord {
 
 /** What the pre-check reports again after an `add_device` transaction failed on chain. */
 const DEVICE_FAILURES = new Set(['device_invalid', 'ticket_not_found', 'ticket_not_playable', 'publication_unavailable',
-    'device_epoch_stale', 'signature_expired', 'storage_unavailable']);
+    'device_epoch_stale', 'eviction_not_confirmed', 'signature_expired', 'storage_unavailable']);
 
 interface IdentityRecord {
     accountId: string;
@@ -198,7 +198,8 @@ export class RelayerControl {
                 case '/upload': return await this.relayDelegate(config, body, 'upload');
                 case '/upload-key': return await this.relayDelegate(config, body, 'upload_key');
                 case '/upload/status': return await this.advancePurchase(config, requireHex64(body.uploadId), 'upload');
-                case '/device': return await this.linkDevice(config, body);
+                case '/device':
+                case '/device/revoke': return await this.linkDevice(config, body, path === '/device/revoke');
                 case '/device/status': return await this.advanceDevice(config, requireHex64(body.deviceRequestId));
                 default: return json({ error: 'not_found' }, 404);
             }
@@ -210,9 +211,9 @@ export class RelayerControl {
                 tx_needs_review: 503, mutations_disabled: 503, relayer_key_invalid: 503, rpc_unavailable: 503,
                 payload_conflict: 409, invalid_request: 400, purchase_not_found: 404, approval_rejected: 409,
                 approval_expired: 409, relay_failed: 502, signature_expired: 409, upload_not_found: 404, upload_key_expired: 409,
-                devices_disabled: 503, device_request_not_found: 404, ticket_limit_reached: 429, device_add_failed: 502,
+                devices_disabled: 503, device_request_not_found: 404, ticket_limit_reached: 429, device_add_failed: 502, device_revoke_failed: 502,
                 device_invalid: 400, ticket_not_found: 404, ticket_not_playable: 409, publication_unavailable: 409,
-                device_epoch_stale: 409, storage_unavailable: 503,
+                device_epoch_stale: 409, eviction_not_confirmed: 409, storage_unavailable: 503,
             };
             if (known[code]) return json({ error: code }, known[code]);
             // The object only reads the relayer's own access key.
@@ -577,10 +578,10 @@ export class RelayerControl {
      * limits in the same storage transaction, so a repeated or concurrent request of the same link
      * is charged once and submits one transaction.
      */
-    private async linkDevice(config: RelayerConfig, body: Record<string, unknown>): Promise<Response> {
+    private async linkDevice(config: RelayerConfig, body: Record<string, unknown>, revoke: boolean): Promise<Response> {
         const limits = config.devices;
         if (!limits) throw new Error('devices_disabled');
-        const args = parseAddDeviceArgs(body.args);
+        const args = parseDeviceArgs(body.args, revoke);
         const { evicts, renewal } = body;
         // `evicts` comes from the chain, where a key added outside the web app may be shorter than the Bridge plays.
         if ((evicts !== null && (typeof evicts !== 'string' || !isCanonicalEd25519(evicts))) || typeof renewal !== 'boolean') {
@@ -607,34 +608,40 @@ export class RelayerControl {
     }
 
     /**
-     * Sends `add_device` from the relayer account through the outbox, or reads the result. Recovery
-     * `check`: a transaction the chain does not know is signed again only while the ticket does not
-     * list the device as linked since this request.
+     * Submits a device action through the outbox. A missing removal is never signed again.
+     * Its effect requires both a newer epoch and the absence of the selected device.
      */
     private async advanceDevice(config: RelayerConfig, id: string): Promise<Response> {
         // No `config.devices` check: a link already recorded still settles after the limits are removed.
         const record = await this.state.storage.get<DeviceRecord>(`device:${id}`);
         if (!record) throw new Error('device_request_not_found');
         if (record.state === 'failed') throw new Error(record.error ?? 'device_add_failed');
-        if (record.state === 'submitted' || record.state === 'listed') return RelayerControl.deviceReply(id, record);
+        if (record.state === 'submitted' || record.state === 'listed' || record.state === 'removed') return RelayerControl.deviceReply(id, record);
         const txKey = `tx:device:${id}`;
         // A send after the signature expired would only fail on chain: never the first, never a new signature.
         const signable = () => Number(record.args.expires_at_ms) > this.now() + RELAY_EXPIRY_MARGIN_MS;
         if (!await this.state.storage.get(txKey) && !signable()) return this.failDevice(id, 'signature_expired');
+        const revoke = record.args.certificate_sha256 === undefined;
         const effectDone = async () => {
-            const ticket = await this.near.view<unknown>(config.marketContractId, 'get_ticket', { ticket_id: record.ticketId });
+            const ticket = await this.near.view<{ ticket_id: string; device_epoch: number } | null>(config.marketContractId, 'get_ticket', { ticket_id: record.ticketId });
+            if (revoke) {
+                return ticket?.ticket_id === record.ticketId && Number.isSafeInteger(ticket.device_epoch)
+                    && ticket.device_epoch > Number(record.args.device_epoch)
+                    && !ticketDevices(ticket).some(device => device.session_public_key === record.args.session_public_key);
+            }
             return ticket !== null && ticketDevices(ticket).some((device) => device.session_public_key === record.args.session_public_key
                 && Number(device.authorized_at_ms) >= record.createdAtMs - DEVICE_EFFECT_SLACK_MS);
         };
         let done: { done: boolean };
         try {
             done = await this.submit(config, txKey, config.marketContractId, `device|${id}|${JSON.stringify(record.args)}`,
-                () => [addDeviceAction(record.args)], { recovery: 'check', effectDone, canResign: signable });
+                () => [deviceAction(record.args)], { recovery: 'check', effectDone, canResign: () => !revoke && signable() });
         } catch (error) {
             if (!(error instanceof Error) || error.message !== 'tx_failed') throw error;
             // The chain gives no reason; the pre-check, run again, usually names it (a moved epoch, a refund).
+            if (revoke && await effectDone()) return this.confirmDeviceState(id, 'removed');
             const reason = await this.deviceFailure(config, record);
-            return reason === 'listed' ? this.listDevice(id) : this.failDevice(id, reason);
+            return reason === 'listed' ? this.confirmDeviceState(id, 'listed') : this.failDevice(id, reason);
         }
         const tx = await this.state.storage.get<TxRecord>(txKey);
         if (!done.done) return json({ deviceRequestId: id, state: 'pending', txHash: tx?.txHash ?? null }, 202);
@@ -652,7 +659,7 @@ export class RelayerControl {
 
     private static deviceReply(id: string, record: DeviceRecord): Response {
         return json({
-            deviceRequestId: id, state: record.state === 'listed' ? 'listed' : 'submitted', txHash: record.txHash,
+            deviceRequestId: id, state: record.state, txHash: record.txHash,
             ...(record.evicts ? { evicts_session_public_key: record.evicts } : {}),
         });
     }
@@ -660,19 +667,19 @@ export class RelayerControl {
     /** The pre-check's reason for a failed transaction; `listed` when the device got linked by another request. */
     private async deviceFailure(config: RelayerConfig, record: DeviceRecord): Promise<string> {
         try {
-            const check = await checkAddDeviceArgs(this.near, { marketContractId: config.marketContractId, args: record.args, nowMs: this.now() });
+            const check = await checkDeviceArgs(this.near, { marketContractId: config.marketContractId, args: record.args, nowMs: this.now() });
             if (check.listed) return 'listed';
         } catch (error) {
             if (error instanceof Error && DEVICE_FAILURES.has(error.message)) return error.message;
         }
-        return 'device_add_failed';
+        return record.args.certificate_sha256 === undefined ? 'device_revoke_failed' : 'device_add_failed';
     }
 
-    private async listDevice(id: string): Promise<Response> {
+    private async confirmDeviceState(id: string, state: 'listed' | 'removed'): Promise<Response> {
         const current = await this.state.storage.transaction(async (txn) => {
             const record = await txn.get<DeviceRecord>(`device:${id}`);
             if (!record || record.state !== 'submitting') return record;
-            const listed: DeviceRecord = { ...record, state: 'listed', txHash: null, evicts: null, updatedAtMs: this.now() };
+            const listed: DeviceRecord = { ...record, state, txHash: null, evicts: null, updatedAtMs: this.now() };
             await txn.put(`device:${id}`, listed);
             return listed;
         });
@@ -690,7 +697,7 @@ export class RelayerControl {
             return failed;
         });
         // Another request may have finished it meanwhile.
-        if (current?.state === 'submitted' || current?.state === 'listed') return RelayerControl.deviceReply(id, current);
+        if (current?.state === 'submitted' || current?.state === 'listed' || current?.state === 'removed') return RelayerControl.deviceReply(id, current);
         throw new Error(current?.error ?? error);
     }
 
@@ -901,9 +908,9 @@ export class RelayerControl {
     }
 }
 
-/** The only Market call the relayer signs itself: `add_device` with no deposit. */
-function addDeviceAction(args: AddDeviceArgs): Action {
-    return actions.functionCall('add_device', { ...args }, ADD_DEVICE_GAS, 0n);
+/** Never accept a caller-provided method name or deposit. */
+function deviceAction(args: DeviceArgs): Action {
+    return actions.functionCall(args.certificate_sha256 === undefined ? 'revoke_device' : 'add_device', { ...args }, DEVICE_GAS, 0n);
 }
 
 /** Drops the parse helpers' extra lookup fields so the stored record holds the relayed fields only. */

@@ -13,9 +13,10 @@ import type { TicketKey } from '@/lib/ticket-keys/keys';
 import { displayPrice } from '@/lib/v2/ticket-offer';
 import { watermarkCode } from '@/lib/v2/watermark';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
-import { DEVICE_LINK_ENABLED, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
-import { findOwnedTickets, playableStatus, readTicket, ticketPublications, ticketScanView, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
+import { DEVICE_LINK_ENABLED, DeviceLinkError, devicePlan, linkDevice, type DevicePlan } from '@/lib/v2/devices';
+import { deviceIsListed, findOwnedTickets, playableStatus, readTicket, ticketPublications, ticketScanView, type MarketTicket, type TicketStatus } from '@/lib/v2/tickets';
 import { DeviceLink } from './DeviceLink';
+import { LinkedDevices } from './LinkedDevices';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
 import { ScreeningCover, screeningTitle } from './ScreeningCover';
@@ -93,12 +94,19 @@ export function TicketDeviceArea(props: {
 }
 
 export function MyTickets() {
+    const { session } = useNearAuthV2();
+    return <TicketLibrary key={session.status === 'signed_in' ? session.accountId : null} />;
+}
+
+function TicketLibrary() {
     const { turkish } = useBrowserLanguages();
     const title = turkish ? 'Biletlerim' : 'My tickets';
     const { config, session, view, pendingGates, unlockGate, signOut } = useNearAuthV2();
     const [device, setDevice] = useState<DeviceKey | null>(null);
     const [deviceError, setDeviceError] = useState(false);
     const [open, setOpen] = useState<string | null>(null);
+    const renewal = useRef<AbortController | null>(null);
+    useEffect(() => () => renewal.current?.abort(), []);
     const [renewing, setRenewing] = useState<string | null>(null);
     const [renewFailed, setRenewFailed] = useState<string | null>(null);
     const signedIn = session.status === 'signed_in';
@@ -163,7 +171,9 @@ export function MyTickets() {
                 client.setQueryData<typeof library>(queryKey, current => current && current === library ? {
                     ...current, tickets: current.tickets.map(item => item === entry ? { ...item, ticket: next } : item),
                 } : undefined);
-                if (!playableStatus(next.status)) setOpen(id => id === next.ticket_id ? null : id);
+                if (!playableStatus(next.status) || (device && !deviceIsListed(next, device.sessionPublicKey, Date.now()))) {
+                    setOpen(id => id === next.ticket_id ? null : id);
+                }
             } catch (error) {
                 // A failed read is not a refund. The Bridge still enforces token expiry and renewal.
                 retryAfter = Date.now() + (error instanceof Error && error.message === 'near_view_http_429' ? 10000 : 4000);
@@ -183,7 +193,7 @@ export function MyTickets() {
             clearInterval(timer);
             document.removeEventListener('visibilitychange', resume);
         };
-    }, [client, config.marketContractId, open, queryKey, signedIn, tickets.data, view]);
+    }, [client, config.marketContractId, device, open, queryKey, signedIn, tickets.data, view]);
 
     /**
      * Watch. A device in its last seven days is renewed first, silently: no confirmation, because a
@@ -194,17 +204,28 @@ export function MyTickets() {
             setOpen(ticketId);
             return;
         }
+        if (renewal.current) return;
+        const controller = new AbortController();
+        renewal.current = controller;
         setRenewing(ticketId);
         setRenewFailed(null);
         try {
-            await linkDevice({ config, ticketKey: key, device, deps: { view } });
+            await linkDevice({ config, ticketKey: key, device, deps: { view }, renewOnly: true, signal: controller.signal });
+            if (controller.signal.aborted) return;
             await tickets.refetch();
-        } catch {
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            if (error instanceof DeviceLinkError && ['device_removed', 'ticket_not_playable', 'ticket_not_found'].includes(error.message)) {
+                setOpen(null);
+                await tickets.refetch();
+                return;
+            }
             setRenewFailed(ticketId);
         } finally {
+            renewal.current = null;
             setRenewing(null);
-            setOpen(ticketId);
         }
+        setOpen(ticketId);
     }
 
     if (!signedIn) {
@@ -257,6 +278,16 @@ export function MyTickets() {
                 </p>}
             </div>)}
         </Card>}
+        {DEVICE_LINK_ENABLED && device && tickets.data && !tickets.isError && !pendingGates.length &&
+            <LinkedDevices tickets={tickets.data.tickets} current={device.sessionPublicKey} tr={turkish}
+                updatedAt={tickets.dataUpdatedAt} refresh={async () => {
+                    const result = await tickets.refetch({ throwOnError: true });
+                    if (!result.data) throw new Error('tickets_unavailable');
+                    if (!result.data.tickets.some(({ ticket }) => ticket.ticket_id === open && deviceIsListed(ticket, device.sessionPublicKey, Date.now()))) {
+                        setOpen(null);
+                    }
+                    return result.data.tickets;
+                }} />}
         {tickets.data?.tickets.map(({ key, ticket }) => {
             const plan = device ? devicePlan(ticket, device.sessionPublicKey, tickets.dataUpdatedAt) : null;
             const item = tickets.data.publications.get(ticket.publication_id);
@@ -265,7 +296,7 @@ export function MyTickets() {
             const playable = playableStatus(ticket.status) && !takenDown;
             const showingPlayer = playable && plan && plan.kind !== 'link' && open === ticket.ticket_id;
             const name = screeningTitle(item, ticket.publication_id, turkish);
-            return <Card key={ticket.ticket_id} className="space-y-4 rounded-2xl p-4 sm:p-5">
+            return <Card key={ticket.ticket_id} className="space-y-4 overflow-clip rounded-2xl p-4 sm:p-5">
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
                     {!showingPlayer && <div className="relative aspect-video w-full overflow-hidden rounded-xl sm:w-52"><ScreeningCover item={item} /></div>}
                     <div className="min-w-0 flex-1 basis-36">

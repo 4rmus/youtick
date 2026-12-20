@@ -97,9 +97,13 @@ What each value does:
   tus origin; it needs a Bridge whose `/__health` reports `streamConfigured: true`, otherwise the
   upload stops before the fee. Leaving the profile unset disables new V2 upload payments.
   The V2 ticket player accepts only Stream responses on the configured customer host.
-- `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` shows "Watch on this device" and renews a device in
-  its last seven days. It needs a relayer deployed with `DAILY_DEVICE_LIMIT` and
-  `TICKET_DAILY_DEVICE_LIMIT`, which no environment has yet; leave it out until then.
+- `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` enables device linking, renewal and removal.
+  Keep it off until the Market refuses implicit eviction and the relayer supports
+  `/v1/devices/revoke` with both device limits set. Verify the Market first, then the
+  relayer, then the web client. Test two browsers with the same account and a separate
+  account on the same browser. Listing tickets must not link a device. Check cancellation,
+  partial removal, a full ticket and a refund during playback. A removed device may use
+  its current playback token until expiry. Signing out of the account is separate.
 - `NEXT_PUBLIC_V2_CARD_RAIL=sandbox` shows the test card option for localhost acceptance.
   Omit it when deploying with `card_path=off`. Before testing Studio, complete the
   [261215 card upload upgrade](v2-testnet-runbook.md#card-upload-upgrade-on-261215).
@@ -218,9 +222,8 @@ npm run check
 
 The tests use a decoded-transaction chain model and fake id_tokens (real RS256 verification is
 tested with generated keys). They are LOCAL_TEST only: no NEAR Auth, MPC, `ckd-gate` or USDC
-provider was called. The device-link tests (`/v1/devices`) replay the protocol `add_device`
-vectors against a chain model of the Market's `add_device` rules; the real gas use and the
-deployed Market are not exercised.
+provider was called. Device tests replay the `add_device` and `revoke_device` vectors
+against a chain model. Real gas usage and the deployed Market are not exercised.
 
 ## Payment service
 

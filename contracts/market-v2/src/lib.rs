@@ -2412,7 +2412,7 @@ impl Contract {
 
     /// Adds or renews a ticket device. The ticket key signs; anyone (normally the relayer)
     /// submits, so the viewer needs no NEAR transaction. At most three devices are active; a
-    /// fourth replaces the oldest. A signature for an older device epoch is rejected.
+    /// fourth requires a prior removal. A signature for an older device epoch is rejected.
     pub fn add_device(
         &mut self,
         ticket_id: String,
@@ -2441,24 +2441,11 @@ impl Contract {
         ticket.devices.retain(|device| {
             device.expires_at_ms.0 > now && device.session_public_key != session_public_key
         });
-        // Insertion order is authorization order; the oldest device is dropped first. Eviction
-        // advances the epoch like a revocation, so the evicted device's old signature cannot be
-        // replayed to bring it back.
-        if ticket.devices.len() == MAX_TICKET_DEVICES {
-            let evicted = ticket.devices.remove(0);
-            ticket.device_epoch = ticket
-                .device_epoch
-                .checked_add(1)
-                .expect("Device epoch overflow");
-            emit_market_v2_event(
-                "device_revoked",
-                near_sdk::serde_json::json!({
-                    "ticket_id": ticket_id,
-                    "session_public_key": evicted.session_public_key,
-                    "device_epoch": ticket.device_epoch.to_string(),
-                }),
-            );
-        }
+        // A concurrent link can fill the last slot after the viewer checks the list.
+        require!(
+            ticket.devices.len() < MAX_TICKET_DEVICES,
+            "Device limit reached"
+        );
         let device = TicketDevice {
             session_public_key,
             certificate_sha256,

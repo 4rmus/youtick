@@ -145,11 +145,20 @@ function ticketValue(ticketId: string, extra: Record<string, unknown> = {}) {
 }
 
 describe('V2 tickets', () => {
+    it('rejects a recovered ticket when the returned ownership key belongs to another ticket', async () => {
+        const first = ticketKey(root, 0);
+        const view = (async (_: string, __: string, args: Record<string, unknown>) => args.ticket_id === first.ticketId
+            ? ticketValue(first.ticketId, { ticket_public_key: ticketKey(root, 1).publicKey }) : null) as Parameters<typeof findOwnedTickets>[0];
+        await expect(findOwnedTickets(view, MARKET, [{ gateAccountId: 'gate.testnet', ckdKey: hexDecode(vectors.key_derivation.ckd_key_hex) }]))
+            .rejects.toThrow('invalid_ticket');
+    });
+
     it('finds tickets with the recovery scan through get_ticket on the V2 Market', async () => {
-        const owned = new Set([0, 2].map((index) => ticketKey(root, index).ticketId));
+        const owned = [0, 2].map((index) => ticketKey(root, index));
         const view = vi.fn(async (contractId: string, method: string, args: Record<string, unknown>) => {
             expect([contractId, method]).toEqual([MARKET, 'get_ticket']);
-            return owned.has(String(args.ticket_id)) ? ticketValue(String(args.ticket_id)) : null;
+            const match = owned.find(key => key.ticketId === args.ticket_id);
+            return match ? ticketValue(match.ticketId, { ticket_public_key: match.publicKey }) : null;
         }) as unknown as Parameters<typeof findOwnedTickets>[0];
         const result = await findOwnedTickets(view, MARKET, [{ gateAccountId: 'gate.testnet', ckdKey: hexDecode(vectors.key_derivation.ckd_key_hex) }]);
         expect(result.tickets.map(({ key }) => key.index)).toEqual([0, 2]);
@@ -163,11 +172,11 @@ describe('V2 tickets', () => {
     ] as const)('checks only playable tickets for this screening across unlocked gates (%s)', async (status, owned) => {
         const current = hexDecode(vectors.key_derivation.ckd_key_hex);
         const retired = new Uint8Array(32).fill(7);
-        const other = ticketKey(root, 0).ticketId;
-        const matching = ticketKey(deriveRootKey(retired), 2).ticketId;
+        const other = ticketKey(root, 0);
+        const matching = ticketKey(deriveRootKey(retired), 2);
         const view = vi.fn(async (_contract: string, _method: string, { ticket_id }: Record<string, string>) => {
-            if (ticket_id === other) return ticketValue(other, { publication_id: 'another' });
-            if (ticket_id === matching) return ticketValue(matching, { status });
+            if (ticket_id === other.ticketId) return ticketValue(other.ticketId, { ticket_public_key: other.publicKey, publication_id: 'another' });
+            if (ticket_id === matching.ticketId) return ticketValue(matching.ticketId, { ticket_public_key: matching.publicKey, status });
             return null;
         }) as unknown as Parameters<typeof findOwnedTickets>[0];
         const result = await checkoutTickets(view, MARKET, [
@@ -181,12 +190,14 @@ describe('V2 tickets', () => {
         const retired = new Uint8Array(32).fill(7);
         const retiredRoot = deriveRootKey(retired);
         // Current gate: tickets 0 and 1. Retired gate: tickets 0, 1, 2 and 5.
-        const owned = new Set([
-            ...[0, 1].map((index) => ticketKey(root, index).ticketId),
-            ...[0, 1, 2, 5].map((index) => ticketKey(retiredRoot, index).ticketId),
-        ]);
-        const view = vi.fn(async (_contract: string, _method: string, args: Record<string, unknown>) =>
-            owned.has(String(args.ticket_id)) ? ticketValue(String(args.ticket_id)) : null) as unknown as Parameters<typeof findOwnedTickets>[0];
+        const owned = [
+            ...[0, 1].map((index) => ticketKey(root, index)),
+            ...[0, 1, 2, 5].map((index) => ticketKey(retiredRoot, index)),
+        ];
+        const view = vi.fn(async (_contract: string, _method: string, args: Record<string, unknown>) => {
+            const match = owned.find(key => key.ticketId === args.ticket_id);
+            return match ? ticketValue(match.ticketId, { ticket_public_key: match.publicKey }) : null;
+        }) as unknown as Parameters<typeof findOwnedTickets>[0];
         const result = await findOwnedTickets(view, MARKET, [
             { gateAccountId: 'new-gate.testnet', ckdKey: current },
             { gateAccountId: 'old-gate.testnet', ckdKey: retired },

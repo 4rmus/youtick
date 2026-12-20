@@ -7,9 +7,9 @@ import { NEAR_AUTH_PROVIDERS } from '@/lib/near-auth/config';
 import { deriveRootKey, ticketKey } from '@/lib/ticket-keys/keys';
 import type { V2Config } from '@/lib/v2/config';
 import type { DeviceKey } from '@/lib/v2/device-key';
-import { CONFIRM_DELAYS_MS, DEVICE_LINK_ENABLED, deviceLinkErrorMessage, deviceLinkFromEnv, devicePlan, linkDevice, RENEW_WITHIN_MS } from '@/lib/v2/devices';
+import { CONFIRM_DELAYS_MS, DEVICE_LINK_ENABLED, deviceLinkErrorMessage, deviceLinkFromEnv, devicePlan, linkDevice, revokeDevice, RENEW_WITHIN_MS } from '@/lib/v2/devices';
 import { parseTicket, type MarketTicket, type TicketDevice } from '@/lib/v2/tickets';
-import { DEVICE_LINK_HINT, DeviceLink, evictionNotice } from '@/components/v2/DeviceLink';
+import { DEVICE_LINK_HINT, DeviceLink } from '@/components/v2/DeviceLink';
 import { linkedUntilNotice, TicketDeviceArea, UNLINKED_DEVICE_NOTICE } from '@/components/v2/MyTickets';
 
 vi.unmock('near-api-js');
@@ -71,16 +71,16 @@ describe('device plan', () => {
         expect(devicePlan(ticket([fresh]), secondSession, NOW)).toEqual({ kind: 'watch', expiresAtMs: NOW + 29 * DAY });
         const expiring = device(secondSession, NOW - 23 * DAY - 1);
         expect(devicePlan(ticket([expiring]), secondSession, NOW)).toEqual({ kind: 'renew', expiresAtMs: NOW + 7 * DAY - 1 });
-        expect(devicePlan(ticket([device(secondSession, NOW - 30 * DAY)]), secondSession, NOW)).toEqual({ kind: 'link', evicts: null });
-        expect(devicePlan(ticket([fresh]), purchaseSession, NOW)).toEqual({ kind: 'link', evicts: null });
+        expect(devicePlan(ticket([device(secondSession, NOW - 30 * DAY)]), secondSession, NOW)).toEqual({ kind: 'link', full: false });
+        expect(devicePlan(ticket([fresh]), purchaseSession, NOW)).toEqual({ kind: 'link', full: false });
         expect(RENEW_WITHIN_MS).toBe(7 * DAY);
     });
 
-    it('names the oldest active device a fourth link replaces, ignoring expired ones', () => {
+    it('checks the device limit without counting expired sessions', () => {
         const [a, b, c] = ['ed25519:A', 'ed25519:B', 'ed25519:C'].map((session, index) => device(session, NOW - (3 - index) * DAY));
         const expired = device('ed25519:E', NOW - 31 * DAY);
-        expect(devicePlan(ticket([expired, a, b]), secondSession, NOW)).toEqual({ kind: 'link', evicts: null });
-        expect(devicePlan(ticket([expired, a, b, c]), secondSession, NOW)).toEqual({ kind: 'link', evicts: a });
+        expect(devicePlan(ticket([expired, a, b]), secondSession, NOW)).toEqual({ kind: 'link', full: false });
+        expect(devicePlan(ticket([expired, a, b, c]), secondSession, NOW)).toEqual({ kind: 'link', full: true });
         // A renewal never evicts: the device is already one of the three.
         expect(devicePlan(ticket([a, b, device(secondSession, NOW - 24 * DAY)]), secondSession, NOW).kind).toBe('renew');
     });
@@ -94,6 +94,38 @@ describe('device plan', () => {
 });
 
 describe('linkDevice', () => {
+    it('stops before signing if the account signs out while reading the device list', async () => {
+        const controller = new AbortController();
+        const { fetcher, calls } = relayer([]);
+        const view = async <T,>() => {
+            controller.abort();
+            return ticket([]) as T;
+        };
+        const sign = vi.fn(key.sign);
+        await expect(linkDevice({ config, ticketKey: { ...key, sign }, device: deviceKey(secondSession), signal: controller.signal,
+            deps: { view, fetch: fetcher, now: () => NOW } })).rejects.toMatchObject({ name: 'AbortError' });
+        expect(sign).not.toHaveBeenCalled();
+        expect(calls).toHaveLength(0);
+    });
+
+    it.each([false, true])('never silently re-links a removed device (stale epoch retry: %s)', async stale => {
+        const old = ticket([device(secondSession, NOW - 24 * DAY)]);
+        const removed = ticket([], 1);
+        const { fetcher, calls } = relayer([[409, { error: 'device_epoch_stale' }]]);
+        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession), renewOnly: true,
+            deps: { view: chain(stale ? [old, removed] : [removed]), fetch: fetcher, now: () => NOW } })).rejects.toThrow('device_removed');
+        expect(calls).toHaveLength(stale ? 1 : 0);
+    });
+
+    it('does not sign for a refunded ticket or a different owner', async () => {
+        const { fetcher, calls } = relayer([]);
+        for (const invalid of [{ status: 'refunded' as const }, { ticket_public_key: 'wrong' }]) {
+            await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+                deps: { view: chain([{ ...ticket([]), ...invalid }]), fetch: fetcher, now: () => NOW } })).rejects.toThrow('ticket_not_playable');
+        }
+        expect(calls).toEqual([]);
+    });
+
     it('signs the protocol add_device vector with the epoch read from the chain and confirms the link on chain', async () => {
         const { fetcher, calls } = relayer([[200, { deviceRequestId: ID, state: 'submitted', txHash: 'tx' }]]);
         const sleep = vi.fn(async () => undefined);
@@ -134,16 +166,12 @@ describe('linkDevice', () => {
         expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([3_000, 3_000, ...CONFIRM_DELAYS_MS.slice(1, 3)]);
     });
 
-    it('reads the ticket and signs once more when the epoch moved, but not twice', async () => {
-        const { fetcher, calls } = relayer([[409, { error: 'device_epoch_stale' }], [200, { deviceRequestId: ID, state: 'submitted' }]]);
+    it('requires a fresh click after a revocation instead of re-signing for the newer epoch', async () => {
+        const { fetcher, calls } = relayer([[409, { error: 'device_epoch_stale' }], [200, { state: 'submitted' }]]);
         const view = chain([ticket([]), ticket([], 1), ticket([device(secondSession, NOW)], 1)]);
-        await linkDevice({ config, ticketKey: key, device: deviceKey(secondSession), deps: { view, fetch: fetcher, sleep: async () => undefined, now: () => NOW } });
-        expect(calls.map((call) => call.body.device_epoch)).toEqual(['0', '1']);
-
-        const twice = relayer([[409, { error: 'device_epoch_stale' }], [409, { error: 'device_epoch_stale' }]]);
         await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
-            deps: { view: chain([ticket([])]), fetch: twice.fetcher, sleep: async () => undefined, now: () => NOW } })).rejects.toThrow('device_epoch_stale');
-        expect(twice.calls).toHaveLength(2);
+            deps: { view, fetch: fetcher, now: () => NOW } })).rejects.toThrow('device_epoch_stale');
+        expect(calls.map(call => call.body.device_epoch)).toEqual(['0']);
     });
 
     it('stops without signing again when the re-read shows the device already linked', async () => {
@@ -161,26 +189,12 @@ describe('linkDevice', () => {
             deps: { view: chain([edge]), fetch: fetcher, now: () => NOW + 2 * 60_000 } })).resolves.toEqual(edge);
     });
 
-    it('replaces only the device the viewer agreed to, as read just before signing', async () => {
-        const [a, b, c] = ['ed25519:A', 'ed25519:B', 'ed25519:C'].map((session, index) => device(session, NOW - (3 - index) * DAY));
-        const full = ticket([a, b, c]);
-        const linked = ticket([b, c, device(secondSession, NOW)], 1);
-        const run = (reads: MarketTicket[], allowEvict?: string | null) => {
-            const { fetcher, calls } = relayer([[200, { deviceRequestId: ID, state: 'submitted', evicts_session_public_key: 'ed25519:A' }]]);
-            return { calls, result: linkDevice({ config, ticketKey: key, device: deviceKey(secondSession), allowEvict,
-                deps: { view: chain(reads), fetch: fetcher, sleep: async () => undefined, now: () => NOW } }) };
-        };
-        // The page showed two devices, a third was linked since: nothing is signed without asking.
-        const unconfirmed = run([full]);
-        await expect(unconfirmed.result).rejects.toThrow('eviction_not_confirmed');
-        expect(unconfirmed.calls).toEqual([]);
-        // The viewer agreed to replace A, but A has expired since and a link would now replace B.
-        const changed = run([ticket([device('ed25519:A', NOW - 31 * DAY), b, c, device('ed25519:D', NOW)])], 'ed25519:A');
-        await expect(changed.result).rejects.toThrow('eviction_not_confirmed');
-        const agreed = run([full, linked], 'ed25519:A');
-        await expect(agreed.result).resolves.toEqual(linked);
-        expect(agreed.calls).toHaveLength(1);
-        expect(deviceLinkErrorMessage('eviction_not_confirmed')).toContain('changed');
+    it('requires explicit device removal when a fresh read finds a full ticket', async () => {
+        const full = ticket(['ed25519:A', 'ed25519:B', 'ed25519:C'].map(session => device(session, NOW)));
+        const { fetcher, calls } = relayer([]);
+        await expect(linkDevice({ config, ticketKey: key, device: deviceKey(secondSession),
+            deps: { view: chain([full]), fetch: fetcher, now: () => NOW } })).rejects.toThrow('eviction_not_confirmed');
+        expect(calls).toEqual([]);
     });
 
     it('reports relayer refusals, an unconfirmed link and an unknown ticket with fixed codes', async () => {
@@ -201,34 +215,57 @@ describe('linkDevice', () => {
     });
 });
 
+describe('revokeDevice', () => {
+    const before = ticket([device(purchaseSession, NOW - DAY), device(secondSession, NOW)]);
+    const removed = ticket([before.devices[0]], 1);
+    const run = (reads: MarketTicket[], fetcher: typeof fetch) => revokeDevice({
+        config, sessionPublicKey: secondSession, tickets: [{ key, ticket: before, gateAccountId: 'gate.testnet' }],
+        deps: { view: chain(reads), fetch: fetcher, sleep: async () => undefined, now: () => NOW },
+    });
+
+    it('uses the signed removal vector and verifies final absence after a pending response', async () => {
+        const { fetcher, calls } = relayer([[202, { deviceRequestId: ID }], [200, { state: 'submitted' }]]);
+        await run([before, before, removed], fetcher);
+        expect(calls).toEqual([
+            { url: RELAYER + '/v1/devices/revoke', body: vectors.calls.revoke_device_args },
+            { url: RELAYER + '/v1/devices/status', body: { device_request_id: ID } },
+        ]);
+    });
+
+    it('does not sign a replacement or claim success on a stale read', async () => {
+        const { fetcher, calls } = relayer([[200, { state: 'submitted' }]]);
+        await expect(run([{ ...before, device_epoch: 1 }], fetcher)).rejects.toThrow('device_epoch_stale');
+        expect(calls).toHaveLength(0);
+        await expect(run([before, ticket([], 0)], fetcher)).rejects.toThrow('device_removal_unconfirmed');
+        expect(calls).toHaveLength(1);
+    });
+});
+
 describe('device link UI', () => {
-    const plan = (evicts: TicketDevice | null) => ({ kind: 'link' as const, evicts });
-    const link = (initialPhase?: 'confirm', evicts: TicketDevice | null = null) => React.createElement(DeviceLink, {
-        config, view: chain([ticket([])]), ticketKey: key, device: deviceKey(secondSession), plan: plan(evicts), onLinked: () => undefined, initialPhase,
+    const plan = (full = false) => ({ kind: 'link' as const, full });
+    const link = (full = false) => React.createElement(DeviceLink, {
+        config, view: chain([ticket([])]), ticketKey: key, device: deviceKey(secondSession), plan: plan(full), onLinked: () => undefined,
     });
     const area = (props: Partial<React.ComponentProps<typeof TicketDeviceArea>>) => renderToStaticMarkup(React.createElement(TicketDeviceArea, {
         linkEnabled: true, plan: { kind: 'watch', expiresAtMs: NOW + 20 * DAY }, open: false, renewing: false, renewFailed: false,
-        onWatch: () => undefined, player: () => React.createElement('div', null, 'PLAYER'), link: (linkPlan) => link(undefined, linkPlan.evicts), ...props,
+        onWatch: () => undefined, player: () => React.createElement('div', null, 'PLAYER'), link: (linkPlan) => link(linkPlan.full), ...props,
     }));
 
     it('offers "Watch on this device" for an unlinked device, with no payment or approval', () => {
-        const html = area({ plan: plan(null) });
+        const html = area({ plan: plan() });
         expect(html).toContain('Watch on this device');
         expect(html).toContain(DEVICE_LINK_HINT);
         expect(DEVICE_LINK_HINT).toMatch(/No payment and nothing to approve.*up to 3 devices.*30 days/);
         expect(html).not.toContain('>Watch<');
     });
 
-    it('keeps device actions, confirmation, dates and renewal guidance in Turkish', () => {
-        const oldest = device('ed25519:A', NOW - 3 * DAY);
+    it('keeps device actions, limits and renewal guidance in Turkish', () => {
         const idle = renderToStaticMarkup(React.cloneElement(link(), { tr: true }));
         expect(idle).toContain('Bu cihazda izle');
         expect(idle).toContain('30 gün');
-        const confirmation = renderToStaticMarkup(React.cloneElement(link('confirm', oldest), { tr: true }));
-        expect(confirmation).toContain('Bu cihazı bağla');
-        expect(confirmation).toContain('Vazgeç');
-        expect(confirmation).toContain(new Date(Number(oldest.authorized_at_ms)).toLocaleDateString('tr-TR'));
-        expect(confirmation).not.toMatch(/Link this device|Cancel/);
+        const full = renderToStaticMarkup(React.cloneElement(link(true), { tr: true }));
+        expect(full).toContain('Bağlı cihazlar');
+        expect(full).not.toContain('Bu cihazda izle');
         const linked = area({ turkish: true, plan: { kind: 'renew', expiresAtMs: NOW + 3 * DAY }, renewFailed: true });
         expect(linked).toContain('yenilenemedi');
         expect(linked).not.toMatch(/linked until|could not be renewed/);
@@ -236,15 +273,10 @@ describe('device link UI', () => {
         expect(deviceLinkErrorMessage('private-marker', true)).toBe('Cihaz bağlanamadı. Tekrar dene.');
     });
 
-    it('asks before a fourth device replaces the oldest one', () => {
-        const oldest = device('ed25519:A', NOW - 3 * DAY);
-        const html = renderToStaticMarkup(link('confirm', oldest));
-        expect(html).toContain(evictionNotice(oldest.authorized_at_ms));
-        expect(evictionNotice(oldest.authorized_at_ms)).toContain(new Date(NOW - 3 * DAY).toLocaleDateString());
-        expect(html).toContain('Link this device');
-        expect(html).toContain('Cancel');
-        // Without a device to replace there is nothing to confirm.
-        expect(renderToStaticMarkup(link('confirm'))).toContain('Watch on this device');
+    it('directs a fourth device to the list without offering single-ticket eviction', () => {
+        const html = renderToStaticMarkup(link(true));
+        expect(html).toContain('Linked devices');
+        expect(html).not.toContain('Watch on this device');
     });
 
     it('shows Watch with the link date for a listed device, and a note when a renewal failed', () => {
@@ -256,7 +288,7 @@ describe('device link UI', () => {
     });
 
     it('keeps the neutral notice and plain Watch while the flag is off', () => {
-        const unlinked = area({ linkEnabled: false, plan: plan(null) });
+        const unlinked = area({ linkEnabled: false, plan: plan() });
         expect(unlinked).toContain(UNLINKED_DEVICE_NOTICE);
         expect(unlinked).not.toContain('Watch on this device');
         const listed = area({ linkEnabled: false, plan: { kind: 'renew', expiresAtMs: NOW + DAY } });

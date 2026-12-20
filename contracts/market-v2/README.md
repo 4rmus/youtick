@@ -103,17 +103,16 @@ mind. youtick decides, so the creator share stays in escrow until the refund win
   — the ticket key signs, and anyone submits (normally the relayer), so the viewer sends no
   transaction.
   - At most 3 devices are active, each valid for 30 days. Re-adding a key renews it, and a
-    fourth device replaces the oldest.
+    fourth device is refused until one expires or is explicitly removed.
   - It works for purchased, watched, watched-in-escrow and released tickets. It fails for refunded or voided
     tickets and for taken-down publications.
 - **`revoke_device(...)`** — signed by the holder.
 - **`platform_revoke_device(ticket_id, session_public_key)`** — platform account only, for
   example when a leak is traced through the watermark.
-- **Device epoch.** Every revocation increments `device_epoch`, and so does every eviction of
-  the oldest device. Any `add_device` signature made for an older epoch is rejected, so a revoked
-  or evicted device cannot be restored with an old signature.
+- **Device epoch.** Every revocation increments `device_epoch`. Any `add_device` signature made
+  for an older epoch is rejected, so a revoked device cannot be restored with an old signature.
 - **Authoritative source.** `get_ticket` is the authoritative device list; events are not.
-  - Revocations and evictions emit `device_revoked`.
+  - Revocations emit `device_revoked`.
   - Expiry is implicit in `expires_at_ms`.
   - A completed refund clears all devices together with `ticket_refunded`.
   - Devices stay on taken-down publications.

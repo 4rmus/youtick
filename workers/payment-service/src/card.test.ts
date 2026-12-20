@@ -642,6 +642,63 @@ describe('creator card uploads', () => {
         price_usdc: '9000000', expected_source_bytes: '10500000000', profile_config_sha256: STREAM_PROFILE.profile_config_sha256,
     };
 
+    it.each(['rate limit', 'node error', 'timeout', 'network'])('recovers a temporary upload fee read (%s) before opening exactly one order', async failure => {
+        const h = harness();
+        const upload = { ...body, title: 'YouTick · Kartlı yükleme testi · 20 Aralık', expected_source_bytes: '105407442' };
+        const reads: string[] = [];
+        h.deps.view = rpcView('https://rpc.example', async (_, init) => {
+            reads.push(String(init?.body));
+            if (reads.length === 1) {
+                if (failure === 'rate limit') return new Response(null, { status: 429 });
+                if (failure === 'timeout') throw new DOMException('Timed out', 'TimeoutError');
+                if (failure === 'network') throw new TypeError('fetch failed');
+                return Response.json({ error: { cause: { name: 'INTERNAL_ERROR' } } });
+            }
+            return Response.json({ result: { result: [...new TextEncoder().encode('"500"')] } });
+        });
+        const response = await h.call(path, { body: upload });
+        expect(response.status).toBe(201);
+        expect(reads).toHaveLength(2);
+        expect(reads[1]).toBe(reads[0]);
+        const { params } = JSON.parse(reads[0]);
+        expect(params).toMatchObject({ method_name: 'get_card_upload_fee', finality: 'final', account_id: MARKET });
+        const decoded = JSON.parse(Buffer.from(params.args_base64, 'base64').toString());
+        expect(decoded.request).toMatchObject({ title: upload.title, expected_source_bytes: '105407442', job_id: body.job_id });
+        expect(await response.json()).toMatchObject({ order_id: body.order_id, gross_minor: '500', title: upload.title });
+        expect(h.orders()).toBe(1);
+        expect((await h.db.prepare('SELECT order_id FROM card_orders').all()).results).toEqual([{ order_id: body.order_id }]);
+    });
+
+    it.each([['outage', 2], ['contract refusal', 1], ['invalid reply', 1]] as const)(
+        'stops on upload fee %s before creating any order', async (failure, attempts) => {
+            const h = harness();
+            let reads = 0;
+            h.deps.view = rpcView('https://rpc.example', async () => {
+                reads++;
+                if (failure === 'outage') return new Response(null, { status: 503 });
+                if (failure === 'contract refusal') return Response.json({ error: { cause: { name: 'CONTRACT_EXECUTION_ERROR' } } });
+                return Response.json({ result: { result: [256] } });
+            });
+            const response = await h.call(path, { body });
+            expect(response.status).toBe(503);
+            expect(await response.json()).toEqual({ error: 'rpc_unavailable' });
+            expect(reads).toBe(attempts);
+            expect(h.orders()).toBe(0);
+            expect(await h.db.prepare('SELECT order_id FROM card_orders').first()).toBeNull();
+        });
+
+    it('does not replay an upload order after the provider loses its response', async () => {
+        const h = harness();
+        const create = h.deps.cardProvider!.createOrder;
+        h.deps.cardProvider!.createOrder = async input => {
+            await create(input);
+            throw new Error('provider_unavailable');
+        };
+        expect((await h.call(path, { body })).status).toBe(503);
+        expect(h.orders()).toBe(1);
+        expect(await h.db.prepare('SELECT order_id FROM card_orders').first()).toBeNull();
+    });
+
     it('quotes the upload, recovers the same order, then issues and reverses once with no ticket', async () => {
         const h = harness();
         const chain = chainSigner(h);

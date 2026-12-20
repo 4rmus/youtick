@@ -3839,18 +3839,40 @@ fn relayed_add_device_keeps_three_devices_and_renews_existing_keys() {
     assert_eq!(event["data"][0]["device_epoch"], "0");
     add(&mut market, "devices", &id, &sessions[1], "0");
     assert_eq!(market.get_ticket(id.clone()).unwrap().devices.len(), 3);
-    // A fourth device replaces the oldest (the purchase device) and advances the epoch.
+    // A concurrent link can fill the last slot before this one lands. Never evict implicitly.
     let purchase_session = purchase.msg["device"]["session_public_key"]
         .as_str()
         .unwrap()
         .to_string();
-    add(&mut market, "devices", &id, &sessions[2], "0");
-    let logs = get_logs();
-    let evicted: serde_json::Value =
-        serde_json::from_str(logs[logs.len() - 2].strip_prefix("EVENT_JSON:").unwrap()).unwrap();
-    assert_eq!(evicted["event"], "device_revoked");
-    assert_eq!(evicted["data"][0]["session_public_key"], purchase_session);
-    assert_eq!(evicted["data"][0]["device_epoch"], "1");
+    must_fail(|| {
+        add(&mut market, "devices", &id, &sessions[2], "0");
+    });
+    let full = market.get_ticket(id.clone()).unwrap();
+    assert_eq!(full.device_epoch, 0);
+    assert_eq!(full.devices.len(), 3);
+    assert_eq!(full.devices[0].session_public_key, purchase_session);
+    let expires = (NOW_MS + 600_000).to_string();
+    market.revoke_device(
+        id.clone(),
+        purchase_session.clone(),
+        "0".into(),
+        expires.clone(),
+        device_signature(
+            "devices",
+            "revoke_device",
+            &id,
+            &expires,
+            &[&purchase_session, "0"],
+        ),
+    );
+    let revoked = governance_event();
+    assert_eq!(revoked["event"], "device_revoked");
+    assert_eq!(revoked["data"][0]["session_public_key"], purchase_session);
+    assert_eq!(revoked["data"][0]["device_epoch"], "1");
+    must_fail(|| {
+        add(&mut market, "devices", &id, &sessions[2], "0");
+    });
+    add(&mut market, "devices", &id, &sessions[2], "1");
     let ticket = market.get_ticket(id.clone()).unwrap();
     assert_eq!(ticket.device_epoch, 1);
     let devices: Vec<String> = ticket

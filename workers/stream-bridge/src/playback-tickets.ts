@@ -60,7 +60,7 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
         if ((publication as { availability?: unknown } | null)?.availability === 'TAKEDOWN') {
             console.warn(formatLog('takedown_playback_token_attempted', { protocol: 'MARKET_V2' }));
         }
-        const decision = decideTicketPlayback(ticket, publication, input.request, Date.now());
+        let decision = decideTicketPlayback(ticket, publication, input.request, Date.now());
         const profileConfigSha256 = publicationProfileHash(publication);
         if (!streamSupportsProfile(profileConfigSha256)
             || (publication as Record<string, unknown>).profile_id !== 'paid-media-v1') {
@@ -86,7 +86,18 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
             await verifyStatelessProviderPolicy(env, decision.playbackId, profileConfigSha256);
             playbackCachePut(providerCacheKey, true, Date.now() + PROVIDER_POLICY_CACHE_MS);
         }
+        // A refund, device removal or takedown can finalize while the operator or Stream responds.
+        if (markWatchedRequired || !providerCacheHit) {
+            const latest = await playbackViews(env, input.request.ticket_id);
+            const current = decideTicketPlayback(latest.ticket, latest.publication, input.request, Date.now());
+            if (latest.ticket.publication_id !== ticket.publication_id || current.playbackId !== decision.playbackId
+                || publicationProfileHash(latest.publication) !== profileConfigSha256
+                || (latest.publication as Record<string, unknown>).profile_id !== 'paid-media-v1') throw new Error('playback_denied');
+            if (current.kind === 'watch') throw new Error('playback_pending');
+            decision = current;
+        }
         const nowMs = Date.now();
+        if (Number(input.request.expires_at_ms) <= nowMs) throw new Error('control_request_expired');
         const deviceRemainingSeconds = Math.floor((decision.deviceExpiresAtMs - nowMs) / 1000);
         if (deviceRemainingSeconds < 1) throw new Error('playback_denied');
         const ttlSeconds = Math.min(PLAYBACK_V2_TTL_SECONDS, deviceRemainingSeconds);

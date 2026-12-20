@@ -251,9 +251,9 @@ time `issued_at_ms` (a link or renewal lasts 30 days from the block).
    timelocked roles can extend and revoke.
 6. **One device epoch per ticket.** The epoch starts at 0.
    - `add_device` must carry the current epoch.
-   - Every revocation (holder or platform) increments it, and so does the eviction of the oldest
-     device when a fourth is added. An unexpired `add_device` signature therefore cannot re-add a
-     revoked or evicted device.
+   - Every revocation (holder or platform) increments it. A signature from an older epoch
+     cannot restore a revoked device. When three active devices remain, the Market rejects
+     a different device until an explicit removal or expiry frees a slot.
 7. **Card tickets.** Each `payment_reference_hmac` may be used only once.
    - A `ticket_id` that already exists is rejected.
    - A crypto purchase on an existing `ticket_id` returns the full amount.
