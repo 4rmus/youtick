@@ -106,7 +106,11 @@ export function PayoutReview() {
         {!data ? <Button disabled={busy} onClick={() => void run()}><LockKeyhole />{tr ? 'Yetkili girişi' : 'Verify access'}</Button> : <>
             <section className="space-y-3">
                 <h2 className="text-xl font-semibold">{tr ? 'Kart hakedişleri' : 'Card balances'}</h2>
-                {!data.accounts.length && <p>{tr ? 'Bu sayfada hakediş yok.' : 'No balances on this page.'}</p>}
+                {!data.accounts.length && !data.unavailable?.length && <p>{tr ? 'Bu sayfada hakediş yok.' : 'No balances on this page.'}</p>}
+                {data.unavailable?.map(creator => <div key={creator} className="rounded-xl border border-amber-200/30 p-4 text-sm text-amber-200">
+                    <p>{tr ? 'Bakiye doğrulanamadı. Ödeme yapmadan önce bu hesabı incele.' : 'Balance unavailable. Review this account before paying.'}</p>
+                    <code className="break-all">{creator}</code>
+                </div>)}
                 {data.accounts.map(account => {
                     const { creator, currency, payable, pending, approval, review, offset } = account;
                     const blocked = (review && !payable) || (approval && approval.amount_minor > payable);

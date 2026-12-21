@@ -44,6 +44,33 @@ describe('creator card balances', () => {
     const approval = { creator, amount_minor: 300, currency: 'USD', approval_id: 'a'.repeat(32), confirmed: true };
     const receipt = { ...payout, ...approval };
 
+    it('isolates an oversized account without hiding other balances or receipt history', async () => {
+        const { db, sale, settle, pay } = setup();
+        await settle(await sale(1));
+        await pay({ amount_minor: 150 });
+        const large = 'b'.repeat(64);
+        await db.prepare(`WITH RECURSIVE numbers(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM numbers WHERE n<=10001)
+            INSERT INTO card_orders (order_id,provider,provider_order_id,payment_reference_hmac,publication_id,
+                creator_id,ticket_id,ticket_public_key,gross_minor,currency,status,created_at_ms,updated_at_ms)
+            SELECT printf('%032x',n), 'cleeng', 'offer-'||n, printf('%064x',n), 'film', ?, printf('%064x',n),
+                'synthetic', 500, 'USD', 'issued', 1, 1 FROM numbers`).bind(large).run();
+        expect(await payoutOverview(db, provider, '')).toMatchObject({
+            accounts: [{ creator, payable: 300 }], unavailable: [large], history: [{ receipt_ref: 'bank-1' }],
+        });
+    });
+
+    it('can page past named accounts without enabling payments for them', async () => {
+        const { db, sale, settle } = setup();
+        for (let i = 1; i <= 10; i++) await sale(i, 'USD', 25, 'artist-' + i + '.testnet');
+        const next = 'f'.repeat(64);
+        await settle(await sale(11, 'USD', 25, next));
+        const first = await payoutOverview(db, provider, '');
+        expect(first.next).toBe('artist-9.testnet');
+        expect((await payoutOverview(db, provider, first.next!)).accounts).toMatchObject([{ creator: next, payable: 450 }]);
+        expect(first.accounts).toHaveLength(0);
+        await expect(approvePayout(db, provider, { ...approval, creator: first.next }, now, reviewer)).rejects.toThrow('invalid_request');
+    });
+
     it('reserves a report ID for exactly one order, including concurrent imports and retries', async () => {
         const { db, sale, settle } = setup();
         await settle(await sale(1));

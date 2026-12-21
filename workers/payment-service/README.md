@@ -218,6 +218,10 @@ verifies a fresh identity proof scoped to the action, origins, market and page. 
 approvals before changing the reviewer. No operator token belongs in the browser. The old
 `CARD_PAYOUT_TOKEN` can only confirm an exact repeat of a legacy receipt.
 
+Named accounts, accounts with no supported charge currency and creators above the
+10,000-ticket report limit are listed for separate review without payment controls.
+Their presence does not block the other accounts or the receipt history.
+
 The report groups balances by creator and currency across all screenings. Only confirmed
 payments reduce payable credit. A full reversal removes the original share once. An uncovered
 amount appears as `offset` for review and reduces later credits in the same currency. A pending

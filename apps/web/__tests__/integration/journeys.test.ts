@@ -802,12 +802,14 @@ it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
                 { ...account, creator: 'df462018'.repeat(8), currency: 'EUR', pending: 1260, payable: 8900,
                     approval: { approval_id: 'e'.repeat(32), approved_at_ms: paid.approved_at_ms, amount_minor: 8900 } },
                 { ...account, creator: 'db9e1208'.repeat(8), currency: 'GBP', pending: 3320, payable: 0, offset: 840, review: true }],
-                history, next: null, moreHistory: false, outcome: action.kind === 'list' ? undefined : 'applied' } });
+                history, unavailable: ['artist.testnet'], next: null, moreHistory: false, outcome: action.kind === 'list' ? undefined : 'applied' } });
         });
         await open('/admin/payouts');
         await check(page.getByText('TEST-0001')).toHaveCount(0);
         await button(tr ? /Yetkili girişi/ : /Verify access/).click();
         await check(page.getByText('TEST-0001', { exact: true })).toBeVisible();
+        await check(page.getByText('artist.testnet', { exact: true })).toBeVisible();
+        await check(page.getByText(tr ? /Bakiye doğrulanamadı/ : /Balance unavailable/)).toBeVisible();
         await button(tr ? /Kilitle/ : /^Lock$/).click();
         await check(page.getByText('TEST-0001', { exact: true })).toHaveCount(0);
         await button(tr ? /Yetkili girişi/ : /Verify access/).click();

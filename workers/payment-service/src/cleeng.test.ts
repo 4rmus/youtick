@@ -492,7 +492,7 @@ describe('Cleeng adapter in the service', () => {
         const record = { ...approve, kind: 'record', receipt_ref: payment.receipt_ref, paid_at_ms: NOW } as const;
         const prepare = s.db.prepare.bind(s.db);
         const stub = vi.spyOn(s.db, 'prepare').mockImplementation(sql => {
-            if (sql.includes('SELECT DISTINCT creator_id')) throw new Error('refresh_unavailable');
+            if (sql.includes('GROUP BY creator_id ORDER BY creator_id')) throw new Error('refresh_unavailable');
             return prepare(sql);
         });
         expect(await (await review(record)).json()).toEqual({ outcome: 'applied', refreshRequired: true });

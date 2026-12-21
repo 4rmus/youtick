@@ -1,6 +1,7 @@
 import { cardCurrencies } from '../../../protocol/youtick-market-v2/card-earnings';
 import type { Approval, PayoutAccount, PayoutHistory, PayoutOverview } from '../../../protocol/youtick-market-v2/payout-review';
 import { readCardEarnings, ticketAccruals } from './card-earnings';
+import { ACCOUNT_ID } from './env';
 
 const reference = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 
@@ -114,15 +115,21 @@ export async function recordPayout(db: D1Database, provider: string, body: Recor
 }
 
 export async function payoutOverview(db: D1Database, provider: string, after: string, historyPage = 0): Promise<PayoutOverview> {
-    if ((after && !/^[a-f0-9]{64}$/.test(after)) || !Number.isSafeInteger(historyPage) || historyPage < 0 || historyPage > 1000000) {
+    if ((after && !ACCOUNT_ID.test(after)) || !Number.isSafeInteger(historyPage) || historyPage < 0 || historyPage > 1000000) {
         throw new Error('invalid_request');
     }
-    const creators = (await db.prepare(`SELECT DISTINCT creator_id FROM card_orders WHERE provider=? AND upload_request IS NULL
-        AND status IN ('issued','void_pending','voided') AND creator_id>? ORDER BY creator_id LIMIT 11`)
-        .bind(provider, after).all<{ creator_id: string }>()).results;
+    const creators = (await db.prepare(`SELECT creator_id, COUNT(*) AS tickets FROM card_orders WHERE provider=? AND upload_request IS NULL
+        AND status IN ('issued','void_pending','voided') AND creator_id>? GROUP BY creator_id ORDER BY creator_id LIMIT 11`)
+        .bind(provider, after).all<{ creator_id: string; tickets: number }>()).results;
     const accounts: PayoutAccount[] = [];
-    for (const { creator_id: creator } of creators.slice(0, 10)) {
-        const { balances } = await readCardEarnings(db, provider, creator);
+    const unavailable: string[] = [];
+    for (const { creator_id: creator, tickets } of creators.slice(0, 10)) {
+        const balances = tickets <= 10000 && /^[a-f0-9]{64}$/.test(creator)
+            ? (await readCardEarnings(db, provider, creator)).balances : [];
+        if (!balances.length) {
+            unavailable.push(creator);
+            continue;
+        }
         const active = (await db.prepare(`SELECT approval_id, currency, amount_minor, approved_at_ms FROM creator_payout_approvals a
             WHERE provider=? AND creator_id=? AND ${openApproval}`).bind(provider, creator).all<Approval & { currency: string }>()).results;
         for (const row of balances) accounts.push({ creator, ...row, approval: active.find(item => item.currency === row.currency) });
@@ -133,5 +140,5 @@ export async function payoutOverview(db: D1Database, provider: string, after: st
         UNION ALL SELECT creator_id, currency, amount_minor, approval_id, approved_at_ms, cancelled_at_ms, NULL, NULL, cancelled_at_ms
             FROM creator_payout_approvals WHERE provider=? AND cancelled_at_ms IS NOT NULL
         ORDER BY recorded DESC, receipt_ref, approval_id LIMIT 21 OFFSET ?`).bind(provider, provider, historyPage * 20).all<PayoutHistory>()).results;
-    return { accounts, next: creators.length > 10 ? creators[9].creator_id : null, history: history.slice(0, 20), moreHistory: history.length > 20 };
+    return { accounts, unavailable, next: creators.length > 10 ? creators[9].creator_id : null, history: history.slice(0, 20), moreHistory: history.length > 20 };
 }

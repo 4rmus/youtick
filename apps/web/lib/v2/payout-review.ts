@@ -38,7 +38,9 @@ export async function reviewPayouts(action: PayoutAction, after: string, history
         const result = await response.json() as PayoutOverview & { outcome?: 'applied' | 'duplicate'; refreshRequired?: boolean };
         if (action.kind !== 'list' && !['applied', 'duplicate'].includes(result.outcome ?? '')) throw new Error('unknown');
         if (result.refreshRequired) throw new Error('refresh');
-        if (!Array.isArray(result.accounts) || !Array.isArray(result.history)) throw new Error('unknown');
+        if (!Array.isArray(result.accounts) || !Array.isArray(result.history)
+            || (result.unavailable !== undefined && (!Array.isArray(result.unavailable)
+                || result.unavailable.some(id => typeof id !== 'string')))) throw new Error('unknown');
         return result;
     } finally {
         signal.removeEventListener('abort', close);

@@ -97,7 +97,7 @@ export interface PaymentConfig {
     allowedOrigins: string[];
 }
 
-const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+export const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 
 export function paymentConfig(env: Env): PaymentConfig | null {
     // Mainnet is refused on purpose: a VAT policy needs the tax adviser's decision first (X3).

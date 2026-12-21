@@ -4,7 +4,7 @@ import { payoutNonce, type PayoutAction } from '../../../protocol/youtick-market
 import { createJwtVerifier, type VerifiedIdentity } from '../../relayer/src/jwt';
 import { approvePayout, cancelApproval, payoutOverview, recordPayout } from './card-payouts';
 import { cardError, type CardContext } from './card-routes';
-import type { Env } from './env';
+import { ACCOUNT_ID, type Env } from './env';
 
 export type ReviewerVerifier = (token: unknown) => Promise<Pick<VerifiedIdentity, 'sub' | 'nonce'>>;
 let verifier: { clientId: string; verify: ReviewerVerifier } | undefined;
@@ -21,7 +21,7 @@ export async function payoutReview(request: Request, body: Record<string, unknow
     const { action, issued, salt, after, historyPage, id_token } = body;
     if (!action || Array.isArray(action) || typeof action !== 'object' || typeof issued !== 'number' || !Number.isSafeInteger(issued)
         || issued > nowMs + 30000 || nowMs - issued > 330000 || typeof salt !== 'string' || !/^[0-9a-f]{32}$/.test(salt)
-        || typeof after !== 'string' || (after && !/^[a-f0-9]{64}$/.test(after))
+        || typeof after !== 'string' || (after && !ACCOUNT_ID.test(after))
         || typeof historyPage !== 'number' || !Number.isSafeInteger(historyPage) || historyPage < 0 || historyPage > 1000000) return denied(401);
     try {
         if (verifier?.clientId !== clientId) verifier = { clientId, verify: createJwtVerifier({ issuer: auth.issuer, clientId }) };
