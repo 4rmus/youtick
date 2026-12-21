@@ -489,7 +489,8 @@ test('acceptance deploy on Stream: preflight, webhook check, one deploy with the
     const receiptPath = join(dir, 'receipt.json');
     const record = [];
     const { impl, calls } = fakeFetch();
-    const receipt = await acceptance({ receiptPath, fetchImpl: impl, makeRunner: fakeRunner(record) });
+    const reader = 'R'.repeat(48);
+    const receipt = await acceptance({ receiptPath, fetchImpl: impl, makeRunner: fakeRunner(record), env: env({ CARD_EARNINGS_TOKEN: reader }) });
     assert.equal(receipt.status, 'PASS');
     assert.equal(receipt.version_id, 'v-1');
     assert.equal(receipt.host, BRIDGE_HOST);
@@ -504,7 +505,11 @@ test('acceptance deploy on Stream: preflight, webhook check, one deploy with the
         health_status: 200, stage: 'ENABLED', stream_configured: true, allowed_origin_status: 204, denied_origin_status: 403, empty_v3_status: 400,
     });
     assert.equal(record.length, 1);
-    assert.deepEqual(Object.keys(record[0].secrets).sort(), [...BASE_SECRETS, ...STREAM_SECRETS].sort());
+    assert.deepEqual(Object.keys(record[0].secrets).sort(), [...BASE_SECRETS, ...STREAM_SECRETS, 'CARD_EARNINGS_TOKEN'].sort());
+    assert.equal(record[0].secrets.CARD_EARNINGS_TOKEN, reader);
+    assert.ok(!JSON.stringify(receipt).includes(reader));
+    await assert.rejects(acceptance({ receiptPath, fetchImpl: impl, makeRunner: fakeRunner([]),
+        env: env({ CARD_EARNINGS_TOKEN: env().MEDIA_OPERATOR_TOKEN }) }), /card_earnings_token_invalid/);
     // No Livepeer Studio endpoint is called by a V2 release any more.
     assert.ok(!calls.some((call) => call.url.includes('livepeer.studio')));
     const written = await readFile(receiptPath, 'utf8');
@@ -571,7 +576,8 @@ test('closed deploy without Stream: no secret changes, no Stream API call, DISAB
             receiptPath: join(dir, 'r.json'), mode: 'closed', streamEnabled: true, fetchImpl: fakeFetch({ bridge }).impl, makeRunner: fakeRunner([]),
         }), pattern);
     }
-    assert.deepEqual(Object.keys(on[0].secrets).sort(), [...BASE_SECRETS, ...STREAM_SECRETS].sort());
+    assert.deepEqual(Object.keys(on[0].secrets).sort(), [...BASE_SECRETS, ...STREAM_SECRETS, 'CARD_EARNINGS_TOKEN'].sort());
+    assert.equal(on[0].secrets.CARD_EARNINGS_TOKEN, 'disabled');
 });
 
 test('preflight refuses a chain without the exact operator key or quote key version, before wrangler', async () => {

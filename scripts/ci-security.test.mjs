@@ -419,7 +419,12 @@ test('testnet card checkout defaults to Sandbox only for acceptance and respects
     assert.match(workflow, /card_path: \$\{\{ steps\.authorize\.outputs\.card_path \}\}/);
     assert.equal(workflow.match(/CARD_PATH: \$\{\{ steps\.authorize\.outputs\.card_path \}\}/g)?.length, 2);
     assert.equal(workflow.match(/CARD_PATH: \$\{\{ needs\.prepare\.outputs\.card_path \}\}/g)?.length, 2);
-    assert.equal(workflow.match(/needs\.prepare\.outputs\.card_path == 'sandbox' && secrets\.V2_/g)?.length, 4);
+    assert.equal(workflow.match(/needs\.prepare\.outputs\.card_path == 'sandbox' && secrets\.V2_/g)?.length, 5);
+    assert.ok(workflow.includes("CARD_EARNINGS_TOKEN: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CARD_EARNINGS_TOKEN || '' }}"));
+    assert.ok(workflow.includes("CARD_PAYOUT_REVIEWER_ID: ${{ needs.prepare.outputs.card_path == 'sandbox' && vars.V2_CARD_PAYOUT_REVIEWER_ID || '' }}"));
+    const bridge = await readFile(new URL('../.github/workflows/deploy-v2-testnet-bridge.yml', import.meta.url), 'utf8');
+    assert.ok(bridge.includes("CARD_EARNINGS_TOKEN: ${{ inputs.mode == 'acceptance' && secrets.V2_CARD_EARNINGS_TOKEN || '' }}"));
+    assert.doesNotMatch(bridge, /CARD_PAYOUT_REVIEWER_ID/);
     assert.match(workflow, /\.card_path == \$card/);
 });
 
