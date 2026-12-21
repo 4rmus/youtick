@@ -43,6 +43,30 @@ async function setup(withCard = false) {
 }
 
 describe('private creator report', () => {
+    it('reconciles mixed screenings without exposing partial totals or unchecked evidence', async () => {
+        const { call, payments, env, batch } = await setup(true);
+        env.CARD_EARNINGS_TOKEN = 'r'.repeat(40);
+        batch.mockResolvedValue([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
+            { success: true, results: [{ publication_id: 'film', generation: 1, tickets: 2, starts: 0, rail: 'card', status: 'purchased' }] },
+            { success: true, results: [] }]);
+        const line = { currency: 'USD', gross: 600, refunded: 0, vat: 100, fee: 25, commission: 25, share: 450 };
+        const balance = { currency: 'USD', pending: 0, payable: 300, paid: 150, offset: 0, review: true };
+        const read = async (verifiedCardEarnings: unknown) => {
+            const item = { publication: 'film', cards: 2, cardVoids: 0, earnings: 'pending', verifiedCardEarnings };
+            payments.mockResolvedValueOnce(Response.json({ market, creator, items: [item], balances: [balance] }));
+            return (await call()).json();
+        };
+        expect(await read([line])).toMatchObject({
+            items: [{ cardEarnings: 'pending', verifiedCardEarnings: [line] }], cardBalances: [balance],
+        });
+        for (const bad of [undefined, [line, line], [{ ...line, share: 451 }], [{ ...line, receipt_ref: 'private' }]]) {
+            const result = await read(bad);
+            expect(result).toMatchObject({ items: [{ cardEarnings: 'review' }] });
+            expect(result).not.toHaveProperty('cardBalances');
+            expect(result).not.toHaveProperty('items.0.verifiedCardEarnings');
+        }
+    });
+
     it('loads only reconciled card totals for the verified creator without forwarding identity or losing USDC', async () => {
         const { call, payments, env, batch } = await setup(true);
         const read = async () => (await call()).json();

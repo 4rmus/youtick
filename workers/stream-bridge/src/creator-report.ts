@@ -32,12 +32,16 @@ async function addCardEarnings(items: ScreeningStats[], market: string, creator:
             const row = rows.get(work.publication);
             if (!row || row.cards !== work.cards || row.cardVoids !== work.cardVoids || !validCardEarnings(row.earnings)) throw new Error('invalid');
             work.cardEarnings = row.earnings;
+            if (data.balances !== undefined && row.verifiedCardEarnings !== undefined) work.verifiedCardEarnings = row.verifiedCardEarnings;
         }
         if (data.balances === undefined) return;
         if (!validCardBalances(data.balances, works)) throw new Error('invalid');
         return data.balances;
     } catch {
-        for (const work of works) work.cardEarnings = response?.ok ? 'review' : 'pending';
+        for (const work of works) {
+            delete work.verifiedCardEarnings;
+            work.cardEarnings = response?.ok ? 'review' : 'pending';
+        }
     }
 }
 

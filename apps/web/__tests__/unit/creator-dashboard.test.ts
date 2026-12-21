@@ -12,6 +12,18 @@ const row = { publication: 'film', generation: 3, tickets: 5, starts: 3, cards: 
 const data = { creator, market, asOfMs: Date.now(), withdrawn: '1000000', items: [row] };
 
 describe('Studio report', () => {
+    it('uses the verified subset of a mixed screening only to reconcile balances', () => {
+        const line = { currency: 'USD', gross: 600, refunded: 0, vat: 100, fee: 25, commission: 25, share: 450 };
+        const item = { ...row, cards: 2, cardVoids: 0, reversed: 1, cardEarnings: 'pending' as const, verifiedCardEarnings: [line] };
+        const balance = { currency: 'USD', pending: 0, payable: 300, paid: 150, offset: 0, review: true };
+        const snapshot = { ...data, items: [item], cardBalances: [balance] };
+        const report = parseReport(snapshot, market, creator);
+        expect(report.cardBalances).toEqual([balance]);
+        expect(reportTotals(report.items).cardEarnings).toBe('pending');
+        expect(() => parseReport({ ...snapshot, cardBalances: [{ ...balance, payable: 301 }] }, market, creator)).toThrow();
+        expect(() => parseReport({ ...snapshot, items: [{ ...item, cardEarnings: [line] }] }, market, creator)).toThrow();
+    });
+
     it('never mixes currencies or publishes partial card totals', () => {
         const line = { currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 };
         const paid = { ...row, cards: 2, cardVoids: 0, reversed: 1, cardEarnings: [line] };

@@ -3,23 +3,26 @@ export const cardCurrencies = ['USD', 'EUR', 'GBP', 'TRY'];
 const fields = ['gross', 'refunded', 'vat', 'fee', 'commission', 'share'] as const;
 export type CardTotals = { currency: string } & Record<typeof fields[number], number>;
 export type CardEarnings = 'pending' | 'review' | CardTotals[];
-export type CardScreening = { publication: string; cards: number; cardVoids: number; earnings: CardEarnings };
+export type CardScreening = {
+    publication: string; cards: number; cardVoids: number; earnings: CardEarnings; verifiedCardEarnings?: CardTotals[];
+};
 export type CardBalance = {
     currency: string; pending: number; payable: number; paid: number; offset: number; review: boolean;
 };
 
 /** Payments span screenings. Reconcile complete ticket shares by currency, never by individual work. */
-export function validCardBalances(value: unknown, items: { cards: number; cardEarnings?: CardEarnings }[]): value is CardBalance[] {
+export function validCardBalances(value: unknown, items: { cards: number; cardEarnings?: CardEarnings; verifiedCardEarnings?: CardTotals[] }[]): value is CardBalance[] {
     if (!Array.isArray(value) || value.length > cardCurrencies.length) return false;
     const shares = new Map<string, bigint>();
     let incomplete = false;
     for (const item of items) {
+        const verified = item.verifiedCardEarnings;
+        if (verified !== undefined && ((item.cardEarnings !== 'pending' && item.cardEarnings !== 'review')
+            || !Array.isArray(verified) || verified.length >= item.cards || !validCardEarnings(verified))) return false;
         if (!item.cards) continue;
-        if (!Array.isArray(item.cardEarnings)) {
-            incomplete = true;
-            continue;
-        }
-        for (const line of item.cardEarnings) {
+        const totals = Array.isArray(item.cardEarnings) ? item.cardEarnings : undefined;
+        if (!totals) incomplete = true;
+        for (const line of totals ?? verified ?? []) {
             shares.set(line.currency, (shares.get(line.currency) ?? 0n) + BigInt(line.share));
         }
     }
@@ -32,7 +35,7 @@ export function validCardBalances(value: unknown, items: { cards: number; cardEa
         const known = shares.get(row.currency);
         if (incomplete && row.review) {
             // Held or unpriced sales may explain additional pending amounts, never payable ones.
-            if (BigInt(row.payable) > (known ?? 0n) || net < (known ?? 0n)) return false;
+            if ((row.payable && BigInt(row.payable) + BigInt(row.paid) > (known ?? 0n)) || net < (known ?? 0n)) return false;
         } else if (net !== known) return false;
         seen.add(row.currency);
     }

@@ -1,4 +1,4 @@
-import type { CardBalance, CardEarnings } from './card-earnings';
+import type { CardBalance, CardEarnings, CardTotals } from './card-earnings';
 
 export type ScreeningStats = {
     publication: string;
@@ -7,6 +7,7 @@ export type ScreeningStats = {
     cards: number;
     cardVoids: number;
     cardEarnings?: CardEarnings;
+    verifiedCardEarnings?: CardTotals[];
     starts: number;
     reversed: number;
     // All amounts are micro-USDC. Gross includes refunds and excluded (unsettled takedown) sales.

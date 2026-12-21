@@ -96,13 +96,16 @@ export async function readCardEarnings(db: D1Database, provider: string, creator
         .bind(provider, creator, provider, provider, creator).all<Ticket>();
     if (!results || results.length > 10000) throw new Error('report_unavailable');
     const items = new Map<string, CardScreening>();
+    const incomplete = new Map<string, 'review' | 'pending'>();
     const accounts = new Map<string, CardBalance & { held: number; uncertain: boolean }>();
     for (const ticket of results) {
         const { publication_id: publication, charged_currency: currency, state, share, paid } = ticket;
         const item = items.get(publication) ?? { publication, cards: 0, cardVoids: 0, earnings: [] };
         item.cards++;
         if (ticket.status === 'voided') item.cardVoids++;
-        item.earnings = combineCardEarnings(item.earnings, ticketEarnings(ticket));
+        const line = ticketEarnings(ticket);
+        if (Array.isArray(line)) item.earnings = combineCardEarnings(item.earnings, line);
+        else if (incomplete.get(publication) !== 'review') incomplete.set(publication, line);
         items.set(publication, item);
         if (!cardCurrencies.includes(currency)) continue;
         const account = accounts.get(currency) ?? { currency, pending: 0, payable: 0, paid, held: 0, offset: 0, review: false, uncertain: false };
@@ -115,6 +118,14 @@ export async function readCardEarnings(db: D1Database, provider: string, creator
             else account.pending += share;
         }
         accounts.set(currency, account);
+    }
+    // A missing cost or open dispute hides the screening total. Keep the verified subset
+    // solely to reconcile the creator's balances across all screenings.
+    for (const [publication, status] of incomplete) {
+        const item = items.get(publication)!;
+        if (!Array.isArray(item.earnings)) throw new Error('report_unavailable');
+        if (item.earnings.length) item.verifiedCardEarnings = item.earnings;
+        item.earnings = status;
     }
     const balances = Array.from(accounts.values(), ({ held, uncertain, ...account }) => {
         // Voided tickets already contribute zero. Subtract each receipt once across all screenings.

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { validCardBalances } from '../../../protocol/youtick-market-v2/card-earnings';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
 import { applyCardEvent } from './card-events';
@@ -12,12 +13,12 @@ const payout = { creator, currency: 'USD', amount_minor: 450, receipt_ref: 'bank
 
 function setup() {
     const db = sqliteD1();
-    async function sale(n: number, currency = 'USD', fee = 25, account = creator) {
+    async function sale(n: number, currency = 'USD', fee = 25, account = creator, film = 'film-' + n) {
         const order = n.toString(16).padStart(32, '0');
         await db.prepare(`INSERT INTO card_orders (order_id,provider,provider_order_id,provider_payment_id,payment_reference_hmac,
             publication_id,creator_id,ticket_id,ticket_public_key,gross_minor,currency,status,created_at_ms,updated_at_ms)
             VALUES (?,?,?,?,?,?,?,?,?,500,'USD','created',?,?)`)
-            .bind(order, provider, 'offer-' + n, String(n), order.repeat(2), 'film-' + n, account,
+            .bind(order, provider, 'offer-' + n, String(n), order.repeat(2), film, account,
                 order.repeat(2), 'synthetic', now - 100, now - 100).run();
         await applyCardEvent(db, provider, { providerOrderId: 'offer-' + n, providerPaymentId: String(n),
             providerEventId: 'sale-' + n, kind: 'purchase', amountMinor: 500, currency: 'USD',
@@ -42,6 +43,33 @@ function setup() {
 describe('creator card balances', () => {
     const approval = { creator, amount_minor: 300, currency: 'USD', approval_id: 'a'.repeat(32), confirmed: true };
     const receipt = { ...payout, ...approval };
+
+    it('keeps verified balances when a screening also has an unpriced or disputed ticket', async () => {
+        const { db, sale, settle, pay } = setup();
+        await settle(await sale(1));
+        await settle(await sale(2, 'EUR', 25, creator, 'film-1'));
+        await pay({ amount_minor: 150 });
+        const third = await sale(3, 'USD', 25, creator, 'film-1');
+        await db.prepare("UPDATE card_orders SET cost_report_id=NULL, processing_fee_minor=NULL WHERE provider_payment_id='3'").run();
+        const check = async (status: string, pending: number) => {
+            const { items, balances } = await readCardEarnings(db, provider, creator);
+            expect(items).toMatchObject([{ cards: 3, earnings: status }]);
+            expect(balances).toEqual([
+                { currency: 'EUR', payable: 450, paid: 0, pending: 0, offset: 0, review: false },
+                { currency: 'USD', payable: 300, paid: 150, pending, offset: 0, review: true },
+            ]);
+            const works = items.map(item => ({ ...item, cardEarnings: item.earnings }));
+            expect(validCardBalances(balances, works)).toBe(true);
+            expect(validCardBalances([balances[0], { ...balances[1], payable: 301 }], works)).toBe(false);
+        };
+        await check('pending', 0);
+        await recordCardCosts(db, provider, { report_id: 'cost-3', provider_order_id: 'offer-3', provider_payment_id: '3',
+            currency: 'USD', gross_minor: 600, vat_minor: 100, fee_minor: 25 });
+        await settle(third);
+        await applyCardEvent(db, provider, { providerOrderId: 'offer-3', providerPaymentId: '3', providerEventId: 'report:open',
+            kind: 'chargeback_opened', disputeId: 'case', amountMinor: 600, currency: 'USD', occurredAtMs: now }, now);
+        await check('review', 450);
+    });
 
     it('requires one matching, current approval before a receipt can consume it', async () => {
         const { db, sale, settle, balances } = setup();
