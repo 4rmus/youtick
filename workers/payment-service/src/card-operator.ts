@@ -289,7 +289,7 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
              AND -l.amount_minor = COALESCE(o.charged_minor, o.gross_minor)
              AND (SELECT COUNT(*) FROM card_ledger WHERE order_id = o.order_id AND kind <> 'sale') = 1)) LIMIT 1`,
     ).bind(order.order_id, order.void_reason).first()) {
-        if (order.pending_tx_hash && order.issue_tx_hash) {
+        if (order.pending_tx_hash && order.attempts > 0) {
             const final = await readFulfillment(deps, order);
             if (final?.status === 'voided' && ours(final, order)) {
                 return update(deps, order, { status: 'voided', void_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
@@ -298,8 +298,10 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
         return update(deps, order, { last_error: 'review_required' });
     }
     const before = await readFulfillment(deps, order);
-    if (!before && !order.issue_tx_hash) {
-        if (order.pending_tx_hash && !await expiredIssue(deps, order)) {
+    // Only an in-flight issuance can expire without a ticket. An issued ticket recovered
+    // from Market may have no local issue hash, even while its void is pending.
+    if (!before && !order.issue_tx_hash && order.pending_tx_hash && order.attempts === 0) {
+        if (!await expiredIssue(deps, order)) {
             const outcome = await deps.txStatus(order.pending_tx_hash);
             if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
         }
