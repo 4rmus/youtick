@@ -3,6 +3,7 @@ import { KeyPair } from 'near-api-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
 import { buyerEmail, cleengProvider, minorUnits, UNKNOWN_CURRENCY, type CleengConfig } from './cleeng';
+import { runCardOperator, type SignCall } from './card-operator';
 import { handle, type Env } from './index';
 import type { View } from './market';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
@@ -151,7 +152,7 @@ describe('Cleeng webhooks', () => {
         expect(await provider.parseWebhook(await signed(transactionCreated()))).toEqual([{
             providerEventId: '6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:0', kind: 'purchase', providerOrderId: OFFER,
             alternateProviderOrderId: 'S229081230', customerOrderId: ORDER_ID,
-            providerCustomerId: '332442553', providerPaymentId: '1536331075',
+            providerCustomerId: '332442553', providerPaymentId: '1536331075', paymentGateway: 'adyen',
             charge: { gross: 400, vat: 67, currency: 'GBP' },
             amountMinor: 500, currency: 'USD', occurredAtMs: 1_628_085_830_000,
         }]);
@@ -164,17 +165,18 @@ describe('Cleeng webhooks', () => {
         expect(yen.charge).toBeUndefined();
     });
 
-    it('maps paymentRefunded to a refund whose currency the report settles later', async () => {
+    it('preserves the missing currency on paymentRefunded', async () => {
         expect(await provider.parseWebhook(await signed(paymentRefunded()))).toEqual([{
             providerEventId: '6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:0', kind: 'refund', providerOrderId: OFFER,
             alternateProviderOrderId: 'S229081230',
-            providerCustomerId: '332442553', providerPaymentId: '1536331075',
+            providerCustomerId: '332442553', providerPaymentId: '1536331075', paymentGateway: 'adyen',
             amountMinor: 400, currency: UNKNOWN_CURRENCY, occurredAtMs: NOW,
         }]);
     });
 
     it('ignores topics the card path does not use', async () => {
         expect(await provider.parseWebhook(await signed({ broadcasterId: 123456789, topic: 'customerRegistered', data: { customerId: 1 } }))).toEqual([]);
+        expect(await provider.parseWebhook(await signed({ ...paymentRefunded(), topic: 'refundPayment' }))).toEqual([]);
     });
 
     it('refuses a bad signature, another broadcaster, a missing delivery id or a malformed event', async () => {
@@ -185,6 +187,11 @@ describe('Cleeng webhooks', () => {
             await signed(transactionCreated({ offerId: undefined })),
             await signed(transactionCreated({ offerPrice: 5.001 })),
             await signed(paymentRefunded({ amount: 0 })),
+            await signed(paymentRefunded({ amount: '4.001' })),
+            await signed(paymentRefunded({ paymentId: undefined })),
+            await signed(paymentRefunded({ customerId: undefined })),
+            await signed(paymentRefunded({ currency: 'XXX' })),
+            await signed(paymentRefunded({ currency: 'GBP', paymentCurrency: 'USD' })),
         ];
         for (const request of cases) await expect(provider.parseWebhook(request)).rejects.toThrow('invalid_webhook');
     });
@@ -266,7 +273,7 @@ describe('Cleeng adapter in the service', () => {
         }
     });
 
-    it('keeps the charged price apart from the offer and waits for a currency-confirmed full refund', async () => {
+    it('keeps the charged price apart from the offer and requires a report without a verified gateway', async () => {
         vi.stubGlobal('fetch', cleengFetch().fetcher);
         const s = service();
         const created = await s.open();
@@ -287,7 +294,7 @@ describe('Cleeng adapter in the service', () => {
         expect(await paid.json()).toEqual({ received: 1 });
         expect(await s.db.prepare('SELECT status FROM card_orders WHERE order_id = ?').bind(order.order_id).first()).toEqual({ status: 'paid' });
 
-        const refunded = await handle(await signed(paymentRefunded(), { deliveryId: 'a0000000-0000-4000-8000-000000000002' }), s.env, s.deps);
+        const refunded = await handle(await signed(paymentRefunded({ paymentGateway: undefined }), { deliveryId: 'a0000000-0000-4000-8000-000000000002' }), s.env, s.deps);
         expect(refunded.status).toBe(200);
         expect(await s.db.prepare('SELECT status, charged_minor, charged_currency, vat_minor FROM card_orders').first())
             .toEqual({ status: 'paid', charged_minor: 400, charged_currency: 'GBP', vat_minor: 67 });
@@ -362,11 +369,10 @@ describe('Cleeng adapter in the service', () => {
         vi.stubGlobal('fetch', cleengFetch().fetcher);
         const s = service();
         await s.open();
-        // The sale commits after the refund read, before it can bind the payment.
-        await s.db.prepare(`CREATE TRIGGER sale_first BEFORE UPDATE OF provider_payment_id ON card_orders
-            WHEN NEW.status = 'created' BEGIN
+        // An incomplete sale commits between the refund lookup and the event insert.
+        await s.db.prepare(`CREATE TRIGGER sale_first BEFORE INSERT ON card_events
+            WHEN NEW.kind='refund' BEGIN
                 UPDATE card_orders SET provider_payment_id=NEW.provider_payment_id, status='paid' WHERE order_id=NEW.order_id;
-                SELECT RAISE(IGNORE);
             END`).run();
         await handle(await signed(paymentRefunded()), s.env, s.deps);
         expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'paid' });
@@ -522,6 +528,256 @@ describe('Cleeng adapter in the service', () => {
             SELECT provider, 'legacy-duplicate', order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms
             FROM card_ledger WHERE kind='sale'`).run();
         expect(await read()).toMatchObject({ items: [{ earnings: 'review' }] });
+    });
+
+    async function tryCheckout() {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const s = service();
+        const order = await (await s.open('TR')).json() as Record<string, string>;
+        const post = async (body: unknown, deliveryId: string) => handle(await signed(body, { deliveryId }), s.env, s.deps);
+        const sale = (changes = {}, id = 'purchase-try') => post(transactionCreated({
+            customerExternalId: order.order_id, transactionCountry: 'TR', transactionCurrency: 'TRY',
+            transactionPriceInclTax: '263.51', transactionPriceExclTax: '263.51', applicableTax: 0, taxRate: '0.0000', ...changes,
+        }), id);
+        const refund = (changes = {}, id = 'refund-try') => post(paymentRefunded({ amount: '263.51', ...changes }), id);
+        const state = () => s.db.prepare('SELECT status, provider_payment_id, pending_tx_hash FROM card_orders').first();
+        const debits = async () => (await s.db.prepare("SELECT amount_minor, currency FROM card_ledger WHERE kind='refund'").all()).results;
+        const ticket = { ticket_id: order.ticket_id, rail: 'card', status: 'watched', card: { payment_reference_hmac: order.payment_reference_hmac } };
+        const operate = (sign: SignCall) => runCardOperator({
+            db: s.db, view: async <T,>() => ticket as T, now: s.deps.now, contractId: 'market.testnet',
+            sign, txStatus: async () => 'unknown', expiredWithoutTicket: async () => false,
+        });
+        return { ...s, order, sale, refund, state, debits, ticket, operate };
+    }
+
+    it('automatically voids one watched TRY ticket on a signed currency-less refund despite retries', async () => {
+        const s = await tryCheckout();
+        await s.sale();
+        await s.db.prepare("UPDATE card_orders SET status='issued', issue_tx_hash='local-issue'").run();
+        const send = vi.fn(async () => 'unknown' as const);
+        const sign = vi.fn<SignCall>(async () => ({ hash: 'local-void', send }));
+        expect((await s.refund()).status).toBe(200);
+        expect(await s.state()).toMatchObject({ status: 'void_pending' });
+        expect(s.wakes()).toBe(2);
+        await s.operate(sign);
+        await s.refund();
+        await s.refund({}, 'refund-again');
+        await s.operate(sign);
+        expect(await s.state()).toMatchObject({ status: 'void_pending', pending_tx_hash: 'local-void' });
+        s.ticket.status = 'voided';
+        await s.operate(sign);
+        await s.refund({}, 'refund-after');
+        await s.operate(sign);
+        expect((await s.db.prepare("SELECT outcome, currency FROM card_events WHERE kind='refund' ORDER BY rowid").all()).results)
+            .toEqual(['applied', 'duplicate', 'duplicate'].map(outcome => ({ outcome, currency: 'XXX' })));
+        expect(sign).toHaveBeenCalledExactlyOnceWith('void_card_ticket', { ticket_id: s.order.ticket_id, reason: 'refund' }, 0n);
+        expect(send).toHaveBeenCalledOnce();
+        expect(await s.state()).toMatchObject({ status: 'voided', pending_tx_hash: null });
+        expect(await s.debits()).toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
+    });
+
+    it('keeps the queued debit through a lost wake and recovers on the next operator run', async () => {
+        const s = await tryCheckout();
+        await s.sale();
+        await s.db.prepare("UPDATE card_orders SET status='issued'").run();
+        vi.spyOn(s.deps, 'wakeCardOperator').mockRejectedValueOnce(new Error('offline'));
+        expect((await s.refund()).status).toBe(500);
+        expect((await s.refund()).status).toBe(200);
+        expect(await s.state()).toMatchObject({ status: 'void_pending' });
+        const send = vi.fn(async () => { s.ticket.status = 'voided'; return 'success' as const; });
+        const sign = async () => ({ hash: 'local-void', send });
+        await s.operate(sign);
+        await s.operate(sign);
+        expect(send).toHaveBeenCalledOnce();
+        expect(await s.state()).toMatchObject({ status: 'voided' });
+        expect(await s.debits()).toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
+    });
+
+    it('matches early refunds after the sale without letting another payment claim the order', async () => {
+        const s = await tryCheckout();
+        await s.refund({ paymentId: 9 }, 'wrong-early');
+        expect(await s.state()).toMatchObject({ status: 'created', provider_payment_id: null });
+        await s.refund();
+        expect(await s.debits()).toEqual([]);
+        await s.sale();
+        expect(await s.state()).toMatchObject({ status: 'cancelled', provider_payment_id: '1536331075' });
+        expect(await s.debits()).toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
+    });
+
+    it('rolls back interrupted sales and reversals and accepts a different delivery on retry', async () => {
+        const s = await tryCheckout();
+        await s.db.prepare(`CREATE TRIGGER fail_sale BEFORE UPDATE OF status ON card_orders
+            WHEN NEW.status='paid' BEGIN SELECT RAISE(ABORT, 'offline'); END`).run();
+        expect((await s.sale()).status).toBe(500);
+        expect(await s.db.prepare('SELECT 1 FROM card_ledger').first()).toBeNull();
+        await s.db.prepare('DROP TRIGGER fail_sale').run();
+        await s.sale({}, 'sale-retry');
+        expect(s.wakes()).toBe(1);
+        await s.db.prepare("UPDATE card_orders SET pending_tx_hash='issuing'").run();
+        await s.db.prepare(`CREATE TRIGGER fail_close BEFORE UPDATE OF status ON card_orders
+            WHEN NEW.status='void_pending' BEGIN SELECT RAISE(ABORT, 'offline'); END`).run();
+        expect((await s.refund()).status).toBe(500);
+        expect(await s.debits()).toEqual([]);
+        await s.db.prepare('DROP TRIGGER fail_close').run();
+        await Promise.all([s.refund(), s.refund({}, 'refund-parallel')]);
+        expect(await s.state()).toMatchObject({ status: 'void_pending', pending_tx_hash: 'issuing' });
+        expect(await s.debits()).toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
+        expect(s.wakes()).toBe(2);
+    });
+
+    it.each([
+        { amount: '263.50' }, { amount: '263.52' }, { amount: '5' }, { currency: 'USD' },
+        { transactionCurrency: 'EUR' }, { paymentCurrency: 'USD' }, { paymentId: 7 }, { offerId: 'S229081230_GB' },
+        { paymentGateway: 'paypal' }, { customerId: 7 }, { customerExternalId: 'f'.repeat(32) },
+    ])('keeps the ticket when the refund differs: %j', async changes => {
+        const s = await tryCheckout();
+        await s.sale();
+        expect((await s.refund(changes)).status).toBe(200);
+        expect(await s.state()).toMatchObject({ status: 'paid' });
+        expect(await s.debits()).toEqual([]);
+    });
+
+    it.each([
+        { merchantOfRecord: 'Publisher' }, { paymentGateway: 'external' }, { transactionCurrency: undefined },
+        { transactionPriceInclTax: undefined }, { transactionCurrency: 'USD' }, { applicableTax: 1 },
+        { transactionDate: NOW / 1000 + 10 },
+    ])('requires a reliable original charge: %j', async changes => {
+        const s = await tryCheckout();
+        await s.sale(changes);
+        await s.refund();
+        expect(await s.state()).toMatchObject({ status: 'paid' });
+        expect(await s.debits()).toEqual([]);
+    });
+
+    it.each([{ paymentGateway: 'paypal' }, { transactionPriceInclTax: '260' }, { transactionDate: 1628085831 }])(
+        'holds conflicting signed sales for review: %j', async changes => {
+            const s = await tryCheckout();
+            await s.sale();
+            await s.sale(changes, 'second-sale');
+            await s.refund();
+            expect(await s.debits()).toEqual([]);
+        });
+
+    it('matches a tax-inclusive charge across short and full offer IDs even with simultaneous deliveries', async () => {
+        const s = await tryCheckout();
+        const responses = await Promise.all([
+            s.sale({ offerId: 'S229081230', transactionPriceExclTax: '219.59', applicableTax: '43.92' }),
+            s.refund(),
+        ]);
+        expect(responses.map(r => r.status)).toEqual([200, 200]);
+        expect(await s.state()).toMatchObject({ status: 'cancelled' });
+        expect(await s.debits()).toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
+    });
+
+    it.each([
+        "DELETE FROM card_ledger WHERE kind='sale'",
+        "UPDATE card_events SET currency='EUR' WHERE kind='purchase'",
+        "UPDATE card_orders SET provider_customer_id=NULL",
+        "UPDATE card_events SET provider_customer_id=NULL WHERE kind='purchase'",
+        "UPDATE card_orders SET charged_currency='EUR'",
+        "INSERT INTO card_ledger SELECT provider, 'second', order_id, kind, amount_minor, currency, publication_id, creator_id, occurred_at_ms, NULL FROM card_ledger",
+    ])('requires a single consistent authenticated sale: %s', async sql => {
+        const s = await tryCheckout();
+        await s.sale();
+        await s.db.prepare(sql).run();
+        await s.refund();
+        expect(await s.state()).toMatchObject({ status: 'paid' });
+        expect(await s.debits()).toEqual([]);
+    });
+
+    it('does not sum partial returns or disregard conflicting refund evidence', async () => {
+        const s = await tryCheckout();
+        await s.sale();
+        await s.refund({ amount: '200' });
+        await s.refund({ amount: '63.51' }, 'refund-rest');
+        await s.refund({}, 'refund-full');
+        expect(await s.debits()).toEqual([]);
+    });
+
+    it('allows an incomplete sale to be reconciled manually after a signed charge update', async () => {
+        const s = await tryCheckout();
+        await s.sale({ transactionPriceInclTax: undefined });
+        await s.sale({}, 'complete-sale');
+        await s.refund();
+        expect(await s.debits()).toEqual([]);
+        expect(await confirmTry(s)).toEqual({ outcome: 'applied' });
+        expect(await s.state()).toMatchObject({ status: 'cancelled' });
+    });
+
+    async function confirmTry(s: Awaited<ReturnType<typeof tryCheckout>>) {
+        const confirmation = await handle(new Request('https://pay.example/internal/card-events', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.env.REFUND_ADMIN_TOKEN },
+            body: JSON.stringify({ provider_event_id: 'report:confirmed', kind: 'refund', provider_order_id: OFFER,
+                provider_payment_id: '1536331075', currency: 'TRY', amount_minor: 26351, occurred_at_ms: NOW - 1000 }),
+        }), s.env, s.deps);
+        return confirmation.json();
+    }
+
+    it('checks the evidence again when reserving the void hash', async () => {
+        const s = await tryCheckout();
+        await s.sale();
+        await s.db.prepare("UPDATE card_orders SET status='issued'").run();
+        await s.refund({ currency: 'TRY' });
+        expect(await s.state()).toMatchObject({ status: 'void_pending' });
+        const send = vi.fn(async () => 'success' as const);
+        const sign = vi.fn<SignCall>(async () => {
+            await s.refund({ amount: 1 }, 'conflict');
+            return { hash: 'void-local', send };
+        });
+        await s.operate(sign);
+        await s.operate(sign);
+        expect(sign).toHaveBeenCalledOnce();
+        expect(send).not.toHaveBeenCalled();
+        expect(await s.state()).toMatchObject({ status: 'void_pending', pending_tx_hash: null });
+        // A matching authorized statement can still confirm the same debit after a conflict.
+        expect(await confirmTry(s)).toEqual({ outcome: 'duplicate' });
+        await s.operate(sign);
+        expect(send).toHaveBeenCalledOnce();
+        expect(await s.debits()).toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
+    });
+
+    it('reconciles a watched TRY ticket once when only the operator report confirms the full refund', async () => {
+        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        const s = service();
+        const order = await (await s.open('TR')).json() as Record<string, string>;
+        const sale = transactionCreated({ customerExternalId: order.order_id, transactionCountry: 'TR', transactionCurrency: 'TRY',
+            transactionPriceInclTax: '263.51', transactionPriceExclTax: '263.51', applicableTax: 0, taxRate: '0.0000' });
+        await handle(await signed(sale), s.env, s.deps);
+        expect(await s.db.prepare('SELECT status, gross_minor, currency, charged_minor, charged_currency FROM card_orders').first())
+            .toEqual({ status: 'paid', gross_minor: 500, currency: 'USD', charged_minor: 26351, charged_currency: 'TRY' });
+        await s.db.prepare("UPDATE card_orders SET status='issued', issue_tx_hash='local-issue'").run();
+        const ticket = { ticket_id: order.ticket_id, rail: 'card', status: 'watched', card: { payment_reference_hmac: order.payment_reference_hmac } };
+        const send = vi.fn(async () => { ticket.status = 'voided'; return 'success' as const; });
+        const sign = vi.fn<SignCall>(async () => ({ hash: 'local-void', send }));
+        const operate = () => runCardOperator({
+            db: s.db, view: async <T,>() => ticket as T, now: s.deps.now, contractId: 'market.testnet',
+            sign, txStatus: async () => 'unknown', expiredWithoutTicket: async () => false,
+        });
+        // Legacy sales have the charge on the order but no signed payment evidence on the event.
+        await s.db.prepare("UPDATE card_events SET provider_payment_id=NULL WHERE kind='purchase'").run();
+        const refund = await signed(paymentRefunded({ amount: '263.51' }), { deliveryId: 'try-refund-1' });
+        expect((await handle(refund, s.env, s.deps)).status).toBe(200);
+        const report = async (id: string, changes = {}) => (await handle(new Request('https://pay.example/internal/card-events', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.env.REFUND_ADMIN_TOKEN },
+            body: JSON.stringify({ provider_event_id: 'report:' + id, kind: 'refund', provider_order_id: OFFER,
+                provider_payment_id: '1536331075', currency: 'TRY', amount_minor: 26351, occurred_at_ms: NOW, ...changes }),
+        }), s.env, s.deps)).json();
+        expect(await report('partial', { amount_minor: 26350 })).toEqual({ outcome: 'review_required' });
+        expect(await report('other-currency', { currency: 'USD' })).toEqual({ outcome: 'review_required' });
+        expect(await report('other-payment', { provider_payment_id: '1' })).toEqual({ outcome: 'unknown_order' });
+        await operate();
+        expect(sign).not.toHaveBeenCalled();
+        expect(await s.db.prepare("SELECT 1 FROM card_ledger WHERE kind<>'sale'").first()).toBeNull();
+
+        expect(await report('full')).toEqual({ outcome: 'applied' });
+        await operate();
+        expect(await report('full')).toEqual({ outcome: 'duplicate' });
+        await operate();
+        expect(sign).toHaveBeenCalledExactlyOnceWith('void_card_ticket', { ticket_id: order.ticket_id, reason: 'refund' }, 0n);
+        expect(send).toHaveBeenCalledOnce();
+        expect(await s.db.prepare('SELECT status FROM card_orders').first()).toEqual({ status: 'voided' });
+        expect((await s.db.prepare("SELECT amount_minor, currency FROM card_ledger WHERE kind='refund'").all()).results)
+            .toEqual([{ amount_minor: -26351, currency: 'TRY' }]);
     });
 
     it('never infers a missing historical charge from the USD offer price', async () => {

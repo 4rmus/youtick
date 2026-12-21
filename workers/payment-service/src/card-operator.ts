@@ -5,6 +5,7 @@
 // state, never by resending blindly, and the contract refuses a second ticket for the same key or
 // payment reference anyway.
 import { JsonRpcProvider, KeyPairSigner, actions, base64Encode, baseDecode, baseEncode, createTransaction, encodeTransaction } from 'near-api-js';
+import { verifiedCleengRefund } from './cleeng-refunds';
 import type { View } from './market';
 
 // Neither call takes a deposit (gate E8.0): the ticket's storage comes from the Market's reserve
@@ -179,12 +180,31 @@ async function readFulfillment(deps: OperatorDeps, order: OrderRow): Promise<Cha
         : deps.view<ChainTicket | null>(deps.contractId, 'get_ticket', { ticket_id: order.ticket_id });
 }
 
+// Check before signing and again in the write that authorizes sending. A conflicting
+// delivery can arrive during either the Market read or signing.
+const voidEvidence = `SELECT 1 FROM card_ledger l JOIN card_orders o USING (order_id)
+    WHERE l.order_id = ? AND l.kind = o.void_reason AND l.amount_minor < 0 AND l.provider = o.provider
+    AND (o.upload_request IS NOT NULL OR (
+        (o.provider <> 'cleeng' OR (o.charged_minor IS NOT NULL AND o.provider_payment_id IS NOT NULL))
+        AND (o.provider <> 'cleeng' OR l.provider_event_id LIKE 'report:%'
+            OR EXISTS (SELECT 1 FROM card_events e WHERE e.order_id=o.order_id AND e.provider=o.provider
+                AND e.kind='refund' AND e.provider_event_id LIKE 'report:%' AND e.outcome='duplicate'
+                AND e.amount_minor=-l.amount_minor AND e.currency=l.currency AND e.occurred_at_ms<=l.occurred_at_ms)
+            OR EXISTS (SELECT 1 FROM (${verifiedCleengRefund} AND r.outcome='applied') v
+                WHERE v.order_id=l.order_id AND v.provider_event_id=l.provider_event_id))
+        AND l.currency = COALESCE(o.charged_currency, o.currency)
+        AND -l.amount_minor = COALESCE(o.charged_minor, o.gross_minor)
+        AND (SELECT COUNT(*) FROM card_ledger WHERE order_id = o.order_id AND kind <> 'sale') = 1)) LIMIT 1`;
+
 /** Updates the order only if its status is still the one read; returns whether it did. */
 async function update(deps: OperatorDeps, order: OrderRow, fields: Record<string, string | number | null>): Promise<boolean> {
     const names = Object.keys(fields);
+    const reserveVoid = order.status === 'void_pending' && typeof fields.pending_tx_hash === 'string';
     const result = await deps.db.prepare(`UPDATE card_orders SET ${names.map((name) => `${name} = ?`).join(', ')}, updated_at_ms = ?
-        WHERE order_id = ? AND status = ? AND pending_tx_hash IS ? AND device_expires_at_ms IS ?`)
-        .bind(...names.map((name) => fields[name]), deps.now(), order.order_id, order.status, order.pending_tx_hash, order.device_expires_at_ms).run();
+        WHERE order_id = ? AND status = ? AND pending_tx_hash IS ? AND device_expires_at_ms IS ?
+        ${reserveVoid ? `AND EXISTS (${voidEvidence})` : ''}`)
+        .bind(...names.map((name) => fields[name]), deps.now(), order.order_id, order.status, order.pending_tx_hash,
+            order.device_expires_at_ms, ...(reserveVoid ? [order.order_id] : [])).run();
     return Boolean(result.meta?.changes);
 }
 
@@ -280,16 +300,8 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
 }
 
 async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown> {
-    if (!['refund', 'chargeback'].includes(order.void_reason ?? '') || !await deps.db.prepare(
-        `SELECT 1 FROM card_ledger l JOIN card_orders o USING (order_id)
-         WHERE l.order_id = ? AND l.kind = ? AND l.amount_minor < 0 AND l.provider = o.provider
-         AND (o.upload_request IS NOT NULL OR (
-             (o.provider <> 'cleeng' OR (o.charged_minor IS NOT NULL AND o.provider_payment_id IS NOT NULL))
-             AND l.currency = COALESCE(o.charged_currency, o.currency)
-             AND -l.amount_minor = COALESCE(o.charged_minor, o.gross_minor)
-             AND (SELECT COUNT(*) FROM card_ledger WHERE order_id = o.order_id AND kind <> 'sale') = 1)) LIMIT 1`,
-    ).bind(order.order_id, order.void_reason).first()) {
-        if (order.pending_tx_hash && order.issue_tx_hash) {
+    if (!order.void_reason || !await deps.db.prepare(voidEvidence).bind(order.order_id).first()) {
+        if (order.pending_tx_hash && order.attempts > 0) {
             const final = await readFulfillment(deps, order);
             if (final?.status === 'voided' && ours(final, order)) {
                 return update(deps, order, { status: 'voided', void_tx_hash: order.pending_tx_hash, pending_tx_hash: null, last_error: null });
@@ -298,8 +310,10 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
         return update(deps, order, { last_error: 'review_required' });
     }
     const before = await readFulfillment(deps, order);
-    if (!before && !order.issue_tx_hash) {
-        if (order.pending_tx_hash && !await expiredIssue(deps, order)) {
+    // Only an in-flight issuance can expire without a ticket. An issued ticket recovered
+    // from Market may have no local issue hash, even while its void is pending.
+    if (!before && !order.issue_tx_hash && order.pending_tx_hash && order.attempts === 0) {
+        if (!await expiredIssue(deps, order)) {
             const outcome = await deps.txStatus(order.pending_tx_hash);
             if (!failed(outcome)) return update(deps, order, { last_error: pendingError(outcome) });
         }
