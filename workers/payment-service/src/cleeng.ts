@@ -30,7 +30,7 @@ const DELIVERY_ID = /^[A-Za-z0-9-]{8,64}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 /** Never a real country: unknown, Tor and Cloudflare's own codes. */
 const NOT_A_COUNTRY = new Set(['XX', 'T1', 'A1', 'A2', 'O1', 'EU', 'AP']);
-/** A currency-less ticket refund needs confirmation from the provider report. */
+/** Preserve the notice as received, even when its matching sale proves the currency. */
 export const UNKNOWN_CURRENCY = 'XXX';
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -38,7 +38,7 @@ function fail(code: string): never {
     throw new Error(code);
 }
 
-function rejectWebhook(reason: 'signature' | 'delivery' | 'publisher' | 'json' | 'data' | 'offer_id' | 'offer_price' | 'offer_currency' | 'customer' | 'payment' | 'refund_amount'): never {
+function rejectWebhook(reason: 'signature' | 'delivery' | 'publisher' | 'json' | 'data' | 'offer_id' | 'offer_price' | 'offer_currency' | 'customer' | 'payment' | 'refund_amount' | 'refund_currency'): never {
     console.warn(JSON.stringify({ event: 'card_webhook_rejected', reason }));
     fail(['signature', 'delivery', 'publisher'].includes(reason) ? 'invalid_webhook' : 'invalid_webhook_payload');
 }
@@ -160,7 +160,11 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
             if (!providerPaymentId) rejectWebhook('payment');
             // Older orders stored only the short ID. Never substitute one country suffix for another.
             const alternateProviderOrderId = offerId.includes('_') ? offerId.split('_')[0] : `${offerId}_${USD_BASE_COUNTRY}`;
-            const base = { providerEventId: `${deliveryId}:0`, providerOrderId: offerId, alternateProviderOrderId, providerCustomerId, providerPaymentId };
+            const customerOrderId = data.customerExternalId ?? undefined;
+            if (customerOrderId !== undefined && (typeof customerOrderId !== 'string' || !/^[a-f0-9]{32}$/.test(customerOrderId))) rejectWebhook('customer');
+            const base = { customerOrderId, providerEventId: `${deliveryId}:0`, providerOrderId: offerId, alternateProviderOrderId, providerCustomerId, providerPaymentId };
+            const gateway = typeof data.paymentGateway === 'string' ? data.paymentGateway.toLowerCase() : '';
+            const paymentGateway = ['adyen', 'paypal'].includes(gateway) ? gateway : undefined;
             if (envelope.topic === 'transactionCreated') {
                 // The offer's own price and currency are what the ticket key signed; the charged
                 // amount may be in the buyer's currency and include tax (transactionPriceInclTax).
@@ -168,8 +172,6 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
                 const currency = typeof data.offerCurrency === 'string' ? data.offerCurrency : '';
                 if (amountMinor === null || amountMinor <= 0) rejectWebhook('offer_price');
                 if (!/^[A-Z]{3}$/.test(currency)) rejectWebhook('offer_currency');
-                const customerOrderId = data.customerExternalId ?? undefined;
-                if (customerOrderId !== undefined && (typeof customerOrderId !== 'string' || !/^[a-f0-9]{32}$/.test(customerOrderId))) rejectWebhook('customer');
                 const gross = minorUnits(data.transactionPriceInclTax);
                 const vat = minorUnits(data.applicableTax);
                 const net = minorUnits(data.transactionPriceExclTax);
@@ -178,12 +180,24 @@ export function cleengProvider(config: CleengConfig, options: { fetcher?: typeof
                 const charge = gross && typeof chargedCurrency === 'string'
                     && cardCurrencies.includes(chargedCurrency)
                     ? { gross, vat: vat !== null && net && gross - vat === net ? vat : null, currency: chargedCurrency } : undefined;
-                return [{ ...base, customerOrderId, kind: 'purchase', amountMinor, currency, charge,
+                // Cleeng's self-service full refund rules cover one-time Merchant web payments.
+                const eligible = typeof data.merchantOfRecord === 'string' && data.merchantOfRecord.toLowerCase() === 'cleeng'
+                    && data.subscriptionPlanId == null && charge?.vat != null && (chargedCurrency !== currency || net === amountMinor)
+                    && seconds(data.transactionDate, 0) > 0;
+                return [{ ...base, kind: 'purchase', amountMinor, currency, charge,
+                    paymentGateway: eligible ? paymentGateway : undefined,
                     occurredAtMs: seconds(data.transactionDate, now()) } satisfies CardEvent];
             }
             const amountMinor = minorUnits(data.amount);
             if (amountMinor === null || amountMinor <= 0) rejectWebhook('refund_amount');
-            return [{ ...base, kind: 'refund', amountMinor, currency: UNKNOWN_CURRENCY, occurredAtMs: now() } satisfies CardEvent];
+            // Never treat an explicit invalid or inconsistent currency as an omitted field.
+            const currencies = [data.currency, data.transactionCurrency, data.paymentCurrency, data.refundCurrency]
+                .filter(value => value !== undefined);
+            const currency = currencies.length ? currencies[0] : UNKNOWN_CURRENCY;
+            if (typeof currency !== 'string' || currencies.some(value => value !== currency || !cardCurrencies.includes(currency))) {
+                rejectWebhook('refund_currency');
+            }
+            return [{ ...base, kind: 'refund', paymentGateway, amountMinor, currency, occurredAtMs: now() } satisfies CardEvent];
         },
     };
 }

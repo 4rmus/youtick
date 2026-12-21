@@ -115,7 +115,7 @@ it('recovers the committed snapshot, balances, constraints and replay protection
     db.exec("BEGIN; UPDATE card_orders SET pending_tx_hash='uncommitted'");
     const saved = run('backup', source, archive);
     expect(saved.status, saved.stderr).toBe(0);
-    expect(JSON.parse(saved.stdout)).toMatchObject({ schemaThrough: '0008_payout_approvals.sql', counts: {
+    expect(JSON.parse(saved.stdout)).toMatchObject({ schemaThrough: '0009_ticket_refund_evidence.sql', counts: {
         refund_requests: 3, card_orders: 6, card_events: 9, card_ledger: 8, card_settlements: 2, creator_card_payments: 2, creator_payout_approvals: 3,
     } });
     db.exec("ROLLBACK; UPDATE creator_card_payments SET amount_minor=99");

@@ -14,13 +14,27 @@ export function sqliteD1() {
 
 export function wrapSqlite(sqlite) {
     return {
+        async batch(statements) {
+            sqlite.exec('BEGIN');
+            try {
+                const results = statements.map(statement => statement.execute());
+                sqlite.exec('COMMIT');
+                return results;
+            } catch (error) {
+                sqlite.exec('ROLLBACK');
+                throw error;
+            }
+        },
         prepare(sql) {
             let values = [];
             const statement = {
                 bind: (...next) => { values = next; return statement; },
                 first: async () => sqlite.prepare(sql).get(...values) ?? null,
                 all: async () => ({ results: sqlite.prepare(sql).all(...values) }),
-                run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }),
+                run: async () => statement.execute(),
+                execute: () => /^SELECT/i.test(sql)
+                    ? { results: sqlite.prepare(sql).all(...values) }
+                    : { meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } },
             };
             return statement;
         },

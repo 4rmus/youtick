@@ -3,6 +3,8 @@
 // transition is a conditional update, so a redelivered or reordered event cannot move an order
 // backwards, and each event is stored once under the provider's own id.
 
+import { recordCleengTicket } from './cleeng-refunds';
+
 export type CardEventKind = 'purchase' | 'refund' | 'chargeback_opened' | 'chargeback_lost' | 'chargeback_won';
 
 /** A provider event after authentication, in youtick's terms (src/card-provider.ts). */
@@ -16,6 +18,8 @@ export interface CardEvent {
     customerOrderId?: string;
     providerCustomerId?: string;
     providerPaymentId?: string;
+    /** Set only for web payments eligible for automatic full refund matching. */
+    paymentGateway?: string;
     disputeId?: string;
     /** The signed offer or the reported reversal, in minor units. */
     amountMinor: number;
@@ -71,11 +75,14 @@ async function ledger(db: D1Database, provider: string, event: CardEvent, order:
             event.currency, order.publication_id, order.creator_id, event.occurredAtMs, order.is_upload ? event.providerPaymentId ?? null : null,
             order.is_upload, order.order_id, Number(kind === 'sale')).run();
     if (result.meta.changes || order.is_upload) return 'inserted';
-    const existing = await db.prepare(`SELECT kind, amount_minor, currency, occurred_at_ms FROM card_ledger WHERE order_id=? AND (kind='sale')=? LIMIT 2`)
-        .bind(order.order_id, Number(kind === 'sale')).all<{ kind: string; amount_minor: number; currency: string; occurred_at_ms: number }>();
+    const existing = await db.prepare(`SELECT provider_event_id, kind, amount_minor, currency, occurred_at_ms FROM card_ledger WHERE order_id=? AND (kind='sale')=? LIMIT 2`)
+        .bind(order.order_id, Number(kind === 'sale')).all<{ provider_event_id: string; kind: string; amount_minor: number; currency: string; occurred_at_ms: number }>();
     const [row] = existing.results;
+    // A statement may predate webhook receipt. Conflicting statement times still block payouts.
     return existing.results.length === 1 && row.kind === kind && row.currency === event.currency
-        && (kind === 'sale' || !event.providerEventId.startsWith('report:') || row.occurred_at_ms === event.occurredAtMs)
+        && (kind === 'sale' || !event.providerEventId.startsWith('report:') || row.occurred_at_ms === event.occurredAtMs
+            || (provider === 'cleeng' && kind === 'refund' && !row.provider_event_id.startsWith('report:')
+                && event.occurredAtMs < row.occurred_at_ms))
         && row.amount_minor === (kind === 'sale' ? event.amountMinor : -event.amountMinor) ? 'duplicate' : 'review_required';
 }
 
@@ -114,10 +121,10 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
             // A second purchase of the same offer must be reported, never fulfilled again.
             extraUploadSale = Boolean(order.is_upload && event.kind === 'purchase' && order.provider_customer_id === event.providerCustomerId);
             if (!extraUploadSale) order = null;
-        } else if (!order.provider_payment_id && (event.kind !== 'purchase'
-            || (event.amountMinor === order.gross_minor && event.currency === order.currency))) {
-            // A refund can arrive before the sale. Pin one payment before either transition,
-            // without retroactively binding an issued legacy ticket to an unverified refund.
+        } else if (!order.provider_payment_id && (event.kind === 'purchase'
+            ? event.amountMinor === order.gross_minor && event.currency === order.currency
+            : provider !== 'cleeng' || order.is_upload)) {
+            // An early Cleeng ticket refund must not bind the payment before the signed sale.
             const bound = await db.prepare(`UPDATE OR IGNORE card_orders SET provider_payment_id = ? WHERE order_id = ?
                 AND (status IN ('created', 'awaiting_payment') OR (status = 'cancelled' AND upload_request IS NOT NULL AND ? = 'purchase'))
                 AND (provider_payment_id IS NULL OR provider_payment_id = ?)`)
@@ -159,6 +166,8 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
         if (event.amountMinor !== order.gross_minor || event.currency !== order.currency) {
             // Never issue a ticket for a different amount than the ticket key signed.
             outcome = 'amount_mismatch';
+        } else if (provider === 'cleeng' && !order.is_upload) {
+            return recordCleengTicket(db, order.order_id, event, nowMs);
         } else {
             const charge = event.charge;
             if (!order.is_upload && charge) {
@@ -176,6 +185,8 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
                 outcome = applied ? 'applied' : entry === 'duplicate' ? 'duplicate' : 'order_not_open';
             }
         }
+    } else if (!report && provider === 'cleeng' && !order.is_upload && event.kind === 'refund') {
+        return recordCleengTicket(db, order.order_id, event, nowMs);
     } else if (event.kind === 'refund' || event.kind === 'chargeback_lost') {
         const kind = event.kind === 'refund' ? 'refund' : 'chargeback';
         const full = event.currency !== 'XXX' && event.currency === (order.charged_currency ?? order.currency)

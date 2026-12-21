@@ -320,10 +320,23 @@ refund was unmatched. The first rejection's precise cause was not recorded.
   - `transactionCreated` → `purchase` at `offerPrice` / `offerCurrency`: the price the ticket key
     signed. Store `transactionPriceInclTax` with `transactionCurrency` for supported ticket charges.
     Accept `applicableTax` when it agrees with `transactionPriceExclTax`.
-  - `paymentRefunded` → `refund` with `amount` and currency `XXX`: the webhook names no currency.
-    For tickets, retain the notice in `card_events` for review. Confirm the full charge and currency
-    with a payment-bound `report:` event before voiding. Partial refunds never revoke access.
-    An early or unmatched report needs review and a distinct confirmation after matching the sale.
+  - Only [`paymentRefunded`](https://developers.cleeng.com/docs/webhook-topics) confirms completion.
+    Ignore `refundPayment` requests. Keep an omitted currency as `XXX` on the original notice.
+    Migration `0009_ticket_refund_evidence.sql` stores the signed payment and customer IDs,
+    eligible gateway and charge on new ticket events. It leaves historical rows unchanged.
+  - For [Cleeng Merchant web refunds](https://publisher.support.cleeng.com/hc/en-us/articles/360005417994-Processing-Refunds-Self-Service),
+    match one original sale, order, customer, payment and gateway (Adyen or PayPal). Require a
+    dated one-time purchase with consistent tax and a supported transaction currency. Compare
+    the refund to the exact tax-inclusive charge in minor units. Any stated refund currency
+    must agree. Only this match supplies a missing currency for the debit. Never sum partials.
+  - An early refund waits for the purchase to bind the payment. The service records the matched
+    debit and cancellation or void queue entry in one D1 batch. The operator checks the evidence
+    again before sending. Only final Market state revokes access. An existing Stream token can
+    remain usable until its own expiry (at most 180 seconds).
+  - Legacy, incomplete and conflicting evidence stays subject to manual reconciliation.
+    Confirm a full charge with a payment-bound `report:` event. An unmatched report needs
+    a distinct confirmation after the sale. A webhook records receipt time. Only consistent
+    provider statement times can support a transfer recorded after the reversal.
   - Every other topic is acknowledged and ignored. Chargebacks have no webhook (report import).
 - **Configuration.** `CLEENG_ENVIRONMENT` (only `sandbox` is accepted), `CLEENG_PUBLISHER_ID`, and
   the secrets `CLEENG_PUBLISHER_TOKEN` and `CLEENG_WEBHOOK_SECRET`. A Cleeng error body is never

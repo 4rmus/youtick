@@ -616,8 +616,10 @@ for that deployment. Each run resolves the setting again and records `sandbox` o
 
 ### Creator earnings and manual review on localhost
 
-The protected Workers workflow applies payment migrations 0006–0008 before deploying.
-They preserve the original orders. Reconcile legacy charges against provider records.
+The protected Workers workflow applies pending payment migrations through 0009 before deploying.
+Migration 0009 adds ticket refund evidence for new deliveries. Verify a new, payment-matched
+full refund without an operator report. Keep the original Stage 3 transactions closed.
+Reconcile legacy charges against provider records.
 Use the same approved revision for both deployments. In the `v2-testnet` environment:
 
 - `V2_CARD_EARNINGS_TOKEN` is a dedicated random secret (32–256 base64 or base64url

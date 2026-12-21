@@ -38,12 +38,18 @@ export async function recordSettlement(db: D1Database, provider: string, body: R
 }
 
 // Check payment coverage on the requested date and every later movement, including late receipts.
+// A webhook arrival time cannot prove that the reversal happened after a transfer.
 const availableBalance = `${ticketAccruals}, movements AS (
     SELECT received_at_ms AS at_ms, share AS delta FROM tickets WHERE charged_currency=?
-        AND (state='payable' OR (state='voided' AND received_at_ms IS NOT NULL AND reversed_at_ms>?
-            AND NOT EXISTS (SELECT 1 FROM card_events e WHERE e.order_id=tickets.order_id
-                AND e.kind IN ('refund','chargeback_lost') AND e.amount_minor=tickets.charged_minor
-                AND e.currency=tickets.charged_currency AND e.occurred_at_ms<>tickets.reversed_at_ms)))
+        AND (state='payable' OR (state='voided' AND received_at_ms IS NOT NULL AND EXISTS (
+            SELECT 1 FROM card_events e WHERE e.order_id=tickets.order_id AND e.provider_event_id LIKE 'report:%'
+                AND e.kind IN ('refund','chargeback_lost') AND e.outcome IN ('applied','duplicate')
+                AND e.amount_minor=tickets.charged_minor AND e.currency=tickets.charged_currency
+                AND e.occurred_at_ms<=tickets.reversed_at_ms AND e.occurred_at_ms>?
+                AND NOT EXISTS (SELECT 1 FROM card_events other WHERE other.order_id=e.order_id
+                    AND other.kind IN ('refund','chargeback_lost') AND other.provider_event_id LIKE 'report:%'
+                    AND other.amount_minor=e.amount_minor AND other.currency=e.currency
+                    AND other.occurred_at_ms<>e.occurred_at_ms))))
     UNION ALL SELECT paid_at_ms, -amount_minor FROM creator_card_payments WHERE provider=? AND creator_id=? AND currency=?
     UNION ALL SELECT ?, 0
 ), balances AS (

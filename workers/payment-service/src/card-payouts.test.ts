@@ -184,6 +184,26 @@ describe('creator card balances', () => {
         expect(await balances()).toMatchObject([{ paid: 300, offset: 300, payable: 0 }]);
     });
 
+    it('does not use a webhook receipt time as proof of a later reversal for a backdated transfer', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await approvePayout(db, provider, approval, now, reviewer);
+        await db.prepare("UPDATE card_orders SET provider_customer_id='77'").run();
+        await db.prepare("UPDATE card_events SET provider_customer_id='77', payment_gateway='adyen'").run();
+        expect(await applyCardEvent(db, provider, { providerOrderId: 'offer-1', providerPaymentId: '1',
+            providerCustomerId: '77', paymentGateway: 'adyen', providerEventId: 'webhook', kind: 'refund',
+            amountMinor: 600, currency: 'XXX', occurredAtMs: now + 2000 }, now + 2000)).toBe('applied');
+        await db.prepare("UPDATE card_orders SET status='voided'").run();
+        await expect(recordPayout(db, provider, { ...receipt, paid_at_ms: now + 1000 }, now + 4000, reviewer))
+            .rejects.toThrow('payout_mismatch');
+        const statement = { providerOrderId: 'offer-1', providerPaymentId: '1', providerEventId: 'report:provider-time',
+            kind: 'refund' as const, amountMinor: 600, currency: 'USD', occurredAtMs: now + 1500 };
+        expect(await applyCardEvent(db, provider, statement, now + 4000)).toBe('duplicate');
+        await expect(recordPayout(db, provider, { ...receipt, paid_at_ms: now + 1600 }, now + 4000, reviewer))
+            .rejects.toThrow('payout_mismatch');
+        expect(await recordPayout(db, provider, { ...receipt, paid_at_ms: now + 1000 }, now + 4000, reviewer)).toBe('applied');
+    });
+
     it.each([[900, 100], [100, 900]])('does not backdate a receipt using conflicting reversal times %i and %i', async (first, second) => {
         const { db, sale, settle } = setup();
         await settle(await sale(1));
