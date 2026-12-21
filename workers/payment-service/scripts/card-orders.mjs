@@ -39,15 +39,18 @@ export function reconcileOrder(order, ticket, ledger, nowMs) {
         add(`stuck_${order.status}${order.last_error ? `_${order.last_error}` : ''}`);
     }
     if (order.is_upload && order.last_error === 'review_required') add('upload_review_required');
+    if (order.finance_review) add('ticket_finance_review');
     const sales = ledger.filter((entry) => entry.kind === 'sale').length;
     // A refund taken from both a webhook and a report would be counted twice.
     const returns = ledger.length - sales;
     if (returns > 1) add(`returns_${returns}`);
-    const mixed = ledger.some(entry => entry.currency && entry.currency !== order.currency);
+    const charged = !order.is_upload && order.charged_minor;
+    const mixed = ledger.some(entry => entry.currency && entry.currency !== (charged && entry.kind !== 'sale' ? order.charged_currency : order.currency));
     if (mixed) add('currency_review_required');
-    const net = ledger.filter(entry => !entry.currency || entry.currency === order.currency).reduce((sum, entry) => sum + entry.amount_minor, 0);
+    const net = ledger.reduce((sum, entry) => sum + (charged && entry.kind === 'sale' ? charged : entry.amount_minor), 0);
     if (['paid', 'issued', 'void_pending', 'voided'].includes(order.status) && sales !== 1) add(`sales_${sales}`);
-    if (order.status === 'issued' && net !== order.gross_minor) add('ledger_net_not_gross');
+    if (order.status === 'issued' && (net !== (charged || order.gross_minor)
+        || ledger.some(entry => entry.kind === 'sale' && entry.amount_minor !== order.gross_minor))) add('ledger_net_not_gross');
     if (!mixed && order.status === 'voided' && net > 0) add('ledger_net_positive_after_void');
     // Money kept for an order that never got a ticket, e.g. its offer paid again after a cancel.
     if (!mixed && ['created', 'awaiting_payment', 'cancelled'].includes(order.status) && net > 0) add(order.is_upload ? 'paid_without_upload' : 'paid_without_ticket');
@@ -61,17 +64,29 @@ export function ledgerByCreator(entries, month) {
     const next = new Date(start);
     next.setUTCMonth(next.getUTCMonth() + 1);
     const totals = new Map();
+    const seen = new Set();
     for (const entry of entries) {
+        if (!entry.is_upload && entry.order_id) {
+            const key = entry.order_id + (entry.kind === 'sale' ? ':sale' : ':reversal');
+            if (seen.has(key)) fail('duplicate_ticket_ledger_entry');
+            seen.add(key);
+        }
         if (entry.occurred_at_ms < start || entry.occurred_at_ms >= next.getTime()) continue;
+        if (!entry.is_upload && entry.order_id && (!Number.isSafeInteger(entry.charged_minor) || entry.charged_minor <= 0
+            || !entry.charged_currency || (entry.kind !== 'sale' && (entry.currency !== entry.charged_currency
+                || entry.amount_minor !== -entry.charged_minor)))) fail('unverified_ticket_charge');
         const recipient = entry.is_upload ? '[platform uploads]' : entry.creator_id;
-        const key = `${recipient}|${entry.currency}`;
-        const total = totals.get(key) ?? { creator_id: recipient, currency: entry.currency, sales_minor: 0, returns_minor: 0, sales: 0 };
+        const charge = !entry.is_upload && entry.kind === 'sale' && entry.charged_minor;
+        const currency = charge ? entry.charged_currency : entry.currency;
+        const key = `${recipient}|${currency}`;
+        const total = totals.get(key) ?? { creator_id: recipient, currency, sales_minor: 0, returns_minor: 0, sales: 0 };
         if (entry.kind === 'sale') {
-            total.sales_minor += entry.amount_minor;
+            total.sales_minor += charge || entry.amount_minor;
             total.sales += 1;
         } else {
             total.returns_minor += entry.amount_minor;
         }
+        if (!Number.isSafeInteger(total.sales_minor) || !Number.isSafeInteger(total.returns_minor)) fail('amount_overflow');
         totals.set(key, total);
     }
     return [...totals.values()].sort((a, b) => a.creator_id.localeCompare(b.creator_id) || a.currency.localeCompare(b.currency));
@@ -87,12 +102,13 @@ async function service(cfg, fetcher, path) {
 async function allOrders(cfg, fetcher) {
     const orders = [];
     for (const status of STATUSES) {
-        let after = 0;
+        let cursor = 'after=0';
         for (;;) {
-            const page = await service(cfg, fetcher, `/internal/card-orders?status=${status}&after=${after}`);
+            const page = await service(cfg, fetcher, `/internal/card-orders?status=${status}&${cursor}`);
             orders.push(...page.orders);
             if (page.orders.length < 100) break;
-            after = page.orders.at(-1).created_at_ms;
+            const last = page.orders.at(-1);
+            cursor = `after=${last.created_at_ms}&after_id=${last.order_id}`;
         }
     }
     return orders;

@@ -5,16 +5,18 @@ import V2Layout from '@/app/(site)/(viewer)/(v2)/layout';
 import DiscoverPage from '@/app/(site)/(viewer)/discover/page';
 import { ApplyPage } from '@/components/apply/ApplyPage';
 import { Navbar } from '@/components/Navbar';
+import { PageShell } from '@/components/PageShell';
 import { LegalFooter } from '@/components/legal/LegalFooter';
 import { BuyTicket } from '@/components/v2/BuyTicket';
 import { MyTickets } from '@/components/v2/MyTickets';
 import { loadDeviceKey } from '@/lib/v2/device-key';
 import { UploadForm } from '@/components/v2/UploadForm';
+import { PayoutReview } from '@/components/v2/PayoutReview';
 import { fingerprintMediaSource, setUploadDraftFlag, writeMediaUploadDraft } from '@/lib/media-upload';
 
 async function screen() {
     if (location.pathname === '/studio') {
-        if (location.search === '?new') return <UploadForm />;
+        if (location.search === '?new') return <PageShell><UploadForm /></PageShell>;
         // A fee was submitted in a previous tab. Only its recovery marker survives.
         const file = new File(['movie'], 'film.mp4', { type: 'video/mp4' });
         writeMediaUploadDraft('viewer.testnet', {
@@ -37,6 +39,7 @@ async function screen() {
 }
 
 async function renderPage() {
+    if (location.pathname === '/admin/payouts') return <PageShell><PayoutReview /></PageShell>;
     if (location.pathname.endsWith('/apply')) {
         const locale = location.pathname === '/tr/apply' ? 'tr' : 'en';
         return <><Navbar /><ApplyPage locale={locale} /><LegalFooter lang={locale} /></>;

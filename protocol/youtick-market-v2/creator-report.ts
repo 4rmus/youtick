@@ -1,10 +1,21 @@
+import type { CardBalance, CardEarnings, CardTotals } from './card-earnings';
+
 export type ScreeningStats = {
     publication: string;
     generation: number;
     tickets: number;
     cards: number;
+    cardVoids: number;
+    cardEarnings?: CardEarnings;
+    verifiedCardEarnings?: CardTotals[];
     starts: number;
     reversed: number;
+    // All amounts are micro-USDC. Gross includes refunds and excluded (unsettled takedown) sales.
+    gross: string;
+    refunded: string;
+    excluded: string;
+    vat: string;
+    commission: string;
     pending: string;
     settled: string;
 };
@@ -13,6 +24,8 @@ export type CreatorReport = {
     market: string;
     creator: string;
     asOfMs: number;
+    withdrawn: string;
+    cardBalances?: CardBalance[];
     items: ScreeningStats[];
 };
 

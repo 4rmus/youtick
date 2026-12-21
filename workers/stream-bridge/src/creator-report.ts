@@ -1,5 +1,6 @@
 import { baseEncode } from 'near-api-js';
-import { reportNonce } from '../../../protocol/youtick-market-v2/creator-report';
+import { reportNonce, type ScreeningStats } from '../../../protocol/youtick-market-v2/creator-report';
+import { validCardBalances, validCardEarnings, type CardScreening } from '../../../protocol/youtick-market-v2/card-earnings';
 import { derivedFastAuthKey, FAST_AUTH_PROVIDERS } from '../../../protocol/youtick-market-v2/fast-auth';
 import { readCreatorReport } from '../../../read-model/creator-report';
 import { createJwtVerifier, type VerifiedIdentity } from '../../relayer/src/jwt';
@@ -9,6 +10,40 @@ import { nearPlaybackView, nearRpcRaw } from './near-rpc';
 import { rateLimitResponse } from './request-limits';
 
 let verifier: { clientId: string; verify: ReturnType<typeof createJwtVerifier> } | undefined;
+
+async function addCardEarnings(items: ScreeningStats[], market: string, creator: string, token?: string) {
+    const works = items.filter(item => item.cards > 0);
+    if (!works.length || !token || token.length < 32) return;
+    // Fixed testnet destination. Only aggregate amounts cross the service boundary.
+    let response;
+    try {
+        response = await fetch('https://pay-v2-testnet.youtick.net/internal/card-earnings', {
+            method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3000),
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ market, creator }),
+        });
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json<{ market: string; creator: string; items: CardScreening[]; balances?: unknown }>();
+        if (data.market !== market || data.creator !== creator || !Array.isArray(data.items)
+            || data.items.length !== works.length) throw new Error('invalid');
+        const rows = new Map(data.items.map(row => [row.publication, row]));
+        if (rows.size !== works.length || works.some(work => !rows.has(work.publication))) throw new Error('invalid');
+        for (const work of works) {
+            const row = rows.get(work.publication);
+            if (!row || row.cards !== work.cards || row.cardVoids !== work.cardVoids || !validCardEarnings(row.earnings)) throw new Error('invalid');
+            work.cardEarnings = row.earnings;
+            if (data.balances !== undefined && row.verifiedCardEarnings !== undefined) work.verifiedCardEarnings = row.verifiedCardEarnings;
+        }
+        if (data.balances === undefined) return;
+        if (!validCardBalances(data.balances, works)) throw new Error('invalid');
+        return data.balances;
+    } catch {
+        for (const work of works) {
+            delete work.verifiedCardEarnings;
+            work.cardEarnings = response?.ok ? 'review' : 'pending';
+        }
+    }
+}
 
 export async function creatorReport(request: Request, env: Env, verify?: (token: unknown) => Promise<VerifiedIdentity>) {
     const origin = request.headers.get('Origin') || '';
@@ -50,7 +85,8 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
             || typeof header.timestamp_nanosec !== 'string' || !/^\d{16,20}$/.test(header.timestamp_nanosec)) return fail(503);
         const asOfMs = Number(BigInt(header.timestamp_nanosec) / 1_000_000n);
         if (asOfMs > Date.now() || asOfMs <= 0) return fail(503);
-        return withCors(json({ market, creator, asOfMs, items: report.items }), origin);
+        const cardBalances = await addCardEarnings(report.items, market, creator, env.CARD_EARNINGS_TOKEN);
+        return withCors(json({ market, creator, asOfMs, withdrawn: report.withdrawn, items: report.items, cardBalances }), origin);
     } catch (error) {
         return fail(error instanceof Error && error.message === 'invalid_token' ? 401 : 503);
     }

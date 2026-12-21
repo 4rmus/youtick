@@ -84,6 +84,7 @@ function fakeFetch({
         if (new URL(url).pathname === '/webhooks/card') {
             return card === 'sandbox' ? jsonResponse(401, { error: 'invalid_webhook' }) : jsonResponse(503, { error: 'card_path_disabled' });
         }
+        if (new URL(url).pathname === '/v1/payout-review') return jsonResponse(401, { error: 'review_unavailable' });
         const origin = init.headers?.Origin;
         if (origin !== ACCEPTANCE_ORIGIN && !(workers === 'preview' && origin === 'https://preview.youtick.net')) return jsonResponse(403, { error: 'origin_denied' });
         if (init.method === 'OPTIONS') return jsonResponse(204, undefined, { 'Access-Control-Allow-Origin': origin });
@@ -378,6 +379,7 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
     assert.equal(releaseVars('payment-service', 'closed').CARD_PATH_ENABLED, 'false');
     assert.deepEqual(releaseVars('payment-service', 'acceptance', 'sandbox'), {
         ...COMPONENTS['payment-service'].vars, PAYMENT_SERVICE_ENABLED: 'true', CARD_PATH_ENABLED: 'true',
+        NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID,
         PAYMENT_OPERATOR_ID: 'v2-payments-261215.youtick-dev-v3.testnet', CLEENG_ENVIRONMENT: 'sandbox', CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID,
     });
     assert.equal(releaseVars('relayer', 'acceptance', 'sandbox').CARD_PATH_ENABLED, undefined);
@@ -397,22 +399,45 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
     ]) assert.throws(() => releaseSecrets(env({ ...CARD_SECRETS, [key]: value }), 'sandbox'), error, key);
 });
 
+test('card reporting and reviewer access are optional, isolated and cleared when omitted', () => {
+    const reader = 'R'.repeat(48);
+    const reviewer = 'a'.repeat(64);
+    const input = env({ ...CARD_SECRETS, CARD_EARNINGS_TOKEN: reader, CARD_PAYOUT_REVIEWER_ID: reviewer });
+    const release = releaseSecrets(input, 'sandbox');
+    assert.equal(release['payment-service'].CARD_EARNINGS_TOKEN, reader);
+    assert.equal(release['payment-service'].CARD_PAYOUT_REVIEWER_ID, reviewer);
+    for (const service of [release.relayer, release['read-model'], releaseSecrets(input)['payment-service']]) {
+        assert.ok(!service.CARD_EARNINGS_TOKEN && !service.CARD_PAYOUT_REVIEWER_ID);
+    }
+    const disabled = releaseSecrets(env(CARD_SECRETS), 'sandbox')['payment-service'];
+    assert.equal(disabled.CARD_EARNINGS_TOKEN, 'disabled');
+    assert.equal(disabled.CARD_PAYOUT_REVIEWER_ID, 'disabled');
+    for (const token of ['short', input.REFUND_ADMIN_TOKEN, input.RELAYER_ADMIN_TOKEN, input.CARD_REFERENCE_SECRET,
+        input.PAYMENT_OPERATOR_PRIVATE_KEY, input.NEAR_RPC_URL]) {
+        assert.throws(() => releaseSecrets({ ...input, CARD_EARNINGS_TOKEN: token }, 'sandbox'), /card_earnings_token_invalid/);
+    }
+    assert.throws(() => releaseSecrets({ ...input, CARD_PAYOUT_REVIEWER_ID: 'other' }, 'sandbox'), /card_reviewer_invalid/);
+});
+
 test('card deploy: the operator key must be the function-call key, and the webhook answers 401 unsigned', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'v2-release-test-'));
     const record = [];
     const receipt = await deployRelease({
-        sha: SHA, releaseDir: '/r', receiptPath: join(dir, 'r.json'), mode: 'acceptance', card: 'sandbox', env: env(CARD_SECRETS),
+        sha: SHA, releaseDir: '/r', receiptPath: join(dir, 'r.json'), mode: 'acceptance', card: 'sandbox',
+        env: env({ ...CARD_SECRETS, CARD_PAYOUT_REVIEWER_ID: 'a'.repeat(64), CARD_EARNINGS_TOKEN: 'R'.repeat(48) }),
         fetchImpl: fakeFetch({ card: 'sandbox' }).impl, sleep: async () => {}, makeRunner: fakeRunner(record),
     });
     assert.equal(receipt.status, 'PASS');
     assert.equal(receipt.workers[1].smoke.card_webhook_status, 401);
+    assert.equal(receipt.workers[1].smoke.payout_review_status, 401);
     assert.deepEqual(Object.keys(record[1].secrets).sort(), [
+        'CARD_EARNINGS_TOKEN', 'CARD_PAYOUT_REVIEWER_ID',
         'CARD_REFERENCE_SECRET', 'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET', 'NEAR_RPC_URL', 'PAYMENT_OPERATOR_PRIVATE_KEY',
         'REFUND_ADMIN_TOKEN', 'VAT_SIGNER_PRIVATE_KEY',
     ]);
     assert.ok(!Object.hasOwn(record[0].secrets, 'CLEENG_PUBLISHER_TOKEN'));
     const written = await readFile(join(dir, 'r.json'), 'utf8');
-    for (const secret of Object.values(CARD_SECRETS)) assert.ok(!written.includes(secret));
+    for (const secret of [...Object.values(CARD_SECRETS), 'a'.repeat(64), 'R'.repeat(48)]) assert.ok(!written.includes(secret));
 
     const withUploads = { FunctionCall: { ...CARD_KEY_SCOPE.FunctionCall,
         method_names: ['issue_card_upload', 'issue_card_ticket', 'void_card_upload', 'void_card_ticket'] } };

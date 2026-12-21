@@ -244,6 +244,8 @@ jobs:
           CARD_REFERENCE_SECRET: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CARD_REFERENCE_SECRET || '' }}
           CLEENG_PUBLISHER_TOKEN: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CLEENG_PUBLISHER_TOKEN || '' }}
           CLEENG_WEBHOOK_SECRET: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CLEENG_WEBHOOK_SECRET || '' }}
+          CARD_EARNINGS_TOKEN: ${{ needs.prepare.outputs.card_path == 'sandbox' && secrets.V2_CARD_EARNINGS_TOKEN || '' }}
+          CARD_PAYOUT_REVIEWER_ID: ${{ needs.prepare.outputs.card_path == 'sandbox' && vars.V2_CARD_PAYOUT_REVIEWER_ID || '' }}
           SHA: ${{ needs.prepare.outputs.sha }}
           RELEASE_MODE: ${{ inputs.mode }}
           CARD_PATH: ${{ needs.prepare.outputs.card_path }}

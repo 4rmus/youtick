@@ -614,6 +614,25 @@ for that deployment. Each run resolves the setting again and records `sandbox` o
 - **Smoke:** an unsigned `POST /webhooks/card` must answer `401 invalid_webhook` with the card path
   on and `503 card_path_disabled` with it off.
 
+### Creator earnings and manual review on localhost
+
+The protected Workers workflow applies payment migrations 0006–0008 before deploying.
+They preserve the original orders. Reconcile legacy charges against provider records.
+Use the same approved revision for both deployments. In the `v2-testnet` environment:
+
+- `V2_CARD_EARNINGS_TOKEN` is a dedicated random secret (32–256 base64 or base64url
+  characters). The Sandbox payment service and acceptance Bridge share this read-only
+  permission. Never reuse an operator credential. Rotate it on both services together.
+- `V2_CARD_PAYOUT_REVIEWER_ID` is an environment variable holding the approved test
+  reviewer's 64-character lowercase hex account ID. Resolve open approvals before
+  rotating it. Only the Sandbox payment service gets this binding and the public
+  testnet client ID. Missing settings leave the corresponding features disabled.
+
+Check the allowed localhost origin and a rejected origin on both report routes.
+An empty JSON POST to `/v1/payout-review` must return 401 when configured or 503
+when disabled. Verify a real reviewer login separately. Never enter a receipt
+without evidence of the matching transfer. The local backup drill does not back up D1.
+
 ### Card upload upgrade on 261215
 
 The original 261215 Market uses a byte-based USDC price. Upgrade the existing Market

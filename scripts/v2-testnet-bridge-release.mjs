@@ -20,7 +20,7 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { PREDECESSOR, verifyRetired } from './v2-testnet-bridge-retirement.mjs';
 import {
-    ACCEPTANCE_ORIGIN, COMPONENTS, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, PREVIEW_ORIGINS, SMOKE_DELAYS_MS, checkPreviewOrigin,
+    ACCEPTANCE_ORIGIN, COMPONENTS, DENIED_ORIGIN, MARKET_V2, MODES, PARENT, PREVIEW_ORIGINS, SMOKE_DELAYS_MS, cardEarningsToken, checkPreviewOrigin,
     MEDIA_ACCOUNT, mediaAccount, mediaAccountId, nearPublicKey, request, retry, runProcess, validateRpcUrl, workersDevHost, wranglerRunner,
 } from './v2-testnet-release.mjs';
 
@@ -182,7 +182,7 @@ export const BASE_SECRETS = Object.freeze([
 export const STREAM_SECRETS = Object.freeze(['STREAM_API_TOKEN', 'STREAM_WEBHOOK_SECRET', 'STREAM_SIGNING_KEY_PEM']);
 /** Optional with the Stream flag on; deployed only when set. */
 export const OPTIONAL_STREAM_SECRETS = Object.freeze(['STREAM_WEBHOOK_SECRET_PREVIOUS']);
-export const SECRETS = Object.freeze([...BASE_SECRETS, ...STREAM_SECRETS, ...OPTIONAL_STREAM_SECRETS]);
+export const SECRETS = Object.freeze([...BASE_SECRETS, ...STREAM_SECRETS, ...OPTIONAL_STREAM_SECRETS, 'CARD_EARNINGS_TOKEN']);
 /** Studio secrets the V2 release no longer deploys (OD19); still refused as [vars] entries. */
 export const RETIRED_SECRETS = Object.freeze(['LIVEPEER_API_KEY', 'LIVEPEER_WEBHOOK_SECRET', 'LIVEPEER_JWT_PRIVATE_KEY', 'CREATOR_FEE_QUOTE_PRIVATE_KEY']);
 // Bindings the V2 Bridge must not carry: the V1 testnet Queue/DLQ and the V1 read-model database.
@@ -658,6 +658,7 @@ export async function deployRelease({
     // A disabled deployment must still work during an RPC outage or a frozen operator.
     // Wrangler keeps existing bindings. Never provision new signing material on this path.
     const secrets = streamEnabled ? releaseSecrets(env, expected, { streamEnabled }) : { cloudflare: mediaCredentials(env) };
+    if (streamEnabled) secrets.worker.CARD_EARNINGS_TOKEN = mode === 'acceptance' ? cardEarningsToken(env) : 'disabled';
     const keySet = streamEnabled ? await preflight(secrets, fetchImpl, operatorKeySet) : null;
     const retiredVersion = streamEnabled ? await verifyRetired(secrets.cloudflare, fetchImpl, mode !== 'closed' || recover) : null;
     const streamWebhook = streamEnabled ? await preflightStreamWebhook(secrets.stream, fetchImpl, { secretPreflight, transfer }) : null;

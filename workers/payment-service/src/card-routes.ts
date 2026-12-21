@@ -2,6 +2,8 @@
 // one webhook endpoint the adapter authenticates. Internal (operator tool token): list orders and
 // the ledger, and apply an event taken from a provider report (chargebacks have no webhook).
 import { openUploadOrder, uploadOrderStatus } from './card-uploads';
+import { readCardEarnings, recordCardCosts } from './card-earnings';
+import { recordPayout, recordSettlement } from './card-payouts';
 import { applyCardEvent, validCardEvent, type CardEvent } from './card-events';
 import { createCardOrder, parseDevice, parseOrderRequest, publicOrderView, signCardOrder, type CardOrderRow } from './card-orders';
 import type { CardProvider } from './card-provider';
@@ -23,6 +25,8 @@ export interface CardContext {
 }
 
 const ERRORS: Record<string, number> = {
+    report_conflict: 409,
+    settlement_mismatch: 409, payout_mismatch: 409, approval_mismatch: 409, cost_report_mismatch: 409, report_unavailable: 503,
     upload_unavailable: 503, invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
     price_not_whole_cents: 409, ticket_exists: 409, ticket_key_used: 409, purchase_pending: 409, card_order_closed: 409,
@@ -128,7 +132,16 @@ function parseReportEvent(body: Record<string, unknown>): CardEvent {
         providerEventId: body.provider_event_id, kind: body.kind, providerOrderId: body.provider_order_id,
         amountMinor: body.amount_minor, currency: body.currency, occurredAtMs: body.occurred_at_ms,
     } as CardEvent;
-    if (Object.keys(body).sort().join(',') !== 'amount_minor,currency,kind,occurred_at_ms,provider_event_id,provider_order_id'
+    if ('provider_payment_id' in body) {
+        if (typeof body.provider_payment_id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(body.provider_payment_id)) throw new Error('invalid_event');
+        event.providerPaymentId = body.provider_payment_id;
+    }
+    if ('dispute_id' in body) {
+        if (!event.providerPaymentId || !['chargeback_opened', 'chargeback_won'].includes(event.kind)
+            || typeof body.dispute_id !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(body.dispute_id)) throw new Error('invalid_event');
+        event.disputeId = body.dispute_id;
+    }
+    if (Object.keys(body).filter(key => key !== 'provider_payment_id' && key !== 'dispute_id').sort().join(',') !== 'amount_minor,currency,kind,occurred_at_ms,provider_event_id,provider_order_id'
         || !validCardEvent(event) || !String(event.providerEventId).startsWith('report:') || event.kind === 'purchase') {
         throw new Error('invalid_event');
     }
@@ -138,20 +151,44 @@ function parseReportEvent(body: Record<string, unknown>): CardEvent {
 /** Internal routes behind the operator tool token (checked by the caller). */
 export async function handleCardInternal(request: Request, url: URL, readBody: () => Promise<Record<string, unknown>>, context: CardContext): Promise<Response> {
     try {
+        if (request.method === 'POST' && url.pathname === '/internal/card-costs') {
+            return json({ outcome: await recordCardCosts(context.db, context.provider.name, await readBody()) });
+        }
+        if (request.method === 'POST' && url.pathname === '/internal/card-earnings') {
+            const body = await readBody();
+            const { creator, market } = body;
+            if (Object.keys(body).length !== 2 || typeof creator !== 'string' || !/^[0-9a-f]{64}$/.test(creator)
+                || market !== context.config.marketContractId) throw new Error('invalid_request');
+            return json({ creator, market, ...await readCardEarnings(context.db, context.provider.name, creator) });
+        }
+        if (request.method === 'POST' && (url.pathname === '/internal/card-settlements' || url.pathname === '/internal/card-payouts')) {
+            const { market, ...body } = await readBody();
+            if (market !== context.config.marketContractId) throw new Error('invalid_request');
+            const record = url.pathname === '/internal/card-settlements' ? recordSettlement : recordPayout;
+            return json({ outcome: await record(context.db, context.provider.name, body, context.nowMs) });
+        }
         if (request.method === 'GET' && url.pathname === '/internal/card-orders') {
             const status = url.searchParams.get('status') ?? 'paid';
             const after = Number(url.searchParams.get('after') ?? '0');
+            const afterId = url.searchParams.get('after_id');
+            if (afterId !== null && !/^[0-9a-f]{32}$/.test(afterId)) throw new Error('invalid_request');
             if (!['created', 'awaiting_payment', 'paid', 'issued', 'void_pending', 'voided', 'cancelled'].includes(status) || !Number.isSafeInteger(after)) {
                 throw new Error('invalid_request');
             }
             const result = await context.db.prepare(`SELECT order_id, provider, provider_order_id, payment_reference_hmac, publication_id, creator_id,
                 upload_request IS NOT NULL AS is_upload, ticket_id, consent_version, gross_minor, currency, status, void_reason, pending_tx_hash, issue_tx_hash, void_tx_hash, attempts, last_error,
-                created_at_ms, updated_at_ms, paid_at_ms FROM card_orders WHERE status = ? AND created_at_ms > ? ORDER BY created_at_ms LIMIT 100`)
-                .bind(status, after).all();
+                charged_minor, charged_currency, (upload_request IS NULL AND EXISTS (SELECT 1 FROM card_events e
+                    WHERE e.order_id=card_orders.order_id AND e.outcome IN ('review_required','processing')
+                    AND (e.kind='purchase' OR card_orders.status NOT IN ('voided','cancelled')
+                        OR (e.amount_minor=card_orders.charged_minor AND e.currency=card_orders.charged_currency)))) AS finance_review,
+                created_at_ms, updated_at_ms, paid_at_ms FROM card_orders
+                WHERE status=? AND (created_at_ms > ? OR (created_at_ms=? AND order_id>?))
+                ORDER BY created_at_ms, order_id LIMIT 100`).bind(status, after, after, afterId).all();
             return json({ orders: result.results ?? [] });
         }
         if (request.method === 'GET' && url.pathname === '/internal/card-ledger') {
-            const result = await context.db.prepare(`SELECT l.*, o.upload_request IS NOT NULL AS is_upload FROM card_ledger l JOIN card_orders o USING (order_id) ORDER BY l.occurred_at_ms LIMIT 10001`).all();
+            const result = await context.db.prepare(`SELECT l.*, o.charged_minor, o.charged_currency, o.upload_request IS NOT NULL AS is_upload
+                FROM card_ledger l JOIN card_orders o USING (order_id) ORDER BY l.occurred_at_ms LIMIT 10001`).all();
             const entries = result.results ?? [];
             // The operator tool refuses a partial ledger rather than reconcile against it.
             if (entries.length > 10_000) return json({ error: 'ledger_too_large' }, 507);

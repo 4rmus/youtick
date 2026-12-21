@@ -248,6 +248,22 @@ and a fake chain. The Cleeng adapter tests (E8.1) feed it Cleeng's documented we
 shapes through a fake `fetch`; they show the mapping matches the documentation, not that Cleeng
 sends it (EXTERNAL_NOT_RUN until the sandbox). No RPC, signer secret or provider is used.
 
+For focused commercial checks, run `npm test -- --run src/card-payouts.test.ts src/card-reconciliation.test.mjs src/cleeng.test.ts`.
+These cover mixed screening balances, report conflicts and interrupted imports, order pagination,
+approval and receipt history, and offsets after a refund. The Bridge checks the verified subset
+in `creator-report.test.ts`. The Web browser journeys exercise Studio and reviewer screens with
+synthetic responses in both languages.
+
+For an isolated recovery drill, run `npm test -- --run src/payment-backup.test.mjs` in
+`workers/payment-service`. It is also part of the payment service suite. The test uses
+temporary SQLite and Miniflare D1 databases, synthetic payments and an ephemeral key. It
+compares all payment rows and creator balances and checks replay protection after restoration.
+An open approval must still block a second approval. After cancellation and a new receipt in
+local D1, a second recovery must show both history entries exactly once. Corrupt archives,
+wrong keys, conflicting schemas and occupied destinations must fail without publishing a copy.
+See `workers/payment-service/README.md` for the local recovery procedure.
+Hosted D1 backup and restoration are EXTERNAL_NOT_RUN.
+
 ## Market v2 protocol
 
 The V2 byte formats live in `protocol/youtick-market-v2`. The checker rebuilds every golden

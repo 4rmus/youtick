@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowUpRight, ChevronDown, LockKeyhole, Pencil, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ChevronDown, Coins, CreditCard, LockKeyhole, Pencil, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NEAR_NETWORK } from '@/lib/constants';
 import { formatUsdc, readCreatorBalance, type MediaPublication } from '@/lib/media-publication';
-import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport } from '@/lib/v2/creator-dashboard';
+import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport, type ScreeningStats } from '@/lib/v2/creator-dashboard';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
@@ -37,19 +37,24 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
     });
     const works = list.data?.pages.flatMap(page => page.items) ?? [];
     const total = report && reportTotals(report.items);
-    const amount = (value: string) => tr ? formatUsdc(value).replace('.', ',') : formatUsdc(value);
-    const usdc = (value: string) => amount(value) + ' USDC';
+    const usdc = (value: string) => displayUsdc(value, tr);
+    const balanceValue = balance.isFetching ? '…' : balance.isError
+        ? <button className="min-h-11 text-sm underline" onClick={() => void balance.refetch()}>{tr ? 'Bakiye alınamadı · Tekrar dene' : 'Balance unavailable · Retry'}</button>
+        : balance.data === undefined ? '…' : usdc(balance.data);
     const date = (ms: number) => new Date(ms).toLocaleString(tr ? 'tr-TR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
     async function openReport() {
         const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
-        if (!popup) return setError(tr ? 'Açılır pencereye izin verip tekrar dene.' : 'Allow popups and try again.');
+        if (!popup) {
+            setReport(null);
+            return setError(tr ? 'Açılır pencereye izin verip tekrar dene.' : 'Allow popups and try again.');
+        }
         setBusy(true);
         setError('');
         try {
             const result = await loadCreatorReport(config, creator, popup);
-            setReport(result);
             void balance.refetch();
+            setReport(result);
             void list.refetch();
         } catch (reason) {
             const code = reason instanceof Error ? reason.message : '';
@@ -75,7 +80,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
         <section className="space-y-4 rounded-2xl border border-white/15 bg-linear-to-br from-indigo-400/15 to-zinc-950 p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-xl font-semibold">{tr ? 'Bilet raporu' : 'Ticket report'}</h2>
+                    <h2 className="text-xl font-semibold">{tr ? 'Kazançlar ve biletler' : 'Earnings and tickets'}</h2>
                     <p className="mt-1 text-sm text-zinc-300">{report
                         ? date(report.asOfMs)
                         : (tr ? 'Satışları ve payını görmek için hesabını doğrula.' : 'Verify your account to see sales and your share.')}</p>
@@ -88,42 +93,64 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                 </Button>
             </div>
             {error && <p role="alert" className="text-sm text-red-200">{error}</p>}
-            {total && <div role="status">
-                {report.items.length ? <dl className="mb-3 grid grid-cols-2 gap-4 border-y border-white/15 py-4 lg:grid-cols-4">
-                    {[
-                        [tr ? 'Toplam bilet satışı' : 'Total tickets sold', total.tickets],
-                        [tr ? 'İlk oynatma izni verilen biletler' : 'Tickets approved for first playback', total.starts],
-                        [tr ? 'Kesinleşen · USDC' : 'Settled · USDC', amount(total.settled)],
-                        [tr ? 'Bekleyen · USDC' : 'Pending · USDC', amount(total.pending)],
-                    ].map(([label, value]) => <div key={label} className="flex min-w-0 flex-col justify-between">
-                        <dt className="text-sm text-zinc-300">{label}</dt>
-                        <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-2xl">{value}</dd>
-                    </div>)}
-                </dl> : <p>{tr ? 'Raporda henüz eser kaydı yok.' : 'No screenings in the report yet.'}</p>}
-                <p className="text-sm text-zinc-300">{tr
-                    ? `Toplam satışa ${total.reversed} iade veya iptal dahil. Kart gelirleri hariç.`
-                    : `Sales include ${total.reversed} refunds or cancellations. Card revenue is excluded.`}</p>
-                <p className="mt-1 text-sm text-zinc-300">{tr
-                    ? 'Video açılmasa da ilk oynatma izni verilen biletlerin sayısı artabilir.'
-                    : 'A ticket can count towards first playback approvals even if the video never starts.'}</p>
-                <details className="group text-sm text-zinc-300">
-                    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-white">
-                        {tr ? 'Rakamlar ne anlama geliyor?' : 'What do the numbers mean?'}<ChevronDown className="size-4 group-open:rotate-180" />
-                    </summary>
-                    <p className="max-w-prose leading-relaxed">{tr
-                        ? 'Her bilet için yalnızca ilk oynatma izni sayılır. Bu sayı videonun izlendiğini veya tamamlandığını göstermez. Bekleyen pay iadelerle değişebilir ve kaldırılan eserleri kapsamaz. Kesinleşen pay daha önce çekilen tutarları da içerir.'
-                        : 'Each ticket counts once when first approved for playback. This does not measure views or completed screenings. Pending shares exclude removed works and may change after refunds. Settled shares include prior withdrawals.'}</p>
-                    <p className="mt-2 max-w-prose leading-relaxed">{tr
-                        ? `Kartla alınan ${total.cards} bilet satış sayısına dahil. Burada yalnızca USDC ile alınan biletlerdeki payını görürsün.`
-                        : `Sales include ${total.cards} card tickets. Shares cover only tickets paid in USDC.`}</p>
-                </details>
+            {total && report ? <div role="status" className="space-y-4 [overflow-wrap:anywhere]">
+                <table className="w-full table-fixed border-y border-white/15 text-right text-sm tabular-nums sm:text-base">
+                    <caption className="pb-2 text-left text-base font-semibold">{tr ? 'Hakedişler' : 'Creator balances'}</caption>
+                    <thead className="text-xs text-zinc-300 sm:text-sm">
+                        <tr>
+                            <th scope="col" className="w-[21%] py-3 text-left font-normal">{tr ? 'Yöntem' : 'Method'}</th>
+                            <th scope="col" className="font-normal">{tr ? 'Bekleyen' : 'Pending'}</th>
+                            <th scope="col" className="font-normal text-emerald-200">{tr ? 'Ödenebilir' : 'Payable'}</th>
+                            <th scope="col" className="font-normal">{tr ? 'Ödenmiş' : 'Paid'}</th>
+                        </tr>
+                    </thead>
+                    <tbody className="font-semibold max-sm:text-xs sm:text-lg [&_td]:pl-2">
+                        <tr className="border-t border-white/10">
+                            <th scope="row" className="py-3 text-left font-medium sm:text-sm">USDC</th>
+                            <td>{usdc(total.pending)}</td>
+                            <td className="text-emerald-200">{balanceValue}</td>
+                            <td>{report.withdrawn === '0' ? '—' : usdc(report.withdrawn)}</td>
+                        </tr>
+                        {report.cardBalances?.map(row => <tr key={row.currency} className="border-t border-white/10">
+                            <th scope="row" className="py-3 text-left font-medium sm:text-sm">{tr ? 'Kart' : 'Card'} · {row.currency}</th>
+                            <td>{row.review && !row.pending && !row.offset ? '—' : cardAmount(row.pending, row.currency, tr)}</td>
+                            <td className="text-emerald-200">{cardAmount(row.payable, row.currency, tr)}</td>
+                            <td>{cardAmount(row.paid, row.currency, tr)}</td>
+                        </tr>)}
+                    </tbody>
+                </table>
+                <div className="space-y-1 text-sm leading-relaxed text-zinc-300">
+                    {report.cardBalances?.map(row => row.review && <p key={row.currency} className="text-amber-200">
+                        {row.offset ? (tr
+                            ? `İade sonrası kalan ${cardAmount(row.offset, row.currency, tr)} incelenmeli. Bu tutar aynı para birimindeki sonraki hakedişten düşülecek.`
+                            : `Review the remaining ${cardAmount(row.offset, row.currency, tr)} after reversals. It will reduce future earnings in this currency.`)
+                            : (tr ? `${row.currency} kayıtları incelemede. Yalnızca doğrulanan tutarlar gösterilir.`
+                                : `${row.currency} records are under review. Only verified amounts are shown.`)}
+                    </p>)}
+                    <p>{tr ? 'Kesinleşen USDC payın' : 'Settled USDC share'} <strong>{usdc(total.settled)}</strong>. {tr
+                        ? 'Ödenebilir tutar sözleşme bakiyen, ödenmiş tutar kayda geçen başarılı çekimlerindir.'
+                        : 'Payable is your contract balance. Paid includes recorded successful withdrawals.'}
+                        {report.withdrawn === '0' && (tr ? ' Başarılı çekim kaydı yok.' : ' No successful withdrawals recorded.')}</p>
+                    {total.cards > 0 && <p>{report.cardBalances?.length ? (tr
+                        ? 'Kart payın, sağlayıcının YouTick’e ödemesi doğrulandığında ödenebilir. İade veya itiraz incelemesi süren paylar bekler.'
+                        : 'Card shares become payable when the provider’s payment to YouTick is confirmed. Disputed shares remain on hold.')
+                        : (tr ? 'Kart hakediş bilgisi henüz alınamadı.' : 'Card balances are not available yet.')}</p>}
+                </div>
+                {report.items.length ? <SalesBreakdown stats={total} tr={tr} />
+                    : <p>{tr ? 'Raporda henüz eser kaydı yok.' : 'No screenings in the report yet.'}</p>}
+                <div className="space-y-1 text-sm text-zinc-300">
+                    <p className="font-medium text-white">{tr
+                        ? `${total.tickets} bilet satıldı · ${total.starts} ilk oynatma izni`
+                        : `${total.tickets} ticket${total.tickets === 1 ? '' : 's'} sold · ${total.starts} first playback approval${total.starts === 1 ? '' : 's'}`}</p>
+                    <p>{tr
+                        ? `Toplam satışa ${total.reversed} iade veya iptal dahil. Video açılmasa da ilk oynatma izni sayılabilir.`
+                        : `Sales include ${total.reversed} refunds or cancellations. A first playback approval can count even if the video never starts.`}</p>
+                </div>
                 <p className="text-xs leading-relaxed text-zinc-400">{tr ? 'Tüm eserlerin için kayda geçen işlemler. Gecikme veya eksik kayıt olabilir.' : 'Recorded activity across all your works. Records may be delayed or incomplete.'}</p>
-            </div>}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4 text-sm">
+            </div> : <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4 text-sm">
                 <span className="text-zinc-300">{tr ? 'Sözleşme bakiyesi' : 'Contract balance'}</span>
-                {balance.isError ? <button className="min-h-11 underline" onClick={() => void balance.refetch()}>{tr ? 'Bakiye alınamadı · Tekrar dene' : 'Balance unavailable · Retry'}</button>
-                    : <strong>{balance.data === undefined ? '…' : usdc(balance.data)}</strong>}
-            </div>
+                <strong className="[overflow-wrap:anywhere]">{balanceValue}</strong>
+            </div>}
         </section>
         <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -141,7 +168,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                 return <article key={work.publication_id} aria-label={work.title} className="rounded-2xl border border-white/15 bg-zinc-950 p-4 sm:p-5">
                     <WorkSummary work={work} tr={tr} select={select} busy={busy} price={usdc(work.price_usdc)} />
                     {report && <div className="mt-4 border-t border-white/10 pt-4 text-sm [overflow-wrap:anywhere]">
-                        {stats ? <dl className="grid grid-cols-6 gap-x-2 gap-y-3 sm:grid-cols-5">
+                        {stats ? <><dl className="grid grid-cols-6 gap-x-2 gap-y-3 sm:grid-cols-5">
                             {[
                                 [tr ? 'Toplam bilet satışı' : 'Total tickets sold', stats.tickets],
                                 [tr ? 'İade / iptal' : 'Reversed', stats.reversed],
@@ -152,7 +179,13 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                                 <dt className="text-xs text-zinc-400">{label}</dt>
                                 <dd className="mt-1 font-medium tabular-nums">{value}</dd>
                             </div>)}
-                        </dl> : <span className="text-zinc-400">{tr ? 'Bu eser için rapor kaydı yok.' : 'No report data for this work.'}</span>}
+                        </dl>
+                        <details className="group mt-1">
+                            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-indigo-200">
+                                {tr ? 'Satış dökümü' : 'Sales breakdown'}<ChevronDown className="size-4 group-open:rotate-180" />
+                            </summary>
+                            <SalesBreakdown stats={stats} tr={tr} />
+                        </details></> : <span className="text-zinc-400">{tr ? 'Bu eser için rapor kaydı yok.' : 'No report data for this work.'}</span>}
                     </div>}
                 </article>;
             })}
@@ -161,6 +194,90 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                     {tr ? 'Daha eski gösterimlere bak' : 'Check older screenings'}
                 </Button>}
         </section>
+    </div>;
+}
+
+function displayUsdc(value: string, tr: boolean) {
+    const amount = formatUsdc(value);
+    return (tr ? amount.replace('.', ',') : amount) + ' USDC';
+}
+
+function cardAmount(value: number, currency: string, tr: boolean) {
+    const cents = String(value).padStart(3, '0');
+    return cents.slice(0, -2) + (tr ? ',' : '.') + cents.slice(-2) + ' ' + currency;
+}
+
+function AmountRows({ rows, share, title }: { rows: string[][]; share: string; title: string }) {
+    return <dl className="my-3 space-y-2 border-t border-white/10 pt-3 tabular-nums">
+        {rows.map(([label, value]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <dt className="text-zinc-300">{label}</dt>
+            <dd className="ml-auto font-medium">{value}</dd>
+        </div>)}
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-white/10 pt-3 font-semibold text-indigo-200">
+            <dt>{title}</dt>
+            <dd className="ml-auto">{share}</dd>
+        </div>
+    </dl>;
+}
+
+function SalesBreakdown({ stats, tr }: { stats: Omit<ScreeningStats, 'publication' | 'generation'>; tr: boolean }) {
+    const sales = stats.tickets - stats.cards;
+    const refunds = stats.reversed - stats.cardVoids;
+    const earnings = stats.cardEarnings;
+    const tickets = (n: number) => tr ? `${n} bilet` : `${n} ticket${n === 1 ? '' : 's'}`;
+    const rows = [
+        [tr ? 'Brüt bilet satışı' : 'Gross ticket sales', stats.gross],
+        [tr ? 'İadeler' : 'Refunds', stats.refunded],
+        ...(stats.excluded === '0' ? [] : [[tr ? 'Kaldırılan eserler' : 'Removed screenings', stats.excluded]]),
+        [tr ? 'KDV' : 'VAT', stats.vat],
+        [tr ? 'YouTick komisyonu (%5)' : 'YouTick fee (5%)', stats.commission],
+    ];
+    return <div className="grid gap-3 text-sm md:grid-cols-2">
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 font-semibold"><Coins className="size-4 text-indigo-300" />USDC</h3>
+                <span className="text-zinc-300">{tickets(sales)} · {tr ? `${refunds} iade` : `${refunds} refund${refunds === 1 ? '' : 's'}`}</span>
+            </div>
+            <AmountRows title={tr ? 'Payın (bekleyen dahil)' : 'Share incl. pending'}
+                share={displayUsdc(String(BigInt(stats.settled) + BigInt(stats.pending)), tr)}
+                rows={rows.map(([label, value], i) => [label, (i > 0 && value !== '0' ? '−' : '') + displayUsdc(value, tr)])} />
+            <p className="text-xs leading-relaxed text-zinc-300">{tr
+                ? 'Komisyon, iade edilmeyen biletlerin KDV hariç fiyatı üzerinden hesaplanır.'
+                : 'The fee applies to the price before VAT on non-refunded tickets.'}</p>
+            {stats.excluded !== '0' && <p className="mt-1 text-xs text-amber-200">{tr
+                ? 'Kaldırılan eserlerde henüz kesinleşmeyen satışlar hesap dışında tutulur.'
+                : 'Unsettled sales of removed screenings are excluded from this calculation.'}</p>}
+        </div>
+        <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 font-semibold"><CreditCard className="size-4 text-indigo-300" />{tr ? 'Kart' : 'Card'}</h3>
+                <span className="text-zinc-300">{tickets(stats.cards)} · {tr ? `${stats.cardVoids} iptal` : `${stats.cardVoids} void${stats.cardVoids === 1 ? '' : 's'}`}</span>
+            </div>
+            {Array.isArray(earnings) ? <>
+                {earnings.map(line => {
+                    const money = (value: number, deduct = false) => (deduct && value ? '−' : '') + cardAmount(value, line.currency, tr);
+                    return <AmountRows key={line.currency} title={tr ? 'Hesaplanan payın' : 'Calculated share'} share={money(line.share)} rows={[
+                        [tr ? 'Brüt tahsilat' : 'Gross charges', money(line.gross)],
+                        [tr ? 'İade ve ters ibraz' : 'Refunds and chargebacks', money(line.refunded, true)],
+                        [tr ? 'KDV' : 'VAT', money(line.vat, true)],
+                        [tr ? 'YouTick komisyonu (%5)' : 'YouTick fee (5%)', money(line.commission, true)],
+                        [tr ? 'İşlem masrafı' : 'Processing fee', money(line.fee, true)],
+                    ]} />;
+                })}
+                <p className="text-xs leading-relaxed text-zinc-300">{tr
+                    ? 'Komisyon KDV hariç tutardan hesaplanır. İşlem masrafı payından bir kez düşülür. Ödeme durumu ayrıca doğrulanır.'
+                    : 'The fee applies before VAT. Processing costs are deducted once. Payout status is verified separately.'}</p>
+            </> : <div className="mt-3 border-t border-white/10 pt-3 text-zinc-300">
+                {!stats.cards ? <p>{tr ? 'Henüz kartla bilet satılmadı.' : 'No card tickets sold yet.'}</p> : earnings === 'review' ? <>
+                    <p className="font-medium text-amber-200">{tr ? 'İnceleme gerekiyor' : 'Review required'}</p>
+                    <p className="mt-2">{tr ? 'Kart kayıtları doğrulanana kadar payın gösterilmez.' : 'Your card share is hidden until records are verified.'}</p>
+                </> : <>
+                    <p className="font-medium text-amber-200">{tr ? 'Hesaplama bekleniyor' : 'Calculation pending'}</p>
+                    <p className="mt-2">{tr ? 'Kart gelirleri, tahsilat ve masraf kayıtları doğrulandığında burada görünür.'
+                        : 'Card earnings appear here once the charges and costs are verified.'}</p>
+                </>}
+            </div>}
+        </div>
     </div>;
 }
 

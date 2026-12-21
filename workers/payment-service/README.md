@@ -109,9 +109,14 @@ is `true` and the Cleeng sandbox configuration is complete.
 | `POST /v1/card-orders/<id>/device` | `{ session_public_key, certificate_sha256, expires_at_ms, signature }` (`card_purchase`) | the order |
 | `GET /v1/card-orders/<id>` | — | the order |
 | `POST /webhooks/card` | the provider's delivery, authenticated by the adapter | `{ received }` |
-| `GET /internal/card-orders?status=&after=` | operator tool token | `{ orders }` (at most 100; no keys or signatures) |
+| `GET /internal/card-orders?status=&after=&after_id=` | operator tool token, last creation time and order ID | `{ orders }` (at most 100, no keys or signatures) |
 | `GET /internal/card-ledger` | operator tool token | `{ entries }` |
-| `POST /internal/card-events` | operator tool token; `{ provider_event_id: "report:…", kind, provider_order_id, amount_minor, currency, occurred_at_ms }` | `{ outcome }` |
+| `POST /internal/card-events` | operator tool token, `{ provider_event_id: "report:…", kind, provider_order_id, provider_payment_id, amount_minor, currency, occurred_at_ms }` | `{ outcome }` |
+| `POST /internal/card-costs` | operator tool token, one verified provider report line (below) | `{ outcome }` |
+| `POST /internal/card-earnings` | dedicated read token, no browser origin, `{ market, creator }` | `{ market, creator, items, balances }` |
+| `POST /internal/card-settlements` | operator tool token, one verified provider settlement line | `{ outcome }` |
+| `POST /internal/card-payouts` | legacy token, exact reconciliation of a pre-approval receipt only | `{ outcome: "duplicate" }` |
+| `POST /v1/payout-review` | one fresh reviewer proof for list, approval, cancellation or receipt | account balances and receipt history |
 
 - **Order.** The price comes from Market V2 (`ACTIVE`, at least 5 USDC) in USD cents; a USDC price
   that is not whole cents is refused. The adapter makes the provider order;
@@ -124,7 +129,7 @@ is `true` and the Cleeng sandbox configuration is complete.
 - **Events.** Only an adapter-authenticated webhook or an operator-imported report event changes
   an order; a browser redirect never does. Each event is stored once under the provider's id (for
   Cleeng the delivery id). A purchase for another amount or currency than the order is refused
-  (`amount_mismatch`). A refund or lost chargeback cancels an order before any send and turns an
+  (`amount_mismatch`). A confirmed full refund or lost chargeback cancels an order before any send and turns an
   issued (or in-flight) one into `void_pending`. Opened and won chargebacks are recorded only.
 - **Operator.** One Durable Object (`CardOperator`) sends `issue_card_ticket` and
   `void_card_ticket`, both without a deposit: the ticket's storage comes from the Market's reserve
@@ -146,10 +151,121 @@ is `true` and the Cleeng sandbox configuration is complete.
   the fix is NEAR on the Market account, not on the operator. That headroom also holds the
   platform's NEAR upload fees, so a leaked operator key can spend them on tickets (never the
   reserve or the storage stake); the guardian's purchase pause stops it.
-- **Ledger.** `card_ledger` keeps the provider's money facts per event (sale, refund, chargeback).
-  No creator share is computed: the card split is an open owner decision (roadmap D4).
+- **Ledger.** One ticket sale and at most one confirmed full reversal per order, independent of
+  delivery IDs. Original historical rows stay intact. The monthly tool refuses duplicate ticket
+  rows and charges without confirmed amounts. Missing historical charges require manual review.
 - **Stored per order.** Publication, creator, ticket and device public keys, the device
   signature, amounts and transaction hashes. No e-mail, name, IP or card data.
+
+Use a unique `report:` ID per statement line. The event time in milliseconds must fall
+between the payment and the import. A conflicting ID returns 409. Check the original line
+before resolving a conflict. An interrupted import holds the ticket's proceeds until the
+same line is reconciled. A previously unmatched report needs a new ID after matching.
+
+### Ticket earnings (testnet only)
+
+Migration `0006_ticket_finance.sql` preserves the USD offer separately from the actual payment.
+Import one reconciled provider report line per payment via `/internal/card-costs`. The input is
+normalized by the operator, with a unique line reference and integer amounts in the charged
+currency. No fee is assumed when the report is missing. Example with synthetic values:
+
+```json
+{"report_id":"cost:line-1","provider_order_id":"S229081230_US","provider_payment_id":"1536331075","currency":"GBP","gross_minor":400,"vat_minor":67,"fee_minor":29}
+```
+
+The provider payment, order, charged price, currency, available tax evidence and single sale
+must match. Identical repeats are safe. Conflicts return 409 without replacing the first line.
+The example gives 333 pence before VAT, a 17 pence commission (5%, half cents round up per
+ticket) and a 287 pence creator share after one 29 pence processing fee. USD, EUR, GBP and TRY
+stay separate. A confirmed full reversal removes the entire share and commission without
+deducting another fee. These figures do not initiate transfers or determine payout dates.
+
+After verifying the creator, the testnet Bridge can request per-screening summaries using a
+separate `CARD_EARNINGS_TOKEN` shared only by the two services. Keep it distinct from
+`REFUND_ADMIN_TOKEN`. No payment database, signing key, operator permission or buyer identity
+is shared. The reader is off without this secret. Missing fees keep figures pending. Ambiguous
+payments, unsupported currencies, conflicting rows and open disputes require reconciliation.
+The report covers issued tickets and their reversals. Uploads are excluded.
+
+### Creator balances (testnet only)
+
+Migration `0007_creator_balances.sql` keeps provider credits and creator payments in separate
+tables in the payments database. Migration `0008_payout_approvals.sql` adds the approval
+history and links new receipts. Preserve all three in backups. No screen or route sends
+money, signs transactions or changes ticket access.
+
+1. An issued ticket with verified tax and costs starts pending. When the provider has paid
+   YouTick, submit `market`, `creator`, `provider_order_id`, `provider_payment_id`, a unique
+   `settlement_ref` per statement line, `currency`, `amount_minor` and `received_at_ms` to
+   `/internal/card-settlements`. Match the credit to the original charge less VAT and processing
+   costs (304 pence above). There is no age threshold. The share (287 pence) becomes payable
+   immediately unless held. Unallocated, converted or inconsistent statements need review.
+2. On the testnet web app, open `/admin/payouts` and verify the designated reviewer account.
+   Check the full creator ID against the external beneficiary record and approve all or part
+   of the payable balance. Only one approval can be open per creator and currency. An approval
+   leaves the reported payable balance intact until the receipt is recorded.
+3. Complete the transfer separately at the bank. The same reviewer confirms the exact transfer
+   using a unique opaque receipt reference and the local transfer time. The server checks the
+   approval and funds again, including the transfer date and any later payments. If the amount
+   changed, reconcile it first. Cancel an approval only after confirming no transfer was sent.
+4. Check the current approvals and receipt history after any lost response. Never send the
+   transfer again based on a timeout. Exact repeats are idempotent. Conflicts (409) require
+   reconciliation. Keep receipt files and bank details outside YouTick.
+
+The review service is disabled until the card path, testnet `NEAR_AUTH_CLIENT_ID` and one
+`CARD_PAYOUT_REVIEWER_ID` (64 lowercase hex characters) are configured. Each read and write
+verifies a fresh identity proof scoped to the action, origins, market and page. Resolve open
+approvals before changing the reviewer. No operator token belongs in the browser. The old
+`CARD_PAYOUT_TOKEN` can only confirm an exact repeat of a legacy receipt.
+
+Named accounts, accounts with no supported charge currency and creators above the
+10,000-ticket report limit are listed for separate review without payment controls.
+Their presence does not block the other accounts or the receipt history.
+
+The report groups balances by creator and currency across all screenings. Only confirmed
+payments reduce payable credit. A full reversal removes the original share once. An uncovered
+amount appears as `offset` for review and reduces later credits in the same currency. A pending
+reversal or open dispute alone cannot create an offset. Report chargebacks with the same
+`dispute_id` on opening and resolution. Only a later win matching the payment, case, amount
+and currency clears that hold. Legacy disputes without case evidence remain under review.
+
+### Local payment backup and recovery
+
+`scripts/payment-backup.mjs` handles a **local SQLite image** of the dedicated payments
+database. It never contacts Cloudflare, Cleeng or NEAR. It does not execute SQL dumps.
+Keep all migration files with the recovery tooling. A snapshot retains its original
+schema and indexes, including Wrangler's migration history when present. The tool recognizes
+complete migration prefixes and rejects unknown schemas or conflicting histories.
+
+The current schema covers `refund_requests`, `card_orders`, `card_events`, `card_ledger`,
+`card_settlements`, `creator_payout_approvals` and `creator_card_payments`. This includes pending transaction hashes,
+charge evidence, decisions and receipts. The separate catalog projection and on-chain
+USDC balances are outside the payments database.
+
+Run from `workers/payment-service` under Node 24. Supply a dedicated random 32-byte key as
+64 hexadecimal characters through a private stdin pipe on each invocation. Keep the same key
+available independently of the archive. Never put it in arguments, logs or the repository.
+The commands below show the receiving side of the pipe.
+
+```sh
+node scripts/payment-backup.mjs backup /private/source.sqlite /private/new-backup.ytb
+node scripts/payment-backup.mjs restore /private/new-backup.ytb /private/new-recovery.sqlite
+```
+
+- Use private, encrypted, unsynced local storage for temporary files and the restored database.
+  Both destinations must be new files outside the checkout. Use a filesystem supporting hard
+  links. Keep the source beside its SQLite journal files. Do not copy the main file alone.
+- Backup reads a consistent committed snapshot, seals it with AES-256-GCM and rehearses
+  recovery before publishing the archive. Restore authenticates the archive before opening
+  the recovered database. Both operations check the schema, integrity and foreign keys.
+  Compare the creation time, migration name and per-table counts printed on success.
+  An older snapshot can legitimately lack the settlement and receipt tables.
+- The recovered SQLite file is **plaintext**, restricted to the file owner. Normal completion
+  and handled failures remove temporary copies. After an abrupt stop, check the private
+  temporary directory for `youtick-verification-*` and the destination for `.youtick-backup-*`.
+- Do not attach a recovered database to an active payment operator. First reconcile all
+  provider activity, receipts and chain results since the snapshot, including pending hashes,
+  before considering any retry. A local drill does not authorize remote D1 access or activation.
 
 ### Studio uploads (sandbox only)
 
@@ -202,10 +318,12 @@ refund was unmatched. The first rejection's precise cause was not recorded.
   refund cannot void an issued legacy ticket without a matching payment ID. Reconcile such
   transactions with the provider report before taking any action.
   - `transactionCreated` → `purchase` at `offerPrice` / `offerCurrency`: the price the ticket key
-    signed. The charged amount (`transactionPriceInclTax`, in the buyer's currency, with tax) is
-    the report's business (E8.4).
+    signed. Store `transactionPriceInclTax` with `transactionCurrency` for supported ticket charges.
+    Accept `applicableTax` when it agrees with `transactionPriceExclTax`.
   - `paymentRefunded` → `refund` with `amount` and currency `XXX`: the webhook names no currency.
-    The ledger keeps it under `XXX` until the refunds report import settles it.
+    For tickets, retain the notice in `card_events` for review. Confirm the full charge and currency
+    with a payment-bound `report:` event before voiding. Partial refunds never revoke access.
+    An early or unmatched report needs review and a distinct confirmation after matching the sale.
   - Every other topic is acknowledged and ignored. Chargebacks have no webhook (report import).
 - **Configuration.** `CLEENG_ENVIRONMENT` (only `sandbox` is accepted), `CLEENG_PUBLISHER_ID`, and
   the secrets `CLEENG_PUBLISHER_TOKEN` and `CLEENG_WEBHOOK_SECRET`. A Cleeng error body is never

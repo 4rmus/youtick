@@ -3,6 +3,7 @@ import { KeyPair } from 'near-api-js';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
 import { describe, expect, it } from 'vitest';
 import type { CardEvent } from './card-events';
+import { readCardEarnings, recordCardCosts } from './card-earnings';
 import { applyCardEvent } from './card-events';
 import { MAX_SEND_ATTEMPTS, RESERVE_HEADROOM_REFUSAL, outcomeOf, runCardOperator, type SendOutcome, type SignCall, type TxStatus } from './card-operator';
 import { cardPurchaseMessage, paymentReferenceHmac, ticketIdOf } from './card-orders';
@@ -613,6 +614,68 @@ describe('card events and operator', () => {
         expect(chain.sent).toHaveLength(0);
     });
 
+    it('records different deliveries once, parks partial or mismatched reversals and never reverses twice', async () => {
+        const h = harness();
+        const { order, providerOrderId } = await paidOrder(h);
+        const apply = (id: string, kind: CardEvent['kind'], amount = 500, currency = 'USD') =>
+            applyCardEvent(h.db, 'test', { ...purchase(id, providerOrderId, amount), kind, currency }, NOW);
+        expect(await apply('delivery-two', 'purchase')).toBe('duplicate');
+        await operate(h, chainSigner(h).sign);
+        expect(await apply('small', 'refund', 50)).toBe('review_required');
+        expect(await apply('foreign', 'chargeback_lost', 500, 'EUR')).toBe('review_required');
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'issued' });
+        expect(await apply('all', 'refund')).toBe('applied');
+        expect(await apply('all-again', 'refund')).toBe('duplicate');
+        expect(await apply('also-lost', 'chargeback_lost')).toBe('review_required');
+        expect((await h.db.prepare('SELECT amount_minor FROM card_ledger ORDER BY amount_minor').all()).results)
+            .toEqual([{ amount_minor: -500 }, { amount_minor: 500 }]);
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', void_reason: 'refund' });
+    });
+
+    it('recovers after a ledger insert without repeating the sale', async () => {
+        const h = harness();
+        await paidOrder(h);
+        await h.db.prepare("UPDATE card_orders SET status='awaiting_payment'").run();
+        expect(await applyCardEvent(h.db, 'test', purchase('retry-sale', 'po-1'), NOW)).toBe('applied');
+        expect((await h.db.prepare('SELECT kind FROM card_ledger').all()).results).toEqual([{ kind: 'sale' }]);
+    });
+
+    it('rounds a half cent per ticket before deducting each documented cost exactly once', async () => {
+        const h = harness({ price: '5100000' });
+        const read = async () => (await readCardEarnings(h.db, 'test', 'creator.testnet')).items;
+        for (let n = 1; n <= 2; n++) {
+            const { order } = await openOrder(h);
+            const sale = { ...purchase('sale-' + n, 'po-' + n, 510), providerPaymentId: String(n),
+                charge: { gross: 612, vat: 102, currency: 'USD' } };
+            await applyCardEvent(h.db, 'test', sale, NOW);
+            await h.db.prepare("UPDATE card_orders SET status='issued' WHERE order_id=?").bind(order.order_id).run();
+            expect(await read()).toMatchObject([{ earnings: 'pending' }]);
+            const costs = { report_id: 'line-' + n, provider_order_id: sale.providerOrderId, provider_payment_id: String(n),
+                gross_minor: 612, vat_minor: 102, fee_minor: 10, currency: 'USD' };
+            const outcomes = await Promise.all([recordCardCosts(h.db, 'test', costs), recordCardCosts(h.db, 'test', costs)]);
+            expect(outcomes.sort()).toEqual(['applied', 'duplicate']);
+        }
+        expect(await read()).toMatchObject([{ cards: 2, earnings: [
+            { currency: 'USD', gross: 1224, refunded: 0, vat: 204, commission: 52, fee: 20, share: 948 },
+        ] }]);
+        await h.db.prepare("UPDATE card_orders SET upload_request='{}' WHERE provider_order_id='po-1'").run();
+        expect(await read()).toMatchObject([{ cards: 1, earnings: [{ gross: 612, commission: 26, fee: 10, share: 474 }] }]);
+    });
+
+    it('rejects reversal reports dated before the payment or in the future', async () => {
+        const h = harness();
+        const { order, providerOrderId } = await paidOrder(h);
+        await operate(h, chainSigner(h).sign);
+        for (const occurred_at_ms of [NOW - 1, NOW + 1]) {
+            const body = { provider_event_id: 'report:bad-date', kind: 'refund', provider_order_id: providerOrderId,
+                amount_minor: 500, currency: 'USD', occurred_at_ms };
+            const result = await h.call('/internal/card-events', { body, headers: { Authorization: 'Bearer ' + ADMIN_TOKEN } });
+            expect(result.status).toBe(400);
+        }
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'issued' });
+        expect(await h.db.prepare("SELECT 1 FROM card_ledger WHERE kind<>'sale'").first()).toBeNull();
+    });
+
     it('applies a chargeback from the provider report through the operator token only', async () => {
         const h = harness();
         const { order, providerOrderId } = await paidOrder(h);
@@ -626,6 +689,11 @@ describe('card events and operator', () => {
         expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', void_reason: 'chargeback' });
         const again = await h.call('/internal/card-events', { body: event, headers: auth });
         expect(await again.json()).toEqual({ outcome: 'duplicate' });
+        for (const change of [{ kind: 'refund' }, { amount_minor: 499 }, { currency: 'EUR' },
+            { provider_order_id: 'other' }, { provider_payment_id: '12' }]) {
+            const conflict = await h.call('/internal/card-events', { body: { ...event, ...change }, headers: auth });
+            expect(conflict.status).toBe(409);
+        }
         const listed = await h.call('/internal/card-orders?status=void_pending', { method: 'GET', headers: auth });
         const { orders } = await listed.json() as { orders: Record<string, unknown>[] };
         expect(orders).toHaveLength(1);

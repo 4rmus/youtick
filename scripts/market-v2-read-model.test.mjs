@@ -248,21 +248,52 @@ test('creator report separates pending, settled and reversed sales without expos
     await applyFinalMarketBlock(db, first);
     await applyFinalMarketBlock(db, parsed(801, [vectors.events.ticket_watched]));
     const initial = await report();
+    assert.equal(initial.withdrawn, '0');
     assert.equal(initial.items.length, 2);
     const work = initial.items.find(row => row.publication === 'job-001');
     assert.deepEqual(work, { publication: 'job-001', generation: 1, tickets: 2, cards: 1, starts: 1, reversed: 0,
-        pending: vectors.events.ticket_purchased.data[0].creator_usdc_micro, settled: '0' });
+        cardVoids: 0, gross: '5000000', refunded: '0', excluded: '0', vat: '833334', commission: '208333',
+        pending: '3958333', settled: '0' });
     assert.equal(initial.items.find(row => row.publication === 'empty').tickets, 0);
     assert.ok(!JSON.stringify(initial).includes(CRYPTO_TICKET));
     db.sqlite.exec("UPDATE publications SET availability='TAKEDOWN' WHERE publication_id='job-001'");
     const removed = (await report()).items.find(row => row.publication === 'job-001');
-    assert.deepEqual(removed, { ...work, pending: '0' });
+    assert.deepEqual(removed, { ...work, excluded: work.gross, vat: '0', commission: '0', pending: '0' });
     db.sqlite.exec("UPDATE publications SET availability='ACTIVE' WHERE publication_id='job-001'");
     await applyFinalMarketBlock(db, parsed(802, [vectors.events.ticket_released, vectors.events.card_ticket_voided]));
     db.sqlite.exec("UPDATE publications SET availability='TAKEDOWN' WHERE publication_id='job-001'");
     const huge = '99999999999999999999';
-    db.sqlite.prepare("UPDATE market_v2_tickets SET creator_usdc_micro = ? WHERE rail = 'crypto'").run(huge);
+    db.sqlite.prepare("UPDATE market_v2_tickets SET creator_usdc_micro = ?, gross_amount = ? WHERE rail = 'crypto'")
+        .run(huge, String(BigInt(huge) + 1041667n));
     const after = (await report()).items.find(row => row.publication === 'job-001');
-    assert.deepEqual(after, { ...work, reversed: 1, pending: '0', settled: huge });
+    assert.deepEqual(after, { ...work, reversed: 1, cardVoids: 1, pending: '0', settled: huge, gross: '100000000000001041666' });
+    db.sqlite.close();
+});
+
+test('creator earnings remove refunded sales once and count only successful withdrawals by this account', async () => {
+    const { readCreatorReport } = await import('../read-model/creator-report.ts');
+    const db = await database();
+    const creator = vectors.fixture.creator_id;
+    db.sqlite.prepare("INSERT INTO publications VALUES ('testnet', ?, 'job-001', ?, 'Film', 1, '8000000', 'playback', 'ACTIVE', 123, 799)")
+        .run(CONTRACT_ID, creator);
+    const sale = vectors.events.ticket_purchased;
+    const another = ticket_id => ({ ...sale, data: [{ ...sale.data[0], ticket_id }] });
+    await applyFinalMarketBlock(db, parsed(800, [sale, another('a'.repeat(64)), another('b'.repeat(64))]));
+    const refund = parsed(801, [vectors.events.ticket_refunded]);
+    await applyFinalMarketBlock(db, refund);
+    await applyFinalMarketBlock(db, refund);
+    const insert = db.sqlite.prepare('INSERT INTO withdrawal_history VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 800)');
+    for (const id of ['one', 'two']) insert.run('testnet', CONTRACT_ID, id, creator, 'USDC', '9007199254740993', 'creator_balance_withdrawal_succeeded');
+    insert.run('testnet', CONTRACT_ID, 'failed', creator, 'USDC', '1', 'creator_balance_withdrawal_failed');
+    insert.run('testnet', CONTRACT_ID, 'inflight', creator, 'USDC', '2', 'creator_balance_withdrawal_started');
+    insert.run('testnet', CONTRACT_ID, 'other', 'someone.testnet', 'USDC', '4', 'creator_balance_withdrawal_succeeded');
+    insert.run('testnet', 'another.testnet', 'foreign', creator, 'USDC', '8', 'creator_balance_withdrawal_succeeded');
+    const report = await readCreatorReport({ ...db, batch: async statements => statements.map(({ sql, values }) => ({
+        success: true, results: db.sqlite.prepare(sql).all(...values),
+    })) }, 'testnet', CONTRACT_ID, creator);
+    assert.equal(report.withdrawn, '18014398509481986');
+    assert.deepEqual(report.items, [{ publication: 'job-001', generation: 1, tickets: 3, cards: 0, starts: 0, reversed: 1,
+        cardVoids: 0, gross: '15000000', refunded: '5000000', excluded: '0', vat: '1666668', commission: '416666',
+        pending: '7916666', settled: '0' }]);
     db.sqlite.close();
 });

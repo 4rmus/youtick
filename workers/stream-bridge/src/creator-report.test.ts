@@ -12,9 +12,12 @@ const salt = 'a'.repeat(32);
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function setup() {
+async function setup(withCard = false) {
     const batch = vi.fn().mockResolvedValue([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
-        { success: true, results: [{ publication_id: 'film', generation: 1, tickets: 2, starts: 1, rail: 'crypto', share: '5000000', settled: 0 }] }]);
+        { success: true, results: [{ publication_id: 'film', generation: 1, tickets: 2, starts: 1, rail: 'crypto',
+            gross: '6000000', vat: '1000000', commission: '250000', share: '4750000', settled: 0 },
+            ...(withCard ? [{ publication_id: 'film', generation: 1, tickets: 1, starts: 0, rail: 'card', status: 'purchased' }] : [])] },
+        { success: true, results: [{ amount: '1500000', withdrawals: 2 }] }]);
     const env = {
         MEDIA_BRIDGE_ENABLED: 'true', MARKET_PROTOCOL: 'v2', NEAR_NETWORK: 'testnet', VIDEO_ENVIRONMENT: 'v2-testnet',
         MARKET_CONTRACT_ID: market, NEAR_AUTH_CLIENT_ID: 'test-client', NEAR_RPC_URL: 'https://rpc.example.org',
@@ -23,7 +26,9 @@ async function setup() {
     } as unknown as Env;
     const nonce = await reportNonce(bridge, market, creator, now, salt);
     const verify = vi.fn().mockResolvedValue({ sub: 'synthetic', nonce });
+    const payments = vi.fn(async (_init: RequestInit) => new Response(null, { status: 503 }));
     const rpc = vi.fn(async (_url: string, init: RequestInit) => {
+        if (String(_url) === 'https://pay-v2-testnet.youtick.net/internal/card-earnings') return payments(init);
         const { method, params } = JSON.parse(String(init.body));
         if (method === 'block') return Response.json({ result: { header: { hash: 'tip', height: 55, timestamp_nanosec: String(now * 1000000) } } });
         const data: Record<string, unknown> = { paused: false, mpc_address: 'v1.signer-prod.testnet', mpc_domain_id: 1, derived_public_key: 'ed25519:' + '1'.repeat(32) };
@@ -34,17 +39,78 @@ async function setup() {
         method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' },
         body: JSON.stringify({ creator, salt, issued: now, id_token: 'simulated', ...changes }),
     }), env, verify);
-    return { call, verify, env, batch, rpc };
+    return { call, verify, env, batch, rpc, payments };
 }
 
 describe('private creator report', () => {
+    it('reconciles mixed screenings without exposing partial totals or unchecked evidence', async () => {
+        const { call, payments, env, batch } = await setup(true);
+        env.CARD_EARNINGS_TOKEN = 'r'.repeat(40);
+        batch.mockResolvedValue([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
+            { success: true, results: [{ publication_id: 'film', generation: 1, tickets: 2, starts: 0, rail: 'card', status: 'purchased' }] },
+            { success: true, results: [] }]);
+        const line = { currency: 'USD', gross: 600, refunded: 0, vat: 100, fee: 25, commission: 25, share: 450 };
+        const balance = { currency: 'USD', pending: 0, payable: 300, paid: 150, offset: 0, review: true };
+        const read = async (verifiedCardEarnings: unknown) => {
+            const item = { publication: 'film', cards: 2, cardVoids: 0, earnings: 'pending', verifiedCardEarnings };
+            payments.mockResolvedValueOnce(Response.json({ market, creator, items: [item], balances: [balance] }));
+            return (await call()).json();
+        };
+        expect(await read([line])).toMatchObject({
+            items: [{ cardEarnings: 'pending', verifiedCardEarnings: [line] }], cardBalances: [balance],
+        });
+        for (const bad of [undefined, [line, line], [{ ...line, share: 451 }], [{ ...line, receipt_ref: 'private' }]]) {
+            const result = await read(bad);
+            expect(result).toMatchObject({ items: [{ cardEarnings: 'review' }] });
+            expect(result).not.toHaveProperty('cardBalances');
+            expect(result).not.toHaveProperty('items.0.verifiedCardEarnings');
+        }
+    });
+
+    it('loads only reconciled card totals for the verified creator without forwarding identity or losing USDC', async () => {
+        const { call, payments, env, batch } = await setup(true);
+        const read = async () => (await call()).json();
+        expect(await read()).toMatchObject({ items: [{ cards: 1, pending: '9500000' }] });
+        env.CARD_EARNINGS_TOKEN = 'r'.repeat(40);
+        expect((await call({ salt: 'b'.repeat(32) })).status).toBe(401);
+        expect(payments).not.toHaveBeenCalled();
+        const earnings = [{ currency: 'GBP', gross: 400, refunded: 0, vat: 67, fee: 29, commission: 17, share: 287 }];
+        const row = { publication: 'film', cards: 1, cardVoids: 0, earnings };
+        const balance = { currency: 'GBP', pending: 0, payable: 187, paid: 100, offset: 0, review: false };
+        const response = { market, creator, items: [row], balances: [balance] };
+        payments.mockResolvedValueOnce(Response.json(response));
+        expect(await read()).toMatchObject({ cardBalances: [balance], items: [{ cardEarnings: earnings, pending: '9500000' }] });
+        const init = payments.mock.calls[0][0];
+        expect(JSON.parse(String(init.body))).toEqual({ market, creator });
+        expect(init.redirect).toBe('error');
+        for (const bad of [{ creator: 'another' }, { market: 'another' }, { items: [row, row] },
+            { balances: [balance, balance] }, { balances: [{ ...balance, paid: 101 }] },
+            { balances: [{ ...balance, receipt_ref: 'private' }] },
+            { items: [{ ...row, cards: 2 }] }, { items: [{ ...row, cardVoids: 1 }] },
+            { items: [{ ...row, earnings: [{ ...earnings[0], private: 'hidden' }] }] }]) {
+            payments.mockResolvedValueOnce(Response.json({ ...response, ...bad }));
+            const result = await read();
+            expect(result).toMatchObject({ items: [{ cardEarnings: 'review', pending: '9500000' }] });
+            expect(result).not.toHaveProperty('cardBalances');
+        }
+        expect(await read()).toMatchObject({ items: [{ cardEarnings: 'pending', pending: '9500000' }] });
+        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
+            { success: true, results: ['film', 'other'].map(publication_id => ({
+                publication_id, generation: 1, tickets: 1, starts: 0, rail: 'card', status: 'purchased',
+            })) }, { success: true, results: [] }]);
+        payments.mockResolvedValueOnce(Response.json({ ...response, items: [row, row] }));
+        expect(await read()).toMatchObject({ items: [{ cardEarnings: 'review' }, { cardEarnings: 'review' }] });
+    });
+
     it('checks the fresh, scoped identity and returns only aggregated figures and a verified cutoff', async () => {
         const { call, batch } = await setup();
         const response = await call();
         expect(response.headers.get('cache-control')).toBe('no-store');
         expect(response.headers.get('access-control-allow-origin')).toBe(origin);
-        expect(await response.json()).toMatchObject({ creator, market, asOfMs: now, items: [{ publication: 'film', tickets: 2, starts: 1, pending: '10000000' }] });
+        expect(await response.json()).toMatchObject({ creator, market, asOfMs: now, withdrawn: '3000000',
+            items: [{ publication: 'film', tickets: 2, starts: 1, gross: '12000000', vat: '2000000', commission: '500000', pending: '9500000' }] });
         expect(batch.mock.calls[0][0][1]).toContain(creator);
+        expect(batch.mock.calls[0][0][2]).toEqual(['testnet', market, creator]);
     });
 
     it('never touches D1 for an invalid origin, expired request, login nonce, other identity or disabled Bridge', async () => {
@@ -64,7 +130,11 @@ describe('private creator report', () => {
         const { call, batch } = await setup();
         batch.mockResolvedValueOnce([{ success: true, results: [] }, { success: true, results: [] }]);
         expect((await call()).status).toBe(503);
-        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 54, block_hash: 'different' }] }, { success: true, results: [] }]);
+        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 54, block_hash: 'different' }] },
+            { success: true, results: [] }, { success: true, results: [] }]);
+        expect((await call()).status).toBe(503);
+        batch.mockResolvedValueOnce([{ success: true, results: [{ block_height: 55, block_hash: 'tip' }] },
+            { success: true, results: [] }, { success: false, results: [] }]);
         expect((await call()).status).toBe(503);
     });
 });

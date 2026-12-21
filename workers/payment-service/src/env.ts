@@ -22,6 +22,13 @@ export interface Env {
     REFUNDS?: D1Database;
     /** Secret. Bearer token of the operator tools for `/internal/*`; at least 32 characters. */
     REFUND_ADMIN_TOKEN?: string;
+    /** Optional Bridge reader. Must be distinct from the operator token. */
+    CARD_EARNINGS_TOKEN?: string;
+    /** Legacy receipt reconciliation only. */
+    CARD_PAYOUT_TOKEN?: string;
+    /** The manual payout screen is closed without a single designated testnet account and client. */
+    CARD_PAYOUT_REVIEWER_ID?: string;
+    NEAR_AUTH_CLIENT_ID?: string;
     /** Card path (roadmap E8). Off unless exactly `true` and a provider adapter exists. */
     CARD_PATH_ENABLED?: string;
     /** The Market V2 payment operator account the card path signs as. */
@@ -90,7 +97,7 @@ export interface PaymentConfig {
     allowedOrigins: string[];
 }
 
-const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+export const ACCOUNT_ID = /^(?=.{2,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 
 export function paymentConfig(env: Env): PaymentConfig | null {
     // Mainnet is refused on purpose: a VAT policy needs the tax adviser's decision first (X3).

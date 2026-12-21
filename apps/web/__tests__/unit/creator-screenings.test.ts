@@ -27,13 +27,33 @@ afterEach(() => {
 
 it.each([true, false])('explains reversals and playback permissions outside report details (tr=%s)', tr => {
     details.mockReturnValue({ data: null });
-    const report = { creator, market: 'market.testnet', asOfMs: 1000, items: [
-        { publication: work.publication_id, generation: 1, tickets: 4, starts: 2, reversed: 2, cards: 0, pending: '0', settled: '0' },
+    const report = { creator, market: 'market.testnet', asOfMs: 1000, withdrawn: '0', items: [
+        { publication: work.publication_id, generation: 1, tickets: 4, starts: 2, reversed: 2, cards: 2, cardVoids: 1,
+            gross: '12000000', refunded: '6000000', excluded: '6000000', vat: '0', commission: '0', pending: '0', settled: '0' },
     ] };
     const html = renderToStaticMarkup(createElement(CreatorDashboard, { creator, tr, select: vi.fn(), back: vi.fn(), report, setReport: vi.fn() }));
     const visible = html.split('<details')[0];
     expect(visible).toContain(tr ? '2 iade veya iptal' : 'Sales include 2 refunds or cancellations');
     expect(visible).toContain(tr ? 'Video açılmasa da' : 'even if the video never starts');
+    expect(visible).toContain(tr ? 'Hesaplama bekleniyor' : 'Calculation pending');
+    expect(visible).toContain(tr ? 'Kaldırılan eserler' : 'Removed screenings');
+    expect(visible).toContain(tr ? 'Başarılı çekim kaydı yok' : 'No successful withdrawals recorded');
+    expect(render(tr)).not.toContain(tr ? 'Hesaplama bekleniyor' : 'Calculation pending');
+    const review = { ...report, items: [{ ...report.items[0], cardEarnings: 'review' as const }] };
+    const warning = renderToStaticMarkup(createElement(CreatorDashboard, { creator, tr, select: vi.fn(), back: vi.fn(), report: review, setReport: vi.fn() }));
+    expect(warning).toContain(tr ? 'İnceleme gerekiyor' : 'Review required');
+    expect(warning).not.toContain(' USD<');
+});
+
+it('shows an empty card section when all tickets were purchased in USDC', () => {
+    details.mockReturnValue({ data: null });
+    const report = { creator, market: 'market.testnet', asOfMs: 1000, withdrawn: '0', items: [
+        { publication: work.publication_id, generation: 1, tickets: 1, starts: 0, reversed: 0, cards: 0, cardVoids: 0,
+            gross: '6000000', refunded: '0', excluded: '0', vat: '1000000', commission: '250000', pending: '4750000', settled: '0' },
+    ] };
+    const html = renderToStaticMarkup(createElement(CreatorDashboard, { creator, tr: true, select: vi.fn(), back: vi.fn(), report, setReport: vi.fn() }));
+    expect(html).toContain('Henüz kartla bilet satılmadı.');
+    expect(html).not.toContain('Hesaplama bekleniyor');
 });
 
 it('offers completion for a confirmed missing credit in either language, including paused works', () => {

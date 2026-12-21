@@ -52,7 +52,13 @@ beforeAll(async () => {
                         ckdKey: new Uint8Array(32), gateAccountId, deviceSession: crypto.randomUUID().replaceAll('-', '').repeat(2)};
                 }` }));
             b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
-                export function loginWithNonce() { throw new Error('Unexpected login'); }
+                export async function loginWithNonce(popup, { issuer, clientId, nonce, prompt }) {
+                    if (!['/studio', '/admin/payouts'].includes(location.pathname)) throw new Error('Unexpected login');
+                    if (location.pathname === '/admin/payouts' && prompt !== 'login') throw new Error('Missing interactive verification');
+                    popup.close();
+                    const claims = { iss: issuer, aud: clientId, sub: 'artist', nonce, exp: Math.floor(Date.now()/1000) + 300 };
+                    return 'eyJhbGciOiJSUzI1NiJ9.' + btoa(JSON.stringify(claims)).split('=')[0] + '.simulated';
+                }
                 export async function requestDelegateApproval(popup) { popup.close(); return 'local'; }` }));
         } }],
     });
@@ -698,6 +704,148 @@ it('checks for a refund receipt after a lost response without resubmitting', asy
     await check(send).toHaveCount(0);
     expect(requests).toEqual(['/v1/refund-requests/status', '/v1/refund-requests', '/v1/refund-requests/status']);
 });
+
+it.each([[360, 'tr'], [360, 'en'], [1280, 'tr'], [1280, 'en']] as const)(
+    'separates Studio earnings, balance, withdrawals and cards at %i px in %s', async (width, language) => {
+        const tr = language === 'tr';
+        const creator = 'a'.repeat(64);
+        await page.setViewportSize({ width, height: 850 });
+        await page.addInitScript(lang => Object.defineProperty(navigator, 'languages', { value: [lang] }), language);
+        await page.route('**/v1/screening?*', route => route.fulfill({ json: {
+            name: 'Deniz', bio: '', synopsis: '', cover: false, trailer: null, revision: 1,
+        } }));
+        const refresh = Promise.withResolvers<void>();
+        let firstBalance = true;
+        await page.route('**/api/near-rpc', async route => {
+            const method = route.request().postDataJSON().params.method_name;
+            if (!['get_publications', 'get_creator_balance'].includes(method)) return route.fallback();
+            if (method === 'get_creator_balance' && !firstBalance) await refresh.promise;
+            const result = method === 'get_creator_balance' ? (firstBalance ? '11000000' : '7250000') : [{ ...STREAM_PROFILE, publication_id: 'lp-saved',
+                creator_id: creator, title: 'Encore', generation: 1, price_usdc: '6000000', availability: 'ACTIVE',
+                playback_id: 'screening', published_at_ms: 1791360000000 }];
+            if (method === 'get_creator_balance') firstBalance = false;
+            return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(result))] } } });
+        });
+        let valid = true;
+        const cardEarnings = [{ currency: 'USD', gross: 1800, refunded: 600, vat: 200, fee: 64, commission: 50, share: 886 }];
+        await page.route('**/v2/creator-report', route => route.fulfill({ json: {
+            market: 'market.testnet', creator: valid ? creator : 'other', asOfMs: Date.now(), withdrawn: '7000000',
+            cardBalances: [{ currency: 'USD', pending: 443, payable: 243, paid: 200, offset: 0, review: false }],
+            items: [{ publication: 'lp-saved', generation: 1, tickets: 9, starts: 4, reversed: 2, cards: 3, cardVoids: 1, cardEarnings,
+                gross: '36000000', refunded: '6000000', excluded: '0', vat: '5000000', commission: '1250000',
+                pending: '9500000', settled: '14250000' }],
+        } }));
+        await open('/studio?new');
+        await button(/Google/).click();
+        await button(tr ? /Sanatçı paneli/ : /Artist dashboard/).click();
+        await check(page.getByText('11 USDC', { exact: true })).toBeVisible();
+        await button(tr ? /Raporu aç/ : /Open report/).click();
+        const report = page.locator('section').filter({ has: button(tr ? /Raporu yenile/ : /Refresh report/) });
+        await check(report).toContainText(tr ? 'İşlem masrafı' : 'Processing fee');
+        const balances = report.getByRole('table', { name: tr ? 'Hakedişler' : 'Creator balances' });
+        await check(balances.getByRole('columnheader', { name: tr ? 'Ödenebilir' : 'Payable' })).toBeVisible();
+        await check(balances.getByRole('row').filter({ hasText: /USD$/ })).toContainText(
+            tr ? '4,43 USD2,43 USD2,00 USD' : '4.43 USD2.43 USD2.00 USD');
+        for (const amount of ['18.00', '−6.00', '−2.00', '−0.64', '−0.50', '8.86']) {
+            await check(report.getByText((tr ? amount.replace('.', ',') : amount) + ' USD', { exact: true })).toBeVisible();
+        }
+        await check(report).toContainText(tr ? '3 bilet · 1 iptal' : '3 tickets · 1 void');
+        expect(await report.getByText('11 USDC', { exact: true }).count()).toBe(0);
+        refresh.resolve();
+        for (const amount of ['36', '−6', '−5', '−1.25', '23.75', '9.5', '14.25', '7.25', '7']) {
+            await check(report.getByText((tr ? amount.replace('.', ',') : amount) + ' USDC', { exact: true })).toBeVisible();
+        }
+        const work = page.getByRole('article', { name: 'Encore' });
+        await work.locator('summary').focus();
+        await page.keyboard.press('Enter');
+        await check(work.getByText(tr ? '−1,25 USDC' : '−1.25 USDC')).toBeVisible();
+        await check(work.getByText(tr ? '8,86 USD' : '8.86 USD')).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        valid = false;
+        await button(tr ? /Raporu yenile/ : /Refresh report/).click();
+        await check(page.getByRole('alert')).toContainText(tr ? 'Rapor alınamadı' : 'report is unavailable');
+        await check(page.getByText('36 USDC', { exact: true })).toHaveCount(0);
+        await check(page.getByText(tr ? '8,86 USD' : '8.86 USD')).toHaveCount(0);
+        await check(balances).toHaveCount(0);
+    });
+
+it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
+    'requires approval and a separate verified receipt on the payout screen at %i px in %s', async (width, lang) => {
+        const tr = lang === 'tr';
+        await page.setViewportSize({ width, height: 870 });
+        await page.addInitScript(locale => Object.defineProperty(navigator, 'languages', { value: [locale] }), lang);
+        const creator = 'a83b61f0'.repeat(8);
+        const paid = { creator, currency: 'USD', amount_minor: 7500, approved_at_ms: Date.now() - 3900000,
+            approval_id: 'f'.repeat(32), paid_at_ms: Date.now() - 3600000, receipt_ref: 'TEST-0001', cancelled_at_ms: null };
+        const history = [paid];
+        const account = { creator, currency: 'USD', pending: 2560, payable: 14850, paid: 7500, offset: 0, review: false };
+        let approval: { approval_id: string; approved_at_ms: number; amount_minor: number } | undefined;
+        const kinds: string[] = [];
+        await page.route('**/v1/payout-review', route => {
+            const { action } = route.request().postDataJSON();
+            kinds.push(action.kind);
+            if (action.kind === 'approve') {
+                expect(action).toMatchObject({ creator, currency: 'USD', amount_minor: 10025, confirmed: true });
+                approval = { approval_id: action.approval_id, approved_at_ms: Date.now() - 10000, amount_minor: action.amount_minor };
+            } else if (action.kind === 'record') {
+                expect(action).toMatchObject({ creator, currency: 'USD', amount_minor: 10025, confirmed: true,
+                    receipt_ref: 'TEST-0002', approval_id: approval?.approval_id });
+                history.unshift({ ...paid, ...approval!, paid_at_ms: action.paid_at_ms, receipt_ref: action.receipt_ref });
+                account.paid += action.amount_minor;
+                account.payable -= action.amount_minor;
+                approval = undefined;
+            } else if (action.kind === 'cancel') {
+                expect(action.not_sent).toBe(true);
+                return route.abort();
+            }
+            return route.fulfill({ json: { accounts: [{ ...account, approval },
+                { ...account, creator: 'df462018'.repeat(8), currency: 'EUR', pending: 1260, payable: 8900,
+                    approval: { approval_id: 'e'.repeat(32), approved_at_ms: paid.approved_at_ms, amount_minor: 8900 } },
+                { ...account, creator: 'db9e1208'.repeat(8), currency: 'GBP', pending: 3320, payable: 0, offset: 840, review: true }],
+                history, unavailable: ['artist.testnet'], next: null, moreHistory: false, outcome: action.kind === 'list' ? undefined : 'applied' } });
+        });
+        await open('/admin/payouts');
+        await check(page.getByText('TEST-0001')).toHaveCount(0);
+        await button(tr ? /Yetkili girişi/ : /Verify access/).click();
+        await check(page.getByText('TEST-0001', { exact: true })).toBeVisible();
+        await check(page.getByText('artist.testnet', { exact: true })).toBeVisible();
+        await check(page.getByText(tr ? /Bakiye doğrulanamadı/ : /Balance unavailable/)).toBeVisible();
+        await button(tr ? /Kilitle/ : /^Lock$/).click();
+        await check(page.getByText('TEST-0001', { exact: true })).toHaveCount(0);
+        await button(tr ? /Yetkili girişi/ : /Verify access/).click();
+        const first = page.getByRole('article').first();
+        await check(page.getByRole('article').last().getByRole('button')).toBeDisabled();
+        await first.getByRole('button', { name: tr ? /Ödemeyi incele/ : /Review payment/ }).click();
+        const amount = page.locator('#payout-amount');
+        await amount.fill('148.51');
+        await page.getByRole('checkbox').check();
+        const approve = button(tr ? /Tutarı onayla/ : /Approve amount/);
+        await check(approve).toBeDisabled();
+        await amount.fill(tr ? '100,25' : '100.25');
+        await page.getByRole('checkbox').check();
+        await approve.click();
+        await first.getByRole('button', { name: tr ? /Dekont ekle/ : /Add receipt/ }).click();
+        await page.locator('#payout-reference').fill('TEST-0002');
+        await page.locator('#payout-time').fill('2099-01-01T10:10:10');
+        await page.getByRole('checkbox').check();
+        const save = button(tr ? /Dekontu kaydet/ : /Save receipt/);
+        await check(save).toBeDisabled();
+        await page.locator('#payout-time').fill(await page.evaluate(() =>
+            new Date(Date.now() - new Date().getTimezoneOffset() * 60000 - 2000).toISOString().slice(0, 19)));
+        await check(save).toBeDisabled();
+        await page.getByRole('checkbox').check();
+        await save.click();
+        await check(page.getByText('TEST-0002', { exact: true })).toBeVisible();
+        await check(first).toContainText(tr ? '48,25 USD' : '48.25 USD');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('TEST-0002');
+        await button(tr ? /Onayı iptal et/ : /Cancel approval/).click();
+        await page.getByRole('checkbox').check();
+        await button(tr ? /İptali doğrula/ : /Confirm cancellation/).click();
+        await check(page.getByRole('alert')).toContainText(tr ? 'Sonuç doğrulanamadı' : 'Outcome unconfirmed');
+        await check(page.getByText('TEST-0002', { exact: true })).toHaveCount(0);
+        expect(kinds).toEqual(['list', 'list', 'approve', 'record', 'cancel']);
+    }, 15000);
 
 it.each([360, 1280])('pays for an upload by card at zero balance, then activates only the paid job at %i px', async width => {
     balance = '0';

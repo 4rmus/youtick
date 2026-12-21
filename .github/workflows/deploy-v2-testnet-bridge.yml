@@ -275,6 +275,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}
           NEAR_RPC_URL: ${{ secrets.V2_NEAR_RPC_URL }}
           MEDIA_OPERATOR_TOKEN: ${{ secrets.V2_LIVEPEER_PAID_MEDIA_OPERATOR_TOKEN }}
+          CARD_EARNINGS_TOKEN: ${{ inputs.mode == 'acceptance' && secrets.V2_CARD_EARNINGS_TOKEN || '' }}
           NEAR_OPERATOR_PRIVATE_KEY: ${{ secrets.V2_BRIDGE_NEAR_OPERATOR_PRIVATE_KEY }}
           # Read only when stream_enabled is true (OD19); the Studio trio is no longer mapped.
           STREAM_API_TOKEN: ${{ secrets.V2_STREAM_API_TOKEN }}

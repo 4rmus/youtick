@@ -141,7 +141,7 @@ export const COMPONENTS = Object.freeze({
             VAT_KEY_VERSION,
             ALLOWED_ORIGINS: ACCEPTANCE_ORIGIN,
         }),
-        secrets: Object.freeze(['NEAR_RPC_URL', 'VAT_SIGNER_PRIVATE_KEY', 'REFUND_ADMIN_TOKEN']),
+        secrets: Object.freeze(['NEAR_RPC_URL', 'VAT_SIGNER_PRIVATE_KEY', 'REFUND_ADMIN_TOKEN', 'CARD_EARNINGS_TOKEN', 'CARD_PAYOUT_REVIEWER_ID']),
         smokePath: '/v1/vat-attestations',
         disabledError: 'payment_service_disabled',
         d1: Object.freeze({ binding: PAYMENTS_D1_BINDING, name: PAYMENTS_D1_NAME, idEnv: 'PAYMENTS_D1_ID', validate: paymentsD1Id }),
@@ -250,7 +250,8 @@ export function releaseVars(component, mode, card = 'off') {
     if (component !== 'payment-service') return { ...spec.vars, ...flags };
     // The card path is its own switch: an acceptance release without it keeps every card route at 503.
     const cardVars = cardPath(mode, card) === 'sandbox'
-        ? { CARD_PATH_ENABLED: 'true', PAYMENT_OPERATOR_ID: PAYMENT_OPERATOR, CLEENG_ENVIRONMENT: 'sandbox', CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID }
+        ? { CARD_PATH_ENABLED: 'true', PAYMENT_OPERATOR_ID: PAYMENT_OPERATOR, CLEENG_ENVIRONMENT: 'sandbox',
+            CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID, NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID }
         : { CARD_PATH_ENABLED: 'false' };
     return { ...spec.vars, ...flags, ...cardVars };
 }
@@ -301,6 +302,18 @@ export function nearPublicKey(secret) {
     return `ed25519:${base58Encode(bytes.subarray(32))}`;
 }
 
+// Overwrite a previous binding when the owner removes this optional permission.
+// Both Workers reject the short sentinel before authenticating or issuing a request.
+export function cardEarningsToken(env) {
+    const token = env.CARD_EARNINGS_TOKEN;
+    if (!token) return 'disabled';
+    if (!/^[A-Za-z0-9_+\/=-]{32,256}$/.test(token) || [env.RELAYER_ADMIN_TOKEN, env.REFUND_ADMIN_TOKEN, env.CARD_REFERENCE_SECRET,
+        env.CLEENG_PUBLISHER_TOKEN, env.CLEENG_WEBHOOK_SECRET, env.MEDIA_OPERATOR_TOKEN, env.STREAM_API_TOKEN,
+        env.STREAM_WEBHOOK_SECRET, env.STREAM_WEBHOOK_SECRET_PREVIOUS, env.CLOUDFLARE_API_TOKEN, env.MEDIA_CLOUDFLARE_API_TOKEN,
+        env.CARD_PAYOUT_REVIEWER_ID].includes(token)) fail('card_earnings_token_invalid');
+    return token;
+}
+
 export function validateRpcUrl(value) {
     let url;
     try {
@@ -332,7 +345,9 @@ export function releaseSecrets(env, card = 'off') {
         if (!/^[0-9a-f]{64}$/.test(env.CARD_REFERENCE_SECRET ?? '')) fail('card_reference_secret_invalid');
         if (!/^[\x21-\x7e]{16,4096}$/.test(env.CLEENG_PUBLISHER_TOKEN ?? '')) fail('cleeng_publisher_token_invalid');
         if (!/^whsec_[A-Za-z0-9+/=_-]{16,200}$/.test(env.CLEENG_WEBHOOK_SECRET ?? '')) fail('cleeng_webhook_secret_invalid');
+        if (env.CARD_PAYOUT_REVIEWER_ID && !/^[a-f0-9]{64}$/.test(env.CARD_PAYOUT_REVIEWER_ID)) fail('card_reviewer_invalid');
         Object.assign(payment, {
+            CARD_EARNINGS_TOKEN: cardEarningsToken(env), CARD_PAYOUT_REVIEWER_ID: env.CARD_PAYOUT_REVIEWER_ID || 'disabled',
             PAYMENT_OPERATOR_PRIVATE_KEY: env.PAYMENT_OPERATOR_PRIVATE_KEY, CARD_REFERENCE_SECRET: env.CARD_REFERENCE_SECRET,
             CLEENG_PUBLISHER_TOKEN: env.CLEENG_PUBLISHER_TOKEN, CLEENG_WEBHOOK_SECRET: env.CLEENG_WEBHOOK_SECRET,
         });
@@ -467,7 +482,7 @@ export async function checkPreviewOrigin(fetchImpl, url) {
  * Acceptance: the allowed origin gets a CORS preflight, another origin is refused, and the payment
  * service reaches the chain with a registered VAT key (an unknown publication returns 404, not 503).
  */
-export async function smoke(component, mode, fetchImpl, card = 'off') {
+export async function smoke(component, mode, fetchImpl, card = 'off', reviewer = false) {
     const spec = COMPONENTS[component];
     const host = componentHost(spec);
     const url = `https://${host}${spec.smokePath}`;
@@ -518,6 +533,13 @@ export async function smoke(component, mode, fetchImpl, card = 'off') {
         const expected = card === 'sandbox' ? [401, 'invalid_webhook'] : [503, 'card_path_disabled'];
         if (webhook.status !== expected[0] || webhook.body?.error !== expected[1]) fail(`payment-service_smoke_card_${webhook.status}`);
         result.card_webhook_status = webhook.status;
+        if (reviewer) {
+            const review = await request(fetchImpl, `https://${host}/v1/payout-review`, {
+                method: 'POST', headers: { Origin: ACCEPTANCE_ORIGIN, 'Content-Type': 'application/json' }, body: '{}',
+            });
+            if (review.status !== 401 || review.body?.error !== 'review_unavailable') fail(`payment-service_smoke_review_${review.status}`);
+            result.payout_review_status = review.status;
+        }
     }
     return result;
 }
@@ -597,7 +619,8 @@ export async function deployRelease({
             entry.version_id = event.version_id;
             entry.status = 'DEPLOYED';
             await save();
-            entry.smoke = await retry(() => smoke(component, mode, fetchImpl, card), SMOKE_DELAYS_MS, sleep);
+            const reviewer = card === 'sandbox' && Boolean(env.CARD_PAYOUT_REVIEWER_ID);
+            entry.smoke = await retry(() => smoke(component, mode, fetchImpl, card, reviewer), SMOKE_DELAYS_MS, sleep);
             entry.status = 'VERIFIED';
             await save();
         }
