@@ -71,10 +71,11 @@ async function ledger(db: D1Database, provider: string, event: CardEvent, order:
             event.currency, order.publication_id, order.creator_id, event.occurredAtMs, order.is_upload ? event.providerPaymentId ?? null : null,
             order.is_upload, order.order_id, Number(kind === 'sale')).run();
     if (result.meta.changes || order.is_upload) return 'inserted';
-    const existing = await db.prepare(`SELECT kind, amount_minor, currency FROM card_ledger WHERE order_id=? AND (kind='sale')=? LIMIT 2`)
-        .bind(order.order_id, Number(kind === 'sale')).all<{ kind: string; amount_minor: number; currency: string }>();
+    const existing = await db.prepare(`SELECT kind, amount_minor, currency, occurred_at_ms FROM card_ledger WHERE order_id=? AND (kind='sale')=? LIMIT 2`)
+        .bind(order.order_id, Number(kind === 'sale')).all<{ kind: string; amount_minor: number; currency: string; occurred_at_ms: number }>();
     const [row] = existing.results;
     return existing.results.length === 1 && row.kind === kind && row.currency === event.currency
+        && (kind === 'sale' || !event.providerEventId.startsWith('report:') || row.occurred_at_ms === event.occurredAtMs)
         && row.amount_minor === (kind === 'sale' ? event.amountMinor : -event.amountMinor) ? 'duplicate' : 'review_required';
 }
 

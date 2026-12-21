@@ -179,7 +179,8 @@ export async function handleCardInternal(request: Request, url: URL, readBody: (
                 upload_request IS NOT NULL AS is_upload, ticket_id, consent_version, gross_minor, currency, status, void_reason, pending_tx_hash, issue_tx_hash, void_tx_hash, attempts, last_error,
                 charged_minor, charged_currency, (upload_request IS NULL AND EXISTS (SELECT 1 FROM card_events e
                     WHERE e.order_id=card_orders.order_id AND e.outcome IN ('review_required','processing')
-                    AND (e.kind='purchase' OR card_orders.status NOT IN ('voided','cancelled')))) AS finance_review,
+                    AND (e.kind='purchase' OR card_orders.status NOT IN ('voided','cancelled')
+                        OR (e.amount_minor=card_orders.charged_minor AND e.currency=card_orders.charged_currency)))) AS finance_review,
                 created_at_ms, updated_at_ms, paid_at_ms FROM card_orders
                 WHERE status=? AND (created_at_ms > ? OR (created_at_ms=? AND order_id>?))
                 ORDER BY created_at_ms, order_id LIMIT 100`).bind(status, after, after, afterId).all();

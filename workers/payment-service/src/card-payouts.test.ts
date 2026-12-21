@@ -184,6 +184,19 @@ describe('creator card balances', () => {
         expect(await balances()).toMatchObject([{ paid: 300, offset: 300, payable: 0 }]);
     });
 
+    it.each([[900, 100], [100, 900]])('does not backdate a receipt using conflicting reversal times %i and %i', async (first, second) => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await approvePayout(db, provider, approval, now, reviewer);
+        const reverse = (ms: number) => applyCardEvent(db, provider, { providerOrderId: 'offer-1', providerPaymentId: '1',
+            providerEventId: 'report:' + ms, kind: 'refund', amountMinor: 600, currency: 'USD', occurredAtMs: now + ms }, now + 1000);
+        expect(await reverse(first)).toBe('applied');
+        await db.prepare("UPDATE card_orders SET status='voided'").run();
+        expect(await reverse(second)).toBe('review_required');
+        await expect(recordPayout(db, provider, { ...receipt, paid_at_ms: now + 500 }, now + 2000, reviewer)).rejects.toThrow('payout_mismatch');
+        expect((await db.prepare("SELECT kind FROM card_ledger WHERE kind='refund'").all()).results).toHaveLength(1);
+    });
+
     it('permits only one outcome when cancellation and receipt race', async () => {
         const { db, sale, settle } = setup();
         await settle(await sale(1));
