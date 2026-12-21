@@ -25,6 +25,7 @@ export interface CardContext {
 }
 
 const ERRORS: Record<string, number> = {
+    report_conflict: 409,
     settlement_mismatch: 409, payout_mismatch: 409, approval_mismatch: 409, cost_report_mismatch: 409, report_unavailable: 503,
     upload_unavailable: 503, invalid_request: 400, invalid_signature: 400, signature_expired: 400, signature_expiry_too_far: 400, invalid_event: 400,
     publication_not_found: 404, card_order_not_found: 404, publication_not_available: 409, price_below_minimum: 409,
@@ -169,16 +170,19 @@ export async function handleCardInternal(request: Request, url: URL, readBody: (
         if (request.method === 'GET' && url.pathname === '/internal/card-orders') {
             const status = url.searchParams.get('status') ?? 'paid';
             const after = Number(url.searchParams.get('after') ?? '0');
+            const afterId = url.searchParams.get('after_id');
+            if (afterId !== null && !/^[0-9a-f]{32}$/.test(afterId)) throw new Error('invalid_request');
             if (!['created', 'awaiting_payment', 'paid', 'issued', 'void_pending', 'voided', 'cancelled'].includes(status) || !Number.isSafeInteger(after)) {
                 throw new Error('invalid_request');
             }
             const result = await context.db.prepare(`SELECT order_id, provider, provider_order_id, payment_reference_hmac, publication_id, creator_id,
                 upload_request IS NOT NULL AS is_upload, ticket_id, consent_version, gross_minor, currency, status, void_reason, pending_tx_hash, issue_tx_hash, void_tx_hash, attempts, last_error,
                 charged_minor, charged_currency, (upload_request IS NULL AND EXISTS (SELECT 1 FROM card_events e
-                    WHERE e.order_id=card_orders.order_id AND e.outcome='review_required'
+                    WHERE e.order_id=card_orders.order_id AND e.outcome IN ('review_required','processing')
                     AND (e.kind='purchase' OR card_orders.status NOT IN ('voided','cancelled')))) AS finance_review,
-                created_at_ms, updated_at_ms, paid_at_ms FROM card_orders WHERE status = ? AND created_at_ms > ? ORDER BY created_at_ms LIMIT 100`)
-                .bind(status, after).all();
+                created_at_ms, updated_at_ms, paid_at_ms FROM card_orders
+                WHERE status=? AND (created_at_ms > ? OR (created_at_ms=? AND order_id>?))
+                ORDER BY created_at_ms, order_id LIMIT 100`).bind(status, after, after, afterId).all();
             return json({ orders: result.results ?? [] });
         }
         if (request.method === 'GET' && url.pathname === '/internal/card-ledger') {

@@ -102,12 +102,13 @@ async function service(cfg, fetcher, path) {
 async function allOrders(cfg, fetcher) {
     const orders = [];
     for (const status of STATUSES) {
-        let after = 0;
+        let cursor = 'after=0';
         for (;;) {
-            const page = await service(cfg, fetcher, `/internal/card-orders?status=${status}&after=${after}`);
+            const page = await service(cfg, fetcher, `/internal/card-orders?status=${status}&${cursor}`);
             orders.push(...page.orders);
             if (page.orders.length < 100) break;
-            after = page.orders.at(-1).created_at_ms;
+            const last = page.orders.at(-1);
+            cursor = `after=${last.created_at_ms}&after_id=${last.order_id}`;
         }
     }
     return orders;

@@ -44,6 +44,37 @@ describe('creator card balances', () => {
     const approval = { creator, amount_minor: 300, currency: 'USD', approval_id: 'a'.repeat(32), confirmed: true };
     const receipt = { ...payout, ...approval };
 
+    it('reserves a report ID for exactly one order, including concurrent imports and retries', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await settle(await sale(2));
+        const submit = (id: number) => applyCardEvent(db, provider, { providerOrderId: 'offer-' + id,
+            providerPaymentId: String(id), kind: 'refund', providerEventId: 'report:batch',
+            currency: 'USD', amountMinor: 600, occurredAtMs: now }, now);
+        const results = await Promise.allSettled([submit(1), submit(2)]);
+        expect(results.filter(r => r.status === 'fulfilled')).toEqual([{ status: 'fulfilled', value: 'applied' }]);
+        const winner = results[0].status === 'fulfilled' ? 1 : 2;
+        expect(await submit(winner)).toBe('duplicate');
+        await expect(submit(3 - winner)).rejects.toThrow('report_conflict');
+        expect((await db.prepare("SELECT provider_payment_id FROM card_orders WHERE status='void_pending'").all()).results)
+            .toEqual([{ provider_payment_id: String(winner) }]);
+    });
+
+    it('holds an interrupted refund and lets only the original line finish it', async () => {
+        const { db, sale, settle, balances } = setup();
+        await settle(await sale(1));
+        const event = { providerOrderId: 'offer-1', providerPaymentId: '1', kind: 'refund' as const,
+            providerEventId: 'report:interrupted', currency: 'USD', amountMinor: 600, occurredAtMs: now };
+        await db.prepare(`CREATE TRIGGER offline BEFORE INSERT ON card_ledger BEGIN SELECT RAISE(ABORT,'offline'); END`).run();
+        await expect(applyCardEvent(db, provider, event, now)).rejects.toThrow('offline');
+        await db.prepare('DROP TRIGGER offline').run();
+        expect(await balances()).toMatchObject([{ payable: 0, pending: 450, review: true }]);
+        await expect(applyCardEvent(db, provider, { ...event, occurredAtMs: now - 1 }, now)).rejects.toThrow('report_conflict');
+        expect(await applyCardEvent(db, provider, event, now + 1)).toBe('applied');
+        expect(await applyCardEvent(db, provider, event, now + 2)).toBe('duplicate');
+        expect(await db.prepare("SELECT outcome FROM card_events WHERE kind='refund'").first()).toEqual({ outcome: 'applied' });
+    });
+
     it('keeps verified balances when a screening also has an unpriced or disputed ticket', async () => {
         const { db, sale, settle, pay } = setup();
         await settle(await sale(1));

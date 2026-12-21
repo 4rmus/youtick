@@ -37,6 +37,7 @@ interface OrderRow {
     pending_tx_hash: string | null;
     provider_customer_id: string | null;
     provider_payment_id: string | null;
+    paid_at_ms: number | null;
     charged_minor: number | null;
     charged_currency: string | null;
 }
@@ -90,17 +91,17 @@ async function close(db: D1Database, order: OrderRow, reason: 'refund' | 'charge
 
 export async function applyCardEvent(db: D1Database, provider: string, event: CardEvent, nowMs: number): Promise<EventOutcome> {
     if (!validCardEvent(event)) throw new Error('invalid_event');
-    const seen = await db.prepare(`SELECT outcome FROM card_events WHERE provider = ? AND provider_event_id = ?`)
-        .bind(provider, event.providerEventId).first();
-    if (seen) return 'duplicate';
+    const report = event.providerEventId.startsWith('report:');
+    if (!report && await db.prepare(`SELECT 1 FROM card_events WHERE provider = ? AND provider_event_id = ?`)
+        .bind(provider, event.providerEventId).first()) return 'duplicate';
     const matches = await db.prepare(`SELECT order_id, publication_id, creator_id, gross_minor, currency, status, pending_tx_hash,
-        upload_request IS NOT NULL AS is_upload, provider_customer_id, provider_payment_id, charged_minor, charged_currency FROM card_orders
+        upload_request IS NOT NULL AS is_upload, provider_customer_id, provider_payment_id, paid_at_ms, charged_minor, charged_currency FROM card_orders
         WHERE provider = ? AND provider_order_id IN (?, ?)`)
         .bind(provider, event.providerOrderId, event.alternateProviderOrderId ?? null).all<OrderRow>();
     // Never choose between two orders, even when one ID is an exact match.
     let order = matches.results.length === 1 ? matches.results[0] : null;
     let extraUploadSale = false;
-    if (order && event.providerEventId.startsWith('report:')) {
+    if (order && report) {
         // A report confirms an existing payment, never establishes a new binding.
         if (event.providerPaymentId && order.provider_payment_id !== event.providerPaymentId) order = null;
         else if (!order.is_upload && !event.providerPaymentId && (provider === 'cleeng' || order.provider_payment_id)) order = null;
@@ -128,6 +129,27 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
                 order = current ? { ...order, ...current } : null;
             }
         }
+    }
+    const save = (outcome: EventOutcome | 'processing') => db.prepare(`INSERT OR IGNORE INTO card_events
+        (provider, provider_event_id, kind, order_id, outcome, received_at_ms, amount_minor, currency, dispute_id, occurred_at_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(provider, event.providerEventId, event.kind, order?.order_id ?? null, outcome, nowMs,
+            event.amountMinor, event.currency, event.disputeId ?? null, event.occurredAtMs).run();
+    if (report) {
+        if (event.occurredAtMs > nowMs || event.occurredAtMs < (order?.paid_at_ms ?? 0)) throw new Error('invalid_event');
+        // Claim the statement line before a ledger or ticket change. An interrupted import
+        // can resume only with the same payment binding and evidence.
+        const saved = await save(order ? 'processing' : 'unknown_order');
+        if (!saved.meta.changes) {
+            const prior = order && await db.prepare(`SELECT outcome FROM card_events
+                WHERE provider=? AND provider_event_id=? AND order_id=? AND kind=? AND amount_minor=? AND currency=?
+                    AND dispute_id IS ? AND occurred_at_ms=?`)
+                .bind(provider, event.providerEventId, order.order_id, event.kind, event.amountMinor, event.currency,
+                    event.disputeId ?? null, event.occurredAtMs).first<{ outcome: string }>();
+            if (!prior) throw new Error('report_conflict');
+            if (prior.outcome !== 'processing') return 'duplicate';
+        }
+        if (!order) return 'unknown_order';
     }
     let outcome: EventOutcome = 'recorded';
     if (!order) {
@@ -167,9 +189,9 @@ export async function applyCardEvent(db: D1Database, provider: string, event: Ca
         // An opened or won chargeback changes no ticket; it is kept for reconciliation.
         outcome = 'recorded';
     }
-    await db.prepare(`INSERT OR IGNORE INTO card_events (provider, provider_event_id, kind, order_id, outcome, received_at_ms,
-        amount_minor, currency, dispute_id, occurred_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(provider, event.providerEventId, event.kind, order?.order_id ?? null, outcome, nowMs,
-            event.amountMinor, event.currency, event.disputeId ?? null, event.occurredAtMs).run();
+    if (report) {
+        await db.prepare(`UPDATE card_events SET outcome=? WHERE provider=? AND provider_event_id=? AND outcome='processing'`)
+            .bind(outcome, provider, event.providerEventId).run();
+    } else await save(outcome);
     return outcome;
 }

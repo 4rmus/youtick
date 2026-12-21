@@ -662,6 +662,20 @@ describe('card events and operator', () => {
         expect(await read()).toMatchObject([{ cards: 1, earnings: [{ gross: 612, commission: 26, fee: 10, share: 474 }] }]);
     });
 
+    it('rejects reversal reports dated before the payment or in the future', async () => {
+        const h = harness();
+        const { order, providerOrderId } = await paidOrder(h);
+        await operate(h, chainSigner(h).sign);
+        for (const occurred_at_ms of [NOW - 1, NOW + 1]) {
+            const body = { provider_event_id: 'report:bad-date', kind: 'refund', provider_order_id: providerOrderId,
+                amount_minor: 500, currency: 'USD', occurred_at_ms };
+            const result = await h.call('/internal/card-events', { body, headers: { Authorization: 'Bearer ' + ADMIN_TOKEN } });
+            expect(result.status).toBe(400);
+        }
+        expect(await status(h, order.order_id)).toMatchObject({ status: 'issued' });
+        expect(await h.db.prepare("SELECT 1 FROM card_ledger WHERE kind<>'sale'").first()).toBeNull();
+    });
+
     it('applies a chargeback from the provider report through the operator token only', async () => {
         const h = harness();
         const { order, providerOrderId } = await paidOrder(h);
@@ -675,6 +689,11 @@ describe('card events and operator', () => {
         expect(await status(h, order.order_id)).toMatchObject({ status: 'void_pending', void_reason: 'chargeback' });
         const again = await h.call('/internal/card-events', { body: event, headers: auth });
         expect(await again.json()).toEqual({ outcome: 'duplicate' });
+        for (const change of [{ kind: 'refund' }, { amount_minor: 499 }, { currency: 'EUR' },
+            { provider_order_id: 'other' }, { provider_payment_id: '12' }]) {
+            const conflict = await h.call('/internal/card-events', { body: { ...event, ...change }, headers: auth });
+            expect(conflict.status).toBe(409);
+        }
         const listed = await h.call('/internal/card-orders?status=void_pending', { method: 'GET', headers: auth });
         const { orders } = await listed.json() as { orders: Record<string, unknown>[] };
         expect(orders).toHaveLength(1);

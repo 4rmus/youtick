@@ -42,7 +42,7 @@ export const ticketAccruals = `WITH facts AS (
             (l.kind=o.void_reason AND l.amount_minor=-o.charged_minor AND l.currency=o.charged_currency)
         ) THEN 1 END) AS matched,
         EXISTS (SELECT 1 FROM card_events e WHERE e.order_id=o.order_id AND (
-            (e.outcome='review_required' AND (e.kind='purchase' OR o.status<>'voided'))
+            (e.outcome IN ('review_required','processing') AND (e.kind='purchase' OR o.status<>'voided'))
             OR (e.kind='chargeback_opened' AND o.status<>'voided' AND NOT EXISTS (
                 SELECT 1 FROM card_events w WHERE w.order_id=e.order_id AND w.provider=e.provider AND w.kind='chargeback_won'
                 AND w.dispute_id=e.dispute_id AND w.currency=e.currency AND w.amount_minor=e.amount_minor

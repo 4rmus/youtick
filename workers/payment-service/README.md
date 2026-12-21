@@ -109,7 +109,7 @@ is `true` and the Cleeng sandbox configuration is complete.
 | `POST /v1/card-orders/<id>/device` | `{ session_public_key, certificate_sha256, expires_at_ms, signature }` (`card_purchase`) | the order |
 | `GET /v1/card-orders/<id>` | — | the order |
 | `POST /webhooks/card` | the provider's delivery, authenticated by the adapter | `{ received }` |
-| `GET /internal/card-orders?status=&after=` | operator tool token | `{ orders }` (at most 100; no keys or signatures) |
+| `GET /internal/card-orders?status=&after=&after_id=` | operator tool token, last creation time and order ID | `{ orders }` (at most 100, no keys or signatures) |
 | `GET /internal/card-ledger` | operator tool token | `{ entries }` |
 | `POST /internal/card-events` | operator tool token, `{ provider_event_id: "report:…", kind, provider_order_id, provider_payment_id, amount_minor, currency, occurred_at_ms }` | `{ outcome }` |
 | `POST /internal/card-costs` | operator tool token, one verified provider report line (below) | `{ outcome }` |
@@ -156,6 +156,11 @@ is `true` and the Cleeng sandbox configuration is complete.
   rows and charges without confirmed amounts. Missing historical charges require manual review.
 - **Stored per order.** Publication, creator, ticket and device public keys, the device
   signature, amounts and transaction hashes. No e-mail, name, IP or card data.
+
+Use a unique `report:` ID per statement line. The event time in milliseconds must fall
+between the payment and the import. A conflicting ID returns 409. Check the original line
+before resolving a conflict. An interrupted import holds the ticket's proceeds until the
+same line is reconciled. A previously unmatched report needs a new ID after matching.
 
 ### Ticket earnings (testnet only)
 
