@@ -633,6 +633,27 @@ An empty JSON POST to `/v1/payout-review` must return 401 when configured or 503
 when disabled. Verify a real reviewer login separately. Never enter a receipt
 without evidence of the matching transfer. The local backup drill does not back up D1.
 
+### Stage 3 acceptance on 2026-12-21
+
+[Workers](https://github.com/4rmus/youtick/actions/runs/50785722959) and
+[Bridge](https://github.com/4rmus/youtick/actions/runs/50785733321) ran revision
+`0cef3e3` in localhost acceptance with Cleeng Sandbox. Both test tickets played.
+
+| Testnet check | Result |
+|---|---|
+| USDC refund | PASS. The operator returned 5 test USDC once. The ticket became `refunded`, with no devices. |
+| Automatic card revocation | FAILED. Cleeng charged TRY 263.51 for the USD 5 offer. After the full Sandbox cancellation, a new playback token was issued and the video played again. |
+| Manual reconciliation | PASS. The payment-bound TRY confirmation produced one refund debit and one `card_ticket_voided` event. Both ticket tabs removed playback. Studio showed zero remaining share and commission for both sales. |
+
+The signed refund notice matched the payment and amount but supplied no currency.
+The service stored `XXX` and `review_required`. For this test only, the operator
+matched the cancelled provider transaction to its original charge and used the
+recorded notification time because a separate refund time was unavailable.
+Do not repeat either refund. A future automated acceptance run must verify a full
+reversal without the manual report, reject new playback and keep ambiguous or
+partial refunds out of the automatic void path. See the TRY fallback test in
+`workers/payment-service/src/cleeng.test.ts`.
+
 ### Card upload upgrade on 261215
 
 The original 261215 Market uses a byte-based USDC price. Upgrade the existing Market
