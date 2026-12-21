@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { wrapSqlite } from './test-support/sqlite-d1.mjs';
 import { applyCardEvent } from './card-events';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
-import { approvePayout, recordPayout, recordSettlement } from './card-payouts';
+import { approvePayout, cancelApproval, payoutOverview, recordPayout, recordSettlement } from './card-payouts';
 
 const cli = fileURLToPath(new URL('../scripts/payment-backup.mjs', import.meta.url));
 const tables = ['refund_requests', 'card_orders', 'card_events', 'card_ledger', 'card_settlements', 'creator_card_payments', 'creator_payout_approvals'];
@@ -246,11 +246,17 @@ it('opens the restored file in isolated local D1 and preserves subsequent receip
     mkdirSync(dirname(database), { recursive: true });
     const { settlement } = await sale(1);
     await recordSettlement(wrapSqlite(db), 'cleeng', settlement, now);
+    const pending = 'awaiting-transfer';
+    await approve(wrapSqlite(db), 'USD', pending);
     expect(run('backup', source, archive).status).toBe(0);
     expect(run('restore', archive, database).status).toBe(0);
     await withLocalD1(home, async d1 => {
-        expect((await readCardEarnings(d1, 'cleeng', creator)).balances).toMatchObject([{ payable: 450, paid: 0 }]);
-        await approve(d1);
+        expect(await payoutOverview(d1, 'cleeng', '')).toMatchObject({
+            accounts: [{ payable: 450, paid: 0, approval: { approval_id: pending, amount_minor: 150 } }], history: [],
+        });
+        await expect(approve(d1)).rejects.toThrow('approval_mismatch');
+        expect(await cancelApproval(d1, 'cleeng', { approval_id: pending, not_sent: true }, now, reviewer)).toBe('applied');
+        expect(await approve(d1)).toBe('applied');
         expect(await recordPayout(d1, 'cleeng', payment, now, reviewer)).toBe('applied');
     });
     const next = join(dir, 'second.ytb');
@@ -259,6 +265,12 @@ it('opens the restored file in isolated local D1 and preserves subsequent receip
     const copy = new DatabaseSync(restored);
     try {
         expect(await recordPayout(wrapSqlite(copy), 'cleeng', payment, now, reviewer)).toBe('duplicate');
-        expect((await readCardEarnings(wrapSqlite(copy), 'cleeng', creator)).balances).toMatchObject([{ payable: 300, paid: 150 }]);
+        const overview = await payoutOverview(wrapSqlite(copy), 'cleeng', '');
+        expect(overview.accounts).toMatchObject([{ payable: 300, paid: 150 }]);
+        expect(overview.accounts[0].approval).toBeUndefined();
+        expect(overview.history).toMatchObject([
+            { approval_id: pending, cancelled_at_ms: now, receipt_ref: null },
+            { approval_id: payment.approval_id, paid_at_ms: now, receipt_ref: payment.receipt_ref },
+        ]);
     } finally { copy.close(); }
 }, 15000);
