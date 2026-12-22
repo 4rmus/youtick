@@ -4,6 +4,9 @@ export { FAST_AUTH_PROVIDERS };
 
 export interface Env {
     RELAYER_ENABLED?: string;
+    /** Testnet only. A dedicated, backed-up 32-byte Worker secret in lowercase hex. */
+    PRIVATE_LOGIN_ENABLED?: string;
+    PRIVATE_TICKET_KEY_V1?: string;
     RELAYER_MUTATIONS_ENABLED?: string;
     NEAR_NETWORK?: string;
     NEAR_RPC_URL?: string;

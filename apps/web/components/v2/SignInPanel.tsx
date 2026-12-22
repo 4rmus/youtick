@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 
 const ERRORS: Record<string, string> = {
+    account_changed: 'Use the same account, or sign out before switching accounts.',
     device_session_revoked: 'Your YouTick session on this device ended. Sign in again to link it.',
     device_removal_partial: 'You were signed out. Sign in again to check the remaining tickets.',
     ckd_already_requested: 'This sign-in request has ended. Please sign in again.',
@@ -17,6 +18,7 @@ const ERRORS: Record<string, string> = {
 };
 
 const ERRORS_TR: Record<string, string> = {
+    account_changed: 'Aynı hesapla devam et veya hesap değiştirmek için çıkış yap.',
     device_session_revoked: 'Bu cihazdaki YouTick oturumun kapandı. Tekrar bağlamak için yeniden giriş yap.',
     device_removal_partial: 'Oturum kapandı. Kalan biletlerin bağlantısını kontrol etmek için yeniden giriş yap.',
     ckd_already_requested: 'Bu giriş isteği sona erdi. Lütfen yeniden giriş yap.',
@@ -29,7 +31,7 @@ const ERRORS_TR: Record<string, string> = {
 };
 
 export function signInErrorMessage(code: string, turkish = false): string {
-    if (['dependency_unavailable', 'rpc_unavailable', 'relayer_unavailable'].includes(code)) {
+    if (['dependency_unavailable', 'rpc_unavailable', 'relayer_unavailable', 'private_login_unavailable'].includes(code)) {
         return turkish ? 'Giriş hizmetine geçici olarak ulaşılamıyor. Biraz sonra tekrar dene.'
             : 'Sign-in is temporarily unavailable. Please try again shortly.';
     }
@@ -37,11 +39,13 @@ export function signInErrorMessage(code: string, turkish = false): string {
     return ERRORS[code] ?? 'Sign-in did not complete. Please try again.';
 }
 
-export function SignInPanel({ label, inviteCode, turkish = false }: { label?: string; inviteCode?: string; turkish?: boolean }) {
+export function SignInPanel({ label, inviteCode, creator, turkish = false }: { creator?: boolean; label?: string; inviteCode?: string; turkish?: boolean }) {
     const { session, signIn } = useNearAuthV2();
-    const busy = session.status === 'signing_in';
+    const confirmation = session.status === 'signed_in' ? session.confirmation : undefined;
+    const busy = session.status === 'signing_in' || !!confirmation?.busy;
+    const error = session.status === 'error' ? session.error : confirmation && !confirmation.busy ? confirmation.error : null;
     return <div className="min-w-0 space-y-3">
-        <Button className="w-full text-base" disabled={busy} onClick={() => signIn({ inviteCode })}>
+        <Button className="w-full text-base" disabled={busy} onClick={() => signIn({ inviteCode, creator })}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <LogIn className="h-4 w-4" aria-hidden="true" />}
             {busy ? (turkish ? 'Giriş yapılıyor…' : 'Signing in…')
                 : label ?? (turkish ? 'Google veya geçiş anahtarıyla gir' : 'Sign in with Google or a passkey')}
@@ -49,7 +53,8 @@ export function SignInPanel({ label, inviteCode, turkish = false }: { label?: st
         {busy && <p className="text-sm text-muted-foreground" role="status">{turkish
             ? 'Giriş işlemi bir dakika sürebilir.'
             : 'Signing in can take up to a minute.'}</p>}
-        {session.status === 'error' && <p className="text-sm text-red-300" role="alert">{signInErrorMessage(session.error, turkish)}</p>}
+        {error && <p className="text-sm text-red-300" role="alert">{signInErrorMessage(error, turkish)}</p>}
+        {session.status === 'signed_in' && <SignedInBar busy={busy} tr={turkish} />}
     </div>;
 }
 
@@ -63,7 +68,7 @@ export function SignedInBar({ busy = false, tr = false }: { busy?: boolean; tr?:
     const { session, signOut } = useNearAuthV2();
     if (session.status !== 'signed_in') return null;
     return <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>{tr ? 'Hesap' : 'Signed in as'} <code className="break-all text-white/80" title={session.accountId}>{shortAccountId(session.accountId)}</code></span>
+        {session.viewerOnly ? <span>{tr ? 'Giriş yaptın' : 'Signed in'}</span> : <span>{tr ? 'Hesap' : 'Signed in as'} <code className="break-all text-white/80" title={session.accountId}>{shortAccountId(session.accountId)}</code></span>}
         <Button variant="outline" size="sm" className="min-h-11 gap-2" disabled={busy} onClick={signOut}>
             <LogOut className="h-4 w-4" aria-hidden="true" />{tr ? 'Çıkış yap' : 'Sign out'}
         </Button>

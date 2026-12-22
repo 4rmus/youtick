@@ -11,6 +11,28 @@ storage identities and signed message formats during the source migration.
 
 ## V2
 
+### Private ticket login (opt-in, card-only testnet checkout)
+
+Google or passkey authentication still uses NEAR Auth. The browser binds a fresh
+OIDC nonce to a random verifier, app origin, market, network, key fingerprint,
+optional device and credit intent. The relayer verifies the token signature and
+binding. The Durable Object atomically consumes the proof and derives a 32-byte
+per-identity input for the existing browser ticket KDF using HMAC-SHA-256.
+No ticket key, subject, verifier or ID token is stored by this path. The same
+verified identity can recover the same tickets on another device. Linking a
+device remains a separate signed and checked operation. Separate provider
+identities are never matched by email.
+
+The service can reproduce these ticket keys. Keep the managed root independent
+of the relayer signer. Never use it to authorize USDC ticket purchases. Studio
+opens the actual NEAR account through a provider lookup only after creator sign-in.
+Studio approvals and explicit credit invitations remain separate operations.
+An upload approval can still publish the provider identifier on NEAR.
+The private browser skips all CKD gates, including old test-ticket recovery.
+This mode leaves existing chain state untouched.
+
+### Original CKD flow and shared operations
+
 ```text
 Browser -- Google or passkey sign-in --> NEAR Auth
 Browser -- sign-in token --> Relayer -- request_key (public token) --> ckd-gate --> NEAR MPC key derivation

@@ -84,6 +84,10 @@ export async function buyTicket(input: {
     deps: CheckoutDeps;
 }): Promise<MarketTicket> {
     const { config, session, deps } = input;
+    if (config.privateLoginFingerprint) {
+        if (!input.popup.closed) input.popup.close();
+        throw new CheckoutError('checkout_unavailable');
+    }
     const fetcher = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
     const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
     const now = deps.now ?? (() => Date.now());

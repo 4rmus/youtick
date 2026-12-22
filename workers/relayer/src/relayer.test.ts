@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RelayerControl } from './control';
 import type { Env } from './env';
 import { handle, ScreeningDetails } from './index';
+import { privateNonce } from '../../../protocol/youtick-market-v2/private-login';
 import { screeningNonce } from '../../../protocol/youtick-market-v2/screening';
 import { ckdGateNonce, identityHash, type VerifiedIdentity } from './jwt';
 import { createNearClient, type NearClient, type TxOutcome } from './near';
@@ -263,6 +264,85 @@ async function accountOf(sub: string): Promise<string> {
 }
 
 beforeEach(() => { clock += DAY; });
+
+describe('off-chain ticket login', () => {
+    const endpoint = '/v1/private-login';
+    const secret = '81'.repeat(32);
+    const opts = { PRIVATE_LOGIN_ENABLED: 'true', PRIVATE_TICKET_KEY_V1: secret };
+    const fingerprint = async (key: string) => {
+        const digest = await crypto.subtle.digest('SHA-256', Uint8Array.from(key.match(/../g)!, h => parseInt(h, 16)));
+        return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    };
+    async function login(sub: string, byte: string, device?: string, key = secret) {
+        const verifier = byte.repeat(64);
+        const pin = await fingerprint(key);
+        const nonce = await privateNonce({ network: 'testnet', market: MARKET, origin: ORIGIN, fingerprint: pin, verifier, device });
+        return { id_token: sub + '|' + nonce, verifier, fingerprint: pin, device_key_hash: device, invite: false };
+    }
+    it('restores the same ticket root on another device with no chain reads, writes or stored secrets', async () => {
+        const { call, near, chain, values } = setup({ ...opts, DAILY_DEVICE_LIMIT: '10', TICKET_DAILY_DEVICE_LIMIT: '3' });
+        const view = vi.spyOn(near, 'view');
+        const first = await login('viewer-a', '1', 'a'.repeat(64));
+        const one = await call(endpoint, first);
+        expect(one.status).toBe(200);
+        expect(one.body.ticket_key).toMatch(/^[a-f0-9]{64}$/);
+        const two = await call(endpoint, await login('viewer-a', '2', 'b'.repeat(64)));
+        expect(two.body.ticket_key).toBe(one.body.ticket_key);
+        expect(two.body.device_session).not.toBe(one.body.device_session);
+        expect((await call('/v1/devices/session', { device_session: two.body.device_session })).status).toBe(200);
+        const other = await call(endpoint, await login('viewer-b', '3', 'a'.repeat(64)));
+        expect(other.body.ticket_key).not.toBe(one.body.ticket_key);
+        expect(other.body.ticket_key).toBeTruthy();
+        expect(chain.sent).toEqual([]);
+        expect(view).not.toHaveBeenCalled();
+        for (const value of ['viewer-a', first.id_token, first.verifier, secret, String(one.body.ticket_key), String(one.body.device_session)]) {
+            expect(JSON.stringify([...values])).not.toContain(value);
+        }
+    });
+    it('rejects replay, changed bindings, public tokens and unexpected key rotation', async () => {
+        const { call, env, chain, verify } = setup(opts);
+        const request = await login('user', 'a');
+        expect((await call(endpoint, { ...request, verifier: 'c'.repeat(64) })).status).toBe(401);
+        expect((await call(endpoint, { ...request, id_token: 'user|' + 'x'.repeat(43) })).status).toBe(401);
+        expect((await call(endpoint, { ...request, invite: true })).status).toBe(401);
+        expect((await call(endpoint, { ...request, device_key_hash: 'f'.repeat(64) })).status).toBe(400);
+        expect((await call('/v1/accounts', { id_token: request.id_token })).status).toBe(401);
+        expect((await call('/v1/invites/redeem', { id_token: request.id_token, code: 'yt_' + 'a'.repeat(24) })).status).toBe(401);
+        const identity = await verify(request.id_token);
+        for (const change of [{ iat: clock / 1000 - 301 }, { iat: undefined }, { fatxn: Uint8Array.of(1) }]) {
+            verify.mockResolvedValueOnce({ ...identity, ...change });
+            expect((await call(endpoint, request)).status).toBe(401);
+        }
+        expect((await Promise.all([call(endpoint, request), call(endpoint, request)])).map(r => r.status).sort()).toEqual([200, 401]);
+        env.PRIVATE_TICKET_KEY_V1 = '82'.repeat(32);
+        expect((await call(endpoint, await login('user', 'b'))).status).toBe(503);
+        expect((await call(endpoint, await login('user', 'b', undefined, env.PRIVATE_TICKET_KEY_V1))).status).toBe(503);
+        expect(chain.sent).toEqual([]);
+    });
+    it('allows an explicit credit invitation, never funds from stale public sign-in', async () => {
+        const { admin, call, chain } = setup(opts);
+        const { body: { code } } = await admin('/internal/invites', { amount_usdc_micro: '5000000' });
+        const stale = { id_token: 'fan|' + 'x'.repeat(43) };
+        expect((await call('/v1/accounts', stale)).status).toBe(401);
+        expect((await call('/v1/invites/redeem', { ...stale, code })).status).toBe(401);
+        expect(chain.sent).toHaveLength(0);
+        const request = await login('fan', 'b');
+        const nonce = await privateNonce({ network: 'testnet', market: MARKET, origin: ORIGIN, invite: true,
+            fingerprint: request.fingerprint, verifier: request.verifier });
+        const proof = { id_token: 'fan|' + nonce };
+        expect((await call(endpoint, { ...request, ...proof, invite: true })).status).toBe(200);
+        expect((await call('/v1/accounts', proof)).status).toBe(200);
+        expect((await call('/v1/invites/redeem', { ...proof, code })).body.paid).toBe(true);
+        expect(chain.usdcTransfers).toHaveLength(1);
+    });
+    it('defaults to closed and never falls back to the public gate', async () => {
+        for (const env of [{}, { PRIVATE_LOGIN_ENABLED: 'true' }, { ...opts, PRIVATE_TICKET_KEY_V1: 'bad' },
+            { ...opts, RELAYER_MUTATIONS_ENABLED: 'false' }]) {
+            expect((await setup(env).call(endpoint, await login('user', '1'))).status).toBe(503);
+        }
+        expect((await setup(opts).call('/v1/ckd', {})).status).toBe(503);
+    });
+});
 
 describe('accounts', () => {
     it.each([

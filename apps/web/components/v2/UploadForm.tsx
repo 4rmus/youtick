@@ -211,7 +211,7 @@ export function UploadForm() {
         return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title={tr ? 'Yüklemeler kapalı' : 'Uploads are not open here'}
             description={tr ? 'Bu ortamda video yükleme özelliği kullanılamıyor.' : 'This environment is not configured for V2 uploads.'} />;
     }
-    if (session.status !== 'signed_in') {
+    if (session.status !== 'signed_in' || session.viewerOnly) {
         return <Card lang={tr ? 'tr' : 'en'} className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
             <Image src={artistPhoto} alt="" className="aspect-video w-full object-cover object-left md:h-full" />
             <div className="min-w-0 space-y-5 self-center p-5 sm:p-9 md:py-14">
@@ -220,7 +220,8 @@ export function UploadForm() {
                 <p className="leading-relaxed text-zinc-300">{tr
                     ? 'Videonu seç ve bilet fiyatını belirle. Yükleme ücretini onaylamadan önce göreceksin.'
                     : 'Choose a video and set your ticket price. You’ll see the upload fee before you approve it.'}</p>
-                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel turkish={tr} /></div>
+                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel creator turkish={tr}
+                    label={session.status === 'signed_in' ? (tr ? 'Stüdyo için hesabını doğrula' : 'Confirm your account for Studio') : undefined} /></div>
                 <p className="text-sm text-zinc-400">{tr ? 'Yükleme iznin yok mu?' : 'Need creator access?'}{' '}
                     <Link href={tr ? '/tr/apply' : '/apply'} className="text-white underline underline-offset-4">{tr ? 'Sanatçı olarak başvur' : 'Apply as an artist'}</Link></p>
             </div>

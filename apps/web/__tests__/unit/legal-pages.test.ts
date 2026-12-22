@@ -101,6 +101,19 @@ describe('privacy notice draft', () => {
         expect(privacy).toContain('registration reference ZC276359');
     });
 
+    it('explains private login custody and separately discloses upload approvals', () => {
+        vi.stubEnv('NEXT_PUBLIC_V2_PRIVATE_LOGIN', 'true');
+        try {
+            const notice = text(React.createElement(PrivacyPage));
+            expect(notice).toContain('Your sign-in token is not published on NEAR.');
+            expect(notice).toContain('can regenerate the keys');
+            expect(notice).toContain('Each upload approval records an approval token');
+            expect(notice).not.toContain('Each sign-in is recorded');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it('discloses that each sign-in is recorded publicly on NEAR and cannot be deleted', () => {
         expect(privacy).toContain('Each sign-in is recorded on the NEAR blockchain.');
         expect(privacy).toContain('your Google account identifier');

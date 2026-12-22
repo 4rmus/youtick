@@ -6,7 +6,9 @@
 // - relays NEAR Auth upload fee payments and upload-key replacements for invited creators (roadmap E5b),
 // - submits ticket-signed device links, renewals and removals with no
 //   NEAR transaction of their own (decision O12).
-// It never sees ticket keys or CKD secrets; the CKD response is encrypted to the browser's key.
+// CKD responses are encrypted to the browser. In opt-in private login mode this
+// Worker is trusted with managed ticket recovery, but never with NEAR account keys.
+import { privateNonce } from '../../../protocol/youtick-market-v2/private-login';
 import { relayerConfig, relayerControlId, type Env, type RelayerConfig } from './env';
 import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity } from './jwt';
 import { createNearClient, fastAuthAccount, fastAuthKey, type NearClient } from './near';
@@ -212,6 +214,31 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     }
 
     try {
+        if (url.pathname === '/v1/private-login') {
+            if (env.PRIVATE_LOGIN_ENABLED !== 'true' || !config.mutationsEnabled || config.network !== 'testnet') {
+                return json({ error: 'private_login_unavailable' }, 503, cors);
+            }
+            const { verifier, fingerprint, invite, device_key_hash: device } = body;
+            const fields = ['id_token', 'verifier', 'fingerprint', 'invite'];
+            if (device !== undefined) fields.push('device_key_hash');
+            if (!exactKeys(body, fields) || typeof verifier !== 'string' || !/^[a-f0-9]{64}$/.test(verifier)
+                || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) || typeof invite !== 'boolean'
+                || (device !== undefined && (!config.devices || typeof device !== 'string' || !/^[a-f0-9]{64}$/.test(device)))) {
+                return json({ error: 'invalid_request' }, 400, cors);
+            }
+            const identity = await verify(body.id_token);
+            const nonce = await privateNonce({ network: config.network, market: config.marketContractId, origin,
+                fingerprint, verifier, device, invite });
+            const nowS = Math.floor((deps.now ?? Date.now)() / 1000);
+            if (identity.nonce !== nonce || identity.fatxn || !identity.iat || !Number.isSafeInteger(identity.iat)
+                || identity.iat > nowS + 5 || identity.iat <= nowS - 300 || identity.iat >= identity.exp) {
+                return json({ error: 'invalid_token' }, 401, cors);
+            }
+            return await forward(env, '/private-login', {
+                identityHash: await identityHash(identity), fingerprint, device,
+                nonceHash: await sha256Hex(nonce), issuedAtMs: identity.iat * 1000,
+            }, cors);
+        }
         if (url.pathname === '/v1/accounts') {
             // Invites still provision before the CKD request. Interactive setup uses its own
             // off-chain login, bound to the purpose and checked against the signed-in account.
@@ -224,6 +251,8 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             }
             const identity = await verify(body.id_token);
             const nonce = identity.nonce ?? '';
+            if (nonce.startsWith('yt-private-') || (env.PRIVATE_LOGIN_ENABLED === 'true' && purpose === undefined
+                && !/^yt-credit-v1-[0-9a-f]{64}$/.test(nonce))) return json({ error: 'invalid_token' }, 401, cors);
             if (purpose !== undefined) {
                 if (!/^yt-(upload|usdc)-[0-9a-f]{32}$/.test(nonce) || !nonce.startsWith('yt-' + purpose + '-')) {
                     return json({ error: 'invalid_token' }, 401, cors);
@@ -241,6 +270,8 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             return await forward(env, '/account', { identityHash: hash, accountId, nonce }, cors);
         }
         if (url.pathname === '/v1/ckd') {
+            // Stale clients in a private deployment must not publish even a legacy token.
+            if (env.PRIVATE_LOGIN_ENABLED === 'true') return json({ error: 'public_login_disabled' }, 503, cors);
             const args = body.args as Record<string, unknown> | undefined;
             const key = args?.app_public_key as Record<string, unknown> | undefined;
             const device = body.device_key_hash;
@@ -355,6 +386,9 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
                 return json({ error: 'invalid_request' }, 400, cors);
             }
             const identity = await verify(body.id_token);
+            const nonce = identity.nonce ?? '';
+            if (nonce.startsWith('yt-private-') || (env.PRIVATE_LOGIN_ENABLED === 'true'
+                && !/^yt-credit-v1-[0-9a-f]{64}$/.test(nonce))) return json({ error: 'invalid_token' }, 401, cors);
             return forward(env, '/invite/redeem', {
                 identityHash: await identityHash(identity), accountId: await fastAuthAccount(near, config.provider, identity.sub),
                 codeHash: await sha256Hex(body.code),

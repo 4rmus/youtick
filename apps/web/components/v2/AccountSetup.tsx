@@ -9,7 +9,7 @@ import { useNearAuthV2 } from './NearAuthV2Provider';
 /** Do not expose a deposit address or charge a new creator until final state confirms readiness. */
 export function AccountSetup({ purpose, tr, children }: { purpose: SetupPurpose; tr: boolean; children: ReactNode }) {
     const { config, session, view } = useNearAuthV2();
-    const account = session.status === 'signed_in' ? session : null;
+    const account = session.status === 'signed_in' && !session.viewerOnly ? session : null;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const operation = useRef<AbortController | null>(null);

@@ -1,4 +1,4 @@
-// Ordinary login requests only a CKD key. An invite additionally needs an account
+// Ordinary login only requests a ticket key. An invite additionally needs an account
 // registered with USDC before credit can be sent. Never retain a login token for later setup.
 import type { CkdRequestSubmitter } from '../near-auth/ckd-sign-in';
 import type { CkdGateResult } from '../ticket-keys/ckd';
@@ -37,7 +37,7 @@ export function createRelayerClient(options: RelayerClientOptions) {
             let response: Response;
             try {
                 response = await fetcher(`${options.relayerUrl}${path}`, {
-                    method: 'POST', cache: 'no-store', credentials: 'omit',
+                    method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error',
                     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
                     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(45_000)]) : AbortSignal.timeout(45_000),
                 });
@@ -45,7 +45,7 @@ export function createRelayerClient(options: RelayerClientOptions) {
                 throw new RelayerError('relayer_unavailable', 0);
             }
             const value = await response.json().catch(() => ({})) as Record<string, unknown>;
-            if (response.status === 202 && attempt < retries) {
+            if (response.status === 202 && path !== '/v1/private-login' && attempt < retries) {
                 // Leave room for the ten-per-minute CKD limit during a slow gate response.
                 await sleep(path === '/v1/ckd' ? RETRY_MS * Math.min(attempt + 1, 3) : RETRY_MS);
                 continue;
@@ -83,7 +83,19 @@ export function createRelayerClient(options: RelayerClientOptions) {
         return { ...result, deviceSession: value.device_session };
     }
 
-    return { ensureAccount, redeemInvite, requestCkd };
+    async function privateLogin(body: {
+        id_token: string; verifier: string; fingerprint: string; invite: boolean; device_key_hash?: string;
+    }) {
+        const { status, value } = await post('/v1/private-login', body);
+        const session = value.device_session;
+        if (status !== 200 || typeof value.ticket_key !== 'string' || !/^[a-f0-9]{64}$/.test(value.ticket_key)
+            || (body.device_key_hash ? typeof session !== 'string' || !/^[a-f0-9]{64}$/.test(session) : session !== undefined)) {
+            throw new RelayerError('relayer_failed', status);
+        }
+        return { key: value.ticket_key, deviceSession: typeof session === 'string' ? session : undefined };
+    }
+
+    return { ensureAccount, redeemInvite, requestCkd, privateLogin };
 }
 
 /** Account derivation and verification in signInWithCkd do not require a funded account. */

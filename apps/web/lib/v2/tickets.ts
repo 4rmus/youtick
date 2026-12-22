@@ -97,7 +97,7 @@ export interface OwnedTicket {
     gateAccountId: string;
 }
 
-/** A CKD secret held in memory for this session, by the gate it came from. */
+/** The in-memory input to the ticket KDF, scoped to its private or CKD source. */
 export interface GateKey {
     gateAccountId: string;
     ckdKey: Uint8Array;
@@ -115,7 +115,9 @@ export async function findOwnedTickets(view: ViewContract, contractId: string, k
     for (const [position, { gateAccountId, ckdKey }] of keys.entries()) {
         const result = await scanTickets(ckdKey, (ticketId) => readTicket(view, contractId, ticketId));
         for (const { key, ticket } of result.tickets) {
-            if (ticket.ticket_public_key !== key.publicKey) throw new Error('invalid_ticket');
+            if (ticket.ticket_public_key !== key.publicKey || (gateAccountId === 'private:v1' && ticket.rail !== 'card')) {
+                throw new Error('invalid_ticket');
+            }
             tickets.push({ key, ticket, gateAccountId });
         }
         if (position === 0) nextIndex = result.nextIndex;
