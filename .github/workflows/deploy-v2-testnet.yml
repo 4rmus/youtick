@@ -25,6 +25,10 @@ on:
         type: choice
         default: auto
         options: [auto, 'off', sandbox]
+      private_login:
+        description: Reserve the localhost relayer for private card viewers (Sandbox acceptance only)
+        type: boolean
+        default: false
       confirmation:
         description: Type DEPLOY_V2_TESTNET_ followed by the selected mode
         required: true
@@ -44,6 +48,7 @@ defaults:
 
 env:
   WRANGLER_SEND_METRICS: 'false'
+  PRIVATE_LOGIN: ${{ inputs.private_login && 'true' || 'false' }}
 
 jobs:
   prepare:
@@ -78,6 +83,8 @@ jobs:
             closed/auto|preview/auto|closed/off|preview/off|acceptance/off) CARD_PATH=off ;;
             *) exit 1 ;;
           esac
+          [[ "$PRIVATE_LOGIN" == false || "$PRIVATE_LOGIN/$RELEASE_MODE/$CARD_PATH" == true/acceptance/sandbox ]] || exit 1
+          [[ "$PRIVATE_LOGIN" == false || "$REQUESTED_SHA" == "$GITHUB_SHA" ]] || exit 1
           [[ "$CONFIRMATION" == "DEPLOY_V2_TESTNET_${RELEASE_MODE}" ]]
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CI_RUN_ID}" > "$RUNNER_TEMP/ci.json"
           jq -e --arg sha "$REQUESTED_SHA" --arg repo "$GITHUB_REPOSITORY" '
@@ -138,8 +145,8 @@ jobs:
           install -m 0644 read-model/d1/*.sql "$RUNNER_TEMP/release/read-model/d1/"
           node scripts/v2-testnet-release.mjs write-config read-model "$RUNNER_TEMP/release/read-model"
           node scripts/v2-testnet-release.mjs check "$RUNNER_TEMP/release" "$SHA" "$RELEASE_MODE" "$CARD_PATH"
-          jq -n --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg card "$CARD_PATH" --arg run "$(jq -r .id "$RUNNER_TEMP/ci.json")" \
-            '{schema:"youtick.v2-testnet-workers-release.v1", sha:$sha, mode:$mode, card_path:$card, ci_run_id:$run}' > "$RUNNER_TEMP/release/manifest.json"
+          jq -n --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg card "$CARD_PATH" --argjson private "$PRIVATE_LOGIN" --arg run "$(jq -r .id "$RUNNER_TEMP/ci.json")" \
+            '{schema:"youtick.v2-testnet-workers-release.v1", sha:$sha, mode:$mode, card_path:$card, private_login:$private, ci_run_id:$run}' > "$RUNNER_TEMP/release/manifest.json"
           (cd "$RUNNER_TEMP/release" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
       - name: Summarize the exact packet for environment approval
         env:
@@ -151,7 +158,7 @@ jobs:
           import { appendFileSync, readFileSync } from 'node:fs';
           import { COMPONENTS, componentHost, releaseVars } from './scripts/v2-testnet-release.mjs';
           const packet = Object.fromEntries(Object.entries(COMPONENTS).map(([name, spec]) =>
-            [name, { worker: spec.worker, account: spec.account ?? 'default', host: componentHost(spec), vars: releaseVars(name, process.env.RELEASE_MODE, process.env.CARD_PATH) }]));
+            [name, { worker: spec.worker, account: spec.account ?? 'default', host: componentHost(spec), vars: releaseVars(name, process.env.RELEASE_MODE, process.env.CARD_PATH, process.env.PRIVATE_LOGIN === 'true') }]));
           const sums = readFileSync(`${process.env.RUNNER_TEMP}/release/SHA256SUMS`, 'utf8');
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `V2 testnet Workers, ${process.env.RELEASE_MODE}, card path ${process.env.CARD_PATH}, ${process.env.SHA} (no NEAR transaction in this workflow):\n\n` +
             '```json\n' + JSON.stringify(packet, null, 2) + '\n```\n\n```\n' + sums + '```\n');
@@ -207,9 +214,17 @@ jobs:
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/deploy-v2-testnet.yml" --source-digest "$SHA"
           done < SHA256SUMS
-          jq -e --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg card "$CARD_PATH" '.sha == $sha and .mode == $mode and .card_path == $card' manifest.json
+          jq -e --arg sha "$SHA" --arg mode "$RELEASE_MODE" --arg card "$CARD_PATH" --argjson private "$PRIVATE_LOGIN" '.sha == $sha and .mode == $mode and .card_path == $card and .private_login == $private' manifest.json
       - run: npm ci --no-audit --no-fund --prefer-offline
         working-directory: workers/relayer
+      - name: Recheck private login prerequisites before migrations
+        if: inputs.private_login
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_TICKET_KEY: ${{ secrets.V2_PRIVATE_TICKET_KEY_V1 != '' }}
+        run: |
+          test "$HAS_TICKET_KEY" = true
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Fingerprint unrelated root origin
         run: node scripts/release-smoke.mjs fingerprint https://youtick.net > "$RUNNER_TEMP/root-before.json"
       - name: Apply the V2 read-model D1 migrations
@@ -237,6 +252,7 @@ jobs:
           NEAR_RPC_URL: ${{ secrets.V2_NEAR_RPC_URL }}
           RELAYER_PRIVATE_KEY: ${{ secrets.V2_RELAYER_PRIVATE_KEY }}
           RELAYER_ADMIN_TOKEN: ${{ secrets.V2_RELAYER_ADMIN_TOKEN }}
+          PRIVATE_TICKET_KEY_V1: ${{ inputs.private_login && secrets.V2_PRIVATE_TICKET_KEY_V1 || '' }}
           VAT_SIGNER_PRIVATE_KEY: ${{ secrets.V2_VAT_SIGNER_PRIVATE_KEY }}
           REFUND_ADMIN_TOKEN: ${{ secrets.V2_REFUND_ADMIN_TOKEN }}
           # Card path only (E8.3); the release refuses missing or malformed ones when card_path is sandbox.

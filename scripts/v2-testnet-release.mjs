@@ -7,7 +7,7 @@
 //   check <release-dir> <sha> <mode> [card]                prepare job, dry run
 //   deploy <sha> <release-dir> <receipt> <mode> [card]     deploy job, environment v2-testnet
 // The Worker bytes come from `wrangler deploy --dry-run --outdir` in the prepare job; this script never bundles.
-import { createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -126,7 +126,7 @@ export const COMPONENTS = Object.freeze({
             // web build with NEXT_PUBLIC_V2_MEDIA_PROFILE=stream can start a V2 upload.
             UPLOAD_PROFILE_HASH_ALLOWLIST: '1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64',
         }),
-        secrets: Object.freeze(['NEAR_RPC_URL', 'RELAYER_PRIVATE_KEY', 'RELAYER_ADMIN_TOKEN']),
+        secrets: Object.freeze(['NEAR_RPC_URL', 'RELAYER_PRIVATE_KEY', 'RELAYER_ADMIN_TOKEN', 'PRIVATE_TICKET_KEY_V1']),
         smokePath: '/v1/ckd',
         disabledError: 'relayer_disabled',
     }),
@@ -241,12 +241,20 @@ export function uploadProfileHashAllowlist(value) {
     return value;
 }
 
-export function releaseVars(component, mode, card = 'off') {
+function checkPrivateLogin(mode, card, enabled) {
+    if (typeof enabled !== 'boolean' || (enabled && (mode !== 'acceptance' || card !== 'sandbox'))) {
+        fail('private_login_requires_sandbox');
+    }
+}
+
+export function releaseVars(component, mode, card = 'off', privateLogin = false) {
+    checkPrivateLogin(mode, card, privateLogin);
     const spec = COMPONENTS[component] ?? fail('component_unknown');
     if (!MODES.includes(mode)) fail('mode_invalid');
     if (component === 'relayer') uploadProfileHashAllowlist(spec.vars.UPLOAD_PROFILE_HASH_ALLOWLIST);
     const flags = Object.fromEntries(spec.flags.map((flag) => [flag, mode === 'closed' ? 'false' : 'true']));
     if (mode === 'preview' && component !== 'read-model') flags.ALLOWED_ORIGINS = PREVIEW_ORIGINS;
+    if (component === 'relayer' && privateLogin) flags.PRIVATE_LOGIN_ENABLED = 'true';
     if (component !== 'payment-service') return { ...spec.vars, ...flags };
     // The card path is its own switch: an acceptance release without it keeps every card route at 503.
     const cardVars = cardPath(mode, card) === 'sandbox'
@@ -331,7 +339,12 @@ export function validateRpcUrl(value) {
  * are only read here; deployRelease checks them with mediaCredentials() before the preflight, because
  * every release deploys the read model.
  */
-export function releaseSecrets(env, card = 'off') {
+export function releaseSecrets(env, card = 'off', privateLogin = false) {
+    const ticketKey = privateLogin ? env.PRIVATE_TICKET_KEY_V1 : 'disabled';
+    if (privateLogin && (card !== 'sandbox' || !/^[a-f0-9]{64}$/.test(ticketKey ?? '') || /^0+$/.test(ticketKey)
+        || [env.RELAYER_ADMIN_TOKEN, env.REFUND_ADMIN_TOKEN, env.CARD_REFERENCE_SECRET, env.CARD_EARNINGS_TOKEN,
+            env.CLEENG_PUBLISHER_TOKEN, env.CARD_PAYOUT_REVIEWER_ID, env.CLOUDFLARE_API_TOKEN,
+            env.MEDIA_CLOUDFLARE_API_TOKEN].includes(ticketKey))) fail('private_ticket_key_invalid');
     if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') || !env.CLOUDFLARE_API_TOKEN?.trim()) fail('cloudflare_credentials_invalid');
     if (env.CLOUDFLARE_ACCOUNT_ID === mediaAccountId()) fail('cloudflare_default_account_is_media');
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.RELAYER_ADMIN_TOKEN ?? '')) fail('relayer_admin_token_invalid');
@@ -359,7 +372,8 @@ export function releaseSecrets(env, card = 'off') {
         relayerPublicKey: nearPublicKey(env.RELAYER_PRIVATE_KEY),
         vatPublicKey: nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY),
         cardOperatorPublicKey,
-        relayer: { NEAR_RPC_URL: rpc, RELAYER_PRIVATE_KEY: env.RELAYER_PRIVATE_KEY, RELAYER_ADMIN_TOKEN: env.RELAYER_ADMIN_TOKEN },
+        relayer: { NEAR_RPC_URL: rpc, RELAYER_PRIVATE_KEY: env.RELAYER_PRIVATE_KEY, RELAYER_ADMIN_TOKEN: env.RELAYER_ADMIN_TOKEN,
+            PRIVATE_TICKET_KEY_V1: ticketKey },
         'payment-service': payment,
         'read-model': { READ_MODEL_NEAR_RPC_URL: rpc },
     };
@@ -411,13 +425,13 @@ export async function preflight(secrets, fetchImpl) {
     }
 }
 
-export function wranglerArgs(component, releaseDir, sha, mode, card = 'off') {
+export function wranglerArgs(component, releaseDir, sha, mode, card = 'off', privateLogin = false) {
     const spec = COMPONENTS[component] ?? fail('component_unknown');
     const dir = join(releaseDir, component);
     return [
         'deploy', join(dir, 'index.js'), '--no-bundle', '--config', join(dir, 'wrangler.toml'),
         '--name', spec.worker, ...(spec.domain ? ['--domain', spec.domain] : []),
-        ...Object.entries(releaseVars(component, mode, card)).flatMap(([key, value]) => ['--var', `${key}:${value}`]),
+        ...Object.entries(releaseVars(component, mode, card, privateLogin)).flatMap(([key, value]) => ['--var', `${key}:${value}`]),
         '--tag', sha, '--message', `YouTick v2-testnet ${mode}${card === 'off' ? '' : ` card-${card}`} ${sha}`,
     ];
 }
@@ -482,7 +496,7 @@ export async function checkPreviewOrigin(fetchImpl, url) {
  * Acceptance: the allowed origin gets a CORS preflight, another origin is refused, and the payment
  * service reaches the chain with a registered VAT key (an unknown publication returns 404, not 503).
  */
-export async function smoke(component, mode, fetchImpl, card = 'off', reviewer = false) {
+export async function smoke(component, mode, fetchImpl, card = 'off', reviewer = false, privateLogin = false) {
     const spec = COMPONENTS[component];
     const host = componentHost(spec);
     const url = `https://${host}${spec.smokePath}`;
@@ -518,6 +532,17 @@ export async function smoke(component, mode, fetchImpl, card = 'off', reviewer =
         });
         if (device.status !== 404 || device.body?.error !== 'device_request_not_found') fail(`relayer_smoke_devices_${device.status}`);
         result.unknown_device_request_status = device.status;
+        if (privateLogin) {
+            for (const [route, status, error] of [
+                ['private-login', 400, 'invalid_request'], ['ckd', 503, 'public_login_disabled'], ['purchases', 503, 'crypto_tickets_disabled'],
+            ]) {
+                const probe = await request(fetchImpl, `https://${host}/v1/${route}`, {
+                    method: 'POST', headers: { Origin: ACCEPTANCE_ORIGIN, 'Content-Type': 'application/json' }, body: '{}',
+                });
+                if (probe.status !== status || probe.body?.error !== error) fail(`relayer_smoke_private_${route}_${probe.status}`);
+                result[route.replace('-', '_') + '_status'] = probe.status;
+            }
+        }
     }
     if (component === 'payment-service') {
         const vat = await request(fetchImpl, url, {
@@ -571,18 +596,21 @@ function mediaCredentials(secrets) {
 }
 
 export async function deployRelease({
-    sha, releaseDir, receiptPath, mode, card = 'off', env = process.env, fetchImpl = fetch,
+    sha, releaseDir, receiptPath, mode, card = 'off', privateLogin = false, env = process.env, fetchImpl = fetch,
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)), makeRunner,
 }) {
     if (!/^[a-f0-9]{40}$/.test(sha ?? '')) fail('sha_invalid');
     if (!MODES.includes(mode)) fail('mode_invalid');
     cardPath(mode, card);
-    const secrets = releaseSecrets(env, card);
+    checkPrivateLogin(mode, card, privateLogin);
+    const secrets = releaseSecrets(env, card, privateLogin);
     // Every release deploys the read model, so the media account and its pair are checked before the
     // preflight and before any Worker deploys: a wrong pair never leaves a half-done release.
     const credentials = { default: secrets.cloudflare, media: mediaCredentials(secrets) };
     await preflight(secrets, fetchImpl);
-    const receipt = { schema: 'youtick.v2-testnet-workers-receipt.v1', sha, mode, card, status: 'IN_PROGRESS', workers: [] };
+    const receipt = { schema: 'youtick.v2-testnet-workers-receipt.v1', sha, mode, card, private_login: privateLogin, status: 'IN_PROGRESS', workers: [] };
+    if (privateLogin) receipt.private_key_fingerprint = createHash('sha256')
+        .update(Buffer.from(secrets.relayer.PRIVATE_TICKET_KEY_V1, 'hex')).digest('hex');
     const save = () => writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
     const tempRoot = await mkdtemp(join(tmpdir(), 'youtick-v2-testnet-release-'));
     // One runner per Cloudflare account, each with its own output directory, created when first needed.
@@ -611,7 +639,7 @@ export async function deployRelease({
             if (((await stat(secretsFile)).mode & 0o777) !== 0o600) fail('secrets_file_mode_invalid');
             let event;
             try {
-                event = await run([...wranglerArgs(component, releaseDir, sha, mode, card), '--secrets-file', secretsFile]);
+                event = await run([...wranglerArgs(component, releaseDir, sha, mode, card, privateLogin), '--secrets-file', secretsFile]);
             } finally {
                 await rm(secretsFile, { force: true });
             }
@@ -620,7 +648,7 @@ export async function deployRelease({
             entry.status = 'DEPLOYED';
             await save();
             const reviewer = card === 'sandbox' && Boolean(env.CARD_PAYOUT_REVIEWER_ID);
-            entry.smoke = await retry(() => smoke(component, mode, fetchImpl, card, reviewer), SMOKE_DELAYS_MS, sleep);
+            entry.smoke = await retry(() => smoke(component, mode, fetchImpl, card, reviewer, privateLogin), SMOKE_DELAYS_MS, sleep);
             entry.status = 'VERIFIED';
             await save();
         }
@@ -639,6 +667,7 @@ export async function deployRelease({
 
 async function main(argv) {
     const [command, ...args] = argv;
+    const privateLogin = process.env.PRIVATE_LOGIN === 'true';
     if (command === 'write-config' && args.length === 2) {
         const [component, outdir] = args;
         const spec = COMPONENTS[component] ?? fail('component_unknown');
@@ -657,7 +686,7 @@ async function main(argv) {
         mediaAccount();
         const binary = resolve('workers/relayer/node_modules/.bin/wrangler');
         for (const component of Object.keys(COMPONENTS)) {
-            const result = await runProcess(binary, [...wranglerArgs(component, resolve(releaseDir), sha, mode, card), '--dry-run'], {
+            const result = await runProcess(binary, [...wranglerArgs(component, resolve(releaseDir), sha, mode, card, privateLogin), '--dry-run'], {
                 PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', WRANGLER_SEND_METRICS: 'false',
             });
             if (result.code !== 0) fail(`${component}_dry_run_failed`);
@@ -666,8 +695,8 @@ async function main(argv) {
     }
     if (command === 'deploy' && (args.length === 4 || args.length === 5)) {
         const [sha, releaseDir, receiptPath, mode, card = 'off'] = args;
-        const receipt = await deployRelease({ sha, releaseDir: resolve(releaseDir), receiptPath, mode, card });
-        console.log(JSON.stringify({ status: receipt.status, workers: receipt.workers.map(({ worker, version_id }) => ({ worker, version_id })) }));
+        const receipt = await deployRelease({ sha, releaseDir: resolve(releaseDir), receiptPath, mode, card, privateLogin });
+        console.log(JSON.stringify({ status: receipt.status, private_key_fingerprint: receipt.private_key_fingerprint, workers: receipt.workers.map(({ worker, version_id }) => ({ worker, version_id })) }));
         return;
     }
     fail('usage');

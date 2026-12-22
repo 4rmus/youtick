@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,7 +53,7 @@ function jsonResponse(status, body, headers = {}) {
 /** A chain and three deployed Workers; `workers` decides how each host answers. */
 function fakeFetch({
     vatOnChain = vatKey.public, relayerKeyOnChain = true, chainId = 'testnet', workers = 'acceptance', card = 'off', cardPermission = CARD_KEY_SCOPE,
-    devices = 'on',
+    devices = 'on', privateLogin = false,
 } = {}) {
     const calls = [];
     const impl = async (url, init = {}) => {
@@ -88,6 +88,11 @@ function fakeFetch({
         const origin = init.headers?.Origin;
         if (origin !== ACCEPTANCE_ORIGIN && !(workers === 'preview' && origin === 'https://preview.youtick.net')) return jsonResponse(403, { error: 'origin_denied' });
         if (init.method === 'OPTIONS') return jsonResponse(204, undefined, { 'Access-Control-Allow-Origin': origin });
+        if (component === 'relayer' && privateLogin) {
+            if (url.endsWith('/v1/ckd')) return jsonResponse(503, { error: 'public_login_disabled' });
+            if (url.endsWith('/v1/purchases')) return jsonResponse(503, { error: 'crypto_tickets_disabled' });
+            if (url.endsWith('/v1/private-login')) return jsonResponse(400, { error: 'invalid_request' });
+        }
         if (component === 'relayer' && new URL(url).pathname === '/v1/devices/status') {
             return devices === 'on' ? jsonResponse(404, { error: 'device_request_not_found' }) : jsonResponse(503, { error: 'devices_disabled' });
         }
@@ -265,7 +270,8 @@ test('acceptance deploy: preflight, one deploy per Worker with its own secrets, 
     assert.equal(receipt.workers[1].smoke.card_webhook_status, 503);
     assert.equal(receipt.card, 'off');
     assert.deepEqual(receipt.workers[2].smoke, { health_status: 200, stage: 'ENABLED', ingestion_enabled: true });
-    assert.deepEqual(Object.keys(record[0].secrets).sort(), ['NEAR_RPC_URL', 'RELAYER_ADMIN_TOKEN', 'RELAYER_PRIVATE_KEY']);
+    assert.deepEqual(Object.keys(record[0].secrets).sort(), ['NEAR_RPC_URL', 'PRIVATE_TICKET_KEY_V1', 'RELAYER_ADMIN_TOKEN', 'RELAYER_PRIVATE_KEY']);
+    assert.equal(record[0].secrets.PRIVATE_TICKET_KEY_V1, 'disabled');
     assert.deepEqual(Object.keys(record[1].secrets).sort(), ['NEAR_RPC_URL', 'REFUND_ADMIN_TOKEN', 'VAT_SIGNER_PRIVATE_KEY']);
     assert.deepEqual(record[2].secrets, { READ_MODEL_NEAR_RPC_URL: 'https://rpc.testnet.example-provider.net/key' });
     // The relayer and the payment service deploy with the default account, the read model with the media one.
@@ -397,6 +403,35 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
         ['CLEENG_PUBLISHER_TOKEN', 'short', /cleeng_publisher_token_invalid/],
         ['CLEENG_WEBHOOK_SECRET', 'not-a-whsec-value-at-all', /cleeng_webhook_secret_invalid/],
     ]) assert.throws(() => releaseSecrets(env({ ...CARD_SECRETS, [key]: value }), 'sandbox'), error, key);
+});
+
+test('private ticket login is isolated to an explicitly requested localhost Sandbox release', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'v2-release-test-'));
+    const record = [];
+    const key = '1a'.repeat(32);
+    const input = { sha: SHA, releaseDir: '/r', receiptPath: join(dir, 'private.json'), mode: 'acceptance', card: 'sandbox',
+        privateLogin: true, env: env({ ...CARD_SECRETS, PRIVATE_TICKET_KEY_V1: key }),
+        fetchImpl: fakeFetch({ card: 'sandbox', privateLogin: true }).impl, sleep: async () => {}, makeRunner: fakeRunner(record) };
+    for (const mode of ['closed', 'preview', 'acceptance']) {
+        await assert.rejects(deployRelease({ ...input, mode, card: 'off' }), /private_login_requires_sandbox/);
+    }
+    for (const invalid of ['', 'short', '0'.repeat(64), CARD_SECRETS.CARD_REFERENCE_SECRET]) {
+        await assert.rejects(deployRelease({ ...input, env: { ...input.env, PRIVATE_TICKET_KEY_V1: invalid } }), /private_ticket_key_invalid/);
+    }
+    assert.equal(record.length, 0);
+    const receipt = await deployRelease(input);
+    assert.equal(receipt.private_login, true);
+    assert.equal(receipt.private_key_fingerprint, createHash('sha256').update(Buffer.from(key, 'hex')).digest('hex'));
+    assert.equal(receipt.workers[0].smoke.private_login_status, 400);
+    assert.equal(record[0].secrets.PRIVATE_TICKET_KEY_V1, key);
+    assert.ok(record[0].args.includes('PRIVATE_LOGIN_ENABLED:true'));
+    for (const entry of record.slice(1)) {
+        assert.ok(!('PRIVATE_TICKET_KEY_V1' in entry.secrets));
+        assert.ok(!entry.args.includes('PRIVATE_LOGIN_ENABLED:true'));
+    }
+    assert.ok(!JSON.stringify([receipt, record.map(r => r.args)]).includes(key));
+    await assert.rejects(smoke('relayer', 'acceptance', fakeFetch().impl, 'sandbox', false, true), /relayer_smoke_private/);
+    assert.throws(() => sanitizeWranglerConfig('main = "x"\n[vars]\nPRIVATE_TICKET_KEY_V1 = "x"\n', 'relayer'), /secret_in_vars/);
 });
 
 test('card reporting and reviewer access are optional, isolated and cleared when omitted', () => {
