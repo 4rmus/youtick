@@ -27,15 +27,13 @@ Token checks:
 
 The contract pays the 1 yoctoNEAR MPC deposit. There is no owner, upgrade or migration method.
 
-## Dependencies (owner-approved exception)
+## Dependencies
 
-- This crate uses `near-sdk =5.18.1` and fast-auth's `base-jwt-guard` from git
-  (`Peersyst/fast-auth@8f84383`). That pulls in the pre-release `crypto-bigint 0.7.0-pre.4`.
-- The other contracts stay on `near-sdk =5.5.0`. This crate has its own `Cargo.lock` and
-  `rust-toolchain.toml` and is never linked with them. The owner approved this on 2026-10-07.
-- Do not run `cargo update`. After an update in the spike, bad RS256 signatures trapped with
-  `unreachable` instead of failing cleanly.
-- Build and test with `--locked`.
+- The local build uses NEAR SDK 5.29.1 with default features disabled. It requires NEAR protocol 84 or later.
+- The fast-auth guard still supplies public keys. RustCrypto `rsa` 0.10.0 verifies 2048-bit RS256 signatures.
+  Only tests generate signing keys. The verifier change applies to future builds. Existing keyless gates cannot be upgraded.
+- Use Rust 1.93.0, cargo-near 0.21.1 and `--locked`. Do not run `cargo update`.
+  Check valid and invalid signatures on WASM after changing the verifier.
 
 ## Deployments
 
@@ -58,7 +56,7 @@ reproducibly will be mainnet's.
    contract (`v1.signer`) and the domain IDs on chain before init. Testnet used fast-auth domain
    1 and CKD domain 2.
 2. **Build reproducibly** from a commit on `main`: CI's *ckd-gate reproducible build* job runs
-   `cargo near build reproducible-wasm` in the digest-pinned `sourcescan/cargo-near:0.17.0-rust-1.86.0`
+   `cargo near build reproducible-wasm` in the digest-pinned `sourcescan/cargo-near:0.21.1-rust-1.93.0`
    image and keeps `ckd_gate.wasm`, `Cargo.lock` and `build.json` (commit, sha256, code hash) for 90
    days. Use the artifact of the push to `main` (pull-request runs build a temporary merge commit).
    Rebuild the same commit on a second machine and compare the sha256 before deploying; publish it
@@ -115,13 +113,12 @@ account, and every user then gets a new secret.
   accounts.
 - **Trust boundary.** The RS256 verifier and the fast-auth guard's key set are inside it, and so
   are Auth0 and Google: whoever can sign in as the user gets the secret.
-- **Audit scope.** The pre-release `crypto-bigint` dependency must be covered by the audit
-  (roadmap X5).
+- **Audit scope.** Include the RS256 verifier and guard key rotation in the audit (roadmap X5).
 
 ## Checks
 
-See `docs/testing.md` (ckd-gate). There are 26 unit tests: the token rules (including `nbf`, a
+See `docs/testing.md` (ckd-gate). Unit tests cover guard key rotation, token rules (including `nbf`, a
 foreign issuer, malformed and oversized tokens), rule selection, linking and the deposit maths, and
-the callback failure paths. A sandbox test against a real MPC contract is not possible locally. The
-end-to-end evidence is the V2 testnet: NEAR Auth sign-ins on 2026-10-12/13 ran `request_key` through
-this gate and decrypted the result against the pinned MPC key (PROVIDER testnet).
+the callback failure paths. A sandbox test against a real MPC contract is not possible locally. Historical
+V2 testnet sign-ins on 2026-10-12/13 exercised an earlier verifier (PROVIDER testnet). A new
+build needs its own sign-in and recovery checks before release.

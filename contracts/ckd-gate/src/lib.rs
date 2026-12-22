@@ -12,9 +12,6 @@
 // The write-once #[init] configuration exceeds clippy's argument limit inside near-sdk generated code.
 #![allow(clippy::too_many_arguments)]
 use base64::Engine;
-use base_jwt_guard::jwt::codec::{decode_base64_bytes, decode_jwt};
-use base_jwt_guard::rsa::rs256::verify_signature_from_components;
-use base_jwt_guard::JwtPublicKey;
 use near_sdk::serde::Deserialize;
 use near_sdk::serde_json::{self, json, Value};
 // collections::LookupSet writes immediately, so storage cost can be measured inside the call.
@@ -23,6 +20,7 @@ use near_sdk::{
     env, log, near, require, AccountId, CurveType, Gas, NearToken, PanicOnDefault, Promise,
     PromiseError, PublicKey,
 };
+use rsa::{BoxedUint, PublicKey as RsaPublicKey};
 use sha2::{Digest, Sha256};
 
 const MAX_JWT_SIZE: usize = 7168;
@@ -38,6 +36,43 @@ const ON_CKD_GAS: Gas = Gas::from_tgas(5);
 pub struct AppPublicKeyPV {
     pub pk1: String,
     pub pk2: String,
+}
+
+// Preserve the fast-auth guard's JSON response and 2048-bit RS256 key format.
+#[near(serializers = [json, borsh])]
+#[derive(Clone)]
+pub struct JwtPublicKey {
+    pub n: Vec<u8>,
+    pub e: Vec<u8>,
+}
+
+impl JwtPublicKey {
+    fn verifies(&self, message: &[u8], signature: &[u8]) -> bool {
+        if self.n.len() != 256 || self.e.is_empty() || self.e.len() > 8 || signature.len() != 256 {
+            return false;
+        }
+        let n = BoxedUint::from_be_slice_vartime(&self.n);
+        let e = BoxedUint::from_be_slice_vartime(&self.e);
+        RsaPublicKey::new_with_size_limits(n, e, 2048..=2048)
+            .and_then(|key| key.pkcs1v15_verify::<rsa::sha2::Sha256>(message, signature))
+            .is_ok()
+    }
+}
+
+fn decode_jwt(jwt: &str) -> (&str, &str, &str) {
+    let mut parts = jwt.split('.');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(h), Some(p), Some(s), None) if !h.is_empty() && !p.is_empty() && !s.is_empty() => {
+            (h, p, s)
+        }
+        _ => env::panic_str("malformed jwt"),
+    }
+}
+
+fn decode_base64_bytes(part: &str) -> Vec<u8> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(part)
+        .unwrap_or_else(|_| env::panic_str("malformed jwt"))
 }
 
 #[derive(Deserialize)]
@@ -128,7 +163,7 @@ pub fn select_account(
 
 /// Reads sub from the unverified payload only to start the parallel calls; the callback does the real checks.
 fn unverified_sub(jwt: &str, issuer: &str) -> String {
-    let (_, p, _) = decode_jwt(jwt.to_string());
+    let (_, p, _) = decode_jwt(jwt);
     let claims: Claims = serde_json::from_slice(&decode_base64_bytes(p))
         .unwrap_or_else(|_| env::panic_str("bad claims"));
     require!(claims.iss == issuer, "bad issuer");
@@ -146,23 +181,14 @@ pub fn verify_token(
     now_s: u64,
 ) -> String {
     require!(jwt.len() <= MAX_JWT_SIZE, "jwt too large");
-    let (h, p, s) = decode_jwt(jwt.to_string());
-    require!(
-        !h.is_empty() && !p.is_empty() && !s.is_empty(),
-        "malformed jwt"
-    );
-    let header: Header = serde_json::from_slice(&decode_base64_bytes(h.clone()))
+    let (h, p, s) = decode_jwt(jwt);
+    let header: Header = serde_json::from_slice(&decode_base64_bytes(h))
         .unwrap_or_else(|_| env::panic_str("bad header"));
     require!(header.alg == "RS256", "unsupported alg");
     let signed = format!("{h}.{p}");
     let sig = decode_base64_bytes(s);
     require!(
-        keys.iter().any(|k| verify_signature_from_components(
-            signed.clone(),
-            sig.clone(),
-            k.n.clone(),
-            k.e.clone()
-        )),
+        keys.iter().any(|key| key.verifies(signed.as_bytes(), &sig)),
         "bad signature"
     );
     let claims: Claims = serde_json::from_slice(&decode_base64_bytes(p))
@@ -368,10 +394,8 @@ mod tests {
     use super::*;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
-    use rsa::pkcs1v15::SigningKey;
-    use rsa::signature::{SignatureEncoding, Signer};
     use rsa::traits::PublicKeyParts;
-    use rsa::RsaPrivateKey;
+    use rsa::PrivateKey as RsaPrivateKey;
 
     const ISS: &str = "https://login.testnet.fast-auth.com/";
     const CLIENT: &str = "client-1";
@@ -385,7 +409,7 @@ mod tests {
     }
     impl Issuer {
         fn new() -> Self {
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             Self {
                 key: RsaPrivateKey::new(&mut rng, 2048).unwrap(),
             }
@@ -393,8 +417,8 @@ mod tests {
         fn public(&self) -> JwtPublicKey {
             let p = self.key.to_public_key();
             JwtPublicKey {
-                n: p.n().to_bytes_be(),
-                e: p.e().to_bytes_be(),
+                n: p.n().to_be_bytes_trimmed_vartime().into_vec(),
+                e: p.e().to_be_bytes_trimmed_vartime().into_vec(),
             }
         }
         fn token(&self, header: Value, claims: Value) -> String {
@@ -403,9 +427,10 @@ mod tests {
                 b64(header.to_string().as_bytes()),
                 b64(claims.to_string().as_bytes())
             );
-            let sig = SigningKey::<rsa::sha2::Sha256>::new(self.key.clone())
-                .sign(signing.as_bytes())
-                .to_vec();
+            let sig = self
+                .key
+                .pkcs1v15_sign::<rsa::sha2::Sha256>(signing.as_bytes())
+                .unwrap();
             format!("{signing}.{}", b64(&sig))
         }
     }
@@ -445,6 +470,25 @@ mod tests {
             ),
             "google-oauth2|123"
         );
+    }
+
+    #[test]
+    fn guard_json_accepts_a_rotated_key_and_skips_invalid_keys() {
+        let issuer = Issuer::new();
+        let public = issuer.public();
+        let keys: Vec<JwtPublicKey> = serde_json::from_value(json!([
+            {"n": [], "e": []},
+            {"n": public.n, "e": public.e},
+        ]))
+        .unwrap();
+        let nonce = expected_nonce(&gate(), &app());
+        let jwt = issuer.token(json!({"alg": "RS256"}), claims(&nonce));
+        assert_eq!(
+            verify_token(&jwt, &keys, ISS, CLIENT, &nonce, 1_000),
+            "google-oauth2|123"
+        );
+        assert!(!keys[1].verifies(b"sample", &[0; 255]));
+        assert!(!keys[1].verifies(b"sample", &[0; 257]));
     }
 
     #[test]

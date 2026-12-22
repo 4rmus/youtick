@@ -402,7 +402,11 @@ fn wrong_or_stale_near_quote_fails_closed() {
     must_fail(|| {
         let mut quote = near_quote();
         quote.rate_timestamp_ms = U64(1_785_589_239_999);
-        contract.create_paid_job_near(near_request(), quote, Base64VecU8(near_quote_signature()));
+        let _ = contract.create_paid_job_near(
+            near_request(),
+            quote,
+            Base64VecU8(near_quote_signature()),
+        );
     });
     assert_eq!(contract.get_platform_near_balance(), U128(0));
 }
@@ -556,7 +560,7 @@ fn public_beta_rejects_native_upload_and_expired_finalize() {
     ));
     testing_env!(near_context.build());
     must_fail(|| {
-        contract.create_paid_job_near(
+        let _ = contract.create_paid_job_near(
             near_request(),
             near_quote(),
             Base64VecU8(near_quote_signature()),
@@ -567,7 +571,7 @@ fn public_beta_rejects_native_upload_and_expired_finalize() {
     let mut valid_context = context(TESTNET_USDC);
     valid_context.block_height(1_200);
     testing_env!(valid_context.build());
-    contract.ft_on_transfer(
+    let _ = contract.ft_on_transfer(
         account("creator.testnet"),
         U128(5_100_000),
         sponsored_message(&request, sponsored_quote()),
@@ -623,7 +627,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     let mut wrong_amount = contract();
     testing_env!(context(TESTNET_USDC).build());
     must_fail(|| {
-        wrong_amount.ft_on_transfer(
+        let _ = wrong_amount.ft_on_transfer(
             account("creator.testnet"),
             U128(5_099_999),
             sponsored_message(&request, sponsored_quote()),
@@ -636,7 +640,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     changed_request.title = "Changed video".to_string();
     testing_env!(context(TESTNET_USDC).build());
     must_fail(|| {
-        wrong_request.ft_on_transfer(
+        let _ = wrong_request.ft_on_transfer(
             account("creator.testnet"),
             U128(5_100_000),
             sponsored_message(&changed_request, sponsored_quote()),
@@ -647,7 +651,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     let mut wrong_signature = contract();
     testing_env!(context(TESTNET_USDC).build());
     must_fail(|| {
-        wrong_signature.ft_on_transfer(
+        let _ = wrong_signature.ft_on_transfer(
             account("creator.testnet"),
             U128(5_100_000),
             sponsored_message_with_signature(&request, sponsored_quote(), &[0; 64]),
@@ -660,7 +664,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     expired_context.block_timestamp(1_785_589_430_000_000_000);
     testing_env!(expired_context.build());
     must_fail(|| {
-        expired.ft_on_transfer(
+        let _ = expired.ft_on_transfer(
             account("creator.testnet"),
             U128(5_100_000),
             sponsored_message(&request, sponsored_quote()),
@@ -673,7 +677,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     future_issue_context.block_timestamp(1_785_589_299_999_000_000);
     testing_env!(future_issue_context.build());
     must_fail(|| {
-        future_issue.ft_on_transfer(
+        let _ = future_issue.ft_on_transfer(
             account("creator.testnet"),
             U128(5_100_000),
             sponsored_message(&request, sponsored_quote()),
@@ -686,7 +690,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     expired_block_context.block_height(1_201);
     testing_env!(expired_block_context.build());
     must_fail(|| {
-        expired_block.ft_on_transfer(
+        let _ = expired_block.ft_on_transfer(
             account("creator.testnet"),
             U128(5_100_000),
             sponsored_message(&request, sponsored_quote()),
@@ -701,7 +705,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
         quote.total_fee_usdc = U128(5_000_000 + sponsor_fee);
         testing_env!(context(TESTNET_USDC).build());
         must_fail(|| {
-            invalid_fee.ft_on_transfer(
+            let _ = invalid_fee.ft_on_transfer(
                 account("creator.testnet"),
                 U128(5_000_000 + sponsor_fee),
                 sponsored_message(&request, quote),
@@ -715,7 +719,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
     quote.total_fee_usdc = U128(5_099_999);
     testing_env!(context(TESTNET_USDC).build());
     must_fail(|| {
-        invalid_total.ft_on_transfer(
+        let _ = invalid_total.ft_on_transfer(
             account("creator.testnet"),
             U128(5_099_999),
             sponsored_message(&request, quote),
@@ -725,7 +729,7 @@ fn sponsored_usdc_quote_rejects_amount_request_and_expiry_drift() {
 }
 
 fn create_job(contract: &mut Contract, job_id: &str, creator: &str) {
-    create_job_with(contract, job_id, creator, 5_000_000, 1_000_000);
+    let _ = create_job_with(contract, job_id, creator, 5_000_000, 1_000_000);
 }
 
 fn upload_fee(source_bytes: u128) -> u128 {
@@ -764,7 +768,7 @@ fn paid_job_creation_requires_the_neutral_profile_id() {
         let mut contract = contract();
         testing_env!(context(TESTNET_USDC).build());
         must_fail(|| {
-            contract.ft_on_transfer(
+            let _ = contract.ft_on_transfer(
                 account("creator.testnet"),
                 U128(upload_fee(1_000_000)),
                 near_sdk::serde_json::json!({
@@ -803,7 +807,7 @@ fn accepts_exact_source_limit_and_rejects_one_byte_more() {
         PromiseOrValue::Value(U128(0))
     ));
     must_fail(|| {
-        create_job_with(
+        let _ = create_job_with(
             &mut contract,
             "job-too-large",
             "creator.testnet",
@@ -909,7 +913,7 @@ fn ft_sender_is_authoritative_for_creator_and_buyer_rights() {
     must_fail(|| {
         let mut extra = message.clone();
         extra["buyer_id"] = serde_json::json!("claimed-buyer.testnet");
-        contract.ft_on_transfer(
+        let _ = contract.ft_on_transfer(
             account("actual-buyer.testnet"),
             U128(5_000_000),
             extra.to_string(),
@@ -965,7 +969,7 @@ fn creator_can_replace_an_unpublished_upload_key_without_a_second_charge() {
 fn ticket_minimum_is_five_usdc_and_the_whole_gross_stays_in_escrow() {
     let mut contract = contract();
     must_fail(|| {
-        create_job_with(
+        let _ = create_job_with(
             &mut contract,
             "job-too-cheap",
             "creator.testnet",
@@ -973,7 +977,7 @@ fn ticket_minimum_is_five_usdc_and_the_whole_gross_stays_in_escrow() {
             1_000_000,
         );
     });
-    create_job_with(
+    let _ = create_job_with(
         &mut contract,
         "job-price",
         "creator.testnet",
@@ -1399,7 +1403,7 @@ fn purchase_pause_blocks_new_paid_jobs_and_preserves_exact_replays() {
     ));
     assert_eq!(contract.get_platform_balance(), platform_usdc_before);
     must_fail(|| {
-        create_job_with(
+        let _ = create_job_with(
             &mut contract,
             "job-existing-usdc",
             "creator.testnet",
@@ -1438,7 +1442,7 @@ fn purchase_pause_blocks_new_paid_jobs_and_preserves_exact_replays() {
     assert_eq!(contract.get_platform_balance(), platform_usdc_before);
     testing_env!(context(TESTNET_USDC).build());
     must_fail(|| {
-        contract.ft_on_transfer(
+        let _ = contract.ft_on_transfer(
             account("creator.testnet"),
             U128(5_099_999),
             sponsored_message(&sponsored_request, sponsored_quote()),
@@ -1481,7 +1485,7 @@ fn purchase_pause_blocks_a_new_native_paid_job() {
     ));
     testing_env!(near_context.build());
     must_fail(|| {
-        contract.create_paid_job_near(
+        let _ = contract.create_paid_job_near(
             near_request(),
             near_quote(),
             Base64VecU8(near_quote_signature()),
@@ -2359,7 +2363,7 @@ fn vat_above_the_inclusive_cap_and_revoked_keys_are_rejected() {
     testing_env!(context(TESTNET_USDC).build());
     let after = v2::purchase("device-job-2", "after-revoke", 5_000_000, NOW_MS);
     must_fail(|| {
-        market.ft_on_transfer(
+        let _ = market.ft_on_transfer(
             account("buyer.testnet"),
             U128(5_000_000),
             after.msg.to_string(),
@@ -2375,6 +2379,22 @@ fn withdraw_callback_env(result: near_sdk::PromiseResult) {
         Default::default(),
         vec![result],
     );
+}
+
+#[test]
+fn platform_withdrawals_restore_only_failed_transfers() {
+    let mut market = contract();
+    withdraw_callback_env(near_sdk::PromiseResult::Failed);
+    assert!(!market.on_platform_withdraw(U128(19)));
+    assert!(!market.on_platform_near_withdraw(U128(23)));
+    assert_eq!(market.get_platform_balance(), U128(19));
+    assert_eq!(market.get_platform_near_balance(), U128(23));
+
+    withdraw_callback_env(near_sdk::PromiseResult::Successful(b"null".to_vec()));
+    assert!(market.on_platform_withdraw(U128(19)));
+    assert!(market.on_platform_near_withdraw(U128(23)));
+    assert_eq!(market.get_platform_balance(), U128(19));
+    assert_eq!(market.get_platform_near_balance(), U128(23));
 }
 
 #[test]
@@ -2837,7 +2857,7 @@ fn upgrade_sha256() -> String {
 
 fn with_input(builder: VMContextBuilder, input: &[u8]) -> near_sdk::VMContext {
     let mut context = builder.build();
-    context.input = input.to_vec();
+    context.input = input.into();
     context
 }
 
@@ -3009,7 +3029,7 @@ fn protocol_golden_vectors_are_accepted_byte_for_byte() {
         .unwrap()
         .parse()
         .unwrap();
-    create_job_with(
+    let _ = create_job_with(
         &mut market,
         publication_id,
         fixture["creator_id"].as_str().unwrap(),
@@ -3190,7 +3210,7 @@ fn ticket_purchase_keeps_the_storage_runway_outside_the_public_beta() {
     testing_env!(low.build());
     let purchase = v2::purchase("job-runway", "runway", 5_000_000, NOW_MS);
     must_fail(|| {
-        market.ft_on_transfer(
+        let _ = market.ft_on_transfer(
             account("buyer.testnet"),
             U128(5_000_000),
             purchase.msg.to_string(),
@@ -3534,7 +3554,7 @@ fn after_a_takedown_the_buyer_refunds_without_the_operator_and_without_a_time_li
     let (mut market, watched) = bought("job-refund-rules", "refund-watched");
     testing_env!(context(TESTNET_USDC).build());
     let unwatched = v2::purchase("job-refund-rules", "refund-unwatched", GROSS, NOW_MS);
-    market.ft_on_transfer(
+    let _ = market.ft_on_transfer(
         account("buyer.testnet"),
         U128(GROSS),
         unwatched.msg.to_string(),
@@ -3584,7 +3604,7 @@ fn watched_and_unwatched_tickets_release_to_the_creator_balance_after_thirty_day
     let (mut market, purchase) = bought("job-release", "release");
     testing_env!(context(TESTNET_USDC).build());
     let seen = v2::purchase("job-release", "release-seen", GROSS, NOW_MS);
-    market.ft_on_transfer(account("buyer.testnet"), U128(GROSS), seen.msg.to_string());
+    let _ = market.ft_on_transfer(account("buyer.testnet"), U128(GROSS), seen.msg.to_string());
     testing_env!(context("bridge.testnet").build());
     assert!(market.mark_watched(seen.ticket_id.clone()));
     let platform_before = market.get_platform_balance().0;
@@ -4445,7 +4465,7 @@ fn voiding_a_card_ticket_removes_access_and_keeps_the_record() {
     // Crypto tickets cannot be voided by the operator.
     testing_env!(context(TESTNET_USDC).build());
     let crypto = v2::purchase("job-card-void", "crypto-void", 5_000_000, NOW_MS);
-    market.ft_on_transfer(
+    let _ = market.ft_on_transfer(
         account("buyer.testnet"),
         U128(5_000_000),
         crypto.msg.to_string(),

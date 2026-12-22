@@ -1,9 +1,7 @@
 use near_sdk::collections::LookupMap;
 use near_sdk::json_types::U128;
 use near_sdk::serde_json::json;
-use near_sdk::{
-    env, near, require, AccountId, Gas, NearToken, PanicOnDefault, Promise, PromiseResult,
-};
+use near_sdk::{env, near, require, AccountId, Gas, NearToken, PanicOnDefault, Promise};
 
 const FT_ON_TRANSFER_GAS: Gas = Gas::from_tgas(30);
 const FT_RESOLVE_GAS: Gas = Gas::from_tgas(10);
@@ -69,7 +67,9 @@ impl MockFt {
         }
         let refund = attached - required;
         if refund > 0 {
-            Promise::new(env::predecessor_account_id()).transfer(NearToken::from_yoctonear(refund));
+            Promise::new(env::predecessor_account_id())
+                .transfer(NearToken::from_yoctonear(refund))
+                .detach();
         }
         let _ = registration_only;
         self.storage_balance_of(account_id).unwrap()
@@ -132,11 +132,12 @@ impl MockFt {
         receiver_id: AccountId,
         amount: U128,
     ) -> U128 {
-        let unused = match env::promise_result(0) {
-            PromiseResult::Successful(value) => near_sdk::serde_json::from_slice::<U128>(&value)
+        // A JSON U128 has at most 39 digits and two quotes.
+        let unused = match env::promise_result_checked(0, 41) {
+            Ok(value) => near_sdk::serde_json::from_slice::<U128>(&value)
                 .map(|value| value.0)
                 .unwrap_or(amount.0),
-            PromiseResult::Failed => amount.0,
+            Err(_) => amount.0,
         }
         .min(amount.0)
         .min(self.balance(&receiver_id));
