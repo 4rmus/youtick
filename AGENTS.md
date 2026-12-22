@@ -1,14 +1,36 @@
 # YouTick V2
 
-Shared by Codex and Claude Code. Keep this as the root instruction file. Do not add a competing `CLAUDE.md`. Reply in Turkish. Keep code, comments, repository docs, commits and PRs in English.
+Codex and Claude Code share this file. Do not add a competing `CLAUDE.md`. Reply in plain Turkish. Keep code, comments, repository docs, commits and PRs in English.
 
-## Start here
+## Choose by risk
 
-- Start each task with `git status --short --branch`, then `git fetch origin main` and `git rev-list --left-right --count HEAD...origin/main` (ahead, behind). If fetching fails, report that freshness is unknown and skip the update.
-- Outside read-only tasks, if the current branch is `main` and only behind, check that incoming changes preserve all local work, including untracked and ignored files. If safe, run `git pull --ff-only --no-autostash origin main`, verify both counts are zero and reread this file. If blocked, report why. Never switch branches or update another worktree to sync.
-- Follow [V2 architecture](docs/architecture/README.md) for ownership and [testing](docs/testing.md) for commands. Check the affected callers, manifests, locks and installed APIs. Preserve disabled defaults. Source and historical records do not establish live state.
-- Market V2 decides payments and access. Cloudflare Stream handles video. Only the catalog D1 is rebuildable from chain events. Preserve payment records and keep relayer, Bridge and payment operator permissions separate.
-- Choose a skill in this checkout’s `.agents/skills/` by task. Read additional skills only for affected areas. Claude uses the same files through `.claude/skills`. See [sources](.agents/skills/SOURCES.md) for updates.
+Answer questions directly. Keep reviews read-only unless fixes are requested. Choose the highest applicable risk, regardless of change size. Permissions apply in every mode.
+
+- **Fast** — Small, low-risk copy, style, documentation or local fixes. Edit directly, verify the result and reply briefly.
+- **Normal** — Features and larger fixes. Give a short plan and run [focused tests](docs/testing.md). Add regression tests where useful.
+- **Critical** — Payments, contracts, authentication, access, security, sensitive data and releases. Define scope, exclusions and acceptance checks first. Use the relevant skills, reproduce bugs with tests and verify each step. Seek independent read-only review. Report what passed in each environment and any gaps or blockers.
+
+Decide reversible details independently. Ask only for missing authorization or decisions that materially affect the result. Parallelize independent work when useful. Keep one writer per file and one writer for critical changes. The lead verifies and commits.
+
+## Local workflow
+
+- Run `git status --short --branch` before edits. Before code changes or when freshness matters, run `git fetch origin main` and `git rev-list --left-right --count HEAD...origin/main` once. If fetching fails, report unknown freshness and skip syncing.
+- Sync only before edits if this task's fetch succeeded and the current branch is `main` and only behind. Check that the fetched commit preserves all local work, including untracked and ignored files. If safe, run `git merge --ff-only --no-autostash <checked-sha>`, verify HEAD and reread this file. Report blockers. Never switch branches or update another worktree to sync.
+- Group related changes, tests and docs on one feature branch. Preserve user changes. Stage explicit paths and commit locally after verifying a meaningful unit of work.
+
+## Permissions
+
+- Local inspection, synthetic tests and scoped edits are routine. Stay local unless the user requests a push or PR (including drafts) for this work. A push alone never authorizes a PR.
+- Batch related work into one PR. A PR request covers the initial push and follow-up pushes of verified CI or review fixes within scope on the same open PR and branch during this task. Other pushes need fresh approval. Respond to CI notifications without polling.
+- Marking a PR ready, enabling auto-merge, merging and deploying each require explicit authorization for this work. A PR request grants none of these.
+- Require explicit approval for protected GitHub releases, provider or live data writes, remote D1 access, NEAR transactions or signatures, dependency changes beyond locks, toolchain upgrades and CI reruns. Confirm target, scope and applicable amounts. Users perform real signatures and owner-only steps.
+- Never deploy locally, write directly to main, force push, run broad reset/restore/clean/stash, change global agents, bypass tool restrictions, read or write credentials (`.env*`, `.dev.vars`, `~/.near-credentials`, key files), or log tokens, cookies or private data.
+
+## Project reference
+
+Follow [V2 ownership](docs/architecture/README.md). Market V2 decides payments and access. Cloudflare Stream handles video. Only catalog D1 is rebuildable from chain events. Preserve payment records, disabled defaults and separate relayer, Bridge and payment operator permissions. Local checks and historical records cannot prove live state.
+
+Check affected callers, manifests, locks and installed APIs as relevant. Consult skills as needed. Fast edits can skip them. Claude shares these [sources](.agents/skills/SOURCES.md) through `.claude/skills`.
 
 | Task | Skill |
 | --- | --- |
@@ -22,33 +44,3 @@ Shared by Codex and Claude Code. Keep this as the root instruction file. Do not 
 | Contract and consumer consistency | [youtick-contract-review](.agents/skills/youtick-contract-review/SKILL.md) |
 | Contract security review | [near-contract-audit](.agents/skills/near-contract-audit/SKILL.md) |
 | Testnet, Preview, Production and rollback | [youtick-release](.agents/skills/youtick-release/SKILL.md) |
-
-## Match the process to the risk
-
-- **Small edits** — change only the requested copy or styles, verify the result and report briefly. Reviews stay read-only unless fixes were requested.
-- **Features and fixes** — state assumptions and a short plan, reproduce bugs with a test, implement and run focused checks.
-- **Money, contracts, security or releases** — define the goal, allowed and excluded paths, acceptance criteria and checks for each gate. Seek independent read-only review when available and permitted. Disclose any review gap.
-
-Proceed through gates unless asked to pause after each one. Stop for missing authorization, a decision affecting the outcome or an unresolved blocker.
-
-## Parallel work
-
-- Use at most five subagents. Give each an explicit scope, limits and expected output. Keep non-writers read-only.
-- Default to two writers for independent changes. Allow a third only if all three changes can be tested independently. The three-writer limit includes the lead when editing.
-- Use one writer for small edits, dependent changes and critical work on payments, smart contracts or authentication.
-- Before parallel edits, agree on shared APIs and data formats. Assign each file, including tests, to one writer. If scopes overlap or a dependency emerges, pause the affected writers and have the lead reassign or sequence the work.
-- After writers finish, the lead alone integrates changes, runs final checks, stages files and commits.
-
-## Permissions
-
-- **Routine** — local inspection, synthetic tests, scoped edits and local feature branch commits. Preserve user changes and stage explicit paths only.
-- **Local by default** — do not push, open a PR (including a draft), mark it ready, enable auto-merge, merge or deploy unless the user explicitly requests that action for the current work. A request to open a PR includes the push needed to create it. A push request alone never authorizes a PR.
-- **Explicit approval** — protected GitHub releases, provider or live data writes, remote D1 access, NEAR transactions or signatures, dependency changes beyond locks, toolchain upgrades and CI reruns. Confirm target, scope and amounts where applicable. Users perform real signatures and owner-only steps.
-- **Never** — local deployments, direct writes to main, force pushes, broad reset/restore/clean/stash, global agent changes, reading or writing credentials (`.env*`, `.dev.vars`, `~/.near-credentials`, key files), logging tokens, cookies or private data. Never bypass a tool restriction.
-
-## Delivery
-
-- Collect related changes, tests, acceptance fixes and docs on one local branch. Test and commit each gate locally. Finish with a local report. If further verification requires a remote action, explain the blocker and wait for explicit approval.
-- When the user requests a PR, batch the milestone into one push and one PR. Avoid stacked PRs and separate PRs for minor guidance or notes. Apply the same approval rule to follow-up pushes, including CI fixes.
-- CI selects checks by path and skips drafts. Respond to failure notifications without polling CI.
-- Report changes, checks, gaps, blockers and the next step if needed. Use `PASS`, `COMPLETED_WITH_WARNINGS`, `BLOCKED` or `FAILED`. Distinguish `LOCAL_STATIC`, `LOCAL_TEST`, `CI`, `PROVIDER`, `PREVIEW`, `PRODUCTION`, `EXTERNAL_NOT_RUN` and `UNPROVEN`.
