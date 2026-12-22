@@ -211,6 +211,7 @@ export class RelayerControl {
                         : json({ ready: false }, 404);
                 }
                 case '/account': return await this.ensureAccount(config, body);
+                case '/private-login': return await this.privateLogin(config, body);
                 case '/ckd': return await this.requestCkd(config, body);
                 case '/invite/create': return await this.createInvite(config, body);
                 case '/invite/redeem': return await this.redeemInvite(config, body);
@@ -231,7 +232,7 @@ export class RelayerControl {
         } catch (error) {
             const code = error instanceof Error ? error.message : 'internal_error';
             const known: Record<string, number> = {
-                daily_limit_reached: 429, identity_limit_reached: 429, identity_conflict: 409, account_required: 409,
+                private_login_unavailable: 503, invalid_token: 401, daily_limit_reached: 429, identity_limit_reached: 429, identity_conflict: 409, account_required: 409,
                 invite_unavailable: 409, invite_already_used: 409, ckd_already_requested: 409, tx_failed: 502,
                 tx_needs_review: 503, mutations_disabled: 503, relayer_key_invalid: 503, rpc_unavailable: 503,
                 payload_conflict: 409, invalid_request: 400, purchase_not_found: 404, approval_rejected: 409,
@@ -316,8 +317,8 @@ export class RelayerControl {
         let sessions = false;
         if (sweep && sweep > this.now()) sessions = true;
         else {
-            const oldest = this.now() - DEVICE_SESSION_TTL_MS;
             for (const [key, value] of await this.state.storage.list<Removal>({ prefix: 'session:' })) {
+                const oldest = this.now() - (key.startsWith('session:private:') ? 600_000 : DEVICE_SESSION_TTL_MS);
                 if (value.startedAtMs > oldest) { sessions = true; continue; }
                 await this.state.storage.transaction(async txn => {
                     const current = await txn.get<Removal>(key);
@@ -337,12 +338,17 @@ export class RelayerControl {
 
     // --- Operations -------------------------------------------------------------------------
 
-    /** Opens the implicit account once per identity and registers it with USDC. */
+    /** A card upload needs the account key only. Stored ready always means USDC is registered. */
     private async ensureAccount(config: RelayerConfig, body: Record<string, unknown>): Promise<Response> {
         const identity = requireHex64(body.identityHash);
         const accountId = requireHex64(body.accountId);
         const key = `identity:${identity}`;
         const record = await this.state.storage.transaction(async (txn) => {
+            // Do not sponsor setup from a login token already submitted to a public CKD gate.
+            if (typeof body.nonce === 'string' && /^[A-Za-z0-9_-]{43}$/.test(body.nonce)
+                && (await txn.get('tx:ckd:' + body.nonce) || await txn.get('ckd-done:' + body.nonce))) {
+                throw new Error('invalid_token');
+            }
             const existing = await txn.get<IdentityRecord>(key);
             if (existing) {
                 if (existing.accountId !== accountId) throw new Error('identity_conflict');
@@ -361,6 +367,7 @@ export class RelayerControl {
                 () => [actions.transfer(BigInt(config.accountFundingYocto))], { recovery: 'check', effectDone: exists, retryFailed: true });
             if (!funded.done) return json({ accountId, ready: false }, 202);
         }
+        if (body.purpose === 'upload') return json({ accountId, ready: true });
         const registered = async () => (await this.near.view<unknown>(config.usdcContractId, 'storage_balance_of', { account_id: accountId })) !== null;
         if (!await registered()) {
             const bounds = await this.near.view<{ min?: unknown }>(config.usdcContractId, 'storage_balance_bounds', {});
@@ -374,6 +381,42 @@ export class RelayerControl {
         }
         await this.state.storage.put(key, { ...record, ready: true });
         return json({ accountId, ready: true });
+    }
+
+    // Managed card tickets only. Derive a stable input to the browser's ticket KDF.
+    // No subject, provider token, verifier or key is written to durable storage.
+    private async privateLogin(config: RelayerConfig, body: Record<string, unknown>): Promise<Response> {
+        const secret = this.env.PRIVATE_TICKET_KEY_V1;
+        if (this.env.PRIVATE_LOGIN_ENABLED !== 'true' || !config.mutationsEnabled || config.network !== 'testnet'
+            || !secret || !/^[a-f0-9]{64}$/.test(secret) || secret === this.env.RELAYER_ADMIN_TOKEN) {
+            throw new Error('private_login_unavailable');
+        }
+        const raw = Uint8Array.from(secret.match(/../g)!, pair => parseInt(pair, 16));
+        const fingerprint = await sha256Hex(raw);
+        if (fingerprint !== body.fingerprint) throw new Error('private_login_unavailable');
+        const identity = requireHex64(body.identityHash);
+        const replay = 'session:private:' + requireHex64(body.nonceHash);
+        const startedAtMs = Math.min(this.now(), Number(body.issuedAtMs));
+        if (!Number.isSafeInteger(startedAtMs) || startedAtMs <= this.now() - 300_000) throw new Error('invalid_token');
+        const device = body.device === undefined ? undefined : requireHex64(body.device);
+        if (device && !config.devices) throw new Error('devices_disabled');
+        const pin = 'private:v1:' + config.marketContractId;
+        await this.state.storage.transaction(async txn => {
+            const previous = await txn.get<string>(pin);
+            if (previous && previous !== fingerprint) throw new Error('private_login_unavailable');
+            if (await txn.get(replay)) throw new Error('invalid_token');
+            if (!previous) await txn.put(pin, fingerprint);
+            await txn.put(replay, { startedAtMs });
+        });
+        await this.ensureAlarm();
+        const session = device ? await this.startDeviceSession(config, identity, device, startedAtMs) : undefined;
+        const master = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        raw.fill(0);
+        const scope = JSON.stringify(['youtick.private.ticket.v1', config.network, config.marketContractId, identity]);
+        const key = new Uint8Array(await crypto.subtle.sign('HMAC', master, new TextEncoder().encode(scope)));
+        const ticketKey = Array.from(key, byte => byte.toString(16).padStart(2, '0')).join('');
+        key.fill(0);
+        return json({ ticket_key: ticketKey, device_session: session });
     }
 
     /** Submits ckd-gate `request_key` (rule a) and returns the gate's `on_ckd` value. */
@@ -435,16 +478,21 @@ export class RelayerControl {
         }
         if (!login) return json({ result: value });
         if (!config.devices || !value?.response?.big_y || !value?.response?.big_c) throw new Error('tx_failed');
+        const session = await this.startDeviceSession(config, identity, login.device, Math.min(startedAtMs, login.issuedAtMs));
+        return json({ result: value, device_session: session });
+    }
+
+    private async startDeviceSession(config: RelayerConfig, identity: string, device: string, startedAtMs: number) {
         const viewer = await sha256Hex(`viewer|${config.marketContractId}|${identity}`);
-        const scope = await sha256Hex(`${viewer}|${login.device}`);
+        const scope = await sha256Hex(`${viewer}|${device}`);
         const session = await sha256Hex(crypto.getRandomValues(new Uint8Array(32)));
         const hash = await sha256Hex(session);
         await this.state.storage.transaction(async txn => {
-            await txn.put(`session:login:${hash}`, { viewer, scope, startedAtMs: Math.min(startedAtMs, login.issuedAtMs) });
+            await txn.put(`session:login:${hash}`, { viewer, scope, startedAtMs });
             await this.deviceSession(txn, hash);
         });
         await this.ensureAlarm();
-        return json({ result: value, device_session: session });
+        return session;
     }
 
     /** Keep only the replay marker after delivery, rejection or expiry. */

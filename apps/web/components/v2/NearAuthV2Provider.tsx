@@ -9,6 +9,7 @@ import { temporaryViewFailure } from '@/lib/near-view';
 import { signInWithCkd } from '@/lib/near-auth/ckd-sign-in';
 import { ckdGates } from '@/lib/ticket-keys/ckd';
 import { v2Config, type V2Config } from '@/lib/v2/config';
+import { privateSignIn } from '@/lib/v2/private-login';
 import { setForceLogin, signInPrompt } from '@/lib/v2/sign-in-prompt';
 import { addGateKey, canUnlock, pendingGates as pendingGatesOf, type PendingGate, type UnlockState } from '@/lib/v2/gates';
 import { createRelayerClient, relayerSubmitter, type InviteResult } from '@/lib/v2/relayer-client';
@@ -20,7 +21,10 @@ export type V2Session =
     | {
         status: 'signed_in'; accountId: string; publicKey: string;
         deviceSession?: string;
-        /** The current gate's secret: new purchases use it. */
+        /** A private viewer has no on-chain account. accountId is a local cache key only. */
+        viewerOnly?: boolean;
+        confirmation?: { busy: true } | { busy: false; error: string };
+        /** The in-memory input to the ticket KDF for new purchases. */
         ckdKey: Uint8Array;
         /** Every secret this session holds, current gate first; retired gates are added by `unlockGate`. */
         gateKeys: GateKey[];
@@ -36,7 +40,7 @@ interface V2AuthContext {
     view: ViewContract;
     /** Retired gates not unlocked yet; empty while only one gate is trusted. */
     pendingGates: PendingGate[];
-    signIn: (options?: { inviteCode?: string }) => void;
+    signIn: (options?: { inviteCode?: string; creator?: boolean }) => void;
     /** One more NEAR Auth sign-in, bound to a retired gate, to find tickets bought with its secret. */
     unlockGate: (gateAccountId: string) => void;
     signOut: () => void;
@@ -63,51 +67,62 @@ export function NearAuthV2Provider({ children }: { children: ReactNode }) {
     const [invite, setInvite] = useState<InviteResult | { error: string } | null>(null);
     const [unlocking, setUnlocking] = useState<UnlockState>({});
     const generation = useRef(0);
+    const activeLogin = useRef<AbortController | null>(null);
+    useEffect(() => () => activeLogin.current?.abort(), []);
     const removingSelf = useRef<{ revoked: boolean } | null>(null);
-    const gates = useMemo(() => (config ? ckdGates(config.auth.network) : { current: null, retired: [] }), [config]);
+    const gates = useMemo(() => (config && !config.privateLoginFingerprint ? ckdGates(config.auth.network) : { current: null, retired: [] }), [config]);
 
-    const signIn = useCallback((options: { inviteCode?: string } = {}) => {
-        if (!config) return;
+    const signIn = useCallback((options: { inviteCode?: string; creator?: boolean } = {}) => {
+        if (!config || session.status === 'signing_in') return;
+        const previous = config.privateLoginFingerprint && session.status === 'signed_in' ? session : null;
+        if (previous?.confirmation?.busy) return;
+        const failed = (error: string) => setSession(previous
+            ? { ...previous, confirmation: { busy: false, error } }
+            : { status: 'error', error });
+        activeLogin.current?.abort();
         // Opened in the click handler so the browser does not block it; the URL is set later.
         const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
         if (!popup) {
-            setSession({ status: 'error', error: 'popup_blocked' });
+            failed('popup_blocked');
             return;
         }
         // Sign-in and purchases use the current gate only; the configured gate must be that one.
-        if (gates.current?.gateAccountId !== config.gateAccountId) {
+        if (!config.privateLoginFingerprint && gates.current?.gateAccountId !== config.gateAccountId) {
             popup.close();
             setSession({ status: 'error', error: 'ckd_gate_not_current' });
             return;
         }
         const current = ++generation.current;
-        setSession({ status: 'signing_in' });
+        setSession(previous ? { ...previous, confirmation: { busy: true } } : { status: 'signing_in' });
         setInvite(null);
         setUnlocking({});
-        const client = createRelayerClient({
-            relayerUrl: config.relayerUrl,
-            deviceKeyHash: DEVICE_LINK_ENABLED ? async () => {
-                const device = await loadDeviceKey({ network: config.auth.network, contractId: config.marketContractId, origin: window.location.origin });
-                return hexEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(device.sessionPublicKey))));
-            } : undefined,
-        });
-        void signInWithCkd({
-            config: config.auth, gateAccountId: config.gateAccountId, popup, redirectUri: window.location.origin, view,
-            submit: relayerSubmitter(client, { inviteCode: options.inviteCode, onInvite: setInvite }),
-            // A removed browser must not silently reuse the provider session, even in a fresh tab.
-            prompt: DEVICE_LINK_ENABLED ? 'login' : signInPrompt(),
-        }).then((result) => {
+        const controller = new AbortController();
+        activeLogin.current = controller;
+        const deviceKeyHash = DEVICE_LINK_ENABLED ? async () => {
+            const device = await loadDeviceKey({ network: config.auth.network, contractId: config.marketContractId, origin: window.location.origin });
+            return hexEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(device.sessionPublicKey))));
+        } : undefined;
+        const client = createRelayerClient({ relayerUrl: config.relayerUrl, deviceKeyHash, signal: controller.signal });
+        const context = { popup, redirectUri: window.location.origin, view,
+            prompt: DEVICE_LINK_ENABLED || previous ? 'login' as const : signInPrompt() };
+        const login = config.privateLoginFingerprint
+            ? privateSignIn({ ...context, ...options, config, client, deviceKeyHash, signal: controller.signal,
+                onInvite: setInvite, expectedKey: previous?.ckdKey })
+            : signInWithCkd({ ...context, config: config.auth, gateAccountId: config.gateAccountId,
+                submit: relayerSubmitter(client, { inviteCode: options.inviteCode, onInvite: setInvite }) });
+        void login.then((result) => {
             if (current === generation.current) {
                 setForceLogin(false);
                 setSession({
                     status: 'signed_in', accountId: result.accountId, publicKey: result.publicKey, ckdKey: result.ckdKey, deviceSession: result.deviceSession,
+                    viewerOnly: 'viewerOnly' in result && result.viewerOnly === true,
                     gateKeys: [{ gateAccountId: result.gateAccountId, ckdKey: result.ckdKey }],
                 });
             }
         }, (error: unknown) => {
-            if (current === generation.current) setSession({ status: 'error', error: errorCode(error) });
+            if (current === generation.current) failed(errorCode(error));
         });
-    }, [config, gates]);
+    }, [config, gates, session]);
 
     const unlockGate = useCallback((gateAccountId: string) => {
         if (!config || session.status !== 'signed_in') return;
@@ -147,6 +162,7 @@ export function NearAuthV2Provider({ children }: { children: ReactNode }) {
 
     const signOut = useCallback(() => {
         generation.current += 1;
+        activeLogin.current?.abort();
         removingSelf.current = null;
         setForceLogin(true);
         setSession({ status: 'signed_out' });

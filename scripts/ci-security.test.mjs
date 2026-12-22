@@ -399,9 +399,19 @@ test('testnet card checkout defaults to Sandbox only for acceptance and respects
     const defaultCard = workflow.match(/\n      card_path:\n(?:        .+\n)*?        default: '?(\w+)'?\n/)[1];
     const authorize = workflowSteps(workflow).find(step => step.name === 'Authorize exact main source and CI before checkout').text;
     const guard = authorize.slice(authorize.indexOf('[[ "$RELEASE_MODE"'), authorize.indexOf('[[ "$CONFIRMATION"'));
-    const resolve = (mode, card = defaultCard) => execFileSync('bash', ['--noprofile', '--norc', '-eu', '-c', guard + 'echo "$CARD_PATH"'], {
-        env: { RELEASE_MODE: mode, CARD_PATH: card }, encoding: 'utf8',
+    const resolve = (mode, card = defaultCard, privateLogin = 'false', sha = 'current') => execFileSync('bash', ['--noprofile', '--norc', '-eu', '-c', guard + 'echo "$CARD_PATH"'], {
+        env: { RELEASE_MODE: mode, CARD_PATH: card, PRIVATE_LOGIN: privateLogin, REQUESTED_SHA: sha, GITHUB_SHA: 'current' }, encoding: 'utf8',
     }).trim();
+    assert.equal(resolve('acceptance', 'auto', 'true'), 'sandbox');
+    for (const mode of ['closed', 'preview', 'acceptance']) assert.throws(() => resolve(mode, 'off', 'true'));
+    assert.throws(() => resolve('acceptance', 'auto', 'typo'));
+    assert.throws(() => resolve('acceptance', 'sandbox', 'true', 'previous'));
+    assert.equal(resolve('closed', 'off', 'false', 'previous'), 'off');
+    assert.match(workflow, /if: inputs\.private_login\n +env:[\s\S]*?git\/ref\/heads\/main/);
+    assert.match(workflow, /private_login:\n +description: .+\n +type: boolean\n +default: false/);
+    assert.match(workflow, /\.private_login == \$private/);
+    assert.match(workflow, /HAS_TICKET_KEY: .+secrets\.V2_PRIVATE_TICKET_KEY_V1 != ''/);
+    assert.equal(workflowSteps(workflow).filter(step => step.text.includes('&& secrets.V2_PRIVATE_TICKET_KEY_V1')).length, 1);
     assert.equal(resolve('acceptance'), 'sandbox');
     assert.equal(resolve('acceptance', 'sandbox'), 'sandbox');
     assert.equal(resolve('acceptance', 'off'), 'off');

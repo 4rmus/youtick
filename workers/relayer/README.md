@@ -7,7 +7,8 @@ gas and small amounts for NEAR Auth users so that sign-in and the invite credit 
 
 | Endpoint | Input | What it does |
 |---|---|---|
-| `POST /v1/accounts` | `{ id_token }` | Verifies the token. If the identity's fast-auth implicit account does not exist yet, sends `ACCOUNT_FUNDING_YOCTO` to it (this creates the account), then registers it with USDC (`storage_deposit`, `registration_only`). Once per identity. |
+| `POST /v1/private-login` | `{ id_token, verifier, fingerprint, invite, device_key_hash? }` | Testnet-only managed card ticket key, plus an optional revocable device session. Does not call NEAR. The browser must never persist the response. |
+| `POST /v1/accounts` | `{ id_token, purpose, account_id }` or `{ id_token }` | For interactive setup, verifies a fresh token bound to `upload` or `usdc` and matches the derived account to the expected one. Sends `ACCOUNT_FUNDING_YOCTO` only for a missing account. Only `usdc` and the original invite/legacy request also register with USDC. The response reflects readiness for the requested purpose. |
 | `POST /v1/ckd` | `{ gate_account_id, args: { jwt, app_public_key: { pk1, pk2 } }, device_key_hash? }` | Calls `request_key` on a configured `ckd-gate` (rule a only) and returns the `on_ckd` value. The token's `nonce` must equal the gate binding for `pk1`/`pk2`. The gate response is encrypted to the browser’s ephemeral key. With device linking enabled, the optional browser key hash requests an additional off-chain `device_session` on success. |
 | `POST /v1/invites/redeem` | `{ id_token, code }` | Pays the code's USDC credit from the relayer account with `ft_transfer` and records the account as an invited creator. A code works once, and an identity can redeem one code. |
 | `POST /v1/purchases` | `{ access_token, args: { receiver_id, amount, msg }, nonce, max_block_height }` | A V2 crypto purchase approved on the NEAR Auth screen (E7b). The relayer **rebuilds** the only delegate it sponsors: the user's account calling USDC `ft_transfer_call` to `MARKET_V2_CONTRACT_ID` with a `buy_ticket_v2` message, 300 TGas and 1 yocto. It requires those bytes to equal the token's `fatxn`. It then gets the MPC signature from `fast-auth.sign` and checks it against the user's key before relaying it as a signed delegate. The delegate's nonce makes the purchase run at most once. Returns `{ purchaseId, state, txHash }`: `200` with `state: "submitted"` once the relay landed, `202` while `signing` or `relaying`. The client reads the result from `get_ticket`. |
@@ -27,6 +28,22 @@ nothing is signed unless `RELAYER_MUTATIONS_ENABLED=true`.
 
 ## Safety
 
+- **Private mode.** Disabled by default. Only on a dedicated testnet instance, use a
+  random, independently backed-up 32-byte Worker secret `PRIVATE_TICKET_KEY_V1` (64
+  lowercase hex digits). Pin SHA-256 of the decoded bytes in the browser. The object
+  also pins the first fingerprint for the market. Keep the object ID, issuer,
+  network, market and secret stable. Changing the secret breaks recovery and requires
+  a separately reviewed migration. Never place the secret in public build variables.
+  A compromised Worker could reproduce every private ticket key. Restrict access to
+  its deployment and disable payload capture. Do not use this testnet design on mainnet.
+  `PRIVATE_LOGIN_ENABLED=true` requires mutations enabled, disables the public CKD
+  endpoint and accepts unscoped provisioning only for a credit nonce. Do not share
+  this instance with older clients. Logins never auto-fund viewers.
+- **Rollout.** Deploy the relayer before the web client. Ordinary sign-in and ticket recovery skip
+  `/v1/accounts`. Invite sign-in retains the original request before CKD for USDC credit.
+  Older clients can still request both operations. The relayer rejects setup with a CKD token
+  it already submitted. The browser checks final access key and, for USDC, registration state
+  before displaying a funding destination or enabling a new payment that requires them.
 - **Key (D7).** The relayer account holds a full-access key, because it sends transfers. Keep its
   balance low and top it up in small steps. It is a different account from the Bridge operator,
   which can move escrow.

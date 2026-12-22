@@ -97,6 +97,22 @@ What each value does:
   tus origin; it needs a Bridge whose `/__health` reports `streamConfigured: true`, otherwise the
   upload stops before the fee. Leaving the profile unset disables new V2 upload payments.
   The V2 ticket player accepts only Stream responses on the configured customer host.
+- For an isolated private login rehearsal, use the dedicated relayer described in
+  `workers/relayer/README.md`. Set `NEXT_PUBLIC_V2_PRIVATE_LOGIN=true`,
+  `NEXT_PUBLIC_V2_PRIVATE_KEY_FINGERPRINT` to the public SHA-256 fingerprint and
+  `NEXT_PUBLIC_V2_CRYPTO_RAIL=off`. Keep the existing Google/passkey provider.
+  Use only sandbox card checkout. No CKD gate is required in this build.
+  Sign in with a fresh test viewer. Verify no CKD request, account lookup or
+  funding at login. Buy one card ticket and confirm the same ticket is recovered
+  in another browser. Test cancellation, logout and device revocation with device
+  linking enabled. Check the old public route is refused on this instance.
+  Do not capture token bodies, ticket keys, device sessions or payment details.
+- With the updated relayer, use separate fresh identities for card viewing and uploading.
+  For the viewer, verify no `/v1/accounts` request during ordinary sign-in, purchase, playback
+  or ticket recovery. For the creator, confirm setup before checkout, then check the access
+  key exists and USDC remains unregistered. Switch to USDC with that same identity and confirm
+  registration without another funding transfer. Check a different identity in the setup
+  popup cannot initiate a payment. Verify invite credit still registers before redemption.
 - `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` enables device linking, renewal and removal.
   Keep it off until the Market refuses implicit eviction and the relayer supports
   `/v1/devices/revoke`, `/v1/devices/session` and CKD browser binding with both device

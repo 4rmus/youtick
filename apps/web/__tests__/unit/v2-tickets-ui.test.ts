@@ -63,6 +63,15 @@ describe('relayer client', () => {
         await expect(request()).rejects.toThrow('relayer_failed');
     });
 
+    it('requests only the CKD key when signing in or unlocking a retired gate without an invite', async () => {
+        const { fetcher, calls } = fakeFetch([[200, { result: ckdResult }], [200, { result: ckdResult }]]);
+        const submit = relayerSubmitter(createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher }));
+        for (const gateAccountId of ['current', 'retired']) {
+            await expect(submit({ gateAccountId, args, expectedAccountId: ckdResult.account_id })).resolves.toEqual(ckdResult);
+        }
+        expect(calls.map(call => call.url)).toEqual([RELAYER + '/v1/ckd', RELAYER + '/v1/ckd']);
+    });
+
     it('rejects a mismatched returning account before redeeming an invite or requesting a key', async () => {
         const { fetcher, calls } = fakeFetch([[200, { ready: true, accountId: 'b'.repeat(64) }]]);
         const submit = relayerSubmitter(createRelayerClient({ relayerUrl: RELAYER, fetch: fetcher }), { inviteCode: 'invite' });

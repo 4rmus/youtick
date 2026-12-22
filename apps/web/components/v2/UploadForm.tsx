@@ -50,6 +50,7 @@ import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { ScreeningEditor, useStudioWork } from './ScreeningEditor';
 import { useNearAuthV2 } from './NearAuthV2Provider';
+import { AccountSetup } from './AccountSetup';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
 const FORMATS = MEDIA_SOURCE_ACCEPT.replaceAll('.', '').toUpperCase().replace('WEBM', 'WebM').split(',').join(', ');
@@ -210,7 +211,7 @@ export function UploadForm() {
         return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title={tr ? 'Yüklemeler kapalı' : 'Uploads are not open here'}
             description={tr ? 'Bu ortamda video yükleme özelliği kullanılamıyor.' : 'This environment is not configured for V2 uploads.'} />;
     }
-    if (session.status !== 'signed_in') {
+    if (session.status !== 'signed_in' || session.viewerOnly) {
         return <Card lang={tr ? 'tr' : 'en'} className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
             <Image src={artistPhoto} alt="" className="aspect-video w-full object-cover object-left md:h-full" />
             <div className="min-w-0 space-y-5 self-center p-5 sm:p-9 md:py-14">
@@ -219,7 +220,8 @@ export function UploadForm() {
                 <p className="leading-relaxed text-zinc-300">{tr
                     ? 'Videonu seç ve bilet fiyatını belirle. Yükleme ücretini onaylamadan önce göreceksin.'
                     : 'Choose a video and set your ticket price. You’ll see the upload fee before you approve it.'}</p>
-                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel turkish={tr} /></div>
+                <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel creator turkish={tr}
+                    label={session.status === 'signed_in' ? (tr ? 'Stüdyo için hesabını doğrula' : 'Confirm your account for Studio') : undefined} /></div>
                 <p className="text-sm text-zinc-400">{tr ? 'Yükleme iznin yok mu?' : 'Need creator access?'}{' '}
                     <Link href={tr ? '/tr/apply' : '/apply'} className="text-white underline underline-offset-4">{tr ? 'Sanatçı olarak başvur' : 'Apply as an artist'}</Link></p>
             </div>
@@ -275,6 +277,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
 
     const balance = useQuery({
         queryKey: ['v2UsdcBalance', session.accountId],
+        enabled: !byCard,
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: session.accountId }),
     });
     const source = file && validateMediaSourceFile(file);
@@ -658,6 +661,11 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const busy = step !== 'idle' && step !== 'error';
     const locked = busy || recovery !== 'new';
     const action = 'min-h-12 w-full gap-2 whitespace-normal rounded-full px-5 text-base font-semibold';
+    const payButton = byCard ? <Button className={action} disabled={!ready} onClick={() => void cardAction()}>
+        {tr ? 'Kartla öde' : 'Pay by card'}{cardPrice ? ' · ' + displayPrice(cardPrice, tr) : ''}
+    </Button> : <Button className={action} disabled={!ready} onClick={() => void start()}>
+        {fee ? (tr ? `${usdc(fee)} USDC öde ve yükle` : `Pay ${usdc(fee)} USDC and upload`) : (tr ? 'Öde ve yükle' : 'Pay and upload')}
+    </Button>;
     return <div lang={tr ? 'tr' : 'en'} className="mx-auto max-w-5xl space-y-4 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
             <p className="hidden items-center gap-2 text-sm font-medium text-indigo-200 sm:inline-flex"><Clapperboard aria-hidden="true" className="size-5" />{tr ? 'Sanatçı stüdyosu' : 'Creator studio'}</p>
@@ -735,13 +743,15 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 {!byCard && !locked && balance.isError && <p role="alert" className="text-sm text-amber-200">
                     {tr ? 'Bakiye kontrol edilemedi.' : 'We couldn’t check your balance.'}{' '}<button className="min-h-11 underline" onClick={() => void balance.refetch()} disabled={balance.isFetching}>{tr ? 'Tekrar dene' : 'Try again'}</button>
                 </p>}
-                {!byCard && !locked && fee && availableBalance !== undefined && !enough && <p role="alert" className="text-sm text-amber-200">
+                {!byCard && !locked && fee && availableBalance !== undefined && !enough && <div className="text-sm text-amber-200">
                     {tr ? 'Eksik bakiye' : 'Your balance is short by'} {usdc(String(BigInt(fee) - BigInt(availableBalance)))} USDC.{' '}
                     {NEAR_NETWORK === 'testnet'
-                        ? <>{tr ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.</>
+                        ? <AccountSetup purpose="usdc" tr={tr}>
+                            {tr ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.
+                        </AccountSetup>
                         : tr ? 'contact@youtick.net adresine yazabilirsin.' : 'Please write to contact@youtick.net.'}
                     <button className="block min-h-11 underline" disabled={balance.isFetching} onClick={() => void balance.refetch()}>{tr ? 'Bakiyeyi yenile' : 'Refresh balance'}</button>
-                </p>}
+                </div>}
                 {!locked && source?.ok && !title && <p className="text-sm text-zinc-300">{tr ? 'Devam etmek için eser adını gir.' : 'Enter a screening title to continue.'}</p>}
                 {step === 'error' && error && <p className="text-sm text-red-300" role="alert">{error}</p>}
                 {!pending && <p className="text-sm leading-relaxed text-zinc-400">{recovery === 'activate'
@@ -776,11 +786,9 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 </> : resumable ? <>
                     <Button className={action} onClick={() => void resume()}>{recovery === 'activate' ? (tr ? 'Yüklemeyi başlat' : 'Start upload') : recovery === 'processing' ? (tr ? 'İşlem durumunu kontrol et' : 'Check processing status') : (tr ? 'Yüklemeye devam et' : 'Resume this upload')}</Button>
                     {recovery === 'paid' && <Button variant="ghost" className="min-h-11 w-full text-zinc-300" onClick={() => discardDialog.current?.showModal()}>{tr ? 'Yüklemeyi sil' : 'Discard this upload'}</Button>}
-                </> : byCard ? <Button className={action} disabled={!ready} onClick={() => void cardAction()}>
-                    {tr ? 'Kartla öde' : 'Pay by card'}{cardPrice ? ' · ' + displayPrice(cardPrice, tr) : ''}
-                </Button> : <Button className={action} disabled={!ready} onClick={() => void start()}>
-                    {fee ? (tr ? `${usdc(fee)} USDC öde ve yükle` : `Pay ${usdc(fee)} USDC and upload`) : (tr ? 'Öde ve yükle' : 'Pay and upload')}
-                </Button>}
+                </> : ready ? <AccountSetup key={byCard ? 'upload' : 'usdc'} purpose={byCard ? 'upload' : 'usdc'} tr={tr}>
+                    {payButton}
+                </AccountSetup> : payButton}
                 <dialog ref={discardDialog} aria-labelledby="discard-title" className="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-2xl border border-white/15 bg-zinc-950 p-6 text-white backdrop:bg-black/75">
                     <h2 id="discard-title" className="text-xl font-semibold">{tr ? 'Yükleme silinsin mi?' : 'Discard this upload?'}</h2>
                     <p className="text-zinc-300">{tr ? 'Bu yüklemeye daha sonra devam edemezsin. Ücret iade edilmez.' : 'You won’t be able to resume this upload. The fee will not be refunded.'}</p>

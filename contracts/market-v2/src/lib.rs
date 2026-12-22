@@ -7,6 +7,9 @@ use near_sdk::{
     PromiseResult,
 };
 
+mod ticket_store;
+use ticket_store::TicketStore;
+
 const TESTNET_USDC: &str = "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af";
 const MAINNET_USDC: &str = "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1";
 const PROFILE: &str = "paid-media-v1";
@@ -38,7 +41,8 @@ const SPONSORED_UPLOAD_FEE_USDC: u128 = 100_000;
 const SPONSORED_UPLOAD_DEPOSIT_YOCTO: u128 = 1;
 const SPONSORED_UPLOAD_MAX_BLOCK_WINDOW: u64 = 200;
 // Distinct from the V1 Market (2): a code upgrade across the two layouts fails in `migrate`.
-const MARKET_STATE_VERSION: u32 = 3;
+// Version 4 can read both encodings. A version 3 binary must fail its migrate check.
+const MARKET_STATE_VERSION: u32 = 4;
 const PLAYBACK_DEVICE_LIFETIME_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const PLAYBACK_DEVICE_PREFIX: &[u8] = b"youtick:market:playback-devices:v1:";
 // Kept outside Contract so an emergency purchase control does not change the
@@ -352,7 +356,7 @@ pub struct Ticket {
     pub purchased_at_ms: U64,
     pub device_epoch: u32,
     pub devices: Vec<TicketDevice>,
-    /// Set only for card tickets (gate E3d); reserved now so the per-ticket layout never migrates.
+    /// Only card tickets expose a payment reference, amount and currency.
     pub card: Option<CardTicketData>,
 }
 
@@ -566,7 +570,7 @@ pub struct Contract {
     publications: LookupMap<String, Publication>,
     asset_bindings: LookupMap<String, String>,
     playback_bindings: LookupMap<String, String>,
-    tickets: LookupMap<String, Ticket>,
+    tickets: TicketStore,
     creator_balances: LookupMap<AccountId, u128>,
     takedowns: LookupMap<String, TakedownRecord>,
     platform_balance: u128,
@@ -658,7 +662,7 @@ impl Contract {
             publications: LookupMap::new(StorageKey::PUBLICATIONS),
             asset_bindings: LookupMap::new(StorageKey::ASSET_BINDINGS),
             playback_bindings: LookupMap::new(StorageKey::PLAYBACK_BINDINGS),
-            tickets: LookupMap::new(StorageKey::TICKETS),
+            tickets: TicketStore::new(),
             creator_balances: LookupMap::new(StorageKey::CREATOR_BALANCES),
             takedowns: LookupMap::new(StorageKey::TAKEDOWNS),
             platform_balance: 0,
@@ -1110,11 +1114,12 @@ impl Contract {
     #[private]
     #[init(ignore_state)]
     pub fn migrate() -> Self {
-        let contract: Contract = env::state_read().expect("Market state is missing");
+        let mut contract: Contract = env::state_read().expect("Market state is missing");
         require!(
-            contract.state_version == MARKET_STATE_VERSION,
+            matches!(contract.state_version, 3 | MARKET_STATE_VERSION),
             "Unsupported Market state version"
         );
+        contract.state_version = MARKET_STATE_VERSION;
         let pending =
             read_raw::<PendingCodeUpgrade>(CODE_UPGRADE_KEY).expect("Code upgrade is not pending");
         env::storage_remove(CODE_UPGRADE_KEY);
@@ -3490,7 +3495,7 @@ impl Contract {
     fn playable_ticket(&self, ticket_id: &str) -> Ticket {
         let ticket = self
             .tickets
-            .get(&ticket_id.to_string())
+            .get(ticket_id)
             .unwrap_or_else(|| env::panic_str("Ticket not found"));
         require!(
             matches!(
@@ -4072,6 +4077,22 @@ mod tests {
             vat_key_version: 1,
             payment_operator_id: "payments.testnet".parse().unwrap(),
         })
+    }
+
+    #[test]
+    fn upgrade_marks_packed_ticket_state_as_incompatible_with_legacy_readers() {
+        let mut market = contract();
+        market.state_version = 3;
+        testing_env!(context("admin.testnet").build());
+        market.propose_code_upgrade("ab".repeat(32));
+        env::state_write(&market);
+        testing_env!(context("market.testnet").build());
+        let upgraded = Contract::migrate();
+        assert_eq!(upgraded.state_version, 4);
+        assert!(upgraded.get_pending_code_upgrade().is_none());
+        let mut expected = market.get_governance_state();
+        expected.state_version = 4;
+        assert_eq!(upgraded.get_governance_state(), expected);
     }
 
     #[test]

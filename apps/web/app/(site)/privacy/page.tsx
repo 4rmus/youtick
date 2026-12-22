@@ -47,9 +47,15 @@ export default function PrivacyPage() {
 
             <Section id="sign-in" title="3. Signing in">
                 <p>You sign in with your Google account or a passkey through the NEAR Auth sign-in service. We receive a sign-in token that contains an identifier for your account at the sign-in provider (for a Google sign-in, your Google account identifier), a session identifier and the time. The token does not contain your name or email address.</p>
-                <p>From that identifier, youtick opens a NEAR account for you and keeps a record that links a one-way hash of your sign-in identity to that account, so that you can sign in again and find your tickets on any device.</p>
-                <p><strong className="text-white">Each sign-in is recorded on the NEAR blockchain.</strong> To create the keys that protect your tickets, every sign-in sends your sign-in token to a public NEAR contract. Anyone can read that record: it shows the sign-in provider&apos;s identifier for your account, the session identifier and the time, and it links them to your youtick account on NEAR. Records on a public blockchain cannot be changed or deleted.</p>
-                <p>Your signed-in session, the keys that open your tickets and the sign-in token are kept in your browser&apos;s memory only; reloading the page signs you out of youtick. The sign-in service and Google may keep their own sign-in session in your browser until you sign out there.</p>
+                {process.env.NEXT_PUBLIC_V2_PRIVATE_LOGIN === 'true' ? <>
+                    <p><strong className="text-white">Your sign-in token is not published on NEAR.</strong> Our service verifies it and can regenerate the keys used to access your tickets. We keep a one-time request marker to prevent reuse. Your browser holds your ticket keys in memory until you sign out or reload.</p>
+                    <p>When you enter Studio or claim credit, we also send your provider identifier to a NEAR network service to look up your publishing account. This lookup does not create a public blockchain entry. Approving an upload is a separate action.</p>
+                </> : <>
+                    <p>We derive a NEAR account identifier when you sign in.</p>
+                    <p><strong className="text-white">Each sign-in is recorded on the NEAR blockchain.</strong> To create the keys that protect your tickets, every sign-in sends your sign-in token to a public NEAR contract. Anyone can read that record. It shows the sign-in provider&apos;s identifier for your account, the session identifier and the time, and it links them to your youtick account on NEAR. Records on a public blockchain cannot be changed or deleted.</p>
+                </>}
+                <p>Signing in to buy or watch a ticket paid for by card does not require us to fund your account. For other features, such as uploading a work or receiving credit, we may fund the account, register it to receive payments and store a link between it and a hash of your sign-in identity. If you need to confirm your account for setup, we send that separate token to our service without posting it to the blockchain.</p>
+                <p>Reloading the page signs you out of youtick. The sign-in service and Google may keep their own sign-in session in your browser until you sign out there.</p>
             </Section>
 
             <Section id="buying" title="4. Buying a ticket by card">

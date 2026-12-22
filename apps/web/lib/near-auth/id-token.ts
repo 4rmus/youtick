@@ -1,4 +1,4 @@
-// Client-side checks on the id_token before it is sent on chain. These do not verify the RS256
+// Client-side checks on the id_token before submission. These do not verify the RS256
 // signature (ckd-gate and the relayer do); they stop a token that would fail there, or that belongs
 // to another client, issuer or ephemeral key, from being submitted at all.
 
@@ -65,7 +65,7 @@ export function checkIdToken(
     if (nbf !== undefined && (typeof nbf !== 'number' || !Number.isSafeInteger(nbf) || nbf < 0 || nbf > expected.nowS + 5)) {
         throw new Error('invalid_id_token');
     }
-    // Every sign-in publishes the raw token on chain (ckd-gate `request_key`), so a token that carries
+    // Public CKD sign-in publishes the raw token on chain (ckd-gate `request_key`), so a token that carries
     // profile data is refused before it leaves the browser (privacy notice, "Signing in").
     if (PROFILE_CLAIMS.some((name) => claims[name] !== undefined)) throw new Error('id_token_has_profile_claims');
     return { iss: expected.issuer, sub, exp, nonce: expected.nonce };

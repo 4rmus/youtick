@@ -1,5 +1,5 @@
 // Ticket keys for protocol/youtick-market-v2 ("Ticket keys"). Keys are never stored: every device
-// re-derives them from the CKD key, so seeds and private keys must stay in memory only.
+// re-derives them from the in-memory CKD or private login key.
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';

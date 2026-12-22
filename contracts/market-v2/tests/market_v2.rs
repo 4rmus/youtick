@@ -1496,7 +1496,7 @@ fn admin_rotates_bridge_through_auditable_pending_state() {
     let mut contract = contract();
     create_job(&mut contract, "job-rotation", "creator.testnet");
     let initial = contract.get_governance_state();
-    assert_eq!(initial.state_version, 3);
+    assert_eq!(initial.state_version, 4);
     assert_eq!(initial.admin_account_id, account("admin.testnet"));
     assert_eq!(initial.guardian_account_id, account("guardian.testnet"));
     assert_eq!(initial.active_bridge_account_id, account("bridge.testnet"));
@@ -4234,6 +4234,55 @@ fn card_market(publication_id: &str) -> Contract {
         &format!("playback_{publication_id}"),
     );
     market
+}
+
+#[test]
+fn compact_card_storage_preserves_the_public_ticket_and_payment_reference() {
+    let pid = "lp-01234567-89ab-cdef-0123-456789abcdef";
+    let creator = "b".repeat(64);
+    let mut market = contract();
+    create_job(&mut market, pid, &creator);
+    finalize(
+        &mut market,
+        pid,
+        1,
+        &creator,
+        ASSET_HASH,
+        &format!("playback_{pid}"),
+    );
+    for i in 1..=5 {
+        let sale = card_sale(
+            pid,
+            &format!("test-sale-{i}"),
+            &format!("{i:064x}"),
+            "500",
+            "USD",
+        );
+        operator_env();
+        let before = near_sdk::env::storage_usage();
+        let mut ticket = issue(&mut market, pid, &sale, "500", "USD");
+        let added = near_sdk::env::storage_usage() - before;
+        let id = ticket.ticket_id.clone();
+        assert_eq!(market.get_ticket(id.clone()).unwrap(), ticket);
+        assert!(market.get_ticket(id.to_uppercase()).is_none());
+        testing_env!(context("bridge.testnet").build());
+        let before_watch = near_sdk::env::storage_usage();
+        assert!(market.mark_watched(id.clone()));
+        assert_eq!(near_sdk::env::storage_usage(), before_watch);
+        operator_env();
+        let before_void = near_sdk::env::storage_usage();
+        market.void_card_ticket(id.clone(), "refund".into());
+        let freed = before_void - near_sdk::env::storage_usage();
+        ticket.status = youtick_market_v2::TicketStatus::Voided;
+        ticket.devices.clear();
+        assert_eq!(market.get_ticket(id).unwrap(), ticket);
+        println!(
+            "storage issued={added} freed={freed} retained={}",
+            added - freed
+        );
+        // Same fixture used 803 bytes before packing, including the deduplication record.
+        assert!(added <= 550 && added - freed <= 470);
+    }
 }
 
 #[test]

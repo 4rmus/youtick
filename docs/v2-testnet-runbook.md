@@ -614,6 +614,39 @@ for that deployment. Each run resolves the setting again and records `sandbox` o
 - **Smoke:** an unsigned `POST /webhooks/card` must answer `401 invalid_webhook` with the card path
   on and `503 card_path_disabled` with it off.
 
+### Stage 4.4 private viewer acceptance (261215)
+
+Keep `private_login` off by default. With the owner's approval, reserve the existing
+testnet relayer exclusively for the localhost rehearsal. Do not run a second signer
+for this account. The owner provisions and backs up a separate 32-byte random value
+as 64 lowercase hex digits in the protected `v2-testnet` secret `V2_PRIVATE_TICKET_KEY_V1`.
+Keep this value stable. Only the relayer receives it. See the
+[recovery limits](https://github.com/4rmus/youtick/blob/main/workers/relayer/README.md#safety).
+
+1. Verify the reviewed main CI artifacts and current Market and gate identities.
+   Follow the closed Workers, closed Bridge and [fresh queue check](#closed-testnet-queue-check)
+   sequence. Preserve payment data, operator permissions and pending operations.
+2. The private viewer path works with the existing Market. To verify packed storage
+   on testnet, obtain separate owner approval and signatures for the Market upgrade.
+   Pause purchases and freeze the Bridge, check no transfers or callbacks are pending,
+   and use the attested Market WASM for the existing self-upgrade. Verify state version
+   4, the code hash, cleared upgrade, balances, reserve, publications and old tickets
+   before reopening. Use only version 4 compatible recovery code. Never bootstrap again.
+3. Use the same reviewed SHA for Bridge acceptance and Workers acceptance. Select
+   `card_path=sandbox` and `private_login=true` on Workers only. Verify the receipt's
+   public `private_key_fingerprint`, rejected CKD and new USDC ticket requests,
+   and the private route's empty-body response. These checks do not prove sign-in.
+4. Build the [private localhost client](testing.md#local-run-against-the-v2-testnet)
+   using that public fingerprint, device linking on and crypto off. No old test-ticket
+   recovery is expected. With explicit approval for one new Sandbox sale and full
+   reversal, check one ticket, two browsers, removal, sign-in, explicit re-link and
+   playback. Confirm the refund disables new playback on both devices, clears devices
+   and reverses the creator share once. Reconcile uncertain outcomes before any retry.
+   No real card, Studio upload approval or live payout belongs in this rehearsal.
+5. Stop on a mismatched identity or fingerprint. A closed Workers release disables
+   private login and overwrites its Worker binding with a disabled marker. Preserve the
+   original protected secret for later recovery. Old clients must not be used for the trial.
+
 ### Creator earnings and manual review on localhost
 
 The protected Workers workflow applies pending payment migrations through 0009 before deploying.
