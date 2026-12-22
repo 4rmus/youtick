@@ -5,10 +5,7 @@ description: "Implement and test Rust state, storage, methods and callbacks in Y
 
 # NEAR contracts
 
-Check the affected manifest and adjacent Cargo.lock before editing. Use Rust 1.86.0 and cargo-near 0.17.0. Both contracts use legacy collections with different SDK pins.
-
-- `contracts/market-v2/Cargo.toml` pins near-sdk `=5.5.0`.
-- `contracts/ckd-gate/Cargo.toml` pins near-sdk `=5.18.1` and the fast-auth verifier. Use `--locked` for builds, tests and clippy. Never run `cargo update`.
+Check the affected manifest and adjacent Cargo.lock before editing. Use Rust 1.93.0 and cargo-near 0.21.1. Both contracts pin near-sdk `=5.29.1` with legacy collections and default features disabled. Use `--locked` for builds, tests and clippy. Never run `cargo update`.
 
 Trace callers and callbacks, including failed promises. Preserve storage prefixes, layouts, ABI and events outside the requested change. Keep existing tools and collections. Never infer a migration or deployment from an example.
 

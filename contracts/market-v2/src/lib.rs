@@ -4,7 +4,6 @@ use near_sdk::json_types::{Base64VecU8, U128, U64};
 use near_sdk::serde::{Deserialize, Serialize};
 use near_sdk::{
     env, near, require, AccountId, Gas, NearToken, PanicOnDefault, Promise, PromiseOrValue,
-    PromiseResult,
 };
 
 mod ticket_store;
@@ -1997,7 +1996,7 @@ impl Contract {
             env::promise_results_count() == 1,
             "Expected one withdrawal result"
         );
-        if matches!(env::promise_result(0), PromiseResult::Successful(_)) {
+        if near_sdk::is_promise_success() {
             emit_market_event(
                 "creator_balance_withdrawal_succeeded",
                 &withdrawal_id,
@@ -2037,7 +2036,7 @@ impl Contract {
             env::promise_results_count() == 1,
             "Expected one withdrawal result"
         );
-        if matches!(env::promise_result(0), PromiseResult::Successful(_)) {
+        if near_sdk::is_promise_success() {
             return true;
         }
         self.platform_balance = self
@@ -2053,7 +2052,7 @@ impl Contract {
             env::promise_results_count() == 1,
             "Expected one withdrawal result"
         );
-        if matches!(env::promise_result(0), PromiseResult::Successful(_)) {
+        if near_sdk::is_promise_success() {
             return true;
         }
         self.platform_near_balance = self
@@ -2743,7 +2742,7 @@ impl Contract {
             env::promise_results_count() == 1,
             "Expected one withdrawal result"
         );
-        if matches!(env::promise_result(0), PromiseResult::Successful(_)) {
+        if near_sdk::is_promise_success() {
             return true;
         }
         self.tax_balance = self
@@ -2770,7 +2769,7 @@ impl Contract {
         );
         let _ = receiver_id;
         let mut ticket = self.tickets.get(&ticket_id).expect("Ticket not found");
-        if matches!(env::promise_result(0), PromiseResult::Successful(_)) {
+        if near_sdk::is_promise_success() {
             ticket.devices.clear();
             self.tickets.insert(&ticket_id, &ticket);
             emit_market_v2_event(
@@ -3021,12 +3020,10 @@ impl Contract {
             "Quote USD fee mismatch"
         );
         require!(quote.near_usd_micro.0 > 0, "Invalid NEAR/USD rate");
-        let fee_near_yocto = div_ceil(
-            fee_usd_micro
-                .checked_mul(10u128.pow(24))
-                .expect("NEAR fee overflow"),
-            quote.near_usd_micro.0,
-        );
+        let fee_near_yocto = fee_usd_micro
+            .checked_mul(10u128.pow(24))
+            .expect("NEAR fee overflow")
+            .div_ceil(quote.near_usd_micro.0);
         require!(
             quote.fee_near_yocto.0 == fee_near_yocto,
             "Quote NEAR fee mismatch"
@@ -3826,10 +3823,6 @@ fn upload_fee_usdc(source_bytes: u128) -> u128 {
     (source_bytes.div_ceil(1_000_000_000) * UPLOAD_FEE_PER_GB_USDC).max(MIN_UPLOAD_FEE_USDC)
 }
 
-fn div_ceil(numerator: u128, denominator: u128) -> u128 {
-    numerator / denominator + u128::from(numerator % denominator != 0)
-}
-
 fn assert_paid_job_request(request: &PaidJobRequest) {
     assert_identifier("job_id", &request.job_id);
     assert_title(&request.title);
@@ -4275,7 +4268,7 @@ mod tests {
         let creator_id = account("creator.testnet");
         contract.creator_balances.insert(&creator_id, &1_960_000);
         testing_env!(context("creator.testnet").build());
-        contract.withdraw_creator_balance();
+        let _ = contract.withdraw_creator_balance();
         assert!(get_logs()
             .last()
             .unwrap()
@@ -4306,7 +4299,7 @@ mod tests {
         let withdrawal_id = "creator-withdrawal:creator.testnet:1960000:1785589300000".to_string();
         contract.creator_balances.insert(&creator_id, &1_960_000);
         testing_env!(context("creator.testnet").build());
-        contract.withdraw_creator_balance();
+        let _ = contract.withdraw_creator_balance();
         assert!(get_logs().last().unwrap().contains(&withdrawal_id));
         testing_env!(
             context("market.testnet").build(),
@@ -4333,7 +4326,7 @@ mod tests {
         contract.platform_balance = 40_000;
         testing_env!(context("platform.testnet").build());
 
-        contract.withdraw_platform_balance();
+        let _ = contract.withdraw_platform_balance();
 
         assert_eq!(contract.get_platform_balance(), U128(0));
         let started = get_logs().last().unwrap().to_owned();
@@ -4366,7 +4359,7 @@ mod tests {
         ));
         testing_env!(blocked.build());
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            contract.withdraw_platform_near(U128(100));
+            let _ = contract.withdraw_platform_near(U128(100));
         }))
         .is_err());
         assert_eq!(contract.get_platform_near_balance(), U128(100));
@@ -4377,7 +4370,7 @@ mod tests {
             contract.near_operational_reserve + 100,
         ));
         testing_env!(allowed.build());
-        contract.withdraw_platform_near(U128(100));
+        let _ = contract.withdraw_platform_near(U128(100));
         assert_eq!(contract.get_platform_near_balance(), U128(0));
         assert!(get_logs()
             .last()

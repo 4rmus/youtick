@@ -310,17 +310,17 @@ node --test scripts/check-paid-media-v1.test.mjs
 ## Market v2 contract
 
 `contracts/market-v2` runs on V2 testnet only (`v2-market-261215.youtick-dev-v3.testnet`);
-code upgrades are owner-signed (`docs/v2-testnet-runbook.md`). Same toolchain as the other
-contracts:
+code upgrades are owner-signed (`docs/v2-testnet-runbook.md`). Use Rust 1.93.0 with the WASM target and cargo-near 0.21.1
+for both the sandbox tests and contract builds.
 
 ```bash
 cd contracts/market-v2
-cargo +1.86.0 test --lib
-cargo +1.86.0 test --test market_v2
-cargo +1.86.0 test --test sandbox
-cargo +1.86.0 fmt --all --check
-cargo +1.86.0 clippy --all-targets -- -D warnings
-cargo +1.86.0 near build non-reproducible-wasm
+cargo +1.93.0 test --locked --lib
+cargo +1.93.0 test --locked --test market_v2
+cargo +1.93.0 test --locked --test sandbox
+cargo +1.93.0 fmt --all --check
+cargo +1.93.0 clippy --locked --all-targets -- -D warnings
+cargo +1.93.0 near build non-reproducible-wasm --locked
 ```
 
 `market_v2` includes `protocol_golden_vectors_are_accepted_byte_for_byte` and
@@ -331,15 +331,15 @@ exports the V1 method names (`finalize_livepeer_publication`, `suspend_livepeer_
 
 ## ckd-gate
 
-`contracts/ckd-gate` uses its own pins (near-sdk `=5.18.1`, fast-auth `base-jwt-guard` from git).
+`contracts/ckd-gate` verifies RS256 using RustCrypto's `rsa` crate and the fast-auth guard's public keys.
 Always build with `--locked` and never run `cargo update`:
 
 ```bash
 cd contracts/ckd-gate
-cargo +1.86.0 test --locked
-cargo +1.86.0 fmt --all --check
-cargo +1.86.0 clippy --locked --all-targets -- -D warnings
-cargo +1.86.0 near build non-reproducible-wasm --locked
+cargo +1.93.0 test --locked
+cargo +1.93.0 fmt --all --check
+cargo +1.93.0 clippy --locked --all-targets -- -D warnings
+cargo +1.93.0 near build non-reproducible-wasm --locked
 ```
 
 A deployable gate comes only from the reproducible build (Docker, image pinned by digest in
@@ -564,19 +564,19 @@ node --test scripts/ci-security.test.mjs
 node --test scripts/check-rust-wasm-advisories.test.mjs
 node --test scripts/generate-contract-spdx.test.mjs
 npm --prefix apps/web audit --omit=dev --audit-level=high
-npm --prefix workers/stream-bridge audit --omit=dev --audit-level=high
-npm --prefix workers/relayer audit --omit=dev --audit-level=high
-npm --prefix workers/payment-service audit --omit=dev --audit-level=high
+npm --prefix workers/stream-bridge audit --include=dev --audit-level=high
+npm --prefix workers/relayer audit --include=dev --audit-level=high
+npm --prefix workers/payment-service audit --include=dev --audit-level=high
 npm --prefix docs audit --omit=dev --audit-level=high
 ```
 
-For a local check that also includes the development tools, run
+For a local check that includes development tools across the repository, run
 `npm --prefix <directory> audit --include=dev` for the five directories above
 and `scripts/near-auth-provider-handoff`. The latter only reproduces the provider
 patch with synthetic data.
 
 The workflow regression requires every tracked third-party GitHub Action to use
-a full commit SHA. CI requires the runtime npm audits above. The reusable
+a full commit SHA. CI includes Worker development tools in the npm audits above. The reusable
 CodeQL workflow is an explicit `CI Gate` dependency for pushes to `main`, while
 retaining its weekly/manual entrypoints; pull requests do not run it.
 On pull requests the npm audit runs only when a `package.json` or
@@ -586,23 +586,15 @@ run both. Draft pull requests run no CI jobs; marking one ready for review does.
 does not prove an analysis run; report it as `UNPROVEN` until GitHub executes
 the exact revision. CI downloads checksum-pinned cargo-audit 0.22.2 and fails
 on a reachable RustSec vulnerability in the normal WASM dependencies of
-`market-v2` or `ckd-gate`, subject to the exact
-exception in `scripts/check-rust-wasm-advisories.mjs`. That exception covers
-[RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html)
-only for `crypto-bigint@0.7.0-pre.4` in the testnet `ckd-gate` verifier.
-The upgrade remains a mainnet prerequisite.
+`market-v2` or `ckd-gate`. The previous exception for the testnet verifier has been removed.
+Both contracts and the sandbox token use NEAR SDK 5.29.1 with default features
+disabled. The WASM builds target NEAR protocol 84 or later.
 
 The same exact normal-WASM package lists are joined with full Cargo metadata to
 produce deterministic SPDX 2.3 documents. CI retains the two contract SBOMs as
 an exact-SHA artifact for 30 days; test/dev-only packages and local source paths
 must be absent. This CI artifact is not a release attestation and a local
 generation does not prove that GitHub produced or retained it.
-The remaining `time` vulnerability is test/dev-only and stays visible because
-its fix requires Rust 1.88 while NEAR contract builds are pinned to Rust 1.86.
-Market V2 on NEAR SDK 5.5.0 disables the default `wee_alloc` feature.
-The standalone `ckd-gate` on NEAR SDK 5.18.1 still includes `wee_alloc@0.4.5`
-in its normal WASM dependencies. Its [maintenance warning](https://rustsec.org/advisories/RUSTSEC-2022-0054.html)
-remains visible in the audit output.
 
 ## Observability policy
 

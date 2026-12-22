@@ -19,23 +19,26 @@ const TESTNET_USDC: &str = "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520
 static CONTRACT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
 static MOCK_FT_WASM: OnceCell<Vec<u8>> = OnceCell::const_new();
 
+// compile_project opts out of lockfile and Rust version checks. Keep both for the sandbox.
+async fn build_wasm(manifest: &str) -> anyhow::Result<Vec<u8>> {
+    use near_workspaces::cargo_near_build::{build_with_cli, BuildOpts};
+    let artifact = build_with_cli(BuildOpts {
+        manifest_path: Some(manifest.into()),
+        ..Default::default()
+    })
+    .map_err(|err| anyhow::anyhow!("{err}"))?;
+    Ok(tokio::fs::read(artifact).await?)
+}
+
 async fn load_contract_wasm() -> anyhow::Result<&'static Vec<u8>> {
     CONTRACT_WASM
-        .get_or_try_init(|| async {
-            near_workspaces::compile_project(".")
-                .await
-                .map_err(anyhow::Error::from)
-        })
+        .get_or_try_init(|| build_wasm("Cargo.toml"))
         .await
 }
 
 async fn load_mock_ft_wasm() -> anyhow::Result<&'static Vec<u8>> {
     MOCK_FT_WASM
-        .get_or_try_init(|| async {
-            near_workspaces::compile_project("tests/mock-ft")
-                .await
-                .map_err(anyhow::Error::from)
-        })
+        .get_or_try_init(|| build_wasm("tests/mock-ft/Cargo.toml"))
         .await
 }
 

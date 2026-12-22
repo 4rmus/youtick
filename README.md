@@ -35,7 +35,7 @@ Application and Workers:
   card path (disabled)
 - `read-model` — D1 schema and the Worker that rebuilds it from final events
 
-Contracts (Rust, `cargo +1.86.0`):
+Contracts (Rust 1.93.0, cargo-near 0.21.1):
 
 - `contracts/market-v2` — V2 Market: jobs, publications, tickets, escrow,
   refunds
