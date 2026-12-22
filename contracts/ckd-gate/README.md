@@ -29,10 +29,10 @@ The contract pays the 1 yoctoNEAR MPC deposit. There is no owner, upgrade or mig
 
 ## Dependencies
 
-- The local build uses NEAR SDK 5.29.1 with default features disabled. It requires NEAR protocol 84 or later.
+- The local build uses NEAR SDK 5.33.0 with default features disabled. It requires NEAR protocol 85 or later.
 - The fast-auth guard still supplies public keys. RustCrypto `rsa` 0.10.0 verifies 2048-bit RS256 signatures.
   Only tests generate signing keys. The verifier change applies to future builds. Existing keyless gates cannot be upgraded.
-- Use Rust 1.93.0, cargo-near 0.21.1 and `--locked`. Do not run `cargo update`.
+- Use Rust 1.97.1, cargo-near 0.22.0 and `--locked`. Do not run `cargo update`.
   Check valid and invalid signatures on WASM after changing the verifier.
 
 ## Deployments
@@ -56,7 +56,7 @@ reproducibly will be mainnet's.
    contract (`v1.signer`) and the domain IDs on chain before init. Testnet used fast-auth domain
    1 and CKD domain 2.
 2. **Build reproducibly** from a commit on `main`: CI's *ckd-gate reproducible build* job runs
-   `cargo near build reproducible-wasm` in the digest-pinned `sourcescan/cargo-near:0.21.1-rust-1.93.0`
+   `cargo near build reproducible-wasm` in the digest-pinned `sourcescan/cargo-near:0.22.0-rust-1.97.1`
    image and keeps `ckd_gate.wasm`, `Cargo.lock` and `build.json` (commit, sha256, code hash) for 90
    days. Use the artifact of the push to `main` (pull-request runs build a temporary merge commit).
    Rebuild the same commit on a second machine and compare the sha256 before deploying; publish it

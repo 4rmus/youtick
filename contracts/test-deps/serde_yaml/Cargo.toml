@@ -1,0 +1,11 @@
+[package]
+name = "serde_yaml"
+version = "0.9.34+adapter.0.10.7"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+upstream = { package = "yaml_serde", version = "=0.10.7" }

@@ -2,23 +2,23 @@
 name = "youtick-market-v2"
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.93"
+rust-version = "1.97.1"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-near-sdk = { version = "=5.29.1", default-features = false, features = ["legacy"] }
+near-sdk = { version = "=5.33.0", default-features = false, features = ["legacy"] }
 
 [dev-dependencies]
-near-sdk = { version = "=5.29.1", default-features = false, features = ["unit-testing", "legacy"] }
+near-sdk = { version = "=5.33.0", default-features = false, features = ["unit-testing", "legacy"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-near-workspaces = { version = "=0.22.2", features = ["unstable"] }
+near-workspaces = { version = "=0.24.2", features = ["unstable"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1.0"
-# Already locked through near-workspaces; used only to sign V2 test messages.
-ed25519-dalek = { version = "=2.2.0", default-features = false }
+# Only used to sign V2 test messages.
+ed25519-dalek = { version = "=3.0.0", default-features = false }
 sha2 = { version = "=0.10.9", default-features = false }
 
 [profile.release]
@@ -28,3 +28,9 @@ lto = true
 debug = false
 panic = "abort"
 overflow-checks = true
+
+[patch.crates-io]
+chrono = { path = "../test-deps/chrono" }
+curve25519-dalek = { path = "../test-deps/curve25519-dalek" }
+ed25519-dalek = { path = "../test-deps/ed25519-dalek" }
+serde_yaml = { path = "../test-deps/serde_yaml" }

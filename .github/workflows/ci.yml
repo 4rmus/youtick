@@ -43,7 +43,7 @@ jobs:
     if: needs.detect-changes.outputs.rust_deps == 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@492818064124c6a36bcda892f08399032715a965 # 1.93.0
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
@@ -60,15 +60,19 @@ jobs:
           install \
             "${RUNNER_TEMP}/cargo-audit-x86_64-unknown-linux-musl-v0.22.2/cargo-audit" \
             "${HOME}/.cargo/bin/cargo-audit"
-      - name: Audit and inventory production WASM graphs
+      - name: Audit all contract dependencies and inventory production WASM graphs
         run: |
+          cargo audit --deny warnings --file contracts/market-v2/tests/mock-ft/Cargo.lock
           mkdir -p "${RUNNER_TEMP}/contract-sboms"
           created="$(git show -s --format=%cI "${GITHUB_SHA}")"
           for contract in market-v2 ckd-gate; do
             audit_json="${RUNNER_TEMP}/${contract}-audit.json"
             metadata="${RUNNER_TEMP}/${contract}-metadata.json"
             packages="${RUNNER_TEMP}/${contract}-wasm-packages.txt"
-            cargo audit --json --file "contracts/${contract}/Cargo.lock" > "${audit_json}" || true
+            cargo audit --deny warnings --json --file "contracts/${contract}/Cargo.lock" > "${audit_json}" || {
+              cat "${audit_json}"
+              exit 1
+            }
             cargo metadata \
               --manifest-path "contracts/${contract}/Cargo.toml" \
               --locked \
@@ -189,7 +193,7 @@ jobs:
                   relayer=true
                   payments=true
                   ;;
-                contracts/ckd-gate/*|scripts/verify-ckd-gate.mjs|scripts/verify-ckd-gate.test.mjs)
+                contracts/ckd-gate/*|contracts/test-deps/*|scripts/verify-ckd-gate.mjs|scripts/verify-ckd-gate.test.mjs)
                   contracts=true
                   ckd_gate=true
                   ;;
@@ -227,7 +231,7 @@ jobs:
                 */package.json|*/package-lock.json)
                   npm_deps=true
                   ;;
-                contracts/*/Cargo.toml|contracts/*/Cargo.lock|scripts/check-rust-wasm-advisories.mjs|scripts/generate-contract-spdx.mjs)
+                contracts/*/Cargo.toml|contracts/*/Cargo.lock|contracts/test-deps/*|scripts/check-rust-wasm-advisories.mjs|scripts/generate-contract-spdx.mjs)
                   rust_deps=true
                   ;;
               esac
@@ -363,7 +367,7 @@ jobs:
           - quality
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@492818064124c6a36bcda892f08399032715a965 # 1.93.0
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
           components: rustfmt, clippy
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -388,16 +392,16 @@ jobs:
             contracts/*/tests/*/target
             !contracts/*/target/*/incremental
             !contracts/*/tests/*/target/*/incremental
-          key: ${{ runner.os }}-contract-test-target-rust-1.93.0-${{ hashFiles('contracts/**/Cargo.lock') }}
+          key: ${{ runner.os }}-contract-test-target-rust-1.97.1-${{ hashFiles('contracts/**/Cargo.lock') }}
       - name: Install Wasm target for contract builds
         run: rustup target add wasm32-unknown-unknown
       - name: Install pinned cargo-near binary
         env:
-          CARGO_NEAR_SHA256: 7c63b0a7367e16d5b30ab0764eb1907e49333d48388ada31656ee0cfd181d89e
+          CARGO_NEAR_SHA256: 9429064e30a427e96523f539cb255f3688d2345e5000d7d4e4873a8247247d1a
         run: |
           archive="${RUNNER_TEMP}/cargo-near.tar.gz"
           curl --fail --location --silent --show-error \
-            https://github.com/near/cargo-near/releases/download/cargo-near-v0.21.1/cargo-near-x86_64-unknown-linux-gnu.tar.gz \
+            https://github.com/near/cargo-near/releases/download/cargo-near-v0.22.0/cargo-near-x86_64-unknown-linux-gnu.tar.gz \
             --output "${archive}"
           echo "${CARGO_NEAR_SHA256} *${archive}" | sha256sum --check -
           tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
@@ -561,17 +565,17 @@ jobs:
     if: needs.detect-changes.outputs.ckd_gate == 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@492818064124c6a36bcda892f08399032715a965 # 1.93.0
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
       - name: Install pinned cargo-near binary
         env:
-          CARGO_NEAR_SHA256: 7c63b0a7367e16d5b30ab0764eb1907e49333d48388ada31656ee0cfd181d89e
+          CARGO_NEAR_SHA256: 9429064e30a427e96523f539cb255f3688d2345e5000d7d4e4873a8247247d1a
         run: |
           archive="${RUNNER_TEMP}/cargo-near.tar.gz"
           curl --fail --location --silent --show-error \
-            https://github.com/near/cargo-near/releases/download/cargo-near-v0.21.1/cargo-near-x86_64-unknown-linux-gnu.tar.gz \
+            https://github.com/near/cargo-near/releases/download/cargo-near-v0.22.0/cargo-near-x86_64-unknown-linux-gnu.tar.gz \
             --output "${archive}"
           echo "${CARGO_NEAR_SHA256} *${archive}" | sha256sum --check -
           tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"

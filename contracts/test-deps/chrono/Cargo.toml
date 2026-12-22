@@ -1,0 +1,19 @@
+[package]
+name = "chrono"
+version = "0.4.46+adapter.0.5.2"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+upstream = { package = "sad-chrono", version = "=0.5.2", default-features = false }
+
+[features]
+default = ["upstream/default"]
+alloc = ["upstream/alloc"]
+clock = ["upstream/clock"]
+now = ["upstream/now"]
+serde = ["upstream/serde"]
+std = ["upstream/std"]

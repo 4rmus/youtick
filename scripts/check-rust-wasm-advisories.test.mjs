@@ -53,6 +53,12 @@ test('rejects the retired ckd-gate exception if the old verifier returns', () =>
     assert.match(result.stderr, /RUSTSEC-2026-0387:crypto-bigint@0\.7\.0-pre\.4/);
 });
 
+test('keeps local test adapters out of normal WASM dependencies', () => {
+    const result = run([], ['near-sdk v5.33.0', 'chrono v0.4.46+adapter.0.5.2 (/repo/contracts/test-deps/chrono)']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /test adapter/);
+});
+
 test('rejects malformed cargo-audit input', () => {
     const root = mkdtempSync(join(tmpdir(), 'youtick-rust-audit-invalid-'));
     const auditPath = join(root, 'audit.json');
