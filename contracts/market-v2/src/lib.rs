@@ -7,6 +7,9 @@ use near_sdk::{
     PromiseResult,
 };
 
+mod ticket_store;
+use ticket_store::TicketStore;
+
 const TESTNET_USDC: &str = "3e2210e1184b45b64c8a434c0a7e7b23cc04ea7eb7a6c3c32520d03d4afcb8af";
 const MAINNET_USDC: &str = "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1";
 const PROFILE: &str = "paid-media-v1";
@@ -352,7 +355,7 @@ pub struct Ticket {
     pub purchased_at_ms: U64,
     pub device_epoch: u32,
     pub devices: Vec<TicketDevice>,
-    /// Set only for card tickets (gate E3d); reserved now so the per-ticket layout never migrates.
+    /// Only card tickets expose a payment reference, amount and currency.
     pub card: Option<CardTicketData>,
 }
 
@@ -566,7 +569,7 @@ pub struct Contract {
     publications: LookupMap<String, Publication>,
     asset_bindings: LookupMap<String, String>,
     playback_bindings: LookupMap<String, String>,
-    tickets: LookupMap<String, Ticket>,
+    tickets: TicketStore,
     creator_balances: LookupMap<AccountId, u128>,
     takedowns: LookupMap<String, TakedownRecord>,
     platform_balance: u128,
@@ -658,7 +661,7 @@ impl Contract {
             publications: LookupMap::new(StorageKey::PUBLICATIONS),
             asset_bindings: LookupMap::new(StorageKey::ASSET_BINDINGS),
             playback_bindings: LookupMap::new(StorageKey::PLAYBACK_BINDINGS),
-            tickets: LookupMap::new(StorageKey::TICKETS),
+            tickets: TicketStore::new(),
             creator_balances: LookupMap::new(StorageKey::CREATOR_BALANCES),
             takedowns: LookupMap::new(StorageKey::TAKEDOWNS),
             platform_balance: 0,
@@ -3490,7 +3493,7 @@ impl Contract {
     fn playable_ticket(&self, ticket_id: &str) -> Ticket {
         let ticket = self
             .tickets
-            .get(&ticket_id.to_string())
+            .get(ticket_id)
             .unwrap_or_else(|| env::panic_str("Ticket not found"));
         require!(
             matches!(

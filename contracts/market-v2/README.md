@@ -58,8 +58,25 @@ profile switch and compact wallet message format are unavailable.
 
 A new deployment initializes collections using `market-v2:` prefixes.
 Existing serialized collections retain their stored prefixes on upgrade.
-This code neither migrates nor deletes existing records. Use a fresh test market
-when an empty catalog is required.
+Use a fresh test market when an empty catalog is required.
+
+### Ticket storage
+
+Ticket values use a version byte followed by packed Borsh fields. The existing map
+key supplies the ticket ID. Device and ticket keys and digests use their binary
+forms. A card ticket omits the zero-valued USDC fields. The public Ticket JSON,
+payment reference index, signed messages and events are unchanged. A void clears
+the device list and retains the sale and its reference for reconciliation.
+
+The reader recognizes original values by the leading Borsh length of the 64-byte
+ID. Only writes convert them. The map root and prefix stay identical. After any
+packed write, every subsequent version (including a rollback build) must support
+this decoder. An older binary cannot read packed tickets.
+
+Local near-sdk tests with a 39-byte publication ID, a 64-byte creator ID and one
+device measured 543 bytes per card sale including the reference index, down from
+803. Watching added zero bytes. Voiding freed 80 bytes, retaining 463. These
+figures vary with ID length and device count. Storage still grows with sales.
 
 ## Settlement (gate E3b, refund rule 2026-10-14)
 
