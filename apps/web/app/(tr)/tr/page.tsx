@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { LandingPage } from '@/components/landing/LandingPage';
+import poster from '@/components/landing/media/hero-poster.jpg';
 
 export const metadata: Metadata = {
     title: 'Bağımsız filmler, belgeseller ve konser kayıtları, biletle',
@@ -13,9 +14,9 @@ export const metadata: Metadata = {
         url: '/tr',
         locale: 'tr_TR',
         alternateLocale: ['en_US'],
-        title: 'youtick — Biletli dijital gösterimler',
-        description: 'Şubat 2027’de açılıyor. Bağımsız filmler, belgeseller ve konser kayıtları, biletle.',
-        images: [{ url: '/hero-concert.webp', width: 1024, height: 1024, alt: 'Canlı izleyiciye bakan bir konser sahnesi' }],
+        title: 'YouTick — Sen neredeysen, gösterim orada.',
+        description: 'Bağımsız filmler, belgeseller ve konser kayıtları. Her eser için tek bilet. Abonelik yok. Şubat 2027’de açılıyor.',
+        images: [{ url: poster.src, width: poster.width, height: poster.height, alt: 'Bir şarkıcı mikrofonu seyircilere uzatıyor.' }],
     },
 };
 

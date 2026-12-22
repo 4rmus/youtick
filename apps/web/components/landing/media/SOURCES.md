@@ -1,14 +1,24 @@
 # Landing media sources
 
-Stock photos and video used on the landing (`/`, `/tr`). All come from Pexels under the Pexels licence
+## YouTick films
+
+The owner supplied the 45-second films `YouTick-Its-Showtime-EN-16x9-v2.mp4` and
+`YouTick-Sen-Neredeysen-Muse-16x9.mp4`. The corresponding files in `public/brand/landing` are
+`showtime-en.mp4` and `showtime-tr.mp4` (1080p H.264 with the original AAC audio, fast start).
+Each matching `.vtt` contains the subtitle track from that master. The screenings depicted are illustrative.
+
+The silent `hero.mp4` loop uses the concert shot at 8.50–12.375 s from the English master, scaled to
+1280×720 with a half-second crossfade. `hero-poster.jpg` is the first frame of that loop.
+
+## Supporting photography
+
+The stock photos on the landing (`/`, `/tr`) come from Pexels under the Pexels licence
 (https://www.pexels.com/license/): free to use commercially, attribution not required, modification
 allowed. Not allowed: showing identifiable people in a bad light, implying their endorsement, selling
 unaltered copies, redistributing them on other stock photo or wallpaper platforms, or using the media as a trademark. Downloaded on 2026-11-29 with the owner's approval.
 
 | File | Pexels item | Author | Changes |
 |---|---|---|---|
-| `public/brand/landing/hero.mp4` | Video 13082773, "Crowd Enjoying Concert" (https://www.pexels.com/video/crowd-enjoying-concert-13082773/) | Gilmer Diaz Estela | 12 s from 2.5 s, audio removed, Gaussian blur (σ 7) so no stage text is legible, 1280×720 at 30 fps, H.264 |
-| `hero-poster.jpg` | Same video, frame at 5 s | Gilmer Diaz Estela | Still frame at 5 s, same blur, 1280×720 |
 | `film.jpg` | Photo 1117132, "Man Holding Clapper Board" (https://www.pexels.com/photo/man-holding-clapper-board-1117132/) | Martin Lopez | Resized to 1600 px |
 | `documentary.jpg` | Photo 9908287, "Camera Man and an Actor beside a Lake" (https://www.pexels.com/photo/camera-man-and-an-actor-beside-a-lake-9908287/) | cottonbro studio | Resized to 1600 px |
 | `concert.jpg` | Photo 167605, "Photo of Concert Band during Night Time" (https://www.pexels.com/photo/photo-of-concert-band-during-night-time-167605/) | Thibault Trillet | Resized to 1600 px; the band logo on the backdrop and the festival banners on the towers blurred with a feathered mask |

@@ -1,12 +1,12 @@
 import Image, { type StaticImageData } from 'next/image';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, Bell } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { display, focus, frame as wrap } from '@/components/ui/styles';
 import { BrandWordmark } from '@/components/BrandWordmark';
 import { LAUNCH_STAGE, type LaunchStage } from '@/lib/constants';
 import { cn } from '@/lib/utils';
-import { HeroVideo } from './HeroVideo';
+import { LandingHero } from './LandingHero';
 import {
     faqHref,
     getLandingCopy,
@@ -14,7 +14,6 @@ import {
     heroProgrammeLink,
     landingHomeHref,
     type LandingCopy,
-    type LandingCtas,
     type LandingFact,
     type LandingLocale,
     type LandingWorkKind,
@@ -34,41 +33,27 @@ type Props = {
     programme?: readonly OpeningProgrammeEntry[];
 };
 
-/*
- * The existing concert cover carries the hero. The muted loop adds moving light over it.
- * The stock photos and video illustrate the page, not the opening programme (./media/SOURCES.md).
- */
-
 const WORK_PHOTOS: Record<LandingWorkKind, StaticImageData> = { film: filmPhoto, documentary: documentaryPhoto, concert: concertPhoto };
 
 const eyebrow = 'mb-4 text-sm font-medium uppercase tracking-[0.14em] text-zinc-400';
 const primary = buttonVariants({ size: 'lg' });
-const secondary = cn(buttonVariants({ size: 'lg', variant: 'outline' }), 'border-white/50 bg-black/25 hover:bg-black/60');
 const footerLink = cn('inline-flex min-h-11 items-center text-[15px] text-zinc-300 hover:text-white', focus);
 
-function Hero({ copy, ctas, programmeLink }: { copy: LandingCopy; ctas: LandingCtas; programmeLink: ReturnType<typeof heroProgrammeLink> }) {
+function HowItWorks({ copy }: { copy: LandingCopy['steps'] }) {
     return (
-        <section className="relative isolate overflow-hidden bg-background">
-            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[clamp(12rem,40svh,26rem)] bg-[url('/hero-concert.webp')] bg-cover bg-center max-sm:mask-b-from-60% max-sm:mask-b-to-90% sm:left-[25%] sm:h-full" />
-            <HeroVideo labels={copy.hero.video} />
-            <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(0deg,var(--background)_10%,transparent_85%)] sm:bg-[linear-gradient(0deg,var(--background),transparent_28%),linear-gradient(90deg,#08080b_10%,#08080bea_35%,transparent_81%)]" />
-            <div className={cn(wrap, 'relative z-10 pb-8 pt-5 sm:py-16 lg:py-[clamp(5rem,10vh,8rem)]')}>
-                <p className="flex min-h-11 items-center gap-3 text-xs font-semibold uppercase tracking-[0.13em] text-zinc-100 sm:min-h-0 sm:text-sm">
-                    <span aria-hidden="true" className="size-2 rounded-full bg-link shadow-[0_0_12px_#4466ff]" />
-                    {copy.hero.badge}
-                </p>
-                <h1 className={cn(display, 'mt-[clamp(3rem,calc(28svh-4rem),12rem)] max-w-[17ch] text-[clamp(2.1rem,10.6vw,3.5rem)] leading-[1.02] text-white sm:mt-6 sm:text-[clamp(2.5rem,5.35vw,4.75rem)]')}>{copy.hero.title}</h1>
-                <p className="mt-4 max-w-[24em] text-base leading-normal whitespace-pre-line text-balance text-zinc-200 sm:mt-6 sm:max-w-[49%] sm:text-lg lg:max-w-[25em] lg:text-xl">{copy.hero.lead}</p>
-                <div className="mt-5 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:gap-4">
-                    <Link href={ctas.primary.href} className={primary}><Bell aria-hidden="true" className="size-[18px]" />{ctas.primary.label}</Link>
-                    <Link href={ctas.secondary.href} className={secondary}>{ctas.secondary.label}<ArrowUpRight aria-hidden="true" className="size-[18px]" /></Link>
-                </div>
-                {programmeLink && (
-                    <Link href={`#${programmeLink.hash}`} className={cn('mt-6 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-white underline-offset-4 hover:underline', focus)}>
-                        {programmeLink.label}<ArrowRight aria-hidden="true" className="size-4" />
-                    </Link>
-                )}
-            </div>
+        <section id="how-it-works" className={cn(wrap, 'pb-10 pt-6 lg:pb-16 lg:pt-10')}>
+            <h2 className={cn(display, 'text-[clamp(1.75rem,2.6vw,2.5rem)] leading-tight text-white')}>{copy.title}</h2>
+            <ol className="mt-6 grid gap-5 md:grid-cols-3">
+                {copy.items.map((step, index) => (
+                    <li key={step.title} className="flex gap-4 border-t border-white/20 pt-5 md:block lg:flex lg:gap-5">
+                        <span aria-hidden="true" className="text-xl font-medium tabular-nums text-spotlight">0{index + 1}</span>
+                        <div>
+                            <h3 className="text-xl font-semibold tracking-tight text-white md:max-lg:mt-2">{step.title}</h3>
+                            <p className="mt-2 text-pretty text-base leading-relaxed text-zinc-300">{step.text}</p>
+                        </div>
+                    </li>
+                ))}
+            </ol>
         </section>
     );
 }
@@ -249,7 +234,8 @@ export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_
 
     return (
         <div lang={locale} dir="ltr" className="bg-background text-foreground">
-            <Hero copy={copy} ctas={ctas} programmeLink={programmeLink} />
+            <LandingHero locale={locale} copy={copy.hero} ctas={ctas} programmeLink={programmeLink} />
+            <HowItWorks copy={copy.steps} />
             <Works copy={copy.works} />
             <OpeningProgramme copy={copy.openingProgramme} entries={programme} locale={locale} />
             <ViewerSection block={copy.viewers} action={ctas.primary} />

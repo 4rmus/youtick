@@ -22,16 +22,18 @@ export type LandingCopy = {
     };
     hero: {
         badge: string;
-        /** One sentence naming the kinds of work on offer. */
+        /** Closing line of the film, with a preferred line break. */
         title: string;
         /** The terms in the viewer's words: one ticket, one work, at home, no subscription. */
         lead: string;
+        promo: { watch: string; title: string; close: string; language: string; note: string; error: string; retry: string };
         /** Labels of the button that pauses and resumes the background video. */
         video: { pause: string; play: string };
         /** The text link under the buttons while the opening programme is shown. */
         openingProgrammeLink: string;
         openingArtistsLink: string;
     };
+    steps: { title: string; items: readonly LandingFact[] };
     /** What you will find on youtick: one card per kind of work, each with a stock photo and its description. */
     works: {
         title: string;
@@ -68,14 +70,9 @@ export type LandingCopy = {
 };
 
 /**
- * Landing copy (third telling, 2026-11-29). The owner rejected a page built on link mechanics ("an artist
- * shares a link": every app does that) and placeholder templates, and asked for real imagery. The page now
- * says what youtick is for in one sentence: independent films, documentaries and concert recordings, straight
- * from the people who made them, one ticket for one work, watched at home. A muted stock concert video sits
- * behind the hero; three photo cards show the kinds of work; one section answers the viewer and one the
- * artist, each beside a photo. The photos and video are licensed stock that illustrate (components/landing/
- * media/SOURCES.md); no caption presents them as works on youtick. Every fact comes from the FAQ, the terms or
- * an owner decision; nothing is invented. Public copy never names the card payment provider, a rehearsal,
+ * The hero and the three steps explain the ticket model before the audience sections. The film
+ * illustrates the experience. Only the opening programme can announce actual screenings.
+ * Media sources are in media/SOURCES.md. Public copy never names the card payment provider, a rehearsal,
  * beta, test or invitation phase, USDC or crypto, video providers or NEAR. The Turkish layer is the interim version:
  * no payment, price, refund, card or chain wording and no purchase call until the Turkish counsel opinion
  * (K6, X4); what cannot be said is left out, not paraphrased. `shared` is the copy every launch stage renders;
@@ -86,6 +83,7 @@ export const landingCopyLayers = {
         en: {
             nav: {
                 sections: [
+                    { hash: 'how-it-works', label: 'How it works' },
                     { hash: 'works', label: 'The works' },
                     { hash: 'viewers', label: 'For viewers' },
                     { hash: 'artists', label: 'For artists' },
@@ -97,11 +95,28 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Opening February 2027',
-                title: 'Independent films, documentaries and concert recordings.',
-                lead: 'Straight from the artists to your home.\nOne ticket per title. No subscription.',
+                title: 'Wherever you are,\nit’s showtime.',
+                lead: 'Watch independent films, documentaries and concert recordings directly from the artists.\nOne ticket per title. No subscription.',
+                promo: {
+                    watch: 'Watch the intro',
+                    title: 'Introducing YouTick',
+                    close: 'Close film',
+                    language: 'English',
+                    note: 'The screening in this film is an example. YouTick opens in February 2027.',
+                    error: 'The film couldn’t load.',
+                    retry: 'Try again',
+                },
                 video: { pause: 'Pause the background video', play: 'Play the background video' },
                 openingProgrammeLink: 'See the opening programme',
                 openingArtistsLink: 'See the opening artists',
+            },
+            steps: {
+                title: 'How it works',
+                items: [
+                    { title: 'Discover a screening', text: 'Follow the artist’s link to explore their film, documentary or concert recording.' },
+                    { title: 'Get your ticket', text: 'Your ticket is saved to your account and covers just the title you chose.' },
+                    { title: 'Press play', text: 'Watch on your phone, tablet or computer, at home or on the go.' },
+                ],
             },
             works: {
                 title: 'What you can watch here',
@@ -162,7 +177,7 @@ export const landingCopyLayers = {
             artists: {
                 eyebrow: 'For artists',
                 title: '“Where can we watch it?”',
-                lead: 'Give your audience an answer even after the festival or tour ends. Show your film, documentary or concert recording on youtick.',
+                lead: 'Give your audience an answer even after the festival or tour ends. Apply now to bring your work to YouTick’s opening programme.',
                 facts: [
                     { title: 'Our part', text: 'We take the card payment, handle VAT and answer refund requests.' },
                     {
@@ -192,6 +207,7 @@ export const landingCopyLayers = {
         tr: {
             nav: {
                 sections: [
+                    { hash: 'how-it-works', label: 'Nasıl çalışır?' },
                     { hash: 'works', label: 'Eserler' },
                     { hash: 'viewers', label: 'İzleyiciler için' },
                     { hash: 'artists', label: 'Sanatçılar için' },
@@ -203,11 +219,28 @@ export const landingCopyLayers = {
             },
             hero: {
                 badge: 'Şubat 2027’de açılıyor',
-                title: 'Bağımsız filmler, belgeseller ve konser kayıtları.',
-                lead: 'Sanatçılardan doğrudan evine.\nHer eser için tek bilet. Abonelik yok.',
+                title: 'Sen neredeysen,\ngösterim orada.',
+                lead: 'Bağımsız filmler, belgeseller ve konser kayıtları doğrudan sanatçıdan sana geliyor.\nHer eser için tek bilet. Abonelik yok.',
+                promo: {
+                    watch: 'Tanıtım filmini izle',
+                    title: 'YouTick tanıtım filmi',
+                    close: 'Filmi kapat',
+                    language: 'Türkçe',
+                    note: 'Filmdeki gösterim bir örnektir. YouTick Şubat 2027’de açılıyor.',
+                    error: 'Film yüklenemedi.',
+                    retry: 'Tekrar dene',
+                },
                 video: { pause: 'Arka plan videosunu durdur', play: 'Arka plan videosunu oynat' },
                 openingProgrammeLink: 'Açılış programına göz at',
                 openingArtistsLink: 'Açılış sanatçılarına göz at',
+            },
+            steps: {
+                title: 'Nasıl çalışır?',
+                items: [
+                    { title: 'Gösterimi keşfet', text: 'Sanatçının paylaştığı sayfada filmi, belgeseli veya konser kaydını incele.' },
+                    { title: 'Biletin hesabında', text: 'Seçtiğin eserin bileti hesabına eklenir. Her izleyişinde aynı bileti kullanırsın.' },
+                    { title: 'İstediğin yerde izle', text: 'Evde ya da yolda, telefonundan, tabletinden veya bilgisayarından izle.' },
+                ],
             },
             works: {
                 title: 'Neler izleyebilirsin?',
@@ -255,7 +288,7 @@ export const landingCopyLayers = {
             viewers: {
                 eyebrow: 'İzleyiciler için',
                 title: 'Biletimle kaç kez izleyebilirim?',
-                lead: 'Eser youtick’te kaldığı sürece aynı biletle istediğin kadar izleyebilirsin.',
+                lead: 'Eser yayındayken aynı biletle istediğin kadar izleyebilirsin.',
                 facts: [
                     { title: 'Cihazların', text: 'Biletin, giriş yaptığın her cihazda görünür. Aynı anda en fazla üç cihazda izleyebilirsin.' },
                     { title: 'İzlemeye başlamak için', text: 'Gösterim sayfasını aç ve biletinin bağlı olduğu hesapla giriş yap.' },
@@ -268,7 +301,7 @@ export const landingCopyLayers = {
             artists: {
                 eyebrow: 'Sanatçılar için',
                 title: '“Nereden izleyebiliriz?”',
-                lead: 'Festival ya da turne bittiğinde de bu soruya bir yanıtın olsun. Filmini, belgeselini veya konser kaydını youtick’te göster.',
+                lead: 'Festival ya da turne bittiğinde de bu soruya bir yanıtın olsun. YouTick’in açılış programı için şimdiden başvurabilirsin.',
                 facts: [
                     { title: 'Kimler için', text: 'Bağımsız film yönetmenleri, belgeselciler ve konserini kaydetmiş müzisyenler ya da gruplar.' },
                     { title: 'Hakların', text: 'Eserinin hakları sende kalır.' },

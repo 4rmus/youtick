@@ -27,6 +27,7 @@ vi.mock('next/image', () => ({
 }));
 
 const LOCALES: readonly LandingLocale[] = ['en', 'tr'];
+const SECTIONS = ['how-it-works', 'works', 'viewers', 'artists'];
 
 /** Type shape of the copy; arrays compare by element shape, not by length. */
 function shape(value: unknown): unknown {
@@ -102,7 +103,7 @@ describe('bilingual landing', () => {
         for (const locale of LOCALES) {
             const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, stage: 'prova', programme: [] }));
             const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), (match) => match[1]);
-            expect(ids).toEqual(['works', 'viewers', 'artists']);
+            expect(ids).toEqual(SECTIONS);
             // Both readers get their button in the hero and again at the end of their own section.
             expect(html.split(`href="${locale === 'tr' ? '/tr/notify' : '/notify'}"`)).toHaveLength(3);
             expect(html.split(`href="${locale === 'tr' ? '/tr/apply' : '/apply'}"`)).toHaveLength(3);
@@ -115,7 +116,7 @@ describe('bilingual landing', () => {
         expect(renderToStaticMarkup(React.createElement(LandingPage, { locale: 'tr', stage: 'prova', programme: [] }))).not.toContain('refund-policy');
     });
 
-    it('says what youtick is in one sentence, shows three kinds of work and answers each reader in four facts', () => {
+    it('keeps a single headline, three kinds of work and four facts per audience', () => {
         for (const locale of LOCALES) {
             const copy = getLandingCopy(locale);
             expect(copy.hero.title.match(/[.!?]/g)).toHaveLength(1);
@@ -125,9 +126,10 @@ describe('bilingual landing', () => {
             expect(copy.works.items.map((item) => item.kind)).toEqual(['film', 'documentary', 'concert']);
             expect(copy.viewers.facts).toHaveLength(4);
             expect(copy.artists.facts).toHaveLength(4);
-            expect(copy.nav.sections.map((section) => section.hash)).toEqual(['works', 'viewers', 'artists']);
+            expect(copy.nav.sections.map((section) => section.hash)).toEqual(SECTIONS);
             const prose = [
-                copy.hero.title, copy.hero.lead, copy.works.title, copy.works.lead, ...copy.works.items.map((item) => item.text),
+                copy.hero.title, copy.hero.lead, copy.steps.title, ...copy.steps.items.flatMap((step) => [step.title, step.text]),
+                copy.works.title, copy.works.lead, ...copy.works.items.map((item) => item.text),
                 copy.viewers.title, copy.viewers.lead, ...copy.viewers.facts.map((fact) => fact.text),
                 copy.artists.title, copy.artists.lead, ...copy.artists.facts.map((fact) => fact.text),
             ];
@@ -147,6 +149,42 @@ describe('bilingual landing', () => {
         // The English artist section carries the fee; the interim Turkish section carries no payment line at all.
         expect(getLandingCopy('en').artists.facts.map((fact) => fact.title)).toContain('Your share');
         expect(getLandingCopy('tr').artists.facts.map((fact) => fact.text).join(' ')).not.toMatch(/%|pay|ücret/);
+    });
+
+    it.each(LOCALES)('renders the %s headline, film button and three ordered steps without loading either film', (locale) => {
+        const copy = getLandingCopy(locale);
+        const html = renderToStaticMarkup(React.createElement(LandingPage, { locale, programme: [] }));
+        expect(html.match(/<h1\b[^>]*>[\s\S]*?<\/h1>/)?.[0]).toContain(renderToStaticMarkup(copy.hero.title));
+        const button = html.match(/<button\b[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?<\/button>/)?.[0];
+        expect(button).toContain(renderToStaticMarkup(copy.hero.promo.watch));
+        expect(html).not.toMatch(/showtime-(?:tr|en)\.(?:mp4|vtt)/);
+
+        const section = html.match(/<section\b[^>]*id="how-it-works"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+        expect(section).toContain(renderToStaticMarkup(copy.steps.title));
+        const list = section.match(/<ol\b[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? '';
+        const items = Array.from(list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g), (match) => match[1]);
+        expect(copy.steps.items).toHaveLength(3);
+        expect(items).toHaveLength(3);
+        copy.steps.items.forEach((step, index) => {
+            expect(items[index]).toContain(renderToStaticMarkup(step.title));
+            expect(items[index]).toContain(renderToStaticMarkup(step.text));
+        });
+    });
+
+    it.each(LOCALES)('ships a public %s film within the Workers asset limit and matching WebVTT captions', async (locale) => {
+        const base = `/brand/landing/showtime-${locale}`;
+        const [film, captions] = await Promise.all([stat(`public${base}.mp4`), readFile(`public${base}.vtt`, 'utf8')]);
+        expect(film.isFile()).toBe(true);
+        expect(film.size).toBeGreaterThan(0);
+        expect(film.size).toBeLessThan(25 * 1024 * 1024);
+        const [header, ...cues] = captions.trimEnd().split(/\r?\n\r?\n/);
+        expect(header).toBe('WEBVTT');
+        expect(cues[0]).toContain(locale === 'tr' ? 'Fragmanını belki de üç kez izledin.' : 'You’ve watched the trailer three times.');
+        for (const cue of cues) expect(cue).toMatch(/^[0-5]\d:[0-5]\d\.\d{3} --> [0-5]\d:[0-5]\d\.\d{3}\r?\n\S/);
+        for (const path of [`${base}.mp4`, `${base}.vtt`]) {
+            expect(isPublicRootRequest(path, 'GET')).toBe(true);
+            expect(isPublicRootRequest(path, 'HEAD')).toBe(true);
+        }
     });
 
     it('illustrates with licensed stock photos and a muted background video that plays only from script', async () => {
@@ -223,8 +261,8 @@ describe('bilingual landing', () => {
         expect(programme).toContain('Açılış programına göz at');
 
         const en = getLandingCopy('en');
-        expect(landingNavSections(en, 'hidden').map((section) => section.hash)).toEqual(['works', 'viewers', 'artists']);
-        expect(landingNavSections(en, 'programme').map((section) => section.hash)).toEqual(['opening-programme', 'works', 'viewers', 'artists']);
+        expect(landingNavSections(en, 'hidden').map((section) => section.hash)).toEqual(SECTIONS);
+        expect(landingNavSections(en, 'programme').map((section) => section.hash)).toEqual(['opening-programme', ...SECTIONS]);
         expect(landingNavSections(en, 'programme')[0]).toEqual({ hash: 'opening-programme', label: 'Opening programme' });
         expect(landingNavSections(en, 'artists')[0]).toEqual({ hash: 'opening-programme', label: 'Opening artists' });
         expect(heroProgrammeLink(en, 'hidden')).toBeNull();

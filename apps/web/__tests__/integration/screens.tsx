@@ -4,6 +4,7 @@ import ViewerLayout from '@/app/(site)/(viewer)/layout';
 import V2Layout from '@/app/(site)/(viewer)/(v2)/layout';
 import DiscoverPage from '@/app/(site)/(viewer)/discover/page';
 import { ApplyPage } from '@/components/apply/ApplyPage';
+import { LandingPage } from '@/components/landing/LandingPage';
 import { Navbar } from '@/components/Navbar';
 import { PageShell } from '@/components/PageShell';
 import { LegalFooter } from '@/components/legal/LegalFooter';
@@ -39,6 +40,9 @@ async function screen() {
 }
 
 async function renderPage() {
+    if (location.pathname === '/' || location.pathname === '/tr') {
+        return <><Navbar /><LandingPage locale={location.pathname === '/tr' ? 'tr' : 'en'} /></>;
+    }
     if (location.pathname === '/admin/payouts') return <PageShell><PayoutReview /></PageShell>;
     if (location.pathname.endsWith('/apply')) {
         const locale = location.pathname === '/tr/apply' ? 'tr' : 'en';
