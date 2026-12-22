@@ -41,6 +41,14 @@ test('release provenance and runtime SBOM attestations stay mandatory', async ()
     assert.match(assemble, /sbom-path: \$\{\{ runner\.temp \}\}\/components\/bridge\/bridge\.spdx\.json/);
 });
 
+test('RustSec fails on warnings from both contract locks and the sandbox token', async () => {
+    const ci = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const audit = ci.slice(ci.indexOf('  rust-wasm-audit:'), ci.indexOf('  detect-changes:'));
+    assert.match(audit, /cargo audit --deny warnings --file contracts\/market-v2\/tests\/mock-ft\/Cargo\.lock/);
+    assert.match(audit, /cargo audit --deny warnings --json --file "contracts\/\$\{contract\}\/Cargo\.lock"/);
+    assert.doesNotMatch(audit, /cargo audit .*\|\| true/);
+});
+
 test('normal-WASM contract SBOM artifacts stay mandatory', async () => {
     const source = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const audit = source.slice(
@@ -195,6 +203,7 @@ printf '%s %s' "$npm_deps" "$rust_deps"`;
     for (const [path, event, expected] of [
         ['apps/web/package-lock.json', 'pull_request', 'true false'],
         ['contracts/market-v2/Cargo.lock', 'pull_request', 'false true'],
+        ['contracts/test-deps/chrono/lib.rs', 'pull_request', 'false true'],
         ['apps/web/components/Foo.tsx', 'pull_request', 'false false'],
         ['apps/web/components/Foo.tsx', 'push', 'true true'],
     ]) {

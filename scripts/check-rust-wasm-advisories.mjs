@@ -32,6 +32,7 @@ function productionPackages(source) {
         if (!line.trim()) continue;
         const match = /^([A-Za-z0-9_-]+) v([^\s]+)/.exec(line);
         if (!match) fail('production package list is invalid');
+        if (match[2].includes('+adapter.')) fail('test adapter in production WASM dependencies');
         packages.add(`${match[1]}@${match[2]}`);
     }
     if (packages.size === 0) fail('production package list is empty');

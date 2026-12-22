@@ -1,0 +1,17 @@
+[package]
+name = "ed25519-dalek"
+version = "2.2.0+adapter.3.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+upstream = { package = "ed25519-dalek", version = "=3.0.0", default-features = false }
+rand_core_compat = { version = "=0.1.1", default-features = false, features = ["rand_core_0_6", "rand_core_0_10"], optional = true }
+
+[features]
+default = ["upstream/default"]
+hazmat = ["upstream/hazmat"]
+rand_core = ["upstream/rand_core", "dep:rand_core_compat"]

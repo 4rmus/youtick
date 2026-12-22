@@ -310,17 +310,17 @@ node --test scripts/check-paid-media-v1.test.mjs
 ## Market v2 contract
 
 `contracts/market-v2` runs on V2 testnet only (`v2-market-261215.youtick-dev-v3.testnet`);
-code upgrades are owner-signed (`docs/v2-testnet-runbook.md`). Use Rust 1.93.0 with the WASM target and cargo-near 0.21.1
+code upgrades are owner-signed (`docs/v2-testnet-runbook.md`). Use Rust 1.97.1 with the WASM target and cargo-near 0.22.0
 for both the sandbox tests and contract builds.
 
 ```bash
 cd contracts/market-v2
-cargo +1.93.0 test --locked --lib
-cargo +1.93.0 test --locked --test market_v2
-cargo +1.93.0 test --locked --test sandbox
-cargo +1.93.0 fmt --all --check
-cargo +1.93.0 clippy --locked --all-targets -- -D warnings
-cargo +1.93.0 near build non-reproducible-wasm --locked
+cargo +1.97.1 test --locked --lib
+cargo +1.97.1 test --locked --test market_v2
+cargo +1.97.1 test --locked --test sandbox
+cargo +1.97.1 fmt --all --check
+cargo +1.97.1 clippy --locked --all-targets -- -D warnings
+cargo +1.97.1 near build non-reproducible-wasm --locked
 ```
 
 `market_v2` includes `protocol_golden_vectors_are_accepted_byte_for_byte` and
@@ -336,10 +336,10 @@ Always build with `--locked` and never run `cargo update`:
 
 ```bash
 cd contracts/ckd-gate
-cargo +1.93.0 test --locked
-cargo +1.93.0 fmt --all --check
-cargo +1.93.0 clippy --locked --all-targets -- -D warnings
-cargo +1.93.0 near build non-reproducible-wasm --locked
+cargo +1.97.1 test --locked
+cargo +1.97.1 fmt --all --check
+cargo +1.97.1 clippy --locked --all-targets -- -D warnings
+cargo +1.97.1 near build non-reproducible-wasm --locked
 ```
 
 A deployable gate comes only from the reproducible build (Docker, image pinned by digest in
@@ -562,6 +562,9 @@ Keep trial edits out of the working branch.
 ```bash
 node --test scripts/ci-security.test.mjs
 node --test scripts/check-rust-wasm-advisories.test.mjs
+for contract in market-v2 ckd-gate market-v2/tests/mock-ft; do
+  cargo audit --deny warnings --file "contracts/${contract}/Cargo.lock"
+done
 node --test scripts/generate-contract-spdx.test.mjs
 npm --prefix apps/web audit --omit=dev --audit-level=high
 npm --prefix workers/stream-bridge audit --include=dev --audit-level=high
@@ -581,14 +584,22 @@ CodeQL workflow is an explicit `CI Gate` dependency for pushes to `main`, while
 retaining its weekly/manual entrypoints; pull requests do not run it.
 On pull requests the npm audit runs only when a `package.json` or
 `package-lock.json` changes, and the WASM audit only when a contract
-`Cargo.toml`/`Cargo.lock` or its audit scripts change; pushes to `main` always
+manifest, lockfile, test adapter or audit script changes. Pushes to `main` always
 run both. Draft pull requests run no CI jobs; marking one ready for review does. Local source inspection
 does not prove an analysis run; report it as `UNPROVEN` until GitHub executes
 the exact revision. CI downloads checksum-pinned cargo-audit 0.22.2 and fails
-on a reachable RustSec vulnerability in the normal WASM dependencies of
-`market-v2` or `ckd-gate`. The previous exception for the testnet verifier has been removed.
-Both contracts and the sandbox token use NEAR SDK 5.29.1 with default features
-disabled. The WASM builds target NEAR protocol 84 or later.
+on RustSec warnings or vulnerabilities in all three lockfiles, including
+test dependencies. It also rejects test adapters in either production WASM graph.
+Both contracts and the sandbox token use NEAR SDK 5.33.0 with default features
+disabled. The WASM builds target NEAR protocol 85 or later.
+
+NEAR still requests older crate APIs in its test dependencies. The local
+adapters under `contracts/test-deps/` use the requested package names with
+`+adapter.<version>` metadata. They forward to the registry versions of
+`sad-chrono`, `yaml_serde`, `curve25519-dalek` 5 and `ed25519-dalek` 3.
+The sandbox passes its existing random generator through `rand_core_compat`.
+Check the package source as well as the name with `cargo tree --locked`.
+Remove the patches when upstream accepts the maintained versions directly.
 
 The same exact normal-WASM package lists are joined with full Cargo metadata to
 produce deterministic SPDX 2.3 documents. CI retains the two contract SBOMs as
