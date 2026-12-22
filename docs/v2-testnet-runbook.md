@@ -621,7 +621,7 @@ testnet relayer exclusively for the localhost rehearsal. Do not run a second sig
 for this account. The owner provisions and backs up a separate 32-byte random value
 as 64 lowercase hex digits in the protected `v2-testnet` secret `V2_PRIVATE_TICKET_KEY_V1`.
 Keep this value stable. Only the relayer receives it. See the
-[recovery limits](../workers/relayer/README.md#safety).
+[recovery limits](https://github.com/4rmus/youtick/blob/main/workers/relayer/README.md#safety).
 
 1. Verify the reviewed main CI artifacts and current Market and gate identities.
    Follow the closed Workers, closed Bridge and [fresh queue check](#closed-testnet-queue-check)
