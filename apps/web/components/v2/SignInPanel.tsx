@@ -47,8 +47,8 @@ export function SignInPanel({ label, inviteCode, turkish = false }: { label?: st
                 : label ?? (turkish ? 'Google veya geçiş anahtarıyla gir' : 'Sign in with Google or a passkey')}
         </Button>
         {busy && <p className="text-sm text-muted-foreground" role="status">{turkish
-            ? 'İlk girişte hesabının hazırlanması bir dakika sürebilir.'
-            : 'This can take up to a minute the first time while your account is set up.'}</p>}
+            ? 'Giriş işlemi bir dakika sürebilir.'
+            : 'Signing in can take up to a minute.'}</p>}
         {session.status === 'error' && <p className="text-sm text-red-300" role="alert">{signInErrorMessage(session.error, turkish)}</p>}
     </div>;
 }

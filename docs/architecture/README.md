@@ -13,10 +13,13 @@ storage identities and signed message formats during the source migration.
 
 ```text
 Browser -- Google or passkey sign-in --> NEAR Auth
-Browser -- id token --> Relayer
-Relayer -- account funding, USDC registration --> NEAR
-Relayer -- request_key --> ckd-gate --> NEAR MPC key derivation
+Browser -- sign-in token --> Relayer -- request_key (public token) --> ckd-gate --> NEAR MPC key derivation
 Browser -- derives ticket keys from the returned secret (never stored)
+
+Card viewer -- no account funding or USDC registration
+Card creator -- separate setup confirmation if needed --> Relayer -- account funding only --> NEAR
+USDC user -- separate setup confirmation if needed --> Relayer -- account funding and USDC registration --> NEAR
+Invite sign-in -- before request_key --> Relayer -- account funding, USDC registration and credit redemption --> NEAR
 
 Creator browser -- approved USDC upload fee --> Relayer -- ft_transfer_call --> Market V2
 Creator browser -- upload order --> Payment service -- checkout --> Cleeng sandbox

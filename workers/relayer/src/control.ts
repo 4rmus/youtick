@@ -231,7 +231,7 @@ export class RelayerControl {
         } catch (error) {
             const code = error instanceof Error ? error.message : 'internal_error';
             const known: Record<string, number> = {
-                daily_limit_reached: 429, identity_limit_reached: 429, identity_conflict: 409, account_required: 409,
+                invalid_token: 401, daily_limit_reached: 429, identity_limit_reached: 429, identity_conflict: 409, account_required: 409,
                 invite_unavailable: 409, invite_already_used: 409, ckd_already_requested: 409, tx_failed: 502,
                 tx_needs_review: 503, mutations_disabled: 503, relayer_key_invalid: 503, rpc_unavailable: 503,
                 payload_conflict: 409, invalid_request: 400, purchase_not_found: 404, approval_rejected: 409,
@@ -337,12 +337,17 @@ export class RelayerControl {
 
     // --- Operations -------------------------------------------------------------------------
 
-    /** Opens the implicit account once per identity and registers it with USDC. */
+    /** A card upload needs the account key only. Stored ready always means USDC is registered. */
     private async ensureAccount(config: RelayerConfig, body: Record<string, unknown>): Promise<Response> {
         const identity = requireHex64(body.identityHash);
         const accountId = requireHex64(body.accountId);
         const key = `identity:${identity}`;
         const record = await this.state.storage.transaction(async (txn) => {
+            // Do not sponsor setup from a login token already submitted to a public CKD gate.
+            if (typeof body.nonce === 'string' && /^[A-Za-z0-9_-]{43}$/.test(body.nonce)
+                && (await txn.get('tx:ckd:' + body.nonce) || await txn.get('ckd-done:' + body.nonce))) {
+                throw new Error('invalid_token');
+            }
             const existing = await txn.get<IdentityRecord>(key);
             if (existing) {
                 if (existing.accountId !== accountId) throw new Error('identity_conflict');
@@ -361,6 +366,7 @@ export class RelayerControl {
                 () => [actions.transfer(BigInt(config.accountFundingYocto))], { recovery: 'check', effectDone: exists, retryFailed: true });
             if (!funded.done) return json({ accountId, ready: false }, 202);
         }
+        if (body.purpose === 'upload') return json({ accountId, ready: true });
         const registered = async () => (await this.near.view<unknown>(config.usdcContractId, 'storage_balance_of', { account_id: accountId })) !== null;
         if (!await registered()) {
             const bounds = await this.near.view<{ min?: unknown }>(config.usdcContractId, 'storage_balance_bounds', {});

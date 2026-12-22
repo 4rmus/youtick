@@ -308,6 +308,41 @@ describe('accounts', () => {
         expect((await call('/v1/accounts', { id_token: 'fan' })).status).toBe(503);
     });
 
+    it('funds a card creator once without USDC, then registers only on explicit USDC setup', async () => {
+        const { call, chain, near } = setup();
+        const accountId = await accountOf('artist');
+        const activate = (purpose: string) => call('/v1/accounts', {
+            id_token: 'artist|yt-' + purpose + '-' + 'a'.repeat(32), purpose, account_id: accountId,
+        });
+        const views = vi.spyOn(near, 'view');
+        expect((await activate('upload')).body).toMatchObject({ accountId, ready: true });
+        expect((await activate('upload')).status).toBe(200);
+        expect(views.mock.calls.some(([contract]) => contract === USDC)).toBe(false);
+        expect(chain.sent.map(kind)).toEqual(['transfer']);
+        expect(chain.usdcRegistered.has(accountId)).toBe(false);
+        expect((await call('/v1/invites/redeem', { id_token: 'artist', code: 'yt_' + 'w'.repeat(24) })).body.error).toBe('account_required');
+        expect((await activate('usdc')).body).toMatchObject({ accountId, ready: true });
+        expect((await activate('upload')).status).toBe(200);
+        expect((await activate('usdc')).status).toBe(200);
+        expect(chain.sent.map(kind)).toEqual(['transfer', 'functionCall']);
+        expect(chain.usdcRegistered.has(accountId)).toBe(true);
+    });
+
+    it('rejects wrong setup purpose, mismatched identity and replay of a public CKD token before funding', async () => {
+        const { call, chain } = setup();
+        const id_token = 'fan|yt-upload-' + 'a'.repeat(32);
+        const account_id = await accountOf('fan');
+        expect((await call('/v1/accounts', { id_token, account_id, purpose: 'unknown' })).status).toBe(400);
+        expect((await call('/v1/accounts', { id_token, account_id, purpose: 'usdc' })).status).toBe(401);
+        expect((await call('/v1/accounts', { id_token })).status).toBe(401);
+        expect((await call('/v1/accounts', { id_token, account_id: 'a'.repeat(64), purpose: 'upload' })).status).toBe(409);
+        const nonce = await ckdGateNonce(GATE, PK1, PK2);
+        const ckd = { gate_account_id: GATE, args: { jwt: 'fan|' + nonce, app_public_key: { pk1: PK1, pk2: PK2 } } };
+        expect((await call('/v1/ckd', ckd)).status).toBe(200);
+        expect((await call('/v1/accounts', { id_token: ckd.args.jwt })).status).toBe(401);
+        expect(chain.sent.map(tx => tx.receiverId)).toEqual([GATE]);
+    });
+
     it('opens the implicit account and registers it with USDC once per identity', async () => {
         const { call, chain } = setup();
         const accountId = await accountOf('fan');

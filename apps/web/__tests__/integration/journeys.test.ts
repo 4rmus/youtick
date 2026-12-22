@@ -100,7 +100,7 @@ async function newViewerPage() {
             const views: Record<string, unknown> = {
                 get_publication: publication, get_publications_count: 1, get_publications: [publication],
                 get_ticket: ownsTicket && JSON.parse(atob(params.args_base64)).ticket_id === key.ticketId ? ticket : null,
-                ft_balance_of: balance,
+                ft_balance_of: balance, storage_balance_of: { total: '1250000000000000000000', available: '0' },
                 get_media_job: { ...STREAM_PROFILE, job_id: 'lp-saved', creator_id: 'viewer.testnet', title: 'Encore',
                     price_usdc: '5000000', expected_source_bytes: '5', status: 'Authorized', upload_key_expires_at_ms: '1' },
             };

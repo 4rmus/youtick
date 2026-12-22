@@ -26,6 +26,7 @@ import { InstantAccessConsent } from './InstantAccessConsent';
 import { INSTANT_ACCESS_CONSENT_VERSION, INSTANT_ACCESS_CONSENT_VERSION_TR } from './instant-access-consent';
 import { FundBalance } from './FundBalance';
 import { useNearAuthV2 } from './NearAuthV2Provider';
+import { AccountSetup } from './AccountSetup';
 import { ScreeningPage } from './ScreeningPage';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
@@ -162,18 +163,18 @@ function Checkout({ publicationId, track }: {
         // A background scan would unmount an in-progress balance top-up. Recheck on purchase instead.
         refetchOnWindowFocus: false, refetchOnReconnect: false,
     });
+    const { cryptoRail, cardPrice, price: priceLabel } = ticketOffer(publication.data, languages, config.paymentServiceUrl);
+    const byCard = !cryptoRail || (Boolean(cardPrice) && preferCard);
     const balance = useQuery({
         queryKey: ['v2UsdcBalance', signedIn ? session.accountId : null],
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: (session as { accountId: string }).accountId }),
-        enabled: signedIn,
+        enabled: signedIn && !byCard,
     });
     // A failed refresh can leave a stale amount in the query cache.
     const balanceValue = balance.isError ? undefined : balance.data;
     const refetchBalance = balance.refetch;
     const refreshBalance = useCallback(() => { void refetchBalance(); }, [refetchBalance]);
 
-    const { cryptoRail, cardPrice, price: priceLabel } = ticketOffer(publication.data, languages, config.paymentServiceUrl);
-    const byCard = !cryptoRail || (Boolean(cardPrice) && preferCard);
     const consentVersion = turkish ? INSTANT_ACCESS_CONSENT_VERSION_TR : INSTANT_ACCESS_CONSENT_VERSION;
     const scope = JSON.stringify([publicationId, publication.data?.generation, publication.data?.price_usdc, byCard, consentVersion]);
     const consented = accepted === scope;
@@ -192,8 +193,8 @@ function Checkout({ publicationId, track }: {
         if (!onSale || (signedIn && ownership.data?.owned !== false)) return;
         track('checkout_view');
         if (!signedIn) track('sign_in_prompt');
-        if (balanceLow && cryptoRail) track('balance_low');
-    }, [onSale, signedIn, ownership.data?.owned, balanceLow, cryptoRail, track]);
+        if (balanceLow && cryptoRail && !byCard) track('balance_low');
+    }, [onSale, signedIn, ownership.data?.owned, balanceLow, cryptoRail, byCard, track]);
 
     const missing = <ScreenState icon={<Ticket className="size-7" />}
         title={turkish ? 'Gösterim bulunamadı' : 'Screening not found'}
@@ -369,6 +370,11 @@ function Checkout({ publicationId, track }: {
         </ScreeningPage>;
     }
 
+    const usdcButton = <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
+        {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+        {state === 'buying' ? (turkish ? 'Ödeme doğrulanıyor…' : 'Confirming payment…')
+            : turkish ? `Satın al · ${displayPrice(priceLabel!, true)}` : `Buy for ${priceLabel}`}
+    </Button>;
     const message = turkish ? ERRORS_TR : ERRORS;
     return <ScreeningPage item={item} busy={busy}>
         <SignedInBar busy={busy} tr={turkish} />
@@ -390,15 +396,18 @@ function Checkout({ publicationId, track }: {
         </p> : <p className="text-sm text-zinc-300">{turkish ? 'Bakiyen' : 'Your balance'} · {balanceValue === undefined ? '…' : `${displayPrice(formatUsdc(balanceValue), turkish)} USDC`}
             {enough && <span className="block text-zinc-400">{turkish ? 'Ödeme sonrası' : 'After payment'} · {displayPrice(formatUsdc(String(remainder)), turkish)} USDC</span>}</p>)}
         {!byCard && !enough && balanceValue !== undefined && (fundingAvailable()
-            ? <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
-            : <p className="text-sm text-amber-200">
+            ? <AccountSetup purpose="usdc" tr={turkish}>
+                <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
+            </AccountSetup>
+            : <div className="text-sm text-amber-200">
                 {turkish ? 'Bakiyen bu bilet için yetersiz.' : 'Your balance is too low for this ticket.'}
-                {config.auth.network === 'testnet' && <> {turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.
+                {config.auth.network === 'testnet' && <AccountSetup purpose="usdc" tr={turkish}>
+                    {' '}{turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.
                     <button type="button" className="block min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>
                         {turkish ? 'Bakiyeyi yenile' : 'Refresh balance'}
                     </button>
-                </>}
-            </p>)}
+                </AccountSetup>}
+            </div>)}
         {!cardBusy && <>
             <p className="text-sm leading-relaxed text-zinc-300">
                 {cancellation}{' '}
@@ -417,11 +426,7 @@ function Checkout({ publicationId, track }: {
             onStep={(step) => { setState('idle'); track(step, undefined, 'card'); }}
             onDone={() => { track('ticket_confirmed', undefined, 'card'); setPaidBy('card'); setState('done'); }}
             onFailure={code => failed(code, 'card')} />
-            : <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
-                {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                {state === 'buying' ? (turkish ? 'Ödeme doğrulanıyor…' : 'Confirming payment…')
-                    : turkish ? `Satın al · ${displayPrice(priceLabel!, true)}` : `Buy for ${priceLabel}`}
-            </Button>}
+            : enough ? <AccountSetup purpose="usdc" tr={turkish}>{usdcButton}</AccountSetup> : usdcButton}
         {byCard && waitingToRetry && <p className="text-sm text-red-300" role="alert">{message.card_check_unavailable}</p>}
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
             : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}

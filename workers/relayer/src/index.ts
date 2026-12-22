@@ -213,14 +213,32 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
 
     try {
         if (url.pathname === '/v1/accounts') {
-            if (!exactKeys(body, ['id_token'])) return json({ error: 'invalid_request' }, 400, cors);
+            // Invites still provision before the CKD request. Interactive setup uses its own
+            // off-chain login, bound to the purpose and checked against the signed-in account.
+            const purpose = body.purpose;
+            const keys = purpose === undefined ? ['id_token'] : ['id_token', 'purpose', 'account_id'];
+            if (!exactKeys(body, keys)) return json({ error: 'invalid_request' }, 400, cors);
+            if (purpose !== undefined && ((purpose !== 'upload' && purpose !== 'usdc')
+                || typeof body.account_id !== 'string' || !/^[0-9a-f]{64}$/.test(body.account_id))) {
+                return json({ error: 'invalid_request' }, 400, cors);
+            }
             const identity = await verify(body.id_token);
+            const nonce = identity.nonce ?? '';
+            if (purpose !== undefined) {
+                if (!/^yt-(upload|usdc)-[0-9a-f]{32}$/.test(nonce) || !nonce.startsWith('yt-' + purpose + '-')) {
+                    return json({ error: 'invalid_token' }, 401, cors);
+                }
+                const accountId = await fastAuthAccount(near, config.provider, identity.sub);
+                if (accountId !== body.account_id) return json({ error: 'identity_conflict' }, 409, cors);
+                return await forward(env, '/account', { identityHash: await identityHash(identity), accountId, purpose }, cors);
+            }
+            if (/^yt-(upload|usdc)-/.test(nonce)) return json({ error: 'invalid_token' }, 401, cors);
             const hash = await identityHash(identity);
             // A verified returning user needs no funding or registration. Never use this shortcut for a spend.
             const known = await forward(env, '/account/ready', { identityHash: hash }, cors);
             if (known.status !== 404) return known;
             const accountId = await fastAuthAccount(near, config.provider, identity.sub);
-            return await forward(env, '/account', { identityHash: hash, accountId }, cors);
+            return await forward(env, '/account', { identityHash: hash, accountId, nonce }, cors);
         }
         if (url.pathname === '/v1/ckd') {
             const args = body.args as Record<string, unknown> | undefined;

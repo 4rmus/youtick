@@ -97,6 +97,12 @@ What each value does:
   tus origin; it needs a Bridge whose `/__health` reports `streamConfigured: true`, otherwise the
   upload stops before the fee. Leaving the profile unset disables new V2 upload payments.
   The V2 ticket player accepts only Stream responses on the configured customer host.
+- With the updated relayer, use separate fresh identities for card viewing and uploading.
+  For the viewer, verify no `/v1/accounts` request during ordinary sign-in, purchase, playback
+  or ticket recovery. For the creator, confirm setup before checkout, then check the access
+  key exists and USDC remains unregistered. Switch to USDC with that same identity and confirm
+  registration without another funding transfer. Check a different identity in the setup
+  popup cannot initiate a payment. Verify invite credit still registers before redemption.
 - `NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` enables device linking, renewal and removal.
   Keep it off until the Market refuses implicit eviction and the relayer supports
   `/v1/devices/revoke`, `/v1/devices/session` and CKD browser binding with both device
