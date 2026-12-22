@@ -24,7 +24,7 @@ let confirmPurchase: boolean;
 let ownsTicket: boolean;
 const key = ticketKey(deriveRootKey(new Uint8Array(32)), 0);
 
-beforeAll(async () => {
+async function buildScreens(privateLogin = false) {
     const bundle = await build({
         entryPoints: ['__tests__/integration/screens.tsx'], bundle: true, write: false, jsx: 'automatic',
         alias: { util: createRequire(import.meta.url).resolve('next/dist/compiled/util') },
@@ -36,6 +36,8 @@ beforeAll(async () => {
                 NEXT_PUBLIC_RELAYER_URL: origin, NEXT_PUBLIC_PAYMENT_SERVICE_URL: origin, NEXT_PUBLIC_MEDIA_BRIDGE_URL: origin,
                 NEXT_PUBLIC_V2_CARD_RAIL: 'sandbox', NEXT_PUBLIC_V2_MEDIA_PROFILE: 'stream', NEXT_PUBLIC_STREAM_CUSTOMER_CODE: 'fixture1',
                 NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED: 'true',
+                ...(privateLogin ? { NEXT_PUBLIC_V2_PRIVATE_LOGIN: 'true', NEXT_PUBLIC_V2_CRYPTO_RAIL: 'off',
+                    NEXT_PUBLIC_V2_PRIVATE_KEY_FINGERPRINT: '7'.repeat(64) } : {}),
             }),
         },
         // No Next server or identity provider runs in the local browser.
@@ -53,7 +55,9 @@ beforeAll(async () => {
                 }` }));
             b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
                 export async function loginWithNonce(popup, { issuer, clientId, nonce, prompt }) {
-                    if (!['/studio', '/admin/payouts'].includes(location.pathname)) throw new Error('Unexpected login');
+                    if (!['/studio', '/admin/payouts', '/tickets'].includes(location.pathname)) throw new Error('Unexpected login');
+                    if (location.pathname === '/tickets' && !nonce.startsWith('yt-private-v1-')) throw new Error('Expected private login');
+                    document.documentElement.dataset.loginPrompt = prompt ?? '';
                     if (location.pathname === '/admin/payouts' && prompt !== 'login') throw new Error('Missing interactive verification');
                     popup.close();
                     const claims = { iss: issuer, aud: clientId, sub: 'artist', nonce, exp: Math.floor(Date.now()/1000) + 300 };
@@ -62,7 +66,11 @@ beforeAll(async () => {
                 export async function requestDelegateApproval(popup) { popup.close(); return 'local'; }` }));
         } }],
     });
-    script = bundle.outputFiles[0].text;
+    return bundle.outputFiles[0].text;
+}
+
+beforeAll(async () => {
+    script = await buildScreens();
     css = await appStyles();
     browser = await launchBrowser();
 }, 30_000);
@@ -138,10 +146,10 @@ afterEach(async () => {
 });
 afterAll(async () => { await browser?.close(); });
 
-async function open(path: string) {
+async function open(path: string, source = script) {
     await page.goto(origin + path);
     await page.addStyleTag({ content: css });
-    await page.addScriptTag({ content: script });
+    await page.addScriptTag({ content: source });
 }
 
 const button = (name: RegExp) => page.getByRole('button', { name });
@@ -394,20 +402,30 @@ it('recovers the browser key when another tab wins the first IndexedDB insert', 
     expect(await page.evaluate(() => document.documentElement.dataset.device)).toBe(first);
 });
 
-it('removes a second browser, keeps the first signed in and requires a new sign-in before linking again', async () => {
+it.each([false, true])('removes a second browser and requires re-entry before linking again (private login %s)', async privateLogin => {
+    const source = privateLogin ? await buildScreens(true) : script;
+    const privateLogins: string[] = [];
     const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
-        gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'watched_in_escrow', rail: 'crypto',
+        creator_id: 'artist.testnet',
+        ...(privateLogin ? { gross_usdc_micro: '0', status: 'watched', rail: 'card', card: { currency: 'USD', gross_minor: '500' } }
+            : { gross_usdc_micro: '5000000', status: 'watched_in_escrow', rail: 'crypto' }),
         device_epoch: 0, devices: [] as { session_public_key: string; authorized_at_ms: string; expires_at_ms: string }[],
         purchased_at_ms: String(Date.now()) };
     const link = (session: string) => ticket.devices.push({ session_public_key: session,
         authorized_at_ms: String(Date.now()), expires_at_ms: String(Date.now() + 864000000) });
     const signIn = async () => {
+        if (privateLogin) await page.route('**/v1/private-login', route => {
+            const { device_key_hash: device, fingerprint, invite } = route.request().postDataJSON();
+            if (!device || fingerprint !== '7'.repeat(64) || invite !== false) return route.abort();
+            privateLogins.push(device);
+            return route.fulfill({ json: { ticket_key: '0'.repeat(64), device_session: device } });
+        });
         await page.route('**/api/near-rpc', route => {
             const { params } = route.request().postDataJSON();
             if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) return route.fallback();
             return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
         });
-        await open('/tickets?card');
+        await open('/tickets?card', source);
         await check(button(/Sign in with Google/)).toBeVisible();
         const session = await page.evaluate(() => document.documentElement.dataset.device!);
         if (!ticket.devices.length) link(session);
@@ -421,6 +439,7 @@ it('removes a second browser, keeps the first signed in and requires a new sign-
     const second = await signIn();
     expect(second).not.toEqual(first);
     await check(button(/Watch on this device/)).toBeVisible();
+    expect(new Set(privateLogins).size).toBe(privateLogin ? 2 : 0);
     expect(requests).toEqual([]);
     await page.route('**/v1/devices', route => {
         const args = route.request().postDataJSON();
@@ -468,6 +487,8 @@ it('removes a second browser, keeps the first signed in and requires a new sign-
     await button(/Sign in with Google/).click();
     await check(button(/^Watch$/)).toBeVisible();
     await check(button(/^Play$/)).toHaveCount(0);
+    expect(requests).toEqual([]);
+    expect(privateLogins).toHaveLength(privateLogin ? 4 : 0);
 }, 15000);
 
 it('signs out a checkout tab after removal, not after a temporary status error', async () => {

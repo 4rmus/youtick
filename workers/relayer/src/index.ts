@@ -299,6 +299,7 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             }, cors);
         }
         if (url.pathname === '/v1/purchases') {
+            if (env.PRIVATE_LOGIN_ENABLED === 'true') return json({ error: 'crypto_tickets_disabled' }, 503, cors);
             const { access_token: accessToken, ...rest } = body;
             const fields = parsePurchaseFields(rest, config.marketContractId);
             const approved = await approvedDelegate(accessToken, fields, (key) => purchaseDelegate({

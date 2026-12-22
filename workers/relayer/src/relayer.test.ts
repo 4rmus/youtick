@@ -335,6 +335,13 @@ describe('off-chain ticket login', () => {
         expect((await call('/v1/invites/redeem', { ...proof, code })).body.paid).toBe(true);
         expect(chain.usdcTransfers).toHaveLength(1);
     });
+    it('keeps USDC purchase status readable but refuses new USDC tickets in private mode', async () => {
+        const { call, chain, verify } = setup(opts);
+        expect(await call('/v1/purchases', {})).toEqual({ status: 503, body: { error: 'crypto_tickets_disabled' } });
+        expect((await call('/v1/purchases/status', { purchase_id: '3'.repeat(64) })).status).toBe(404);
+        expect(verify).not.toHaveBeenCalled();
+        expect(chain.sent).toEqual([]);
+    });
     it('defaults to closed and never falls back to the public gate', async () => {
         for (const env of [{}, { PRIVATE_LOGIN_ENABLED: 'true' }, { ...opts, PRIVATE_TICKET_KEY_V1: 'bad' },
             { ...opts, RELAYER_MUTATIONS_ENABLED: 'false' }]) {
