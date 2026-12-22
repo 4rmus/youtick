@@ -912,6 +912,41 @@ it('links a public screening to checkout before sign-in', async () => {
 });
 
 it.each([
+    { path: '/', locale: 'en', width: 1280, label: 'Watch the intro', close: 'Close film' },
+    { path: '/tr', locale: 'tr', width: 360, label: 'Tanıtım filmini izle', close: 'Filmi kapat' },
+])('loads only the requested introduction and restores focus on $path', async ({ path, locale, width, label, close }) => {
+    await page.setViewportSize({ width, height: 780 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const films: string[] = [];
+    const base = `/brand/landing/showtime-${locale}`;
+    await page.route('**/brand/landing/**', route => {
+        const name = new URL(route.request().url()).pathname;
+        if (name.endsWith('.vtt')) return route.fulfill({ contentType: 'text/vtt', path: 'public' + base + '.vtt' });
+        films.push(name);
+        // Keep browser transfers small. The unit tests check both real assets.
+        return route.fulfill({ contentType: 'video/mp4', path: 'public/brand/landing/hero.mp4' });
+    });
+    await open(path);
+    const watch = page.getByRole('button', { name: label });
+    await check(watch).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(films).toEqual([]);
+    await watch.click();
+    const dialog = page.getByRole('dialog');
+    const video = dialog.locator('video[controls]');
+    await check(video).toHaveAttribute('src', base + '.mp4');
+    await check(video.locator('track')).toHaveAttribute('src', base + '.vtt');
+    await check(video.locator('track')).toHaveAttribute('srclang', locale);
+    await check.poll(() => films).toContain(base + '.mp4');
+    expect(new Set(films)).toEqual(new Set([base + '.mp4']));
+    if (locale === 'tr') await dialog.getByRole('button', { name: close }).click();
+    else await page.keyboard.press('Escape');
+    await check(page.locator('dialog video')).toHaveCount(0);
+    await check(watch).toBeFocused();
+    expect(requests).toEqual([]);
+}, 15_000);
+
+it.each([
     ['/apply', 'Menu', 'FAQ', '/faq', 'TR', '/tr/apply'],
     ['/tr/apply', 'Menü', 'SSS', '/tr/faq', 'EN', '/apply'],
 ])('opens and dismisses the mobile menu on %s', async (path, menu, label, target, language, other) => {

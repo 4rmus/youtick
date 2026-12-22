@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pause, Play } from 'lucide-react';
 import poster from './media/hero-poster.jpg';
 
-/** The muted stock concert loop behind the hero (source: ./media/SOURCES.md). */
+/** The muted concert excerpt behind the hero (source: ./media/SOURCES.md). */
 const HERO_VIDEO_SRC = '/brand/landing/hero.mp4';
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
@@ -25,9 +25,9 @@ function playbackAllowed(): boolean {
  * Background video of the landing hero. It is decorative (aria-hidden) and starts only from script, so it
  * never plays without JavaScript, under prefers-reduced-motion: reduce, or with Save-Data on; the poster
  * frame is then the hero picture. A visible button pauses and resumes it (WCAG 2.2.2), and it pauses while
- * off screen or in a hidden tab.
+ * off screen, in a hidden tab or behind the film dialog.
  */
-export function HeroVideo({ labels }: { labels: { pause: string; play: string } }) {
+export function HeroVideo({ labels, suspended }: { labels: { pause: string; play: string }; suspended: boolean }) {
     const video = useRef<HTMLVideoElement>(null);
     const [playing, setPlaying] = useState(false);
     const allowed = useSyncExternalStore(subscribeToMotionPreference, playbackAllowed, () => false);
@@ -35,7 +35,7 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
 
     useEffect(() => {
         const element = video.current;
-        if (!element || !allowed) return;
+        if (!element || !allowed || suspended) return;
         // React sets `muted` as a property only; set it before play() so mobile browsers allow the start.
         element.muted = true;
         let visible = true;
@@ -53,7 +53,7 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
             // Stops the loop when playback stops being allowed (reduced motion switched on) or on unmount.
             element.pause();
         };
-    }, [allowed, stopped]);
+    }, [allowed, stopped, suspended]);
 
     return (
         <>
@@ -67,7 +67,7 @@ export function HeroVideo({ labels }: { labels: { pause: string; play: string } 
                 poster={poster.src}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
-                className="absolute inset-0 h-full w-full object-cover opacity-60 mix-blend-screen"
+                className="absolute inset-x-0 top-0 h-[clamp(16rem,72vw,26rem)] w-full object-cover object-[30%_top] max-sm:mask-b-from-47% max-sm:mask-b-to-83% sm:left-[39%] sm:h-full sm:w-[61%] sm:object-[10%_top]"
             >
                 {allowed && <source src={HERO_VIDEO_SRC} type="video/mp4" />}
             </video>
