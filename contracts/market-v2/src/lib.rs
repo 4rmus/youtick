@@ -41,7 +41,8 @@ const SPONSORED_UPLOAD_FEE_USDC: u128 = 100_000;
 const SPONSORED_UPLOAD_DEPOSIT_YOCTO: u128 = 1;
 const SPONSORED_UPLOAD_MAX_BLOCK_WINDOW: u64 = 200;
 // Distinct from the V1 Market (2): a code upgrade across the two layouts fails in `migrate`.
-const MARKET_STATE_VERSION: u32 = 3;
+// Version 4 can read both encodings. A version 3 binary must fail its migrate check.
+const MARKET_STATE_VERSION: u32 = 4;
 const PLAYBACK_DEVICE_LIFETIME_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const PLAYBACK_DEVICE_PREFIX: &[u8] = b"youtick:market:playback-devices:v1:";
 // Kept outside Contract so an emergency purchase control does not change the
@@ -1113,11 +1114,12 @@ impl Contract {
     #[private]
     #[init(ignore_state)]
     pub fn migrate() -> Self {
-        let contract: Contract = env::state_read().expect("Market state is missing");
+        let mut contract: Contract = env::state_read().expect("Market state is missing");
         require!(
-            contract.state_version == MARKET_STATE_VERSION,
+            matches!(contract.state_version, 3 | MARKET_STATE_VERSION),
             "Unsupported Market state version"
         );
+        contract.state_version = MARKET_STATE_VERSION;
         let pending =
             read_raw::<PendingCodeUpgrade>(CODE_UPGRADE_KEY).expect("Code upgrade is not pending");
         env::storage_remove(CODE_UPGRADE_KEY);
@@ -4075,6 +4077,22 @@ mod tests {
             vat_key_version: 1,
             payment_operator_id: "payments.testnet".parse().unwrap(),
         })
+    }
+
+    #[test]
+    fn upgrade_marks_packed_ticket_state_as_incompatible_with_legacy_readers() {
+        let mut market = contract();
+        market.state_version = 3;
+        testing_env!(context("admin.testnet").build());
+        market.propose_code_upgrade("ab".repeat(32));
+        env::state_write(&market);
+        testing_env!(context("market.testnet").build());
+        let upgraded = Contract::migrate();
+        assert_eq!(upgraded.state_version, 4);
+        assert!(upgraded.get_pending_code_upgrade().is_none());
+        let mut expected = market.get_governance_state();
+        expected.state_version = 4;
+        assert_eq!(upgraded.get_governance_state(), expected);
     }
 
     #[test]

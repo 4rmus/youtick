@@ -1496,7 +1496,7 @@ fn admin_rotates_bridge_through_auditable_pending_state() {
     let mut contract = contract();
     create_job(&mut contract, "job-rotation", "creator.testnet");
     let initial = contract.get_governance_state();
-    assert_eq!(initial.state_version, 3);
+    assert_eq!(initial.state_version, 4);
     assert_eq!(initial.admin_account_id, account("admin.testnet"));
     assert_eq!(initial.guardian_account_id, account("guardian.testnet"));
     assert_eq!(initial.active_bridge_account_id, account("bridge.testnet"));

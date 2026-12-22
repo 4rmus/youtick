@@ -277,8 +277,33 @@ mod tests {
             card: None,
         };
         original.insert(&id, &ticket);
+        let card_id = super::super::hex_sha256(&[8; 32]);
+        let mut card = Ticket {
+            ticket_id: card_id.clone(),
+            ticket_public_key: public_key([8; 32]),
+            rail: TicketRail::Card,
+            gross_usdc_micro: U128(0),
+            vat_usdc_micro: U128(0),
+            platform_usdc_micro: U128(0),
+            creator_usdc_micro: U128(0),
+            vat_key_version: 0,
+            card: Some(CardTicketData {
+                payment_reference_hmac: "ef".repeat(32),
+                gross_minor: U64(26351),
+                currency: "TRY".into(),
+            }),
+            ..ticket.clone()
+        };
+        original.insert(&card_id, &card);
         let root = to_vec(&original).unwrap();
         let mut current = TicketStore::try_from_slice(&root).unwrap();
+        assert_eq!(current.get(&id).unwrap(), ticket);
+        assert_eq!(current.get(&card_id).unwrap(), card);
+        card.status = TicketStatus::Voided;
+        card.devices.clear();
+        current.insert(&card_id, &card);
+        let mut current = TicketStore::try_from_slice(&root).unwrap();
+        assert_eq!(current.get(&card_id).unwrap(), card);
         assert_eq!(current.get(&id).unwrap(), ticket);
         let before = near_sdk::env::storage_usage();
         ticket.status = TicketStatus::WatchedInEscrow;

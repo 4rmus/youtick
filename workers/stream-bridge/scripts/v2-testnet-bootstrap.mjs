@@ -375,7 +375,7 @@ async function postcheck(ctx, t, rpc) {
             view(a.account_id, 'get_publications_count'),
         ]);
         check(publications === 0, 'market_not_empty');
-        check(governance.state_version === 3 && governance.bridge_rotation_proposed_at_ms === null
+        check(governance.state_version === 4 && governance.bridge_rotation_proposed_at_ms === null
             && quoteVersion === p.market.quote_key_version && reserve.reserve_covered === true
             && reserve.operational_reserve_yocto === p.market.operational_reserve_yocto, 'market_versions_and_reserve');
         check(governance.admin_account_id === p.roles.admin && governance.guardian_account_id === p.roles.guardian

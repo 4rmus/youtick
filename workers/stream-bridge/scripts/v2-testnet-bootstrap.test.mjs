@@ -117,7 +117,7 @@ function fixture(mode = 'normal') {
         assert.equal(params.request_type, 'call_function');
         const c = state.init.config;
         const views = c ? {
-            get_governance_state: { state_version: 3, admin_account_id: c.admin_account_id, guardian_account_id: c.guardian_account_id,
+            get_governance_state: { state_version: 4, admin_account_id: c.admin_account_id, guardian_account_id: c.guardian_account_id,
                 active_bridge_account_id: c.bridge_account_id, pending_bridge_account_id: null, bridge_frozen: false, new_purchases_paused: false,
                 bridge_rotation_proposed_at_ms: null },
             get_tax_account_id: c.tax_account_id, get_vat_public_key: c.vat_public_key, get_payment_operator_id: c.payment_operator_id,

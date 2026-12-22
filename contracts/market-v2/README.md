@@ -70,8 +70,9 @@ the device list and retains the sale and its reference for reconciliation.
 
 The reader recognizes original values by the leading Borsh length of the 64-byte
 ID. Only writes convert them. The map root and prefix stay identical. After any
-packed write, every subsequent version (including a rollback build) must support
-this decoder. An older binary cannot read packed tickets.
+packed write, every subsequent version must support this decoder. Migration
+advances state version 3 to 4 before reopening, so a version 3 binary cannot
+pass its migration check. Recover with a reviewed version 4 compatible build.
 
 Local near-sdk tests with a 39-byte publication ID, a 64-byte creator ID and one
 device measured 543 bytes per card sale including the reference index, down from
