@@ -36,6 +36,7 @@ import { rateLimitResponse } from './request-limits';
 import { streamHealthBlock } from './admission';
 import { runScheduledRelease } from './operator-outbox';
 import {
+    forwardVoidedWatchArchive,
     closedQueueStatus,
     forwardAdmissionReopen,
     forwardAdmissionStatus,
@@ -206,6 +207,12 @@ const bridgeWorker = {
                 return json({ error: 'runtime_not_configured' }, 503);
             }
             return forwardAdmissionReopen(request, env);
+        }
+
+        if (request.method === 'POST' && url.pathname === '/v1/operations/archive-voided-watch'
+            && env.VIDEO_ENVIRONMENT === 'v2-testnet' && env.NEAR_NETWORK === 'testnet'
+            && env.MEDIA_BRIDGE_ENABLED === 'false' && env.MEDIA_ARCHIVE_VOIDED_WATCH === 'true') {
+            return forwardVoidedWatchArchive(request, env);
         }
 
         if (request.method === 'GET' && url.pathname === '/v1/operations/queue-status' && !request.headers.has('Origin')

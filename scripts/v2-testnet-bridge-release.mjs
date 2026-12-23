@@ -268,8 +268,9 @@ export function bridgeVars({ streamEnabled = false, mode } = {}) {
  * release cron in place of the V1 ones, its own rate-limit namespace, NEAR_RPC_URL moved to secrets and
  * every FIXED_VARS value written into [vars]. Any placeholder left after that is refused.
  */
-export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode, transfer = false } = {}) {
-    const vars = bridgeVars({ streamEnabled, mode });
+export function sanitizeBridgeConfig(source, { d1Id, streamEnabled = false, mode, transfer = false, archiveWatch = false } = {}) {
+    if (archiveWatch && (mode !== 'closed' || transfer || !streamEnabled)) fail('archive_invalid');
+    const vars = { ...bridgeVars({ streamEnabled, mode }), MEDIA_ARCHIVE_VOIDED_WATCH: String(archiveWatch) };
     let section = '';
     let mainSeen = false;
     let namespaceSeen = false;
@@ -646,13 +647,14 @@ export async function smoke(mode, versionId, fetchImpl, { streamEnabled = false,
 export async function deployRelease({
     sha, releaseDir, receiptPath, mode, env = process.env, fetchImpl = fetch,
     sleep = (ms) => new Promise((done) => setTimeout(done, ms)), makeRunner, expected = EXPECTED_KEYS,
-    operatorKeySet = DEFAULT_OPERATOR_KEY_SET, streamEnabled = false, secretPreflight = 'compare', transfer = false, recover = false,
+    operatorKeySet = DEFAULT_OPERATOR_KEY_SET, streamEnabled = false, secretPreflight = 'compare', transfer = false, recover = false, archiveWatch = false,
 }) {
     if (!/^[a-f0-9]{40}$/.test(sha ?? '')) fail('sha_invalid');
     if (!MODES.includes(mode)) fail('mode_invalid');
     operatorKeySetPolicy(operatorKeySet);
     releaseStream(mode, streamEnabled);
     webhookSecretPreflight(secretPreflight);
+    if (archiveWatch && (mode !== 'closed' || transfer || recover || !streamEnabled || secretPreflight !== 'provider')) fail('archive_invalid');
     if (recover && (mode !== 'closed' || transfer || !streamEnabled || secretPreflight !== 'provider')) fail('recovery_invalid');
     if (transfer && (mode !== 'closed' || !streamEnabled || secretPreflight !== 'provider')) fail('transfer_invalid');
     // A disabled deployment must still work during an RPC outage or a frozen operator.
@@ -711,6 +713,21 @@ export async function deployRelease({
         receipt.status = 'DEPLOYED';
         await save();
         receipt.smoke = await retry(() => smoke(mode, event.version_id, fetchImpl, { streamEnabled, recover }), SMOKE_DELAYS_MS, sleep);
+        if (archiveWatch) {
+            const { readBridgeCounts } = await import('./check-v2-testnet-queues.mjs');
+            const counts = await readBridgeCounts(env.MEDIA_OPERATOR_TOKEN, fetchImpl);
+            if (counts.activeUploads || counts.unpublished || counts.invalid || (counts.unconfirmed &&
+                (counts.unconfirmed !== 1 || counts.inspections?.[0] !== 'mark_watched BROADCAST UNKNOWN'))) fail('archive_queue');
+            receipt.watchArchive = 'empty';
+            if (counts.unconfirmed === 1) {
+                const result = await request(fetchImpl, 'https://' + bridgeHost() + '/v1/operations/archive-voided-watch', {
+                    method: 'POST', headers: { Authorization: 'Bearer ' + env.MEDIA_OPERATOR_TOKEN, 'If-Match': event.version_id },
+                });
+                if (result.status !== 200 || result.body?.archived !== true || result.body.version !== event.version_id) fail('archive_unverified');
+                receipt.watchArchive = 'archived';
+                await verifyBridgeQueue();
+            }
+        }
         if (transfer) await retry(verifyBridgeQueue, SMOKE_DELAYS_MS, sleep);
         receipt.status = 'PASS';
         await save();
@@ -732,7 +749,7 @@ async function main(argv) {
         await stat(join(outdir, 'index.js'));
         const source = await readFile(join(BRIDGE.dir, 'wrangler.toml'), 'utf8');
         const streamEnabled = streamFlag(process.env.MEDIA_PROVIDER_STREAM_ENABLED || 'false');
-        await writeFile(join(outdir, 'wrangler.toml'), sanitizeBridgeConfig(source, { d1Id: process.env.READ_MODEL_D1_ID, streamEnabled, mode: process.env.RELEASE_MODE, transfer: process.env.BRIDGE_OPERATION === 'transfer' }), { flag: 'wx', mode: 0o644 });
+        await writeFile(join(outdir, 'wrangler.toml'), sanitizeBridgeConfig(source, { d1Id: process.env.READ_MODEL_D1_ID, streamEnabled, mode: process.env.RELEASE_MODE, transfer: process.env.BRIDGE_OPERATION === 'transfer', archiveWatch: process.env.BRIDGE_OPERATION === 'archive-voided-watch' }), { flag: 'wx', mode: 0o644 });
         return;
     }
     if (command === 'check' && args.length === 3) {
@@ -755,12 +772,13 @@ async function main(argv) {
         const receipt = await deployRelease({
             sha, releaseDir: resolve(releaseDir), receiptPath, mode, operatorKeySet, streamEnabled, secretPreflight,
             transfer: process.env.BRIDGE_OPERATION === 'transfer', recover: process.env.BRIDGE_OPERATION === 'recover-publication',
+            archiveWatch: process.env.BRIDGE_OPERATION === 'archive-voided-watch',
         });
         const summary = {
             status: receipt.status, worker: receipt.worker, version_id: receipt.version_id,
             operatorKeySetPolicy: receipt.operatorKeySetPolicy, operatorKeySet: receipt.operatorKeySet,
             streamEnabled: receipt.streamEnabled, streamWebhookSecretPreflight: receipt.streamWebhookSecretPreflight,
-            streamWebhook: receipt.streamWebhook, transfer: receipt.transfer, recover: receipt.recover,
+            streamWebhook: receipt.streamWebhook, transfer: receipt.transfer, recover: receipt.recover, watchArchive: receipt.watchArchive,
         };
         console.log(JSON.stringify(summary));
         if (process.env.GITHUB_STEP_SUMMARY) {

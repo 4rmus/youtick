@@ -73,6 +73,7 @@ import {
     sameOutbox,
     parseMarkWatchedInput,
     processMarkWatchedOutbox,
+    archiveVoidedWatch,
     checkPendingWatches,
     parseReleaseExpiredInput,
     processReleaseExpiredOutbox,
@@ -270,6 +271,12 @@ export class StreamControl {
             }
             if (request.method === 'GET' && url.pathname === '/internal/admission/status') {
                 return await readAdmissionStatus(this.state, this.env);
+            }
+            if (request.method === 'POST' && url.pathname === '/internal/archive-voided-watch') {
+                const run = this.operatorTail.then(() => archiveVoidedWatch(this.state, this.env,
+                    '9212c3a7ef7802310eb7b024b2c3a15cc51c5df2e7c0026f0b0f46f9b3a272d0'));
+                this.operatorTail = run.then(() => undefined, () => undefined);
+                return await run;
             }
             if (request.method === 'GET' && url.pathname === '/internal/operator-outbox/status') {
                 const inspect = url.search === '?inspect' && this.env.VIDEO_ENVIRONMENT === 'v2-testnet'

@@ -18,10 +18,10 @@ on:
         required: true
         type: string
       operation:
-        description: Retire the closed predecessor separately before the first Stream deployment
+        description: Deploy or select a separately approved, closed testnet operation
         type: choice
         default: deploy
-        options: [deploy, retire-predecessor, transfer, recover-publication]
+        options: [deploy, retire-predecessor, transfer, recover-publication, archive-voided-watch]
       mode:
         description: Keep closed, allow localhost for acceptance or add preview.youtick.net in preview mode
         type: choice
@@ -101,6 +101,9 @@ jobs:
           if [[ "$BRIDGE_OPERATION" == retire-predecessor ]]; then
             [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == false && "$SECRET_PREFLIGHT" == compare ]]
             [[ "$CONFIRMATION" == RETIRE_V2_TESTNET_PREDECESSOR_9bfe60b3-4063-4c61-a0b4-dc696268c245 ]]
+          elif [[ "$BRIDGE_OPERATION" == archive-voided-watch ]]; then
+            [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == true && "$SECRET_PREFLIGHT" == provider ]]
+            [[ "$CONFIRMATION" == ARCHIVE_VOIDED_WATCH_9212c3a7 ]]
           elif [[ "$BRIDGE_OPERATION" == recover-publication ]]; then
             [[ "$RELEASE_MODE" == closed && "$STREAM_ENABLED" == true && "$SECRET_PREFLIGHT" == provider ]]
             [[ "$CONFIRMATION" == RECOVER_STREAM_PUBLICATION_e71476e7 ]]
@@ -186,6 +189,8 @@ jobs:
             worker: BRIDGE.worker, account: 'media', host: bridgeHost(), operator_key_set: process.env.OPERATOR_KEY_SET,
             stream_enabled: streamEnabled, stream_webhook_url: streamWebhookUrl(),
             stream_webhook_secret_preflight: webhookSecretPreflight(process.env.STREAM_WEBHOOK_SECRET_PREFLIGHT),
+            ...(process.env.BRIDGE_OPERATION === 'archive-voided-watch' ? {
+              effects: 'Closed only. Preserve the pinned December 23 voided watch in operator storage. No chain submission or payment change.' } : {}),
             ...(process.env.BRIDGE_OPERATION === 'recover-publication' ? {
               effects: 'Retry only the pinned Stream publication from its stored signed transaction. No new signing. Public routes stay closed.' } : {}),
             flags: releaseVars(process.env.RELEASE_MODE, process.env.BRIDGE_OPERATION === 'recover-publication'), vars: bridgeVars({ streamEnabled, mode: process.env.RELEASE_MODE }),
@@ -269,7 +274,7 @@ jobs:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: node scripts/v2-testnet-bridge-retirement.mjs
       - name: Preflight keys on chain, deploy the Bridge and smoke it
-        if: inputs.operation == 'deploy' || inputs.operation == 'transfer' || inputs.operation == 'recover-publication'
+        if: inputs.operation == 'deploy' || inputs.operation == 'transfer' || inputs.operation == 'recover-publication' || inputs.operation == 'archive-voided-watch'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}

@@ -48,6 +48,7 @@ import {
 } from './config';
 import { operatorObjectName } from './object-names';
 import {
+    nearPlaybackView,
     nearRpcRaw,
     BroadcastThrottled,
     rpcReadBudget,
@@ -261,6 +262,60 @@ function currentWatch(record: OperatorRecord, env: Env): boolean {
     return !!check && check.network === env.NEAR_NETWORK && check.market === env.MARKET_CONTRACT_ID
         && Number.isSafeInteger(check.attempts) && check.attempts >= 0 && Number.isSafeInteger(check.nextAtMs)
         && typeof record.txHash === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(record.txHash);
+}
+
+// One closed testnet incident. The caller pins the action digest, never a client-supplied ticket.
+export async function archiveVoidedWatch(state: DurableObjectState, env: Env, target: string) {
+    const conflict = () => { throw new Error('outbox_conflict'); };
+    const archive = 'operator:archived-watch:261223';
+    if (!isMarketV2(env) || env.MEDIA_ARCHIVE_VOIDED_WATCH !== 'true' || env.VIDEO_ENVIRONMENT !== 'v2-testnet'
+        || env.NEAR_NETWORK !== 'testnet' || env.NEAR_OPERATOR_KEY_EPOCH !== '2' || !validOperatorConfig(env)
+        || env.MARKET_CONTRACT_ID !== 'v2-market-261215.youtick-dev-v3.testnet'
+        || env.NEAR_OPERATOR_ACCOUNT_ID !== 'v2-bridge-261215.youtick-dev-v3.testnet'
+        || env.MEDIA_BRIDGE_ENABLED !== 'false' || env.MEDIA_PROVIDER_MUTATIONS_ENABLED !== 'false'
+        || env.MEDIA_OPERATOR_MUTATIONS_ENABLED !== 'false' || env.MEDIA_PUBLICATION_RECOVERY_SHA256
+        || env.MEDIA_PROVIDER_STREAM_ENABLED !== 'true') throw new Error('operator_unauthorized');
+
+    const pending = (records: Map<string, OperatorRecord>) => {
+        if (records.size >= DURABLE_OBJECT_MAX_PERSISTENT_RECORDS) conflict();
+        const entries = [...records].filter(([key, record]) =>
+            !validOperatorOutboxRecord(key, record) || record.state !== 'CONFIRMED');
+        if (entries.length !== 1) conflict();
+        return entries[0];
+    };
+    const options = { prefix: 'outbox:', limit: DURABLE_OBJECT_MAX_PERSISTENT_RECORDS };
+    const [key, original] = pending(await state.storage.list<OperatorRecord>(options));
+    if (!validOperatorOutboxRecord(key, original) || original.state !== 'BROADCAST' || original.method !== 'mark_watched'
+        || !currentWatch(original, env) || original.watchCheck?.throttle || original.payloadSha256 !== target
+        || !original.signedTxBase64 || !original.nonce || !original.blockHash
+        || original.createdAtMs < Date.parse('2026-12-23T18:31:00Z') || original.createdAtMs >= Date.parse('2026-12-23T18:32:00Z')) conflict();
+    const ticket_id = original.idempotencyKey.slice(0, 64);
+    if (await sha256Hex(canonicalJson({ ticket_id })) !== target) conflict();
+    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const publicKey = await signer.getPublicKey();
+    await verifySignedAction(env, original, publicKey, 'mark_watched', { ticket_id }, MARK_WATCHED_GAS);
+    const read = rpcReadBudget();
+    const access = await read(() => readOperatorAccessKey(env, publicKey.toString()));
+    if (access.nonce !== 282290660000017n || BigInt(original.nonce!) <= access.nonce) conflict();
+    // A void is terminal in Market V2. Never infer the original transaction outcome from a missing receipt.
+    const result = await read(() => nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id }));
+    const ticket = requireObject(result.value, 'outbox_conflict');
+    const card = requireObject(ticket.card, 'outbox_conflict');
+    if (ticket.ticket_id !== ticket_id || ticket.publication_id !== 'lp-f2773d8d-09a9-4bb8-8da3-eff1d2a4810a'
+        || ticket.rail !== 'card' || ticket.status !== 'voided' || ticket.device_epoch !== 1
+        || !Array.isArray(ticket.devices) || ticket.devices.length || card.currency !== 'USD' || card.gross_minor !== '500') conflict();
+    await state.storage.transaction(async txn => {
+        const [currentKey, current] = pending(await txn.list<OperatorRecord>(options));
+        if (key !== currentKey || canonicalJson(current) !== canonicalJson(original)
+            || await txn.get(archive) !== undefined || await txn.get(OPERATOR_ARCHIVE_SCAN_KEY) !== undefined) conflict();
+        await txn.put(archive, { original, status: 'voided', blockHash: result.blockHash, devices: 0,
+            accessBlockHash: access.blockHash, finalNonce: String(access.nonce), archivedAtMs: Date.now() });
+        if (!await txn.delete(key)) conflict();
+    });
+    const proof = await state.storage.get<{ original: OperatorRecord; blockHash: string }>(archive);
+    if (!proof || proof.blockHash !== result.blockHash || canonicalJson(proof.original) !== canonicalJson(original)
+        || await state.storage.get(key) !== undefined) conflict();
+    return json({ archived: true, version: env.CF_VERSION_METADATA.id }, 200);
 }
 
 // Later plays skip the operator. Recheck late first plays without signing or sending anything.

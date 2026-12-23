@@ -19,12 +19,12 @@ function createState() {
     const list = async (options?: { prefix?: string }) => new Map(
         [...values.entries()].filter(([key]) => !options?.prefix || key.startsWith(options.prefix)),
     );
+    const remove = async (key: string) => values.delete(key);
     const storage = {
-        get, put, list,
-        delete: async (key: string) => Number(values.delete(key)),
+        get, put, list, delete: remove,
         setAlarm: vi.fn(async (_at: number) => undefined),
-        transaction: async <T>(callback: (transaction: { get: typeof get; put: typeof put; list: typeof list }) => Promise<T>) => {
-            const run = tail.then(() => callback({ get, put, list }));
+        transaction: async <T>(callback: (transaction: { get: typeof get; put: typeof put; list: typeof list; delete: typeof remove }) => Promise<T>) => {
+            const run = tail.then(() => callback({ get, put, list, delete: remove }));
             tail = run.then(() => undefined, () => undefined);
             return run;
         },
@@ -342,6 +342,61 @@ describe('mark_watched operator outbox (V2 Market)', () => {
             }
             expect(calls.length).toBe(['recover', 'repeat', 'crash'].includes(outcome) ? 2 : 1);
             expect(new Set(calls).size).toBe(1);
+        });
+
+    it.each(['one', 'live', 'wrong', 'active', 'linked', 'unknown', 'other', 'tampered', 'changed', 'duplicate'] as const)(
+        'archives only the pinned, permanently voided testnet watch: %s', async outcome => {
+            const { archiveVoidedWatch } = await import('./operator-outbox');
+            const state = createState();
+            const env = createEnv({ VIDEO_ENVIRONMENT: 'v2-testnet', NEAR_OPERATOR_KEY_EPOCH: '2',
+                MARKET_CONTRACT_ID: 'v2-market-261215.youtick-dev-v3.testnet',
+                NEAR_OPERATOR_ACCOUNT_ID: 'v2-bridge-261215.youtick-dev-v3.testnet' });
+            const key = 'outbox:' + TICKET_ID + ':mark-watched';
+            const start = Date.parse('2026-12-23T18:31:09Z');
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+            const methods: string[] = [];
+            vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+                const { method, params } = JSON.parse(String(init.body));
+                methods.push(method);
+                if (method === 'send_tx') return new Response(null, { status: 429 });
+                if (params.request_type === 'view_access_key') return Response.json({ result: {
+                    nonce: 282290660000017, block_hash: BLOCK_HASH, permission: { FunctionCall: {
+                        allowance: '1', receiver_id: env.MARKET_CONTRACT_ID, method_names: V2_METHODS,
+                    } },
+                } });
+                if (outcome === 'changed' && env.MEDIA_BRIDGE_ENABLED === 'false') {
+                    state.values.set(key, { ...state.values.get(key) as object, createdAtMs: 1 });
+                }
+                if (outcome === 'unknown' && env.MEDIA_BRIDGE_ENABLED === 'false') return new Response(null, { status: 403 });
+                const ticket = { ticket_id: TICKET_ID, rail: 'card', status: env.MEDIA_BRIDGE_ENABLED === 'true' || outcome === 'active'
+                    ? 'purchased' : 'voided', devices: outcome === 'linked' ? [{}] : [], device_epoch: 1,
+                    publication_id: 'lp-f2773d8d-09a9-4bb8-8da3-eff1d2a4810a', card: { currency: 'USD', gross_minor: '500' } };
+                return Response.json({ result: { block_hash: BLOCK_HASH, result: [...Buffer.from(JSON.stringify(ticket))] } });
+            });
+            await new StreamControl(state.state, env).fetch(await markWatchedRequest());
+            const original = structuredClone(state.values.get(key)) as { payloadSha256: string };
+            expect(original).toMatchObject({ state: 'BROADCAST' });
+            const target = outcome === 'wrong' ? '0'.repeat(64) : original.payloadSha256;
+            Object.assign(env, { MEDIA_BRIDGE_ENABLED: outcome === 'live' ? 'true' : 'false',
+                MEDIA_OPERATOR_MUTATIONS_ENABLED: 'false', MEDIA_PROVIDER_MUTATIONS_ENABLED: 'false',
+                MEDIA_ARCHIVE_VOIDED_WATCH: 'true', MEDIA_PROVIDER_STREAM_ENABLED: 'true' });
+            if (outcome === 'other') state.values.set('outbox:another', original);
+            if (outcome === 'tampered') state.values.set(key, { ...original, nonce: '111' });
+            if (outcome === 'duplicate') state.values.set('operator:archived-watch:261223', {});
+            clock.mockReturnValue(start + 7_200_000);
+            methods.length = 0;
+            const archive = () => archiveVoidedWatch(state.state, env, target);
+            if (outcome === 'one') {
+                expect((await archive()).status).toBe(200);
+                expect(state.values.has(key)).toBe(false);
+                expect(state.values.get('operator:archived-watch:261223')).toMatchObject({ original, status: 'voided' });
+                await expect(archive()).rejects.toThrow();
+            } else {
+                await expect(archive()).rejects.toThrow();
+                expect(state.values.has(key)).toBe(true);
+                if (outcome !== 'duplicate') expect(state.values.has('operator:archived-watch:261223')).toBe(false);
+            }
+            expect(methods.every(method => method === 'query')).toBe(true);
         });
 
     it('recovers a throttled access key read and avoids duplicate pre-send ticket reads', async () => {
