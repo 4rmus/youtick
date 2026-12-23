@@ -2,13 +2,33 @@
 
 ## YouTick films
 
-The owner supplied the 45-second films `YouTick-Its-Showtime-EN-16x9-v2.mp4` and
-`YouTick-Sen-Neredeysen-Muse-16x9.mp4`. The corresponding files in `public/brand/landing` are
-`showtime-en.mp4` and `showtime-tr.mp4` (1080p H.264 with the original AAC audio, fast start).
-Each matching `.vtt` contains the subtitle track from that master. The screenings depicted are illustrative.
+The owner supplied the 45-second masters `YouTick-Its-Showtime-EN-16x9-v2.mp4` and
+`YouTick-Sen-Neredeysen-Muse-16x9.mp4`. The web edits in `public/brand/landing` are
+`showtime-en.mp4` (50 s) and `showtime-tr.mp4` (51 s), both 1080p H.264 with stereo AAC and fast start.
+
+Both edits use three silent 1080p clips generated with Seedance 2.6 on Higgsfield from
+the supplied footage and an approved storyboard created with OpenAI ImageGen. The railway
+sequence opens the trailer and resumes after the ticket purchase.
+The new concert angles frame the original wide shot. The third clip shows the concert on
+a passenger's tablet and the couple holding hands at home.
+
+The screenings, concert upload, poster, social post and messages between Derya and Emre
+are illustrative.
+
+The narration was isolated from the two supplied mixes, then retimed phrase by phrase with
+pitch preservation. Both edits use the same original instrumental generated with OpenAI Sound
+for YouTick (trumpet, bass drum and piano). The score runs continuously under the narration,
+with a small tempo adjustment for the shorter English cut. The WebVTT cues follow the new
+voice timings and retain the original text. The web player loads these captions separately
+so each MP4 contains only the picture and audio.
+
+The silver treatment applies to the interface graphics and end cards. The phone and laptop
+screens use tracked masks to keep the film in color as the camera moves.
+Keep the playback element free of page-level photo filters.
 
 The silent `hero.mp4` loop uses the concert shot at 8.50–12.375 s from the English master, scaled to
-1280×720 with a half-second crossfade. `hero-poster.jpg` is the first frame of that loop.
+1280×720 with a half-second crossfade. Only the decorative loop has reduced saturation and
+brightness. `hero-poster.jpg` is its first frame and is also used for link previews.
 
 ## Supporting photography
 

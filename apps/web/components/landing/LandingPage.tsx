@@ -35,6 +35,9 @@ type Props = {
 
 const WORK_PHOTOS: Record<LandingWorkKind, StaticImageData> = { film: filmPhoto, documentary: documentaryPhoto, concert: concertPhoto };
 
+// Keep the silver palette local to the two homepages and the photo treatment off the film player.
+const palette = '[--background:#070707] [--foreground:#f7f7f5] [--muted-foreground:#c5c5c3] [--ring:#c4c5c4] [--primary:var(--foreground)] [--primary-foreground:var(--background)] [--accent:#242424]';
+const photo = 'w-full object-cover saturate-[0.18] contrast-110 brightness-[0.91]';
 const eyebrow = 'mb-4 text-sm font-medium uppercase tracking-[0.14em] text-zinc-400';
 const primary = buttonVariants({ size: 'lg' });
 const footerLink = cn('inline-flex min-h-11 items-center text-[15px] text-zinc-300 hover:text-white', focus);
@@ -46,7 +49,7 @@ function HowItWorks({ copy }: { copy: LandingCopy['steps'] }) {
             <ol className="mt-6 grid gap-5 md:grid-cols-3">
                 {copy.items.map((step, index) => (
                     <li key={step.title} className="flex gap-4 border-t border-white/20 pt-5 md:block lg:flex lg:gap-5">
-                        <span aria-hidden="true" className="text-xl font-medium tabular-nums text-spotlight">0{index + 1}</span>
+                        <span aria-hidden="true" className="text-xl font-medium tabular-nums text-muted-foreground">0{index + 1}</span>
                         <div>
                             <h3 className="text-xl font-semibold tracking-tight text-white md:max-lg:mt-2">{step.title}</h3>
                             <p className="mt-2 text-pretty text-base leading-relaxed text-zinc-300">{step.text}</p>
@@ -74,7 +77,7 @@ function Works({ copy }: { copy: LandingCopy['works'] }) {
                                     src={WORK_PHOTOS[item.kind]}
                                     alt={item.alt}
                                     sizes="(min-width: 768px) 33vw, 100vw"
-                                    className="aspect-[16/10] w-full object-cover md:aspect-[4/3]"
+                                    className={cn(photo, 'aspect-[16/10] md:aspect-[4/3]')}
                                 />
                             </div>
                             <h3 className="mt-5 text-2xl font-semibold tracking-[-0.02em] text-white">{item.title}</h3>
@@ -152,7 +155,7 @@ function ViewerSection({ block, action }: { block: AudienceBlock; action: { labe
         <section id="viewers" className="border-t border-white/10 bg-background">
             <div className={cn(wrap, 'grid items-center gap-10 py-20 lg:grid-cols-2 lg:gap-16 lg:py-28')}>
                 <div className="overflow-hidden rounded-2xl bg-zinc-900">
-                    <Image src={homePhoto} alt={block.alt} sizes="(min-width: 1024px) 50vw, 100vw" className="aspect-[4/3] w-full object-cover lg:aspect-[5/6]" />
+                    <Image src={homePhoto} alt={block.alt} sizes="(min-width: 1024px) 50vw, 100vw" className={cn(photo, 'aspect-[4/3] lg:aspect-[5/6]')} />
                 </div>
                 <div>
                     <p className={eyebrow}>{block.eyebrow}</p>
@@ -174,7 +177,7 @@ function ArtistSection({ block, action }: { block: AudienceBlock; action: { labe
                 <div className="relative">
                     <div className="relative overflow-hidden rounded-2xl bg-zinc-900">
                         {/* Weighted left so the editor, not the monitor, holds the crop. */}
-                        <Image src={artistPhoto} alt={block.alt} sizes="(min-width: 1280px) 1184px, 100vw" className="aspect-[4/3] w-full object-cover object-[22%_40%] sm:aspect-[16/9] lg:aspect-[21/9]" />
+                        <Image src={artistPhoto} alt={block.alt} sizes="(min-width: 1280px) 1184px, 100vw" className={cn(photo, 'aspect-[4/3] object-[22%_40%] sm:aspect-[16/9] lg:aspect-[21/9]')} />
                         <div aria-hidden="true" className="absolute inset-0 hidden bg-[linear-gradient(180deg,transparent_15%,rgba(0,0,0,0.9)_100%)] sm:block" />
                     </div>
                     <div className="mt-8 sm:absolute sm:inset-x-0 sm:bottom-0 sm:mt-0 sm:p-10 lg:p-12">
@@ -218,7 +221,7 @@ function LandingFooter({ copy, locale }: { copy: LandingCopy; locale: LandingLoc
                 </div>
                 <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-6 text-sm">
                     <p className="inline-flex items-center gap-2.5 rounded-full border border-white/15 px-4 py-2 leading-none text-zinc-300">
-                        <span aria-hidden="true" className="size-2 rounded-full bg-link" />{copy.hero.badge}
+                        <span aria-hidden="true" className="size-2 rounded-full bg-muted-foreground" />{copy.hero.badge}
                     </p>
                     <Link href={landingHomeHref(other)} hrefLang={other} lang={other} className={footerLink}>{copy.nav.language.label}</Link>
                 </div>
@@ -233,7 +236,7 @@ export function LandingPage({ locale, stage = LAUNCH_STAGE, programme = OPENING_
     const programmeLink = heroProgrammeLink(copy, openingProgrammeMode(programme));
 
     return (
-        <div lang={locale} dir="ltr" className="bg-background text-foreground">
+        <div lang={locale} dir="ltr" className={cn(palette, 'bg-background text-foreground')}>
             <LandingHero locale={locale} copy={copy.hero} ctas={ctas} programmeLink={programmeLink} />
             <HowItWorks copy={copy.steps} />
             <Works copy={copy.works} />

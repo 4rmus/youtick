@@ -67,7 +67,7 @@ export function HeroVideo({ labels, suspended }: { labels: { pause: string; play
                 poster={poster.src}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
-                className="absolute inset-x-0 top-0 h-[clamp(16rem,72vw,26rem)] w-full object-cover object-[30%_top] max-sm:mask-b-from-47% max-sm:mask-b-to-83% sm:left-[39%] sm:h-full sm:w-[61%] sm:object-[10%_top]"
+                className="absolute right-0 top-0 h-[58vw] w-full object-cover object-[40%_top] max-sm:mask-b-from-41% max-sm:mask-b-to-86% sm:h-full sm:w-[62%] sm:object-[7%_30%]"
             >
                 {allowed && <source src={HERO_VIDEO_SRC} type="video/mp4" />}
             </video>
