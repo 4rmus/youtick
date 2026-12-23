@@ -69,12 +69,15 @@ async function v3(options: {
         network: 'testnet', contract_id: CONTRACT_ID, ticket_id: TICKET_ID, session_public_key: session,
         origin: ORIGIN, device_nonce: '0123456789abcdef0123456789abcdef', expires_at_ms: String(Date.now() + 60_000),
     };
-    const signature = base64(device.sign(new TextEncoder().encode(canonicalPlaybackV3Message(request))).signature);
-    const call = () => handler.fetch(new Request('https://bridge.test/v3/playback-tokens', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: ORIGIN },
-        body: JSON.stringify({ request, signature }),
-    }), env);
-    return { call, markWatched, backend, views, env };
+    const call = (nonce = request.device_nonce) => {
+        const fresh = { ...request, device_nonce: nonce };
+        const signature = base64(device.sign(new TextEncoder().encode(canonicalPlaybackV3Message(fresh))).signature);
+        return handler.fetch(new Request('https://bridge.test/v3/playback-tokens', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Origin: ORIGIN },
+            body: JSON.stringify({ request: fresh, signature }),
+        }), env);
+    };
+    return { call, markWatched, backend, views, env, session };
 }
 
 describe('/v3/playback-tokens on a Stream publication', () => {
@@ -102,6 +105,52 @@ describe('/v3/playback-tokens on a Stream publication', () => {
         expect(run.backend.calls.filter((call) => call.url === `${API}/${V.UID}`)).toHaveLength(1);
         expect(run.backend.calls.some((call) => call.url.includes('livepeer'))).toBe(false);
     });
+
+    it('recovers a rate-limited first play through the operator and rechecks the ticket before issuing access', async () => {
+        const { backend, call, env, session } = await v3();
+        const control = new StreamControl(createState().state, env);
+        env.STREAM_CONTROL = controlNamespace({ operator: request => control.fetch(request) }).namespace;
+        const original = backend.state.rpc!;
+        const sends: string[] = [];
+        let status = 'purchased';
+        const hits: number[] = [];
+        backend.state.rpc = body => {
+            if (body.method === 'send_tx') sends.push(String(body.params.signed_tx_base64));
+            const now = Date.now();
+            hits.push(now);
+            // A synthetic per-second limit shared by the final reads and the transaction.
+            if (hits.filter(at => now - at < 1000).length > 4) return new Response(null, { status: 429 });
+            if (body.method === 'tx') return Response.json({ error: { cause: { name: 'UNKNOWN_TRANSACTION' } } });
+            if (body.method === 'send_tx') {
+                status = 'watched';
+                return Response.json({ result: { status: { SuccessValue: '' } } });
+            }
+            if (body.params.request_type === 'view_access_key') {
+                return Response.json({ result: { nonce: 5, block_hash: '1'.repeat(32), permission: { FunctionCall: {
+                    allowance: '5000000', receiver_id: CONTRACT_ID,
+                    method_names: ['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired'],
+                } } } });
+            }
+            if (body.params.method_name === 'get_ticket') return rpcValue({
+                ticket_id: TICKET_ID, publication_id: 'job-001', status, device_epoch: 0,
+                devices: [{ session_public_key: session, expires_at_ms: String(Date.now() + 86_400_000) }],
+            });
+            return original(body);
+        };
+        const first = await call();
+        expect(first.status).toBe(503);
+        expect(await first.json()).toEqual({ error: 'playback_pending' });
+        expect(sends).toHaveLength(1);
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        const retry = await call('b'.repeat(32));
+        expect(retry.status).toBe(200);
+        expect(status).toBe('watched');
+        expect(sends.length).toBe(2);
+        expect(new Set(sends).size).toBe(1);
+        status = 'voided';
+        expect((await call('c'.repeat(32))).status).toBe(403);
+        expect(sends.length).toBe(2);
+    }, 15_000);
 
     it('finalizes mark_watched before the first Stream token', async () => {
         const run = await v3({ status: 'purchased' });

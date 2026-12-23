@@ -744,6 +744,21 @@ Treat unavailable data, an uninitialized catalog or an incomplete scan as unknow
 These checks cover recorded work. They cannot account for undelivered provider callbacks.
 Preserve the original records and reconcile any findings before changing permissions.
 
+### Voided watch from December 23
+
+The closed Bridge operation `archive-voided-watch` is limited to the one December 23
+watch whose payload digest starts with `9212c3a7`. Use it only with specific approval
+on the reviewed main SHA, Stream enabled, provider preflight and confirmation
+`ARCHIVE_VOIDED_WATCH_9212c3a7`. It leaves mutations and public access closed.
+The protected deploy first checks the existing queue. An empty queue needs no write.
+Only a sole unconfirmed watch matching the pinned minute, signed action, operator
+permission, unused nonce, final voided card ticket and empty device list can move.
+The operator atomically retains the original record with the final evidence. It
+does not classify the missing receipt as a successful transaction or send it again.
+
+Require the closed receipt, then the regular six-zero queue check. On an uncertain
+result, stop and reconcile before retrying. Normal deployments disable this route.
+
 ### Four Bridge broadcasts from December 17
 
 The [incident check](https://github.com/4rmus/youtick/actions/runs/50030009519)

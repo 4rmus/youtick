@@ -1337,6 +1337,29 @@ describe('closed testnet queue check', () => {
         expect(state.alarms).toEqual([]);
     });
 
+    it('isolates the version-bound watch archive from normal operations and browser requests', async () => {
+        const calls = vi.fn(async () => Response.json({ archived: true }));
+        const env = createEnv({ VIDEO_ENVIRONMENT: 'v2-testnet', NEAR_OPERATOR_KEY_EPOCH: '2', NEAR_OPERATOR_ACCOUNT_ID: OPERATOR_ID,
+            NEAR_OPERATOR_PRIVATE_KEY: OPERATOR_PRIVATE_KEY, MEDIA_OPERATOR_ID: OPERATOR_ID, MEDIA_OPERATOR_TOKEN: OPERATOR_TOKEN,
+            STREAM_CONTROL: { idFromName: () => 'operator', get: () => ({ fetch: calls }) } as unknown as DurableObjectNamespace });
+        const archive = (extra = {}, method = 'POST') => handler.fetch(
+            new Request('https://bridge.test/v1/operations/archive-voided-watch', {
+                method, headers: { Authorization: 'Bearer ' + OPERATOR_TOKEN, 'If-Match': 'worker-version-test', ...extra },
+            }), env);
+        expect((await archive()).status).toBe(404);
+        env.MEDIA_ARCHIVE_VOIDED_WATCH = 'true';
+        expect((await archive({ Authorization: 'Bearer invalid' })).status).toBe(403);
+        expect((await archive({ 'If-Match': 'other' })).status).toBe(400);
+        expect((await archive({ Origin: ORIGIN })).status).toBe(400);
+        expect((await archive({}, 'GET')).status).toBe(404);
+        env.MEDIA_BRIDGE_ENABLED = 'true';
+        expect((await archive()).status).toBe(404);
+        env.MEDIA_BRIDGE_ENABLED = 'false';
+        expect(calls).not.toHaveBeenCalled();
+        expect((await archive()).status).toBe(200);
+        expect(calls).toHaveBeenCalledOnce();
+    });
+
     it('refuses to count a missing or unrelated operator store as an empty transferred queue', async () => {
         const state = createState();
         const control = new StreamControl(state.state, createEnv({

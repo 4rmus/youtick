@@ -104,6 +104,7 @@ function TicketLibrary() {
     const { config, session, view, pendingGates, unlockGate, signOut, deviceRemoved } = useNearAuthV2();
     const [device, setDevice] = useState<DeviceKey | null>(null);
     const [deviceError, setDeviceError] = useState(false);
+    const [playerActive, setPlayerActive] = useState(false);
     const [open, setOpen] = useState<string | null>(null);
     const renewal = useRef<AbortController | null>(null);
     useEffect(() => () => renewal.current?.abort(), []);
@@ -138,6 +139,8 @@ function TicketLibrary() {
         },
         enabled: signedIn,
         staleTime: 30_000,
+        // Returning to an open player checks its ticket below, not the entire recovery gap.
+        refetchOnWindowFocus: !open, refetchOnReconnect: !open,
         // The CKD key must not leave memory through the query cache's persistence or devtools.
         gcTime: 0,
     });
@@ -148,7 +151,7 @@ function TicketLibrary() {
     const retryAfter = useRef(0);
     useEffect(() => {
         const library = tickets.data;
-        if (!signedIn || !library || readLimited) return;
+        if (!signedIn || !library || readLimited || tickets.isFetching) return;
         const candidates = library.tickets.filter(({ ticket }) =>
             playableStatus(ticket.status) || (ticket.status === 'refunded' && ticket.devices.length > 0));
         if (!candidates.length) return;
@@ -160,6 +163,7 @@ function TicketLibrary() {
         let stopped = false;
         async function refresh(checkOthers = false) {
             if (busy || stopped || Date.now() < retryAfter.current || (!playing && document.hidden)) return;
+            retryAfter.current = 0;
             const entry = playing && (!checkOthers || !others.length) ? playing : others[index++ % others.length];
             const previous = entry.ticket;
             busy = true;
@@ -187,10 +191,14 @@ function TicketLibrary() {
                 busy = false;
             }
         }
-        if (playing) void refresh();
         refreshPlayer.current = refresh;
-        // Share the proxy's 60 reads/minute with initial discovery and other tabs.
-        const timer = setInterval(() => void refresh(++ticks % 4 === 0), playing ? 2500 : 4000);
+        // Two browsers share 60 reads/minute. A library scan alone costs at least 20.
+        // Check a playing video promptly. An idle or failed player needs only a slow check.
+        let polls = 0;
+        const timer = setInterval(() => {
+            if (!playerActive && ++ticks % 3 !== 1 && !retryAfter.current) return;
+            void refresh(++polls % 4 === 0);
+        }, 4_000);
         const resume = () => { if (!document.hidden) void refresh(); };
         document.addEventListener('visibilitychange', resume);
         return () => {
@@ -199,7 +207,7 @@ function TicketLibrary() {
             clearInterval(timer);
             document.removeEventListener('visibilitychange', resume);
         };
-    }, [client, config.marketContractId, device, deviceRemoved, open, queryKey, readLimited, signedIn, tickets.data, view]);
+    }, [client, config.marketContractId, device, deviceRemoved, open, playerActive, queryKey, readLimited, signedIn, tickets.data, tickets.isFetching, view]);
 
     // Device operations already read final state. Don't rescan every possible ticket key.
     function updateTicket(previous: MarketTicket, next: MarketTicket) {
@@ -339,7 +347,7 @@ function TicketLibrary() {
                         onWatch={() => void watch(ticket, key, plan)}
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
                             ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
-                            title={name} cover={<ScreeningCover item={item} />} onTicketChange={() => refreshPlayer.current?.()} />}
+                            title={name} cover={<ScreeningCover item={item} />} onActiveChange={setPlayerActive} onTicketChange={() => refreshPlayer.current?.()} />}
                         link={(linkPlan) => deviceSession && <DeviceLink deviceSession={deviceSession} onRemoved={deviceRemoved} tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
                             onLinked={next => { updateTicket(ticket, next); setOpen(ticket.ticket_id); }}
                             onStale={async () => {

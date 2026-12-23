@@ -678,6 +678,26 @@ it('clears a stale warning when the device is removed after a delayed confirmati
     expect(submissions).toBe(1);
 }, 15000);
 
+it('keeps an idle open player within the shared two-browser read budget', async () => {
+    await page.clock.install();
+    await openCardLibrary();
+    await button(/^Watch$/).click();
+    await check(button(/^Play$/)).toBeVisible();
+    let reads = 0;
+    await page.route('**/api/near-rpc', route => {
+        if (route.request().postDataJSON().params.method_name === 'get_ticket') reads++;
+        return route.fallback();
+    });
+    for (let i = 0; i < 15; i++) {
+        await page.clock.fastForward(4_000);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))));
+    }
+    // Two fresh scans (two tickets, a gap of 20 and one publication each) leave 14 reads.
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(7);
+    expect(requests).toEqual([]);
+}, 15000);
+
 it('backs off on read limits without reporting a false cancellation', async () => {
     await page.clock.install();
     const library = await openCardLibrary();

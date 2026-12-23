@@ -51,6 +51,22 @@ The application requires V2 for creator and viewer operations. Tests cover the r
 routes, Stream-only job recovery, quote and ticket checks, and rejection of former providers.
 Use a fresh test market when you need an empty catalog. The build never erases chain data.
 
+### Local playback and report limits
+
+Run the following from the repository root with the locked dependencies installed.
+These tests simulate the provider and chain, including the operator outbox and a
+per-second RPC throttle. They require no external sign-in or purchase.
+
+```bash
+npm --prefix workers/stream-bridge test -- --run src/mark-watched.test.ts src/cloudflare-stream-playback.test.ts src/playback-v3.test.ts src/creator-report.test.ts
+NEXT_PUBLIC_NEAR_NETWORK=testnet NEXT_PUBLIC_MARKET_CONTRACT_ID=market.testnet npm --prefix apps/web test -- --run __tests__/integration/journeys.test.ts
+```
+
+In the browser journeys, an idle player checks at four seconds and then every
+twelve seconds. An active player checks every four seconds. Check the user-visible
+cancellation separately from denial of a fresh playback request. Verify the actual
+video advances, since a watch record alone cannot demonstrate delivery.
+
 ### Local run against the V2 testnet
 
 The V2 pages (`/tickets`, `/invite`, `/studio`) need the V2 Workers and Market V2 compiled in,

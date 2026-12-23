@@ -38,7 +38,7 @@ const ticketCopy = {
 /** Only an explicit Play can request the first token, which marks the ticket watched. */
 export function TicketPlayer(props: {
     bridgeUrl: string; network: string; contractId: string; ticketId: string; device: DeviceKey; firstPlay: boolean;
-    title?: string; cover?: ReactNode; onTicketChange?: () => void;
+    title?: string; cover?: ReactNode; onTicketChange?: () => void; onActiveChange?: (active: boolean) => void;
 }) {
     const language = useSyncExternalStore(subscribePlayerLanguage, playerLanguage, () => 'en' as const);
     const copy = playerCopy[language];
@@ -60,6 +60,12 @@ export function TicketPlayer(props: {
     const cleanup = useRef<(() => void) | null>(null);
     const attemptRef = useRef(0);
     const active = state === 'active';
+    const { onActiveChange } = props;
+    useEffect(() => {
+        if (!active) return;
+        onActiveChange?.(true);
+        return () => onActiveChange?.(false);
+    }, [active, onActiveChange]);
     const firstPlay = props.firstPlay && !started;
 
     useEffect(() => () => {

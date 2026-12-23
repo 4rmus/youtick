@@ -774,3 +774,42 @@ test('publication recovery only enables the pinned retry on an otherwise closed 
     assert.deepEqual(releaseVars('closed', true), { ...releaseVars('closed'), MEDIA_OPERATOR_MUTATIONS_ENABLED: 'true', MEDIA_PUBLICATION_RECOVERY_SHA256: jobHash });
     await assert.rejects(run({ bridge: { ...bridge, publicationRecovery: null } }), /smoke_recovery/);
 });
+
+test('a closed testnet release archives only the superseded watch and verifies the queue again', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'v2-watch-archive-'));
+    let posts = 0;
+    async function run(queue, overrides = {}) {
+        const { impl } = fakeFetch({ bridge: { stage: 'DISABLED' } });
+        let done = false;
+        const fetchImpl = async (url, init) => {
+            if (url === 'https://' + BRIDGE_HOST + '/v1/operations/queue-status') {
+                return jsonResponse(200, { market: MARKET_V2, epoch: '2', activeUploads: 0, unpublished: 0,
+                    unconfirmed: 0, invalid: 0, ...(!done && queue) });
+            }
+            if (url === 'https://' + BRIDGE_HOST + '/v1/operations/archive-voided-watch') {
+                assert.equal(init.method, 'POST');
+                assert.equal(init.redirect, 'manual');
+                assert.equal(init.headers.Authorization, 'Bearer ' + 'T'.repeat(64));
+                posts++;
+                done = true;
+                return jsonResponse(200, { archived: true, version: 'v-1' });
+            }
+            return impl(url, init);
+        };
+        return deploy({ receiptPath: join(dir, 'watch.json'), mode: 'closed', streamEnabled: true, archiveWatch: true,
+            secretPreflight: 'provider', makeRunner: fakeRunner([]), fetchImpl, ...overrides });
+    }
+    const source = readFileSync(new URL('../workers/stream-bridge/wrangler.toml', import.meta.url), 'utf8');
+    const config = (options) => sanitizeBridgeConfig(source, { mode: 'closed', streamEnabled: true, d1Id: D1_ID, ...options });
+    assert.match(config({ archiveWatch: true }), /MEDIA_ARCHIVE_VOIDED_WATCH = "true"/);
+    assert.match(config({}), /MEDIA_ARCHIVE_VOIDED_WATCH = "false"/);
+    assert.throws(() => config({ mode: 'acceptance', archiveWatch: true }), /archive_invalid/);
+    const pinned = { unconfirmed: 1, inspections: ['mark_watched BROADCAST UNKNOWN'] };
+    await assert.rejects(run(pinned, { mode: 'acceptance' }), /archive_invalid/);
+    await assert.rejects(run({ ...pinned, invalid: 1 }), /archive_queue/);
+    await assert.rejects(run({ ...pinned, inspections: ['mark_watched BROADCAST MISMATCH'] }), /archive_queue/);
+    assert.equal((await run({})).watchArchive, 'empty');
+    assert.equal(posts, 0);
+    assert.equal((await run(pinned)).watchArchive, 'archived');
+    assert.equal(posts, 1);
+});

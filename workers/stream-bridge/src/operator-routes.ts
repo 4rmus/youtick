@@ -122,6 +122,18 @@ export async function forwardOperatorOutboxStatus(
     }
 }
 
+export async function forwardVoidedWatchArchive(request: Request, env: Env): Promise<Response> {
+    if (request.headers.has('Origin') || (request.body && request.headers.get('Content-Length') !== '0') || new URL(request.url).search
+        || request.headers.get('If-Match') !== env.CF_VERSION_METADATA.id) return json({ error: 'invalid_request' }, 400);
+    try {
+        await requireOperatorAuthorization(request, env);
+        const object = await operatorControlObject(env);
+        return await object.fetch(new Request('https://object/internal/archive-voided-watch', { method: 'POST' }));
+    } catch {
+        return json({ error: 'operator_unauthorized' }, 403);
+    }
+}
+
 // Closed testnet only. Keep the detailed admission route closed, including its creator and job IDs.
 export async function closedQueueStatus(request: Request, env: Env): Promise<Response> {
     const unavailable = () => json({ error: 'queue_unavailable' }, 503);

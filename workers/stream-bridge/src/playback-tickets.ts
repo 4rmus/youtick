@@ -37,7 +37,9 @@ async function playbackViews(env: Env, ticketId: string, remaining = 4): Promise
     } catch (error) {
         // Keep room for a fresh ticket and its pinned publication within the four-read budget.
         if (!(error instanceof TemporaryPlaybackReadError) || remaining < 2) throw error;
-        await new Promise(resolve => setTimeout(resolve, remaining === 3 ? 300 : 1_000));
+        const delay = Math.max(error.delayMs, remaining === 3 ? 300 : 1_000);
+        if (delay > 3_000) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
         return playbackViews(env, ticketId, remaining);
     }
 }
@@ -72,7 +74,11 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
         let markWatchedRequired = false;
         if (decision.kind === 'watch') {
             markWatchedRequired = true;
-            const response = await forwardMarkWatched(env, input.request.ticket_id);
+            const response = await forwardMarkWatched(env, input.request.ticket_id, Number.isSafeInteger(ticket.device_epoch) ? {
+                digest: await sha256Hex(canonicalPlaybackV3Message(input.request)),
+                epoch: Number(ticket.device_epoch),
+                expiresAtMs: Math.min(decision.deviceExpiresAtMs, Number(input.request.expires_at_ms)),
+            } : undefined);
             if (response.status !== 200) {
                 // Only a refusal is reported as such; operator internals stay private.
                 const failure = await response.json().catch(() => ({})) as { error?: unknown };

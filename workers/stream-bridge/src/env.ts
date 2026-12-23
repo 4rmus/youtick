@@ -7,6 +7,7 @@ export interface Env {
     MEDIA_PROVIDER_MUTATIONS_ENABLED?: string;
     MEDIA_OPERATOR_MUTATIONS_ENABLED?: string;
     MEDIA_OPERATOR_JOB_ID?: string;
+    MEDIA_ARCHIVE_VOIDED_WATCH?: string;
     MEDIA_PUBLICATION_RECOVERY_SHA256?: string;
     // 'v2' points this deployment at contracts/market-v2 (tickets); any other value disables the application routes.
     MARKET_PROTOCOL?: string;

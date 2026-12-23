@@ -1,3 +1,4 @@
+import { throttleDelay } from '../../../protocol/youtick-market-v2/rpc-backoff';
 import { dependencyFetch } from './dependency-fetch';
 import type { Env } from './env';
 import type {
@@ -55,9 +56,32 @@ export async function readFinalMediaJob(env: Env, jobId: string): Promise<FinalJ
 }
 
 export class TemporaryPlaybackReadError extends Error {
-    constructor() {
-        super('playback_authorization_unavailable');
+    constructor(readonly delayMs = 0, code = 'playback_authorization_unavailable', options?: ErrorOptions) {
+        super(code, options);
     }
+}
+
+// These retries belong to one read-only operation, even when several views run concurrently.
+export function rpcReadBudget() {
+    let remaining = 2;
+    const deadline = Date.now() + 8_000;
+    return async function read<T>(query: () => Promise<T>): Promise<T> {
+        for (;;) {
+            try {
+                return await query();
+            } catch (error) {
+                if (!(error instanceof TemporaryPlaybackReadError) || !remaining) throw error;
+                const delay = Math.max(error.delayMs, remaining === 2 ? 400 : 1_250);
+                if (delay > 3_000 || Date.now() + delay > deadline) throw error;
+                remaining--;
+                await new Promise(resolve => setTimeout(resolve, delay));
+            }
+        }
+    };
+}
+
+export class BroadcastThrottled extends Error {
+    constructor(readonly delayMs: number) { super('near_finalize_pending'); }
 }
 
 export async function nearPlaybackView(
@@ -88,12 +112,13 @@ export async function nearPlaybackView(
             signal: AbortSignal.timeout(2_500),
         });
         if (response.status === 429 || response.status === 408 || response.status >= 500) {
-            throw new TemporaryPlaybackReadError();
+            throw new TemporaryPlaybackReadError(response.status === 429 ? throttleDelay(response) : 0);
         }
         if (!response.ok) throw new Error('playback_authorization_unavailable');
         payload = await response.json() as typeof payload;
     } catch (error) {
-        if (error instanceof TemporaryPlaybackReadError || error instanceof TypeError
+        if (error instanceof TemporaryPlaybackReadError) throw error;
+        if (error instanceof TypeError
             || (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))) throw new TemporaryPlaybackReadError();
         throw new Error('playback_authorization_unavailable');
     }
@@ -120,11 +145,22 @@ export async function nearPlaybackView(
     }
 }
 
-export async function finalTicketStatus(env: Env, ticketId: string): Promise<string | null> {
-    const { value } = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
+export async function finalTicketStatus(env: Env, ticketId: string, epoch?: number): Promise<string | null> {
+    const { value, blockHash } = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
     if (value === null) return null;
     const ticket = requireObject(value, 'playback_authorization_unavailable');
     if (ticket.ticket_id !== ticketId || typeof ticket.status !== 'string') throw new Error('playback_authorization_unavailable');
+    if (epoch !== undefined) {
+        if (ticket.device_epoch !== epoch || ticket.status === 'voided' || ticket.status === 'refunded') throw new Error('playback_denied');
+        if (ticket.status === 'purchased') {
+            if (typeof ticket.publication_id !== 'string' || !ticket.publication_id) throw new Error('playback_denied');
+            const publication = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_publication',
+                { publication_id: ticket.publication_id }, blockHash);
+            const item = requireObject(publication.value, 'playback_denied');
+            if (item.publication_id !== ticket.publication_id
+                || (item.availability !== 'ACTIVE' && item.availability !== 'SALES_SUSPENDED')) throw new Error('playback_denied');
+        }
+    }
     return ticket.status;
 }
 
@@ -255,19 +291,29 @@ export async function nearRpcRaw(env: Env, method: string, params: unknown): Pro
             env.NEAR_RPC_URL!,
             {
                 method: 'POST',
-                ...(method === 'tx' ? { redirect: 'error' } : {}),
+                redirect: 'error',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ jsonrpc: '2.0', id: `paid-media-v1-${method}`, method, params }),
                 signal: AbortSignal.timeout(5_000),
             },
         );
     } catch (cause) {
+        if (method === 'block' || method === 'query') {
+            throw new TemporaryPlaybackReadError(0, 'near_finalize_pending', { cause });
+        }
         throw new Error('near_finalize_pending', { cause });
     }
-    if (!response.ok) throw new Error('near_finalize_pending');
-    try {
-        return requireObject(await response.json(), 'near_finalize_pending');
-    } catch {
-        throw new Error('near_finalize_pending');
+    if (method === 'send_tx' && response.status === 429) throw new BroadcastThrottled(throttleDelay(response));
+    const read = method === 'block' || method === 'query';
+    if (read && (response.status === 429 || response.status === 408 || response.status >= 500)) {
+        throw new TemporaryPlaybackReadError(response.status === 429 ? throttleDelay(response) : 0, 'near_finalize_pending');
     }
+    if (!response.ok) throw new Error('near_finalize_pending');
+    const payload = requireObject(await response.json().catch(() => null), 'near_finalize_pending');
+    const error = payload.error as { cause?: { name?: string }; name?: string } | undefined;
+    const name = error?.cause?.name ?? error?.name;
+    if (read && (name === 'TIMEOUT_ERROR' || name === 'INTERNAL_ERROR')) {
+        throw new TemporaryPlaybackReadError(0, 'near_finalize_pending');
+    }
+    return payload;
 }

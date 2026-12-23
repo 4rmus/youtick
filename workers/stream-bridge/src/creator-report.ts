@@ -5,8 +5,8 @@ import { derivedFastAuthKey, FAST_AUTH_PROVIDERS } from '../../../protocol/youti
 import { readCreatorReport } from '../../../read-model/creator-report';
 import { createJwtVerifier, type VerifiedIdentity } from '../../relayer/src/jwt';
 import type { Env } from './env';
-import { allowedOrigins, isHttpsUrl, json, readJsonObject, requireExactKeys, requireObject, withCors } from './helpers';
-import { nearPlaybackView, nearRpcRaw } from './near-rpc';
+import { allowedOrigins, formatLog, isHttpsUrl, json, readJsonObject, requireExactKeys, requireObject, withCors } from './helpers';
+import { nearPlaybackView, nearRpcRaw, rpcReadBudget } from './near-rpc';
 import { rateLimitResponse } from './request-limits';
 
 let verifier: { clientId: string; verify: ReturnType<typeof createJwtVerifier> } | undefined;
@@ -48,7 +48,11 @@ async function addCardEarnings(items: ScreeningStats[], market: string, creator:
 export async function creatorReport(request: Request, env: Env, verify?: (token: unknown) => Promise<VerifiedIdentity>) {
     const origin = request.headers.get('Origin') || '';
     if (!allowedOrigins(env).has(origin)) return json({ error: 'origin_denied' }, 403);
-    const fail = (status: number) => withCors(json({ error: 'report_unavailable' }, status), origin);
+    let stage = 'configuration';
+    const fail = (status: number) => {
+        if (status === 503) console.warn(formatLog('creator_report_unavailable', { stage }));
+        return withCors(json({ error: 'report_unavailable' }, status), origin);
+    };
     const market = env.MARKET_CONTRACT_ID;
     const provider = FAST_AUTH_PROVIDERS.testnet;
     const clientId = env.NEAR_AUTH_CLIENT_ID;
@@ -69,22 +73,33 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
     if (typeof creator !== 'string' || !/^[a-f0-9]{64}$/.test(creator) || typeof salt !== 'string' || !/^[a-f0-9]{32}$/.test(salt)
         || typeof issued !== 'number' || !Number.isSafeInteger(issued) || issued > Date.now() + 30_000 || Date.now() - issued > 330_000) return fail(400);
     try {
+        stage = 'identity';
         if (verifier?.clientId !== clientId) verifier = { clientId, verify: createJwtVerifier({ issuer: provider.issuer, clientId }) };
         const identity = await (verify ?? verifier.verify)(body.id_token);
         if (identity.nonce !== await reportNonce(new URL(request.url).origin, market, creator, issued, salt)) return fail(401);
-        const key = await derivedFastAuthKey(async (account, method, args) =>
-            (await nearPlaybackView(env, account, method, args)).value, provider, identity.sub);
+        stage = 'creator_key';
+        const read = rpcReadBudget();
+        // Fast Auth requests three settings together. Queue them so one 429 pauses
+        // the whole group instead of exhausting the shared retry budget in a burst.
+        let previous: Promise<unknown> = Promise.resolve();
+        const key = await derivedFastAuthKey((account, method, args) => {
+            previous = previous.then(async () => (await read(() => nearPlaybackView(env, account, method, args))).value);
+            return previous;
+        }, provider, identity.sub);
         const bytes = Uint8Array.from(creator.match(/../g)!, hex => parseInt(hex, 16));
         if (key !== 'ed25519:' + baseEncode(bytes)) return fail(403);
 
+        stage = 'report';
         const report = await readCreatorReport(env.MARKET_READ_MODEL, env.NEAR_NETWORK, market, creator);
         // D1's updated_at_ms is the ingestion time. Only the indexed block dates the figures.
-        const block = await nearRpcRaw(env, 'block', { block_id: report.hash });
+        stage = 'indexed_block';
+        const block = await read(() => nearRpcRaw(env, 'block', { block_id: report.hash }));
         const header = requireObject(requireObject(block.result, 'missing_block').header, 'missing_header');
         if (block.error || header.height !== report.height || header.hash !== report.hash
             || typeof header.timestamp_nanosec !== 'string' || !/^\d{16,20}$/.test(header.timestamp_nanosec)) return fail(503);
         const asOfMs = Number(BigInt(header.timestamp_nanosec) / 1_000_000n);
         if (asOfMs > Date.now() || asOfMs <= 0) return fail(503);
+        stage = 'earnings';
         const cardBalances = await addCardEarnings(report.items, market, creator, env.CARD_EARNINGS_TOKEN);
         return withCors(json({ market, creator, asOfMs, withdrawn: report.withdrawn, items: report.items, cardBalances }), origin);
     } catch (error) {

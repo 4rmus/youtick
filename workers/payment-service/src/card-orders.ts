@@ -156,9 +156,9 @@ export async function createCardOrder(context: Context, input: OrderRequest): Pr
                 return await context.view<T>(...args);
             } catch (error) {
                 const delay = delays.shift();
-                if (!(error instanceof TemporaryRpcError) || delay === undefined) throw error;
+                if (!(error instanceof TemporaryRpcError) || delay === undefined || error.delayMs > 3_000) throw error;
                 console.warn(JSON.stringify({ event: 'card_ticket_read_retry', method: args[1], reason: error.reason }));
-                await new Promise(resolve => setTimeout(resolve, delay));
+                await new Promise(resolve => setTimeout(resolve, Math.max(delay, error.delayMs)));
             }
         }
     };

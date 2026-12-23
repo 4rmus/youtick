@@ -19,12 +19,12 @@ function createState() {
     const list = async (options?: { prefix?: string }) => new Map(
         [...values.entries()].filter(([key]) => !options?.prefix || key.startsWith(options.prefix)),
     );
+    const remove = async (key: string) => values.delete(key);
     const storage = {
-        get, put, list,
-        delete: async (key: string) => Number(values.delete(key)),
+        get, put, list, delete: remove,
         setAlarm: vi.fn(async (_at: number) => undefined),
-        transaction: async <T>(callback: (transaction: { get: typeof get; put: typeof put; list: typeof list }) => Promise<T>) => {
-            const run = tail.then(() => callback({ get, put, list }));
+        transaction: async <T>(callback: (transaction: { get: typeof get; put: typeof put; list: typeof list; delete: typeof remove }) => Promise<T>) => {
+            const run = tail.then(() => callback({ get, put, list, delete: remove }));
             tail = run.then(() => undefined, () => undefined);
             return run;
         },
@@ -52,12 +52,12 @@ function hex(value: Uint8Array): string {
     return Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function markWatchedRequest(ticketId = TICKET_ID): Promise<Request> {
+async function markWatchedRequest(ticketId = TICKET_ID, play?: { digest: string; epoch: number; expiresAtMs: number }): Promise<Request> {
     const canonical = JSON.stringify({ ticket_id: ticketId });
     const payloadSha256 = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical))));
     return new Request('https://object/internal/mark-watched', {
         method: 'POST',
-        body: JSON.stringify({ idempotencyKey: `${ticketId}:mark-watched`, payloadSha256, ticketId }),
+        body: JSON.stringify({ idempotencyKey: `${ticketId}:mark-watched`, payloadSha256, ticketId, play }),
     });
 }
 
@@ -236,6 +236,185 @@ describe('mark_watched operator outbox (V2 Market)', () => {
         await nextAlarm(state, control);
         expect(read).toHaveBeenCalledTimes(7);
         expect([...state.values.keys()]).toEqual(['outbox:' + '8'.repeat(64) + ':mark-watched']);
+    });
+
+    it.each(['throttled', 'late', 'voided', 'offline'] as const)(
+        'reconciles an uncertain first watch without another send: %s', async outcome => {
+            const state = createState();
+            const env = createEnv();
+            let sends = 0;
+            let finalized = false;
+            const base = rpc({ statusAfterSend: 'purchased' });
+            vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+                const { method, params } = JSON.parse(String(init.body));
+                if (method === 'send_tx') {
+                    sends++;
+                    if (outcome === 'offline') throw new TypeError('connection reset');
+                    return new Response(null, { status: 429 });
+                }
+                if (sends && (finalized || outcome === 'voided') && params.method_name === 'get_ticket') {
+                    return rpc({ initialStatus: finalized ? 'watched' : 'voided', statusAfterSend: 'purchased' })(url, init);
+                }
+                return base(url, init);
+            });
+            const control = new StreamControl(state.state, env);
+            const first = await control.fetch(await markWatchedRequest());
+            expect(first.status).toBe(202);
+            const restarted = new StreamControl(state.state, env);
+            const next = await restarted.fetch(await markWatchedRequest());
+            expect(next.status).toBe(outcome === 'voided' ? 403 : 202);
+            if (outcome === 'late') {
+                finalized = true;
+                expect((await restarted.fetch(await markWatchedRequest())).status).toBe(200);
+                expect(state.values.has('outbox:' + TICKET_ID + ':mark-watched')).toBe(false);
+            }
+            expect(sends).toBe(1);
+        });
+
+    it.each(['recover', 'late', 'nonce', 'expired', 'removed', 'voided', 'repeat', 'lost', 'mismatch', 'unavailable', 'seen', 'timedOut', 'crash', 'takedown', 'cooldown'] as const)(
+        'restricts throttled watch recovery to one authorized identical transaction: %s', async outcome => {
+            const state = createState();
+            const env = createEnv();
+            const start = Date.now();
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+            const calls: string[] = [];
+            const request = (digit: string) => markWatchedRequest(TICKET_ID, {
+                digest: digit.repeat(64), epoch: 0, expiresAtMs: start + 60_000,
+            });
+            const base = rpc({ statusAfterSend: 'watched' });
+            let status = 'purchased';
+            let lookedUp = false;
+            vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+                const { method, params } = JSON.parse(String(init.body));
+                if (method === 'send_tx') {
+                    calls.push(params.signed_tx_base64);
+                    if (outcome === 'lost' || (outcome === 'crash' && calls.length === 2)) throw new TypeError('lost response');
+                    if (outcome === 'cooldown') return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+                    if (calls.length === 1 || outcome === 'repeat') return new Response(null, { status: 429 });
+                    status = 'watched';
+                }
+                if (method === 'tx') {
+                    lookedUp = true;
+                    if (outcome === 'seen') return Response.json({ result: { final_execution_status: 'INCLUDED' } });
+                    if (outcome === 'timedOut') return Response.json({ error: { cause: { name: 'TIMEOUT_ERROR' } } });
+                    if (outcome === 'unavailable') return new Response(null, { status: 503 });
+                    if (outcome === 'expired') clock.mockReturnValue(start + 61_000);
+                    if (outcome === 'voided') status = 'voided';
+                    if (outcome === 'late') status = 'watched';
+                }
+                if (params.method_name === 'get_ticket') {
+                    const ticket = { ticket_id: TICKET_ID, publication_id: 'film', status, device_epoch: outcome === 'removed' && lookedUp ? 1 : 0 };
+                    return Response.json({ result: { block_hash: BLOCK_HASH, result: [...Buffer.from(JSON.stringify(ticket))] } });
+                }
+                if (params.method_name === 'get_publication') {
+                    expect(params.block_id).toBe(BLOCK_HASH);
+                    const publication = { publication_id: 'film', availability: outcome === 'takedown' ? 'TAKEDOWN' : 'ACTIVE' };
+                    return Response.json({ result: { block_hash: BLOCK_HASH, result: [...Buffer.from(JSON.stringify(publication))] } });
+                }
+                const response = await base(url, init);
+                if (calls.length && params.request_type === 'view_access_key' && outcome === 'nonce') {
+                    const body = await response.json() as { result: { nonce: number } };
+                    body.result.nonce = 11;
+                    return Response.json(body);
+                }
+                return response;
+            });
+            const control = new StreamControl(state.state, env);
+            expect((await control.fetch(await request('1'))).status).toBe(202);
+            const key = 'outbox:' + TICKET_ID + ':mark-watched';
+            if (outcome === 'mismatch') {
+                state.values.set(key, { ...state.values.get(key) as object, nonce: '99' });
+            }
+            const restart = new StreamControl(state.state, env);
+            if (outcome === 'recover') {
+                await restart.fetch(await request('2')); // The provider cooldown still applies.
+                clock.mockReturnValue(start + 3000);
+                await restart.fetch(await request('1')); // Replayed device request.
+                expect(calls).toHaveLength(1);
+            }
+            clock.mockReturnValue(start + 3500);
+            const responses = await Promise.all([restart.fetch(await request('3')), restart.fetch(await request('4'))]);
+            if (outcome === 'recover' || outcome === 'late') expect(responses.at(-1)?.status).toBe(200);
+            else expect(responses.every(response => response.status !== 200)).toBe(true);
+            if (outcome === 'crash' || outcome === 'repeat') {
+                clock.mockReturnValue(start + 7000);
+                await new StreamControl(state.state, env).fetch(await request('5'));
+            }
+            expect(calls.length).toBe(['recover', 'repeat', 'crash'].includes(outcome) ? 2 : 1);
+            expect(new Set(calls).size).toBe(1);
+        });
+
+    it.each(['one', 'live', 'wrong', 'active', 'linked', 'unknown', 'other', 'tampered', 'changed', 'duplicate'] as const)(
+        'archives only the pinned, permanently voided testnet watch: %s', async outcome => {
+            const { archiveVoidedWatch } = await import('./operator-outbox');
+            const state = createState();
+            const env = createEnv({ VIDEO_ENVIRONMENT: 'v2-testnet', NEAR_OPERATOR_KEY_EPOCH: '2',
+                MARKET_CONTRACT_ID: 'v2-market-261215.youtick-dev-v3.testnet',
+                NEAR_OPERATOR_ACCOUNT_ID: 'v2-bridge-261215.youtick-dev-v3.testnet' });
+            const key = 'outbox:' + TICKET_ID + ':mark-watched';
+            const start = Date.parse('2026-12-23T18:31:09Z');
+            const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+            const methods: string[] = [];
+            vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+                const { method, params } = JSON.parse(String(init.body));
+                methods.push(method);
+                if (method === 'send_tx') return new Response(null, { status: 429 });
+                if (params.request_type === 'view_access_key') return Response.json({ result: {
+                    nonce: 282290660000017, block_hash: BLOCK_HASH, permission: { FunctionCall: {
+                        allowance: '1', receiver_id: env.MARKET_CONTRACT_ID, method_names: V2_METHODS,
+                    } },
+                } });
+                if (outcome === 'changed' && env.MEDIA_BRIDGE_ENABLED === 'false') {
+                    state.values.set(key, { ...state.values.get(key) as object, createdAtMs: 1 });
+                }
+                if (outcome === 'unknown' && env.MEDIA_BRIDGE_ENABLED === 'false') return new Response(null, { status: 403 });
+                const ticket = { ticket_id: TICKET_ID, rail: 'card', status: env.MEDIA_BRIDGE_ENABLED === 'true' || outcome === 'active'
+                    ? 'purchased' : 'voided', devices: outcome === 'linked' ? [{}] : [], device_epoch: 1,
+                    publication_id: 'lp-f2773d8d-09a9-4bb8-8da3-eff1d2a4810a', card: { currency: 'USD', gross_minor: '500' } };
+                return Response.json({ result: { block_hash: BLOCK_HASH, result: [...Buffer.from(JSON.stringify(ticket))] } });
+            });
+            await new StreamControl(state.state, env).fetch(await markWatchedRequest());
+            const original = structuredClone(state.values.get(key)) as { payloadSha256: string };
+            expect(original).toMatchObject({ state: 'BROADCAST' });
+            const target = outcome === 'wrong' ? '0'.repeat(64) : original.payloadSha256;
+            Object.assign(env, { MEDIA_BRIDGE_ENABLED: outcome === 'live' ? 'true' : 'false',
+                MEDIA_OPERATOR_MUTATIONS_ENABLED: 'false', MEDIA_PROVIDER_MUTATIONS_ENABLED: 'false',
+                MEDIA_ARCHIVE_VOIDED_WATCH: 'true', MEDIA_PROVIDER_STREAM_ENABLED: 'true' });
+            if (outcome === 'other') state.values.set('outbox:another', original);
+            if (outcome === 'tampered') state.values.set(key, { ...original, nonce: '111' });
+            if (outcome === 'duplicate') state.values.set('operator:archived-watch:261223', {});
+            clock.mockReturnValue(start + 7_200_000);
+            methods.length = 0;
+            const archive = () => archiveVoidedWatch(state.state, env, target);
+            if (outcome === 'one') {
+                expect((await archive()).status).toBe(200);
+                expect(state.values.has(key)).toBe(false);
+                expect(state.values.get('operator:archived-watch:261223')).toMatchObject({ original, status: 'voided' });
+                await expect(archive()).rejects.toThrow();
+            } else {
+                await expect(archive()).rejects.toThrow();
+                expect(state.values.has(key)).toBe(true);
+                if (outcome !== 'duplicate') expect(state.values.has('operator:archived-watch:261223')).toBe(false);
+            }
+            expect(methods.every(method => method === 'query')).toBe(true);
+        });
+
+    it('recovers a throttled access key read and avoids duplicate pre-send ticket reads', async () => {
+        const base = rpc({ statusAfterSend: 'watched' });
+        const methods: string[] = [];
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+            const { method, params } = JSON.parse(String(init.body));
+            const op = params.method_name || params.request_type || method;
+            if (op === 'view_access_key' && !methods.includes(op)) {
+                methods.push(op);
+                return new Response(null, { status: 429 });
+            }
+            methods.push(op);
+            return base(url, init);
+        });
+        const response = await new StreamControl(createState().state, createEnv()).fetch(await markWatchedRequest());
+        expect(response.status).toBe(200);
+        expect(methods).toEqual(['get_ticket', 'view_access_key', 'view_access_key', 'send_tx', 'get_ticket']);
     });
 
     it('persists the send attempt before dispatch and preserves it on RPC errors', async () => {
