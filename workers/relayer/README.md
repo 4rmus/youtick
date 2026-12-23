@@ -149,8 +149,10 @@ nothing is signed unless `RELAYER_MUTATIONS_ENABLED=true`.
     records after a day.
   - Removals use a separate `revoke_device` request ID domain. After a lost broadcast,
     a newer device epoch and an absent target are both required to infer success. No fresh
-    transaction is signed to retry an uncertain removal. The existing outbox may resend the
-    original bytes while the nonce is unused, even after new device requests are disabled.
+    transaction is signed and no broadcast is replayed for an uncertain removal. A failed
+    confirmation read leaves the original ID pollable. Session checks and attempts to link
+    also reconcile a pending removal against its own final ticket. Earlier logins remain
+    invalid after confirmation, including logins started while removal was pending.
   - The relayer account must hold no Market role (Bridge, platform, payment operator, admin); the
     device calls are pinned to `add_device` and `revoke_device` on `MARKET_V2_CONTRACT_ID`.
 - **Verification.** id_tokens are checked with RS256 against the issuer's JWKS: issuer,

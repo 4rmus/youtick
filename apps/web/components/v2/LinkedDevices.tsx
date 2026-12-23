@@ -27,6 +27,7 @@ export function LinkedDevices({ tickets, current, tr, updatedAt, refresh, device
     const { config, view, deviceRemoved, beginSelfRemoval } = useNearAuthV2();
     const [choice, setChoice] = useState<{ session: string; tickets: OwnedTicket[] } | null>(null);
     const [status, setStatus] = useState<'idle' | 'removing' | 'removed' | 'error'>('idle');
+    const [lastTarget, setLastTarget] = useState<string | null>(null);
     const operation = useRef<AbortController | null>(null);
     useEffect(() => () => operation.current?.abort(), []);
     const devices = linkedDevices(tickets, updatedAt);
@@ -36,6 +37,7 @@ export function LinkedDevices({ tickets, current, tr, updatedAt, refresh, device
         if (!choice || operation.current) return;
         const controller = new AbortController();
         operation.current = controller;
+        setLastTarget(choice.session);
         setStatus('removing');
         setChoice(null);
         const finish = choice.session === current ? beginSelfRemoval() : undefined;
@@ -52,6 +54,8 @@ export function LinkedDevices({ tickets, current, tr, updatedAt, refresh, device
         setStatus(!error && latest && !linkedDevices(latest, Date.now()).has(choice.session) ? 'removed' : 'error');
     }
 
+    const stillLinked = lastTarget !== null && devices.has(lastTarget);
+    if ((status === 'error' && !stillLinked) || (status === 'removed' && stillLinked)) setStatus('idle');
     if (!devices.size && status === 'idle') return null;
     return <details className="rounded-2xl border border-white/15 px-4 text-sm">
         <summary className="cursor-pointer py-4 font-medium">{tr ? 'Bağlı cihazlar' : 'Linked devices'}</summary>

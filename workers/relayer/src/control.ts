@@ -4,7 +4,7 @@
 import { KeyPairSigner, Signature, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
 import type { Env } from './env';
 import { relayerConfig, relayerControlId, type RelayerConfig } from './env';
-import { createNearClient, type NearClient, type TxOutcome } from './near';
+import { createNearClient, retryFinalRead, type NearClient, type TxOutcome } from './near';
 import {
     checkDeviceArgs, deviceRequestId, isCanonicalEd25519, parseDeviceArgs, purchaseExpiresAtMs, ticketDevices, uploadExpiresAtMs,
     type DeviceArgs,
@@ -152,6 +152,8 @@ interface SubmitPolicy {
     effectDone?: () => Promise<boolean>;
     /** False once signing again could only fail on chain (an expired signature inside the call): the record fails instead. */
     canResign?: () => boolean;
+    /** A removal is reconciled from the ticket, never rebroadcast on an uncertain status. */
+    removalExpiresAtMs?: number;
     /** A pending device link may outlive the login that requested it. */
     authorizeSend?: () => Promise<void>;
     /** Allow a new attempt after a final on-chain failure (nothing moved). */
@@ -221,9 +223,11 @@ export class RelayerControl {
                 case '/upload': return await this.relayDelegate(config, body, 'upload');
                 case '/upload-key': return await this.relayDelegate(config, body, 'upload_key');
                 case '/upload/status': return await this.advancePurchase(config, requireHex64(body.uploadId), 'upload');
-                case '/device/session':
-                    await this.deviceSession(this.state.storage, body.sessionHash);
+                case '/device/session': {
+                    const session = await this.deviceSession(this.state.storage, body.sessionHash);
+                    if (await this.reconcileRemoval(config, session.scope)) throw new Error('device_session_revoked');
                     return json({ active: true });
+                }
                 case '/device':
                 case '/device/revoke': return await this.linkDevice(config, body, path === '/device/revoke');
                 case '/device/status': return await this.advanceDevice(config, requireHex64(body.deviceRequestId));
@@ -485,6 +489,8 @@ export class RelayerControl {
     private async startDeviceSession(config: RelayerConfig, identity: string, device: string, startedAtMs: number) {
         const viewer = await sha256Hex(`viewer|${config.marketContractId}|${identity}`);
         const scope = await sha256Hex(`${viewer}|${device}`);
+        // A browser can observe the final removal and sign out before its status check.
+        if (await this.reconcileRemoval(config, scope)) throw new Error('device_session_revoked');
         const session = await sha256Hex(crypto.getRandomValues(new Uint8Array(32)));
         const hash = await sha256Hex(session);
         await this.state.storage.transaction(async txn => {
@@ -695,6 +701,27 @@ export class RelayerControl {
         return session;
     }
 
+    private async removalConfirmed(config: RelayerConfig, record: DeviceRecord) {
+        const ticket = await retryFinalRead(() => this.near.view<{ ticket_id: string; device_epoch: number } | null>(
+            config.marketContractId, 'get_ticket', { ticket_id: record.ticketId },
+        ));
+        return ticket?.ticket_id === record.ticketId && Number.isSafeInteger(ticket.device_epoch)
+            && ticket.device_epoch > Number(record.args.device_epoch)
+            && !ticketDevices(ticket).some(device => device.session_public_key === record.args.session_public_key);
+    }
+
+    // A tab may close before polling. Read the original removal's final effect without sending it again.
+    private async reconcileRemoval(config: RelayerConfig, scope: string) {
+        const id = await this.state.storage.get<string>('removing:' + scope);
+        if (!id) return false;
+        const record = await this.state.storage.get<DeviceRecord>('device:' + id);
+        if (record?.state !== 'submitting' || record.revokeScope !== scope) return false;
+        const tx = await this.state.storage.get<TxRecord>('tx:device:' + id);
+        if (!tx || !await this.removalConfirmed(config, record)) return false;
+        await this.confirmDeviceState(id, 'removed', tx.txHash);
+        return true;
+    }
+
     /**
      * Records a device link the front Worker pre-checked and charges the daily and per-ticket
      * limits in the same storage transaction, so a repeated or concurrent request of the same link
@@ -712,6 +739,10 @@ export class RelayerControl {
         const id = await deviceRequestId(args);
         const target = await sha256Hex(args.session_public_key);
         const loginHash = requireHex64(body.sessionHash);
+        if (!revoke) {
+            const session = await this.deviceSession(this.state.storage, loginHash);
+            await this.reconcileRemoval(config, session.scope);
+        }
         const already = await this.state.storage.transaction(async (txn) => {
             const session = await this.deviceSession(txn, loginHash, revoke ? { target, linkedAtMs: body.linkedAtMs } : undefined);
             const scope = await sha256Hex(`${session.viewer}|${target}`);
@@ -757,18 +788,29 @@ export class RelayerControl {
         if (!record) throw new Error('device_request_not_found');
         if (record.state === 'failed') throw new Error(record.error ?? 'device_add_failed');
         if (record.state === 'submitted' || record.state === 'listed' || record.state === 'removed') return RelayerControl.deviceReply(id, record);
+        try {
+            return await this.submitDevice(config, id, record);
+        } catch (error) {
+            if (!(error instanceof Error) || error.message !== 'rpc_unavailable') throw error;
+            // The client can still poll the original operation on a temporary read failure.
+            const tx = await this.state.storage.get<TxRecord>(`tx:device:${id}`);
+            return json({ deviceRequestId: id, state: 'pending', txHash: tx?.txHash ?? null }, 202);
+        }
+    }
+
+    private async submitDevice(config: RelayerConfig, id: string, record: DeviceRecord) {
         const txKey = `tx:device:${id}`;
         // A send after the signature expired would only fail on chain: never the first, never a new signature.
         const signable = () => Number(record.args.expires_at_ms) > this.now() + RELAY_EXPIRY_MARGIN_MS;
-        if (!await this.state.storage.get(txKey) && !signable()) return this.failDevice(id, 'signature_expired');
+        const previous = await this.state.storage.get<TxRecord>(txKey);
+        if (!previous && !signable()) return this.failDevice(id, 'signature_expired');
         const revoke = record.args.certificate_sha256 === undefined;
+        if (revoke && previous?.state === 'BROADCAST' && await this.removalConfirmed(config, record)) {
+            return this.confirmDeviceState(id, 'removed', previous.txHash);
+        }
         const effectDone = async () => {
+            if (revoke) return this.removalConfirmed(config, record);
             const ticket = await this.near.view<{ ticket_id: string; device_epoch: number } | null>(config.marketContractId, 'get_ticket', { ticket_id: record.ticketId });
-            if (revoke) {
-                return ticket?.ticket_id === record.ticketId && Number.isSafeInteger(ticket.device_epoch)
-                    && ticket.device_epoch > Number(record.args.device_epoch)
-                    && !ticketDevices(ticket).some(device => device.session_public_key === record.args.session_public_key);
-            }
             return ticket !== null && ticketDevices(ticket).some((device) => device.session_public_key === record.args.session_public_key
                 && Number(device.authorized_at_ms) >= record.createdAtMs - DEVICE_EFFECT_SLACK_MS);
         };
@@ -780,7 +822,8 @@ export class RelayerControl {
         };
         try {
             done = await this.submit(config, txKey, config.marketContractId, `device|${id}|${JSON.stringify(record.args)}`,
-                () => [deviceAction(record.args)], { recovery: 'check', effectDone, authorizeSend, canResign: () => !revoke && signable() });
+                () => [deviceAction(record.args)], { recovery: 'check', effectDone, authorizeSend, removalExpiresAtMs: revoke ? Number(record.args.expires_at_ms) : undefined,
+                    canResign: () => !revoke && signable() });
         } catch (error) {
             if (error instanceof Error && error.message === 'device_session_revoked') return this.failDevice(id, error.message);
             if (!(error instanceof Error) || error.message !== 'tx_failed') throw error;
@@ -790,8 +833,10 @@ export class RelayerControl {
             return reason === 'listed' ? this.confirmDeviceState(id, 'listed') : this.failDevice(id, reason);
         }
         const tx = await this.state.storage.get<TxRecord>(txKey);
-        if (!done.done || (revoke && !await effectDone())) return json({ deviceRequestId: id, state: 'pending', txHash: tx?.txHash ?? null }, 202);
-        return this.confirmDeviceState(id, 'submitted', tx?.txHash ?? null);
+        if (revoke ? await effectDone() : done.done) {
+            return this.confirmDeviceState(id, done.done ? 'submitted' : 'removed', tx?.txHash ?? null);
+        }
+        return json({ deviceRequestId: id, state: 'pending', txHash: tx?.txHash ?? null }, 202);
     }
 
     private static deviceReply(id: string, record: DeviceRecord): Response {
@@ -821,12 +866,16 @@ export class RelayerControl {
             delete listed.selfHash;
             delete listed.revokeScope;
             if (record.revokeScope) {
+                const pending = await pendingRemovalKeys(record.revokeScope, record.args);
+                for (const marker of pending) {
+                    if (await txn.get(marker) !== id) throw new Error('device_epoch_stale');
+                }
                 const key = `session:revoked:${record.revokeScope}`;
                 const previous = await txn.get<Removal>(key);
                 const startedAtMs = record.selfHash && previous?.selfHash === record.selfHash ? previous.startedAtMs : listed.updatedAtMs;
                 await txn.put(key, { startedAtMs, selfHash: record.selfHash });
                 await txn.put(await ticketSessionKey(record.args), { startedAtMs });
-                await txn.delete(await pendingRemovalKeys(record.revokeScope, record.args));
+                await txn.delete(pending);
             }
             await txn.put(`device:${id}`, listed);
             return listed;
@@ -844,7 +893,11 @@ export class RelayerControl {
             delete failed.loginHash;
             delete failed.selfHash;
             delete failed.revokeScope;
-            if (record.revokeScope) await txn.delete(await pendingRemovalKeys(record.revokeScope, record.args));
+            if (record.revokeScope) {
+                for (const marker of await pendingRemovalKeys(record.revokeScope, record.args)) {
+                    if (await txn.get(marker) === id) await txn.delete(marker);
+                }
+            }
             await txn.put(`device:${id}`, failed);
             return failed;
         });
@@ -972,7 +1025,7 @@ export class RelayerControl {
             const outcome = await this.near.txStatus(record.txHash, config.accountId);
             record = await this.withLock(() => this.reconcile(config, key, record, outcome, build, policy));
             if (record.state !== 'BROADCAST') continue;
-            if (policy.recovery === 'poll' || attempt >= POLL_DELAYS_MS.length) return { done: false };
+            if (policy.recovery === 'poll' || policy.removalExpiresAtMs !== undefined || attempt >= POLL_DELAYS_MS.length) return { done: false };
             await this.sleep(POLL_DELAYS_MS[attempt]);
         }
     }
@@ -988,6 +1041,13 @@ export class RelayerControl {
         const accessKey = await this.near.accessKey(config.accountId, config.publicKey);
         if (accessKey.nonce < BigInt(current.nonce)) {
             // Our nonce is unused at final state, so this transaction has not landed yet.
+            if (policy.removalExpiresAtMs !== undefined) {
+                // Keep an unknown result pending. A missing, long-expired request with an unused nonce
+                // and no final effect can release its lock without signing or sending anything.
+                if (outcome.kind === 'not_found' && this.now() > policy.removalExpiresAtMs + LANDING_WINDOW_MS
+                    && policy.effectDone && !await policy.effectDone()) return this.settle(key, current, { kind: 'failed' });
+                return current;
+            }
             if (!current.signedTxBase64) return current;
             try {
                 await policy.authorizeSend?.();

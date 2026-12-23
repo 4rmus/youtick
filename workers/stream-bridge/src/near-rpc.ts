@@ -54,6 +54,12 @@ export async function readFinalMediaJob(env: Env, jobId: string): Promise<FinalJ
     return { job: job as OnChainJob, blockHash: payload.result.block_hash };
 }
 
+export class TemporaryPlaybackReadError extends Error {
+    constructor() {
+        super('playback_authorization_unavailable');
+    }
+}
+
 export async function nearPlaybackView(
     env: Env,
     contractId: string,
@@ -62,7 +68,7 @@ export async function nearPlaybackView(
     blockId?: string,
 ): Promise<{ value: unknown; blockHash: string }> {
     let response: Response;
-    let payload: { result?: { result?: number[]; block_hash?: unknown }; error?: unknown };
+    let payload: { result?: { result?: number[]; block_hash?: unknown }; error?: { name?: string; cause?: { name?: string } } };
     try {
         response = await dependencyFetch('near_rpc', 'playback_authorization', env.NEAR_RPC_URL!, {
             method: 'POST',
@@ -81,17 +87,26 @@ export async function nearPlaybackView(
             }),
             signal: AbortSignal.timeout(2_500),
         });
+        if (response.status === 429 || response.status === 408 || response.status >= 500) {
+            throw new TemporaryPlaybackReadError();
+        }
+        if (!response.ok) throw new Error('playback_authorization_unavailable');
         payload = await response.json() as typeof payload;
-    } catch {
+    } catch (error) {
+        if (error instanceof TemporaryPlaybackReadError || error instanceof TypeError
+            || (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))) throw new TemporaryPlaybackReadError();
         throw new Error('playback_authorization_unavailable');
     }
-    if (!response.ok
-        || payload.error
+    const cause = payload?.error?.cause?.name ?? payload?.error?.name;
+    if (cause === 'TIMEOUT_ERROR' || cause === 'INTERNAL_ERROR' || (blockId && cause === 'UNKNOWN_BLOCK')) {
+        throw new TemporaryPlaybackReadError();
+    }
+    if (!payload || payload.error
         || !Array.isArray(payload.result?.result)
         || !payload.result.result.length
         || !payload.result.result.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)
         || typeof payload.result.block_hash !== 'string'
-        || (blockId && payload.result.block_hash !== blockId)) {
+        || !payload.result.block_hash || (blockId && payload.result.block_hash !== blockId)) {
         throw new Error('playback_authorization_unavailable');
     }
     const raw = new TextDecoder().decode(new Uint8Array(payload.result.result));

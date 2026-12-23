@@ -145,9 +145,10 @@ function TicketLibrary() {
     // A card refund can arrive outside this tab. Check the player first, otherwise rotate
     // through known tickets. Never run the recovery scan or request a token on a timer.
     const refreshPlayer = useRef<(() => void) | null>(null);
+    const retryAfter = useRef(0);
     useEffect(() => {
         const library = tickets.data;
-        if (!signedIn || !library) return;
+        if (!signedIn || !library || readLimited) return;
         const candidates = library.tickets.filter(({ ticket }) =>
             playableStatus(ticket.status) || (ticket.status === 'refunded' && ticket.devices.length > 0));
         if (!candidates.length) return;
@@ -155,11 +156,10 @@ function TicketLibrary() {
         const others = candidates.filter(entry => entry !== playing);
         let index = 0;
         let ticks = 0;
-        let retryAfter = 0;
         let busy = false;
         let stopped = false;
         async function refresh(checkOthers = false) {
-            if (busy || stopped || Date.now() < retryAfter || (!playing && document.hidden)) return;
+            if (busy || stopped || Date.now() < retryAfter.current || (!playing && document.hidden)) return;
             const entry = playing && (!checkOthers || !others.length) ? playing : others[index++ % others.length];
             const previous = entry.ticket;
             busy = true;
@@ -182,7 +182,7 @@ function TicketLibrary() {
                 }
             } catch (error) {
                 // A failed read is not a refund. The Bridge still enforces token expiry and renewal.
-                retryAfter = Date.now() + (error instanceof Error && error.message === 'near_view_http_429' ? 10000 : 4000);
+                retryAfter.current = Date.now() + (error instanceof Error && error.message === 'near_view_http_429' ? 60_000 : 4000);
             } finally {
                 busy = false;
             }
@@ -199,13 +199,24 @@ function TicketLibrary() {
             clearInterval(timer);
             document.removeEventListener('visibilitychange', resume);
         };
-    }, [client, config.marketContractId, device, deviceRemoved, open, queryKey, signedIn, tickets.data, view]);
+    }, [client, config.marketContractId, device, deviceRemoved, open, queryKey, readLimited, signedIn, tickets.data, view]);
+
+    // Device operations already read final state. Don't rescan every possible ticket key.
+    function updateTicket(previous: MarketTicket, next: MarketTicket) {
+        if (next.ticket_id !== previous.ticket_id || next.ticket_public_key !== previous.ticket_public_key
+            || next.publication_id !== previous.publication_id || next.rail !== previous.rail
+            || next.device_epoch < previous.device_epoch) return;
+        client.setQueryData<typeof tickets.data>(queryKey, library => library && library.tickets.some(t => t.ticket === previous)
+            ? { ...library, tickets: library.tickets.map(t => t.ticket === previous ? { ...t, ticket: next } : t) }
+            : undefined);
+    }
 
     /**
      * Watch. A device in its last seven days is renewed first, silently: no confirmation, because a
      * renewal never unlinks another device. If the renewal fails the device still plays until it expires.
      */
-    async function watch(ticketId: string, key: TicketKey, plan: DevicePlan) {
+    async function watch(ticket: MarketTicket, key: TicketKey, plan: DevicePlan) {
+        const ticketId = ticket.ticket_id;
         if (!deviceSession || plan.kind !== 'renew' || !device) {
             setOpen(ticketId);
             return;
@@ -216,9 +227,9 @@ function TicketLibrary() {
         setRenewing(ticketId);
         setRenewFailed(null);
         try {
-            await linkDevice({ config, ticketKey: key, device, deviceSession, deps: { view }, renewOnly: true, signal: controller.signal });
+            const latest = await linkDevice({ config, ticketKey: key, device, deviceSession, deps: { view }, renewOnly: true, signal: controller.signal });
             if (controller.signal.aborted) return;
-            await tickets.refetch();
+            updateTicket(ticket, latest);
         } catch (error) {
             if (controller.signal.aborted) return;
             if (error instanceof DeviceLinkError && error.message === 'device_session_revoked') return deviceRemoved();
@@ -325,13 +336,16 @@ function TicketLibrary() {
                 <div className="flex flex-wrap items-center gap-3 [--ticket-inset:1rem] empty:hidden sm:[--ticket-inset:1.25rem] [&>div]:w-full">
                     {playable && plan && device && <TicketDeviceArea turkish={turkish} linkEnabled={!!deviceSession} plan={plan}
                         open={open === ticket.ticket_id} renewing={renewing === ticket.ticket_id} renewFailed={renewFailed === ticket.ticket_id}
-                        onWatch={() => void watch(ticket.ticket_id, key, plan)}
+                        onWatch={() => void watch(ticket, key, plan)}
                         player={() => <TicketPlayer bridgeUrl={config.bridgeUrl} network={config.auth.network} contractId={config.marketContractId}
                             ticketId={ticket.ticket_id} device={device} firstPlay={ticket.status === 'purchased'}
                             title={name} cover={<ScreeningCover item={item} />} onTicketChange={() => refreshPlayer.current?.()} />}
                         link={(linkPlan) => deviceSession && <DeviceLink deviceSession={deviceSession} onRemoved={deviceRemoved} tr={turkish} config={config} view={view} ticketKey={key} device={device} plan={linkPlan}
-                            onLinked={async () => { await tickets.refetch(); setOpen(ticket.ticket_id); }}
-                            onStale={async () => { await tickets.refetch(); }} />} />}
+                            onLinked={next => { updateTicket(ticket, next); setOpen(ticket.ticket_id); }}
+                            onStale={async () => {
+                                const next = await readTicket(view, config.marketContractId, ticket.ticket_id).catch(() => null);
+                                if (next) updateTicket(ticket, next);
+                            }} />} />}
                     {takenDown && <p className="text-sm text-amber-200">{turkish ? 'Bu gösterim kaldırıldığı için artık izlenemiyor.' : 'This video was removed and can no longer be watched.'}</p>}
                     {!showingPlayer && (ticket.rail === 'card' ? <details className="ticket-rule group w-full pt-1 text-sm">
                         <summary className="flex min-h-11 cursor-pointer items-center gap-2">{turkish ? 'Kartla ödeme ve iade' : 'Card payment and refunds'}<ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" /></summary>
