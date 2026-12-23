@@ -199,7 +199,7 @@ describe('bilingual landing', () => {
             const video = html.match(/<video[^>]*>[\s\S]*?<\/video>/)?.[0] ?? '';
             expect(video).toContain('aria-hidden="true"');
             expect(video).toContain('playsInline');
-            expect(video).toContain('loop');
+            expect(video).not.toContain('loop');
             expect(video).not.toContain('<source');
             expect(video).not.toMatch(/autoplay/i);
         }

@@ -982,6 +982,36 @@ it('links a public screening to checkout before sign-in', async () => {
     await check(page.locator('body')).not.toContainText(RETIRED_COPY);
 });
 
+it('plays the landing concert once and only restarts it on request', async () => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.route('**/brand/landing/*.mp4', route =>
+        route.fulfill({ contentType: 'video/mp4', path: 'public' + new URL(route.request().url()).pathname }));
+    await open('/');
+    const concert = page.locator('video[aria-hidden="true"]');
+    await check(concert).toHaveJSProperty('muted', true);
+    await check(concert).toHaveJSProperty('paused', false);
+    // The local response has no byte ranges, so play through instead of seeking ahead.
+    await concert.evaluate((el: HTMLVideoElement) => { el.playbackRate = 6; });
+    await check(concert).toHaveJSProperty('ended', true, { timeout: 8_000 });
+    await concert.evaluate((el: HTMLVideoElement) => { el.playbackRate = 1; });
+
+    await page.locator('footer').last().scrollIntoViewIfNeeded();
+    await check(concert).not.toBeInViewport();
+    await concert.scrollIntoViewIfNeeded();
+    await check(concert).toBeInViewport();
+    await check(concert).toHaveJSProperty('ended', true);
+    await button(/Watch the intro/).click();
+    await button(/Close film/).click();
+    await check(page.locator('dialog video')).toHaveCount(0);
+    await check(concert).toHaveJSProperty('ended', true);
+
+    await button(/play the background video/i).click();
+    await check(concert).toHaveJSProperty('paused', false);
+    await check(concert).toHaveJSProperty('ended', false);
+    await button(/Pause the background video/).click();
+    await check(concert).toHaveJSProperty('paused', true);
+}, 15_000);
+
 it.each([
     { path: '/', locale: 'en', width: 1280, label: 'Watch the intro', close: 'Close film' },
     { path: '/tr', locale: 'tr', width: 360, label: 'Tanıtım filmini izle', close: 'Filmi kapat' },
