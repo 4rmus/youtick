@@ -994,8 +994,8 @@ it.each([
         const name = new URL(route.request().url()).pathname;
         if (name.endsWith('.vtt')) return route.fulfill({ contentType: 'text/vtt', path: 'public' + base + '.vtt' });
         films.push(name);
-        // Keep browser transfers small. The unit tests check both real assets.
-        return route.fulfill({ contentType: 'video/mp4', path: 'public/brand/landing/hero.mp4' });
+        if (name !== base + '.mp4') return route.abort();
+        return route.fulfill({ contentType: 'video/mp4', path: 'public' + base + '.mp4' });
     });
     await open(path);
     const watch = page.getByRole('button', { name: label });
@@ -1008,6 +1008,17 @@ it.each([
     await check(video).toHaveAttribute('src', base + '.mp4');
     await check(video.locator('track')).toHaveAttribute('src', base + '.vtt');
     await check(video.locator('track')).toHaveAttribute('srclang', locale);
+    // The two edits have different runtimes. Compare the label with the actual local media.
+    await check(video).toHaveCSS('filter', 'none');
+    await check.poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThan(0);
+    const duration = await video.evaluate((el: HTMLVideoElement) => el.duration);
+    await check(watch).toContainText(`0:${Math.round(duration)}`);
+    await video.evaluate((el: HTMLVideoElement) => { el.textTracks[0].mode = 'hidden'; });
+    await check.poll(() => video.evaluate((el: HTMLVideoElement) => el.textTracks[0].cues?.length ?? 0)).toBeGreaterThan(0);
+    const cues = await video.evaluate((el: HTMLVideoElement) => Array.from(el.textTracks[0].cues!, cue => [cue.startTime, cue.endTime]));
+    expect(cues[0][0]).toBeGreaterThan(0.5);
+    expect(cues.at(-1)![1]).toBeGreaterThan(duration - 1);
+    expect(cues.at(-1)![1]).toBeLessThanOrEqual(duration);
     await check.poll(() => films).toContain(base + '.mp4');
     expect(new Set(films)).toEqual(new Set([base + '.mp4']));
     if (locale === 'tr') await dialog.getByRole('button', { name: close }).click();
