@@ -5,7 +5,7 @@ import { isStreamPublication, STREAM_PROFILE } from '../../../protocol/paid-medi
 // refuses, so without these checks anyone could spend the relayer's gas and the shared daily
 // purchase limit on transfers that can never buy a ticket.
 import { baseDecode, baseEncode } from 'near-api-js';
-import type { NearClient } from './near';
+import { retryFinalRead, type NearClient } from './near';
 
 const TICKET_SIGNATURE_DOMAIN = 'youtick.market-v2.ticket-sig.v1';
 const VAT_DOMAIN = 'youtick.market-v2.vat.v1';
@@ -401,7 +401,7 @@ export async function checkDeviceArgs(near: NearClient, input: {
     ed25519Key(args.session_public_key, 'device_invalid');
     expiry(args.expires_at_ms, nowMs, 'device_invalid');
 
-    const ticket = await near.view<TicketView | null>(input.marketContractId, 'get_ticket', { ticket_id: args.ticket_id });
+    const ticket = await retryFinalRead(() => near.view<TicketView | null>(input.marketContractId, 'get_ticket', { ticket_id: args.ticket_id }));
     if (ticket === null) throw new Error('ticket_not_found');
     if (!ticket || typeof ticket !== 'object' || ticket.ticket_id !== args.ticket_id || typeof ticket.ticket_public_key !== 'string'
         || typeof ticket.publication_id !== 'string' || !Number.isSafeInteger(ticket.device_epoch)) {
@@ -422,8 +422,8 @@ export async function checkDeviceArgs(near: NearClient, input: {
         return { removed: !target, linkedAtMs: target && Number(target.authorized_at_ms), listed: false, renewal: false, evicts: null };
     }
     if (!PLAYABLE_STATUSES.has(ticket.status as string)) throw new Error('ticket_not_playable');
-    const publication = await near.view<{ publication_id?: unknown; availability?: unknown } | null>(
-        input.marketContractId, 'get_publication', { publication_id: ticket.publication_id });
+    const publication = await retryFinalRead(() => near.view<{ publication_id?: unknown; availability?: unknown } | null>(
+        input.marketContractId, 'get_publication', { publication_id: ticket.publication_id }));
     if (!publication || publication.publication_id !== ticket.publication_id || publication.availability === 'TAKEDOWN') {
         throw new Error('publication_unavailable');
     }
@@ -433,7 +433,7 @@ export async function checkDeviceArgs(near: NearClient, input: {
     if (own && Number(own.expires_at_ms) > nowMs + DEVICE_RENEW_WITHIN_MS) return { listed: true, renewal: false, evicts: null };
     if (Number(args.device_epoch) !== ticket.device_epoch) throw new Error('device_epoch_stale');
     if (!own && active.length >= MAX_TICKET_DEVICES) throw new Error('eviction_not_confirmed');
-    const reserve = await near.view<{ reserve_runway_bytes?: unknown } | null>(input.marketContractId, 'get_storage_reserve_status', {});
+    const reserve = await retryFinalRead(() => near.view<{ reserve_runway_bytes?: unknown } | null>(input.marketContractId, 'get_storage_reserve_status', {}));
     if (typeof reserve?.reserve_runway_bytes !== 'string' || !DECIMAL.test(reserve.reserve_runway_bytes)) throw new Error('rpc_unavailable');
     if (BigInt(reserve.reserve_runway_bytes) < DEVICE_MIN_RUNWAY_BYTES) throw new Error('storage_unavailable');
     return { listed: false, renewal: Boolean(own), evicts: null };

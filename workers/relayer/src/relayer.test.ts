@@ -1404,6 +1404,36 @@ describe('device links', () => {
         expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(action.args)))).toEqual(link);
     });
 
+    it('resolves an abandoned removal before handing out another private session', async () => {
+        const secret = '81'.repeat(32);
+        const fingerprint = await hex(new Uint8Array(32).fill(0x81));
+        const { call, chain, near } = setup({ PRIVATE_LOGIN_ENABLED: 'true', PRIVATE_TICKET_KEY_V1: secret,
+            DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '4' });
+        const phone = sessionKey();
+        const login = async (browser: string, byte: string) => {
+            const verifier = byte.repeat(64);
+            const device = await accountOf(browser);
+            const nonce = await privateNonce({ network: 'testnet', market: MARKET, origin: ORIGIN, fingerprint, verifier, device });
+            return call('/v1/private-login', { id_token: 'viewer|' + nonce, device_key_hash: device, fingerprint, verifier, invite: false });
+        };
+        const desktop = await login(sessionKey(), '1');
+        const { ticket, ticketId } = await ticketOnChain(chain, { devices: [device(phone, clock)] });
+        const view = near.view;
+        chain.beforeSend = () => { near.view = async () => { throw new Error('rpc_unavailable'); }; };
+        await call('/v1/devices/revoke', { ...revokeArgs(ticket, ticketId, phone), device_session: desktop.body.device_session });
+        chain.beforeSend = () => undefined;
+        near.view = view;
+        clock += 2000;
+        // Proof issued before the final cutoff must not create a seemingly usable login.
+        expect((await login(phone, '2')).status).toBe(401);
+        clock += 2000;
+        const fresh = await login(phone, '3');
+        expect(fresh.status).toBe(200);
+        const link = linkArgs(ticket, ticketId, { session: phone, epoch: '1' });
+        expect((await call('/v1/devices', { ...link, device_session: fresh.body.device_session })).status).toBe(200);
+        expect(chain.sent).toHaveLength(2);
+    });
+
     it('only lets the initiating self-removal finish existing tickets, never later links', async () => {
         const { call, chain } = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '4' });
         const phone = sessionKey();
@@ -1519,6 +1549,58 @@ describe('device links', () => {
         expect(second.view.devices).toHaveLength(0);
     });
 
+    it('retries only the failed temporary device read, never the signed action', async () => {
+        const { near, call, chain } = deviceSetup();
+        const { ticket, ticketId } = await ticketOnChain(chain);
+        const view = near.view;
+        const request = vi.fn(async () => new Response(null, { status: 503 }));
+        const live = createNearClient('https://rpc.test', request);
+        near.view = (id, method, args) => method === 'get_publication' && !request.mock.calls.length
+            ? live.view(id, method, args) : view(id, method, args);
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId))).status).toBe(200);
+        expect(request).toHaveBeenCalledOnce();
+        expect(chain.sent).toHaveLength(1);
+        near.view = live.view;
+        request.mockClear();
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId))).status).toBe(503);
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('uses final removal even when the transaction status is unavailable', async () => {
+        const { call, chain, fixtureSession, values } = deviceSetup();
+        const { ticket, ticketId, view } = await ticketOnChain(chain);
+        const phone = view.devices[0].session_public_key;
+        const session = await fixtureSession(phone);
+        chain.statusUnavailable = true;
+        const reply = await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, phone));
+        expect(reply).toMatchObject({ status: 200, body: { state: 'removed', txHash: chain.sent[0].hash } });
+        expect((await call('/v1/devices/session', { device_session: session.device })).status).toBe(401);
+        expect([...values.keys()].some(k => k.startsWith('removing:'))).toBe(false);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('returns a pollable removal after a failed confirmation read and releases the lock on final state', async () => {
+        const { near, call, chain, fixtureSession, values } = deviceSetup();
+        const { ticket, ticketId, view } = await ticketOnChain(chain);
+        const target = view.devices[0].session_public_key;
+        const session = await fixtureSession(target);
+        const original = near.view;
+        chain.beforeSend = () => { near.view = async () => { throw new Error('rpc_unavailable'); }; };
+        const response = await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, target));
+        expect(response).toMatchObject({ status: 202, body: { state: 'pending', deviceRequestId: expect.any(String) } });
+        near.view = original;
+        chain.beforeSend = () => undefined;
+        expect((await call('/v1/devices/session', { device_session: session.device })).status).toBe(401);
+        expect((await call('/v1/devices/status', { device_request_id: response.body.deviceRequestId })).status).toBe(200);
+        expect(chain.sent).toHaveLength(1);
+        expect([...values.keys()].some(k => k.startsWith('removing:'))).toBe(false);
+        clock += 2_000;
+        values.delete('session:login:' + session.hash);
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId, { epoch: '1', session: target }))).status).toBe(200);
+        expect(chain.sent).toHaveLength(2);
+    });
+
     it('signs out only after the final ticket confirms removal, even when the original caller stops polling', async () => {
         const { call, chain, fixtureSession, alarm, values } = deviceSetup();
         const { ticket, ticketId, view } = await ticketOnChain(chain);
@@ -1534,7 +1616,8 @@ describe('device links', () => {
         view.devices = [];
         chain.dropSends = false;
         const link = linkArgs(ticket, ticketId, { session: phone, epoch: '1' });
-        expect((await call('/v1/devices', link)).status).toBe(409);
+        // The final ticket now proves removal. An old login must not wait for the housekeeping alarm.
+        expect((await call('/v1/devices', link)).status).toBe(401);
         expect(addDevices(chain)).toHaveLength(0);
         await alarm();
         expect((await active()).status).toBe(401);
@@ -1542,6 +1625,65 @@ describe('device links', () => {
         clock += 31 * DAY;
         await alarm();
         expect([...values.keys()].filter(key => key.startsWith('session:'))).toEqual([]);
+    });
+
+    it('keeps the same request id across unavailable reads of an uncertain broadcast', async () => {
+        const { call, chain, near } = deviceSetup();
+        const { ticket, ticketId, view } = await ticketOnChain(chain);
+        const target = view.devices[0];
+        chain.dropSends = true;
+        const response = await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, target.session_public_key));
+        const poll = () => call('/v1/devices/status', { device_request_id: response.body.deviceRequestId });
+        const read = near.view;
+        near.view = async () => { throw new Error('rpc_unavailable'); };
+        expect(await poll()).toEqual(response);
+        near.view = read;
+        clock += 60_000;
+        expect(await poll()).toEqual(response);
+        expect(chain.sent).toHaveLength(1);
+        view.device_epoch++;
+        view.devices = [];
+        expect((await poll()).status).toBe(200);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('releases an expired, missing revoke request without replaying it or signing out the device', async () => {
+        const { call, chain, fixtureSession, values } = deviceSetup();
+        const { ticket, ticketId, view } = await ticketOnChain(chain);
+        const phone = view.devices[0].session_public_key;
+        const session = await fixtureSession(phone);
+        chain.dropSends = true;
+        const pending = await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, phone));
+        clock += 15 * 60_000;
+        expect((await call('/v1/devices/status', { device_request_id: pending.body.deviceRequestId })).status).toBe(409);
+        expect(chain.sent).toHaveLength(1);
+        expect([...values.keys()].some(k => k.startsWith('removing:'))).toBe(false);
+        expect((await call('/v1/devices/session', { device_session: session.device })).status).toBe(200);
+    });
+
+    it('keeps removal pending for a stale or unrelated ticket and confirms it before any resend', async () => {
+        const { call, chain, fixtureSession, values } = deviceSetup();
+        const { ticket, ticketId, view } = await ticketOnChain(chain);
+        const target = view.devices[0];
+        const session = await fixtureSession(target.session_public_key);
+        const active = () => call('/v1/devices/session', { device_session: session.device });
+        chain.dropSends = true;
+        const pending = await call('/v1/devices/revoke', revokeArgs(ticket, ticketId, target.session_public_key));
+        view.devices = [];
+        expect((await active()).status).toBe(200);
+        view.device_epoch = 1;
+        view.ticket_id = '1'.repeat(64);
+        expect((await active()).status).toBe(200);
+        view.ticket_id = ticketId;
+        view.devices = [target];
+        expect((await active()).status).toBe(200);
+        expect([...values.keys()].filter(k => k.startsWith('removing:'))).toHaveLength(2);
+        view.devices = [];
+        clock += 60_000;
+        const status = await call('/v1/devices/status', { device_request_id: pending.body.deviceRequestId });
+        expect(status).toMatchObject({ status: 200, body: { state: 'removed', txHash: pending.body.txHash } });
+        expect((await active()).status).toBe(401);
+        expect(chain.sent).toHaveLength(1);
     });
 
     it('confirms a lost removal from a newer epoch with the target absent and never removes a later link', async () => {
@@ -1557,7 +1699,7 @@ describe('device links', () => {
         chain.dropSends = false;
         clock += 4 * 60_000;
         const poll = () => call('/v1/devices/status', { device_request_id: pending.body.deviceRequestId });
-        expect(await poll()).toMatchObject({ status: 200, body: { state: 'submitted' } });
+        expect(await poll()).toMatchObject({ status: 200, body: { state: 'removed', txHash: pending.body.txHash } });
         view.devices = [device(target, clock)];
         expect((await poll()).status).toBe(200);
         expect(chain.sent).toHaveLength(1);
