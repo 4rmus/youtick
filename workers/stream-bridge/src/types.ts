@@ -202,7 +202,10 @@ export type OperatorRecord = {
     blockHash?: string;
     signedTxBase64?: string;
     txHash?: string;
-    watchCheck?: { network: string; market: string; attempts: number; nextAtMs: number };
+    watchCheck?: {
+        network: string; market: string; attempts: number; nextAtMs: number;
+        throttle?: { txHash: string; requestDigest: string; retryAtMs: number };
+    };
     confirmedAtMs?: number;
     archive?: {
         status: 'PENDING' | 'RETRY' | 'COMMITTED';

@@ -113,6 +113,53 @@ describe('private creator report', () => {
         expect(batch.mock.calls[0][0][2]).toEqual(['testnet', market, creator]);
     });
 
+    it('can open Studio when the RPC budget is exhausted at the start of verification', async () => {
+        const { call, batch, verify, rpc } = await setup();
+        const base = rpc.getMockImplementation()!;
+        const ready = Date.now() + 900;
+        rpc.mockImplementation(async (url, init) => Date.now() < ready
+            ? new Response(null, { status: 429 }) : base(url, init));
+        expect((await call()).status).toBe(200);
+        expect(verify).toHaveBeenCalledOnce();
+        expect(batch).toHaveBeenCalledOnce();
+        expect(rpc).toHaveBeenCalledTimes(6);
+    });
+
+    it('retries only the failed RPC reads with one identity check and one report query', async () => {
+        const { call, batch, verify, rpc } = await setup();
+        const base = rpc.getMockImplementation()!;
+        const failed = new Set(['mpc_address', 'block']);
+        rpc.mockImplementation(async (url, init) => {
+            const { method, params } = JSON.parse(String(init.body));
+            if (failed.delete(params.method_name ?? method)) return new Response(null, { status: 429 });
+            return base(url, init);
+        });
+        const response = await call();
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ asOfMs: now, creator });
+        expect(rpc).toHaveBeenCalledTimes(7);
+        expect(verify).toHaveBeenCalledOnce();
+        expect(batch).toHaveBeenCalledOnce();
+    });
+
+    it('does not retry an invalid cutoff or wait past a long upstream cooldown', async () => {
+        const { call, batch, rpc } = await setup();
+        const base = rpc.getMockImplementation()!;
+        rpc.mockImplementation(async (url, init) => JSON.parse(String(init.body)).method === 'block'
+            ? new Response(null, { status: 429, headers: { 'Retry-After': '30' } }) : base(url, init));
+        expect((await call()).status).toBe(503);
+        expect(rpc).toHaveBeenCalledTimes(5);
+        expect(batch).toHaveBeenCalledOnce();
+    });
+
+    it('bounds shared RPC retries and never guesses totals after a persistent failure', async () => {
+        const { call, batch, rpc } = await setup();
+        rpc.mockImplementation(async () => new Response(null, { status: 503 }));
+        expect((await call()).status).toBe(503);
+        expect(rpc).toHaveBeenCalledTimes(3);
+        expect(batch).not.toHaveBeenCalled();
+    });
+
     it('never touches D1 for an invalid origin, expired request, login nonce, other identity or disabled Bridge', async () => {
         const { call, batch, verify, env } = await setup();
         expect((await call({}, 'https://other.example.org')).status).toBe(403);

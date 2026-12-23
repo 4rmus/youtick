@@ -159,6 +159,14 @@ describe('/v3/playback-tokens', () => {
         }
     });
 
+    it('stops on a long rate limit without spending the first watch', async () => {
+        const run = await setup({ status: 'purchased', firstResponse: () =>
+            new Response(null, { status: 429, headers: { 'Retry-After': '60' } }) });
+        expect((await run.call()).status).toBe(503);
+        expect(run.views).toEqual(['get_ticket']);
+        expect(run.markWatched).not.toHaveBeenCalled();
+    });
+
     it('recovers one transient authorization read without repeating the first watch', async () => {
         const recovered = await setup({ status: 'purchased', unavailableReads: 1 });
         expect((await recovered.call()).status).toBe(200);

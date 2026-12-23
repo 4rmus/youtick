@@ -1,5 +1,5 @@
 import { BRIDGE_SCHEMA } from './storage-compatibility';
-import { KeyPairSigner, SignedTransaction, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
+import { KeyPairSigner, type PublicKey, SignedTransaction, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
 import { assertDurableObjectRecordCapacity, DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
 import { inspectTransaction, validOperatorOutboxRecord } from './operator-archive-scan';
 import type { Env } from './env';
@@ -48,6 +48,9 @@ import {
 } from './config';
 import { operatorObjectName } from './object-names';
 import {
+    nearRpcRaw,
+    BroadcastThrottled,
+    rpcReadBudget,
     finalTicketStatus,
     readFinalMediaJob,
     sendTransaction,
@@ -73,6 +76,8 @@ type MarkWatchedInput = {
     idempotencyKey: string;
     payloadSha256: string;
     ticketId: string;
+    // Only the Bridge can supply this after checking a device-signed playback request.
+    play?: { digest: string; epoch: number; expiresAtMs: number };
 };
 type ReleaseExpiredInput = {
     idempotencyKey: string;
@@ -81,6 +86,7 @@ type ReleaseExpiredInput = {
 };
 const FINALIZE_GAS = 15_000_000_000_000n;
 // mark_watched records the watch. USDC stays in escrow until release or refund.
+const WATCH_RECOVERY_WINDOW_MS = 120_000;
 const MARK_WATCHED_GAS = 100_000_000_000_000n;
 // Up to 25 tickets: per-ticket state updates and events, no transfers.
 const RELEASE_EXPIRED_GAS = 150_000_000_000_000n;
@@ -209,7 +215,7 @@ async function forwardSalesSuspension(env: Env, publicationId: string): Promise<
     }));
 }
 
-export async function forwardMarkWatched(env: Env, ticketId: string): Promise<Response> {
+export async function forwardMarkWatched(env: Env, ticketId: string, play: MarkWatchedInput['play']): Promise<Response> {
     if (!env.STREAM_CONTROL || !validOperatorConfig(env)) throw new Error('runtime_not_configured');
     const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
     const publicKey = (await signer.getPublicKey()).toString();
@@ -221,12 +227,23 @@ export async function forwardMarkWatched(env: Env, ticketId: string): Promise<Re
     return object.fetch(new Request('https://object/internal/mark-watched', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idempotencyKey: `${ticketId}:mark-watched`, payloadSha256, ticketId }),
+        body: JSON.stringify({ idempotencyKey: `${ticketId}:mark-watched`, payloadSha256, ticketId, play }),
     }));
 }
 
 export async function parseMarkWatchedInput(value: JsonObject): Promise<MarkWatchedInput> {
-    requireExactKeys(value, ['idempotencyKey', 'payloadSha256', 'ticketId'], 'invalid_outbox');
+    const keys = ['idempotencyKey', 'payloadSha256', 'ticketId'];
+    if (value.play !== undefined) {
+        keys.push('play');
+        const play = requireObject(value.play, 'invalid_outbox');
+        requireExactKeys(play, ['digest', 'epoch', 'expiresAtMs'], 'invalid_outbox');
+        if (typeof play.digest !== 'string' || !SHA256_PATTERN.test(play.digest)
+            || !Number.isSafeInteger(play.epoch) || Number(play.epoch) < 0
+            || !Number.isSafeInteger(play.expiresAtMs) || Number(play.expiresAtMs) <= Date.now()) {
+            throw new Error('invalid_outbox');
+        }
+    }
+    requireExactKeys(value, keys, 'invalid_outbox');
     if (typeof value.ticketId !== 'string'
         || !TICKET_ID_PATTERN.test(value.ticketId)
         || value.idempotencyKey !== `${value.ticketId}:mark-watched`
@@ -297,9 +314,17 @@ export async function processMarkWatchedOutbox(
         || (existing.watchCheck && !currentWatch(existing, env)))) {
         throw new Error('outbox_conflict');
     }
+    if (existing && (existing.state === 'PENDING' || existing.state === 'RESERVED')
+        && (existing.watchCheck || existing.signedTxBase64 || existing.txHash)) throw new Error('outbox_conflict');
     if (existing && !existing.watchCheck && ['BROADCAST', 'SIGNED'].includes(existing.state)
         && await inspectTransaction(env, existing) !== 'SUCCESS') throw new Error('near_finalize_pending');
-    const settled = async () => WATCHED.has(await finalTicketStatus(env, input.ticketId) || '');
+    const read = rpcReadBudget();
+    const settled = async () => {
+        const status = await read(() => finalTicketStatus(env, input.ticketId));
+        if (status === 'purchased') return false;
+        if (!status || !WATCHED.has(status)) throw new Error('playback_denied');
+        return true;
+    };
     if (await settled()) {
         if (existing) await state.storage.delete(key);
         return json({ accepted: true, watched: true, tx_hash: null }, 200);
@@ -312,6 +337,7 @@ export async function processMarkWatchedOutbox(
             'mark_watched',
             { ticket_id: input.ticketId },
             settled,
+            read,
         );
         return json({ accepted: true, watched: result.confirmed, tx_hash: result.txHash }, result.status);
     } catch (error) {
@@ -559,6 +585,65 @@ export async function processSuspendSalesOutbox(
     return json({ accepted: true, suspended: result.confirmed, tx_hash: result.txHash }, result.status);
 }
 
+async function verifySignedAction(
+    env: Env, record: OperatorRecord, publicKey: PublicKey, method: OutboxMethod, args: JsonObject, gas: bigint,
+) {
+    const signed = SignedTransaction.decode(base64Decode(record.signedTxBase64!));
+    const tx = signed.transaction;
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(tx.encode())));
+    const call = tx.actions[0]?.functionCall;
+    if (bytesToBase64(signed.encode()) !== record.signedTxBase64
+        || tx.signerId !== env.NEAR_OPERATOR_ACCOUNT_ID || tx.receiverId !== env.MARKET_CONTRACT_ID
+        || tx.publicKey.toString() !== publicKey.toString() || !signed.signature.ed25519Signature
+        || !publicKey.verify(hash, Uint8Array.from(signed.signature.ed25519Signature.data))
+        || baseEncode(hash) !== record.txHash || baseEncode(Uint8Array.from(tx.blockHash)) !== record.blockHash
+        || String(tx.nonce) !== record.nonce || tx.actions.length !== 1 || call?.methodName !== method
+        || call.deposit !== 0n || call.gas !== gas
+        || canonicalJson(JSON.parse(new TextDecoder().decode(Uint8Array.from(call.args)))) !== canonicalJson(args)) {
+        throw new Error('outbox_conflict');
+    }
+}
+
+// Only a new, authenticated playback request may use the one recovery attempt.
+// Never infer a throttle from a timeout or an unknown receipt. The transport may
+// already have accepted the bytes, so the nonce, signature and hash must not change.
+async function claimThrottledWatch(
+    state: DurableObjectState, env: Env, input: MarkWatchedInput, record: OperatorRecord, publicKey: PublicKey,
+    read: ReturnType<typeof rpcReadBudget>,
+) {
+    const throttle = record.watchCheck?.throttle;
+    const play = input.play;
+    const now = Date.now();
+    if (!throttle || !play || record.state !== 'BROADCAST' || !record.signedTxBase64 || !record.nonce
+        || throttle.txHash !== record.txHash || typeof throttle.requestDigest !== 'string' || !SHA256_PATTERN.test(throttle.requestDigest)
+        || play.digest === throttle.requestDigest || !Number.isSafeInteger(throttle.retryAtMs)
+        || throttle.retryAtMs < record.createdAtMs || now < throttle.retryAtMs || now - record.createdAtMs > WATCH_RECOVERY_WINDOW_MS
+        || env.MEDIA_OPERATOR_MUTATIONS_ENABLED !== 'true' || env.MEDIA_PUBLICATION_RECOVERY_SHA256) return false;
+    await verifySignedAction(env, record, publicKey, 'mark_watched', { ticket_id: input.ticketId }, MARK_WATCHED_GAS);
+    const receipt = await nearRpcRaw(env, 'tx', {
+        tx_hash: record.txHash, sender_account_id: env.NEAR_OPERATOR_ACCOUNT_ID, wait_until: 'NONE',
+    });
+    const error = receipt.error as { cause?: { name?: string } } | undefined;
+    if ('result' in receipt || error?.cause?.name !== 'UNKNOWN_TRANSACTION') return false;
+    const access = await read(() => readOperatorAccessKey(env, publicKey.toString()));
+    if (access.nonce >= BigInt(record.nonce)) return false;
+    // Give the RPC bucket room for the final recheck and the actual dispatch.
+    await new Promise(resolve => setTimeout(resolve, 1_100));
+    if (await read(() => finalTicketStatus(env, input.ticketId, play.epoch)) !== 'purchased') return false;
+    const key = 'outbox:' + input.idempotencyKey;
+    return state.storage.transaction(async txn => {
+        const stored = await txn.get<OperatorRecord>(key);
+        if (!stored || stored.state !== 'BROADCAST' || stored.txHash !== record.txHash
+            || !currentWatch(stored, env) || !stored.watchCheck?.throttle || stored.watchCheck.throttle.txHash !== record.txHash
+            || stored.watchCheck.throttle.requestDigest !== throttle.requestDigest || stored.watchCheck.throttle.retryAtMs !== throttle.retryAtMs
+            || stored.signedTxBase64 !== record.signedTxBase64 || Date.now() >= play.expiresAtMs
+            || Date.now() - stored.createdAtMs > WATCH_RECOVERY_WINDOW_MS) return false;
+        delete stored.watchCheck.throttle;
+        await txn.put(key, stored);
+        return true;
+    });
+}
+
 async function processOperatorOutbox(
     state: DurableObjectState,
     env: Env,
@@ -566,6 +651,7 @@ async function processOperatorOutbox(
     method: OutboxMethod,
     args: JsonObject,
     isConfirmed: () => Promise<boolean>,
+    read: ReturnType<typeof rpcReadBudget> = query => query(),
 ): Promise<{ confirmed: boolean; txHash: string | null; status: number }> {
     if (!validOperatorConfig(env)) throw new Error('runtime_not_configured');
     const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
@@ -603,14 +689,18 @@ async function processOperatorOutbox(
         return created;
     });
 
-    if (await isConfirmed()) {
+    // The serialized watch handler already checked the final ticket before touching storage.
+    if (method !== 'mark_watched' && await isConfirmed()) {
         record = await persistConfirmedOperatorRecord(state, env, key, record);
         return { confirmed: true, txHash: record.txHash || null, status: 200 };
     }
 
-
-    if (method === 'mark_watched' && (record.state === 'BROADCAST' || record.state === 'SIGNED')) {
-        if (await inspectTransaction(env, record) === 'FAILURE') throw new Error('near_finalize_failed');
+    const watch = method === 'mark_watched' && 'ticketId' in input ? input : undefined;
+    const retryWatch = watch && record.watchCheck?.throttle
+        ? await claimThrottledWatch(state, env, watch, record, publicKey, read) : false;
+    if (method === 'mark_watched' && !retryWatch && (record.state === 'BROADCAST' || record.state === 'SIGNED')) {
+        if ((!record.watchCheck?.throttle || Date.now() - record.createdAtMs > WATCH_RECOVERY_WINDOW_MS)
+            && await inspectTransaction(env, record) === 'FAILURE') throw new Error('near_finalize_failed');
         return { confirmed: false, txHash: record.txHash || null, status: 202 };
     }
     if (method === 'finalize_publication' && record.state === 'CONFIRMED') throw new Error('near_finalize_pending');
@@ -618,7 +708,7 @@ async function processOperatorOutbox(
     if (retrySignedPublication && (!record.signedTxBase64 || !record.nonce || !record.txHash)) {
         throw new Error('near_finalize_pending');
     }
-    if ((retrySignedPublication || record.state === 'BROADCAST') && record.txHash) {
+    if (!retryWatch && (retrySignedPublication || record.state === 'BROADCAST') && record.txHash) {
         const status = await queryTransaction(env, record.txHash).catch(error => {
             // A throttled send can leave tx(FINAL) waiting for a transaction that never arrived.
             if (!retrySignedPublication || !(error instanceof Error)
@@ -634,20 +724,7 @@ async function processOperatorOutbox(
             // Only retry identical bytes after a second final publication read and an unused nonce.
             const age = Date.now() - record.createdAtMs;
             if (status !== 'unknown' || age < 0 || age >= 24 * 60 * 60_000) throw new Error('near_finalize_pending');
-            const signed = SignedTransaction.decode(base64Decode(record.signedTxBase64!));
-            const tx = signed.transaction;
-            const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(tx.encode())));
-            const call = tx.actions[0]?.functionCall;
-            if (bytesToBase64(signed.encode()) !== record.signedTxBase64
-                || tx.signerId !== env.NEAR_OPERATOR_ACCOUNT_ID || tx.receiverId !== env.MARKET_CONTRACT_ID
-                || tx.publicKey.toString() !== publicKey.toString() || !signed.signature.ed25519Signature
-                || !publicKey.verify(hash, Uint8Array.from(signed.signature.ed25519Signature.data))
-                || baseEncode(hash) !== record.txHash || baseEncode(Uint8Array.from(tx.blockHash)) !== record.blockHash
-                || String(tx.nonce) !== record.nonce || tx.actions.length !== 1 || call?.methodName !== method
-                || call.deposit !== 0n || call.gas !== FINALIZE_GAS
-                || canonicalJson(JSON.parse(new TextDecoder().decode(Uint8Array.from(call.args)))) !== canonicalJson(args)) {
-                throw new Error('outbox_conflict');
-            }
+            await verifySignedAction(env, record, publicKey, method, args, FINALIZE_GAS);
             const accessKey = await readOperatorAccessKey(env, publicKey.toString());
             if (accessKey.nonce >= BigInt(record.nonce!)) throw new Error('near_finalize_pending');
         } else if (status === 'invalid_nonce') {
@@ -663,7 +740,7 @@ async function processOperatorOutbox(
     if (!record.signedTxBase64) {
         if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) throw new Error('operator_unauthorized');
         if (!record.nonce || !record.blockHash) {
-            const accessKey = await readOperatorAccessKey(env, publicKey.toString());
+            const accessKey = await read(() => readOperatorAccessKey(env, publicKey.toString()));
             record = await state.storage.transaction(async (transaction) => {
                 const current = await transaction.get<OperatorRecord>(key);
                 if (!current) throw new Error('near_finalize_pending');
@@ -686,6 +763,7 @@ async function processOperatorOutbox(
                 return reserved;
             });
         }
+        if (watch?.play && Date.now() >= watch.play.expiresAtMs) throw new Error('playback_denied');
         const transaction = createTransaction(
             env.NEAR_OPERATOR_ACCOUNT_ID!,
             publicKey,
@@ -719,8 +797,19 @@ async function processOperatorOutbox(
     let broadcast: 'sent' | 'invalid_nonce' | 'failed' | 'unknown';
     try {
         broadcast = await sendTransaction(env, record.signedTxBase64!);
-    } catch {
+    } catch (error) {
         broadcast = 'unknown';
+        if (watch && error instanceof BroadcastThrottled) {
+            console.warn(formatLog('watch_broadcast_throttled', { httpCode: 429, retry: retryWatch }));
+            if (!retryWatch && watch.play && record.watchCheck && record.txHash && error.delayMs <= WATCH_RECOVERY_WINDOW_MS) {
+                record.watchCheck.throttle = {
+                    txHash: record.txHash, requestDigest: watch.play.digest, retryAtMs: Date.now() + error.delayMs,
+                };
+                await state.storage.put(key, record);
+            }
+            // A second throttle never restores the consumed attempt. Reconcile on a later read.
+            return { confirmed: false, txHash: record.txHash || null, status: 202 };
+        }
     }
     if (method !== 'mark_watched') {
         record = { ...record, state: 'BROADCAST' };

@@ -175,6 +175,18 @@ Off unless `MARKET_PROTOCOL=v2` and `MEDIA_PLAYBACK_V3_ENABLED=true` (with the u
     checks up to six matching tickets per run without another send. It makes up to five
     checks per ticket and leaves unresolved records for review. Closed gates defer checks.
     Upload alarms from another network or Market never act on the current Market.
+  - A direct HTTP 429 from the first watch broadcast records a cooldown against its hash.
+    During the first two minutes of the record, a different valid device-signed playback
+    request may transport the identical signed transaction once. It must pass the current
+    playback checks, the cooldown, an explicit unknown-transaction response, an unused
+    final nonce and a fresh ticket epoch and publication check. The operator consumes this
+    allowance before dispatch. A timeout, a lost response, a second throttle, an old record
+    without the marker or an alarm cannot grant another attempt. A 429 alone does not
+    prove the original transaction failed. Only final Market state can authorize playback.
+  - Playback snapshots still have a four-read limit and pin the publication to the ticket
+    block. The watch operator and creator report each share two transient read retries
+    across their own request. Creator identity settings are read in sequence. Failed
+    verification never substitutes zero sales or triggers another payment.
   - A pending outcome returns `503 playback_pending`. A contract refusal (refunded or voided
     ticket, takedown) returns `403 playback_denied`. No token is issued in either case.
 - **Operator key.** In V2 the on-chain operator function-call key must allow exactly

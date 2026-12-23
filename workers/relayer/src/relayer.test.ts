@@ -1567,6 +1567,24 @@ describe('device links', () => {
         expect(chain.sent).toHaveLength(1);
     });
 
+    it('waits out two short throttles before linking once, but stops on a long cooldown', async () => {
+        const { near, call, chain } = deviceSetup();
+        const { ticket, ticketId } = await ticketOnChain(chain);
+        const view = near.view;
+        const throttle = vi.fn(async () => new Response(null, { status: 429 }));
+        const rpc = createNearClient('https://rpc.test', throttle);
+        near.view = (id, method, args) => method === 'get_ticket' && throttle.mock.calls.length < 2
+            ? rpc.view(id, method, args) : view(id, method, args);
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId))).status).toBe(200);
+        expect(throttle).toHaveBeenCalledTimes(2);
+        expect(chain.sent).toHaveLength(1);
+        throttle.mockClear().mockImplementation(async () => new Response(null, { status: 429, headers: { 'Retry-After': '60' } }));
+        near.view = rpc.view;
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId))).status).toBe(503);
+        expect(throttle).toHaveBeenCalledOnce();
+        expect(chain.sent).toHaveLength(1);
+    });
+
     it('uses final removal even when the transaction status is unavailable', async () => {
         const { call, chain, fixtureSession, values } = deviceSetup();
         const { ticket, ticketId, view } = await ticketOnChain(chain);

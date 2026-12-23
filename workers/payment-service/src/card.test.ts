@@ -1,3 +1,4 @@
+import { throttleDelay } from '../../../protocol/youtick-market-v2/rpc-backoff';
 import { STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 import { KeyPair } from 'near-api-js';
 import vectors from '../../../protocol/youtick-market-v2/golden-vectors.json';
@@ -199,6 +200,26 @@ describe('card orders', () => {
         expect((await openOrder(h)).response.status).toBe(201);
         expect(methods).toEqual(['get_publication', 'get_publication', 'get_publication', 'get_ticket']);
         expect(h.orders()).toBe(1);
+    });
+
+    it('paces rate-limited reads and respects numeric and dated Retry-After values', () => {
+        const delay = (value: string) => throttleDelay(new Response(null, { headers: { 'Retry-After': value } }));
+        expect(delay('0')).toBeGreaterThanOrEqual(1000);
+        expect(delay('2')).toBe(2000);
+        expect(delay('unavailable')).toBeGreaterThanOrEqual(1000);
+        expect(delay(new Date(Date.now() + 60_000).toUTCString())).toBeGreaterThan(55_000);
+    });
+
+    it('does not outpace a long RPC cooldown or create a provider order', async () => {
+        const h = harness();
+        let reads = 0;
+        h.deps.view = rpcView('https://rpc.example', async () => {
+            reads++;
+            return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+        });
+        expect((await openOrder(h)).response.status).toBe(503);
+        expect(reads).toBe(1);
+        expect(h.orders()).toBe(0);
     });
 
     it('never retries a malformed final result or opens checkout with it', async () => {

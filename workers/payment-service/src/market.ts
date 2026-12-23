@@ -1,9 +1,10 @@
+import { throttleDelay } from '../../../protocol/youtick-market-v2/rpc-backoff';
 import { isStreamPublication } from '../../../protocol/paid-media-v1/stream';
 // Final-state reads from Market V2.
 export type View = <T>(contractId: string, method: string, args: Record<string, unknown>) => Promise<T>;
 
 export class TemporaryRpcError extends Error {
-    constructor(readonly reason: 'network' | 'timeout' | 'rate_limit' | 'upstream' | 'node') {
+    constructor(readonly reason: 'network' | 'timeout' | 'rate_limit' | 'upstream' | 'node', readonly delayMs = 0) {
         super('rpc_unavailable');
     }
 }
@@ -21,7 +22,7 @@ export function rpcView(rpcUrl: string, fetcher: typeof fetch = (...args) => fet
                     args_base64: btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(args)))),
                 } }),
             });
-            if (response.status === 429) throw new TemporaryRpcError('rate_limit');
+            if (response.status === 429) throw new TemporaryRpcError('rate_limit', throttleDelay(response));
             if (response.status >= 500) throw new TemporaryRpcError('upstream');
             body = response.ok ? await response.json() : null;
         } catch (error) {

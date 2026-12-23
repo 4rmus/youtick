@@ -1,4 +1,5 @@
 // Minimal NEAR JSON-RPC client for the relayer. Every read uses final state.
+import { throttleDelay } from '../../../protocol/youtick-market-v2/rpc-backoff';
 import { baseDecode, baseEncode } from 'near-api-js';
 import { derivedFastAuthKey, type FastAuthProvider } from '../../../protocol/youtick-market-v2/fast-auth';
 export type { FastAuthProvider };
@@ -58,16 +59,20 @@ function outcomeFromResult(result: unknown): TxOutcome {
     return { kind: 'unknown' };
 }
 
-class TemporaryRpcError extends Error {}
+class TemporaryRpcError extends Error {
+    constructor(readonly delayMs = 0) { super('rpc_unavailable'); }
+}
 
 /** Retry an individual final view, never a signed request or transaction. */
 export async function retryFinalRead<T>(read: () => Promise<T>): Promise<T> {
-    try {
-        return await read();
-    } catch (error) {
-        if (!(error instanceof TemporaryRpcError)) throw error;
-        await new Promise(resolve => setTimeout(resolve, 500));
-        return read();
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await read();
+        } catch (error) {
+            if (!(error instanceof TemporaryRpcError) || error.delayMs > 3_000
+                || attempt >= (error.delayMs ? 2 : 1)) throw error;
+            await new Promise(resolve => setTimeout(resolve, Math.max(error.delayMs, attempt ? 1_500 : 500)));
+        }
     }
 }
 
@@ -82,9 +87,10 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
                 signal: AbortSignal.timeout(timeoutMs),
             });
         } catch {
-            throw new TemporaryRpcError('rpc_unavailable');
+            throw new TemporaryRpcError();
         }
-        if (response.status === 429 || response.status >= 500) throw new TemporaryRpcError('rpc_unavailable');
+        if (response.status === 429) throw new TemporaryRpcError(throttleDelay(response));
+        if (response.status >= 500) throw new TemporaryRpcError();
         if (!response.ok) throw new Error('rpc_unavailable');
         const body = await response.json().catch(() => null) as { result?: unknown; error?: unknown } | null;
         if (!body || typeof body !== 'object') throw new Error('rpc_unavailable');
@@ -98,7 +104,7 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
         if (missing?.test(cause)) return null;
         const error = body.error as { cause?: { name?: string }; name?: string } | undefined;
         const code = error?.cause?.name ?? error?.name;
-        if (code === 'TIMEOUT_ERROR' || code === 'INTERNAL_ERROR') throw new TemporaryRpcError('rpc_unavailable');
+        if (code === 'TIMEOUT_ERROR' || code === 'INTERNAL_ERROR') throw new TemporaryRpcError();
         if (body.error || !body.result || typeof body.result !== 'object' || 'error' in body.result) throw new Error('rpc_unavailable');
         return body.result as Record<string, unknown>;
     }
