@@ -78,13 +78,20 @@ async function relayDevice(url: string, path: '/v1/devices' | '/v1/devices/revok
     fetcher: typeof fetch, sleep: (ms: number) => Promise<void>, signal?: AbortSignal) {
     let relayed = await postJson(fetcher, `${url}${path}`, args);
     const requestId = relayed.value.deviceRequestId;
+    // Only status reads may be retried. Never send the signed action again.
+    let retryStatus = true;
     for (let poll = 0; relayed.status === 202; poll += 1) {
         if (typeof requestId !== 'string' || !/^[0-9a-f]{64}$/.test(requestId) || poll >= STATUS_RETRIES) {
             throw new DeviceLinkError('device_link_pending');
         }
         await sleep(STATUS_RETRY_MS);
         signal?.throwIfAborted();
-        relayed = await postJson(fetcher, `${url}/v1/devices/status`, { device_request_id: requestId });
+        const status = await postJson(fetcher, `${url}/v1/devices/status`, { device_request_id: requestId });
+        if (retryStatus && status.status === 503 && ['rpc_unavailable', 'dependency_unavailable'].includes(errorCode(status.value, ''))) {
+            retryStatus = false;
+            continue;
+        }
+        relayed = status;
     }
     return relayed;
 }
@@ -119,8 +126,17 @@ export async function revokeDevice(input: {
             binding: { network: config.auth.network, contractId: config.marketContractId },
             ticket: key, sessionPublicKey, deviceEpoch: String(current.device_epoch), expiresAtMs: signatureExpiry(now()),
         });
-        const response = await relayDevice(config.relayerUrl, '/v1/devices/revoke', { ...args, device_session: input.deviceSession }, deps.fetch ?? fetch, sleep, signal);
-        if (response.status !== 200) throw new DeviceLinkError(errorCode(response.value, 'device_revoke_failed'));
+        try {
+            const response = await relayDevice(config.relayerUrl, '/v1/devices/revoke', { ...args, device_session: input.deviceSession }, deps.fetch ?? fetch, sleep, signal);
+            if (response.status !== 200) throw new DeviceLinkError(errorCode(response.value, 'device_revoke_failed'));
+        } catch (error) {
+            if (!(error instanceof DeviceLinkError) || !['rpc_unavailable', 'relayer_unavailable', 'device_link_pending'].includes(error.message)) throw error;
+            // A lost response is not a refusal. Only a newer ticket missing this exact device proves removal.
+            const latest = await read();
+            if (latest.device_epoch <= current.device_epoch || latest.devices.some(d => d.session_public_key === sessionPublicKey)) throw error;
+            input.onConfirmed?.();
+            continue;
+        }
         let confirmed = false;
         for (const delay of CONFIRM_DELAYS_MS) {
             if (delay) await sleep(delay);

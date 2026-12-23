@@ -405,6 +405,7 @@ it('recovers the browser key when another tab wins the first IndexedDB insert', 
 it.each([false, true])('removes a second browser and requires re-entry before linking again (private login %s)', async privateLogin => {
     const source = privateLogin ? await buildScreens(true) : script;
     const privateLogins: string[] = [];
+    let scannedOtherKeys = 0;
     const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
         creator_id: 'artist.testnet',
         ...(privateLogin ? { gross_usdc_micro: '0', status: 'watched', rail: 'card', card: { currency: 'USD', gross_minor: '500' } }
@@ -414,6 +415,11 @@ it.each([false, true])('removes a second browser and requires re-entry before li
     const link = (session: string) => ticket.devices.push({ session_public_key: session,
         authorized_at_ms: String(Date.now()), expires_at_ms: String(Date.now() + 864000000) });
     const signIn = async () => {
+        page.on('request', request => {
+            if (!request.url().endsWith('/api/near-rpc')) return;
+            const { params } = request.postDataJSON();
+            if (params.method_name === 'get_ticket' && JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) scannedOtherKeys++;
+        });
         if (privateLogin) await page.route('**/v1/private-login', route => {
             const { device_key_hash: device, fingerprint, invite } = route.request().postDataJSON();
             if (!device || fingerprint !== '7'.repeat(64) || invite !== false) return route.abort();
@@ -447,8 +453,10 @@ it.each([false, true])('removes a second browser and requires re-entry before li
         link(second);
         return route.fulfill({ json: { state: 'submitted' } });
     });
+    const previousReads = scannedOtherKeys;
     await button(/Watch on this device/).click();
     await check(button(/^Play$/)).toBeVisible();
+    expect(scannedOtherKeys).toBe(previousReads);
     expect(ticket.devices.map(d => d.session_public_key)).toEqual([first, second]);
     expect(requests).toEqual([]);
     let expired = false;
@@ -631,6 +639,45 @@ it('removes Watch when a card refund finalizes without scanning the library agai
     expect(requests).toEqual([]);
 }, 12000);
 
+it('clears a stale warning when the device is removed after a delayed confirmation', async () => {
+    await page.clock.install();
+    await open('/tickets?card');
+    await check(button(/Google/)).toBeVisible();
+    const other = ticketKey(deriveRootKey(new Uint8Array(32).fill(17)), 0).publicKey;
+    const current = await page.evaluate(() => document.documentElement.dataset.device!);
+    const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
+        creator_id: 'artist.testnet', gross_usdc_micro: '0', rail: 'card', status: 'watched', purchased_at_ms: '1',
+        device_epoch: 0, devices: [current, other].map(session_public_key => ({
+            session_public_key, authorized_at_ms: '1', expires_at_ms: String(Date.now() + 864000000) })) };
+    await page.route('**/api/near-rpc', route => {
+        const { params } = route.request().postDataJSON();
+        if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) return route.fallback();
+        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
+    });
+    let submissions = 0;
+    await page.route('**/v1/devices/revoke', route => {
+        submissions++;
+        return route.fulfill({ status: 503, json: { error: 'rpc_unavailable' } });
+    });
+    await button(/Google/).click();
+    await page.getByText('Linked devices', { exact: true }).click();
+    const remove = button(new RegExp(other.slice(-8) + '$'));
+    await remove.click();
+    await button(/Remove from all tickets/).click();
+    await check(page.getByRole('alert')).toContainText('could not be confirmed');
+    ticket.device_epoch++;
+    ticket.devices.pop();
+    await page.clock.fastForward(4500);
+    await check(remove).toHaveCount(0);
+    await check(page.getByRole('alert')).toHaveCount(0);
+    await check(button(/^Watch$/)).toBeVisible();
+    ticket.devices.push({ ...ticket.devices[0], session_public_key: other, authorized_at_ms: String(Date.now()) });
+    await page.clock.fastForward(4500);
+    await check(remove).toBeVisible();
+    await check(page.getByRole('alert')).toHaveCount(0);
+    expect(submissions).toBe(1);
+}, 15000);
+
 it('backs off on read limits without reporting a false cancellation', async () => {
     await page.clock.install();
     const library = await openCardLibrary();
@@ -644,6 +691,9 @@ it('backs off on read limits without reporting a false cancellation', async () =
     expect(reads).toBe(1);
     library.cancel();
     await page.clock.fastForward(12000);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(reads).toBe(1);
+    await page.clock.fastForward(45_000);
     await library.checkCancelled();
     expect(reads).toBe(2);
 }, 12000);

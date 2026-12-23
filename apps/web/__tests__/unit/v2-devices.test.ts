@@ -233,6 +233,29 @@ describe('revokeDevice', () => {
         ]);
     });
 
+    it('reconciles an unavailable removal response without submitting a second signature', async () => {
+        const { fetcher, calls } = relayer([[503, { error: 'rpc_unavailable' }]]);
+        await run([before, removed], fetcher);
+        expect(calls).toHaveLength(1);
+        const lost = vi.fn(async () => { throw new TypeError('offline'); });
+        await run([before, removed], lost);
+        expect(lost).toHaveBeenCalledOnce();
+        const unavailable = relayer([[503, { error: 'rpc_unavailable' }]]);
+        await expect(run([before, ticket([], 0)], unavailable.fetcher)).rejects.toThrow('rpc_unavailable');
+    });
+
+    it('does not poll a disabled device service or resubmit the removal', async () => {
+        const { fetcher, calls } = relayer([[202, { deviceRequestId: ID }], [503, { error: 'devices_disabled' }]]);
+        await expect(run([before], fetcher)).rejects.toThrow('devices_disabled');
+        expect(calls).toHaveLength(2);
+    });
+
+    it('keeps polling the original device request after a transient status failure', async () => {
+        const { fetcher, calls } = relayer([[202, { deviceRequestId: ID }], [503, { error: 'rpc_unavailable' }], [200, { state: 'removed' }]]);
+        await run([before, removed], fetcher);
+        expect(calls.map(c => c.url)).toEqual(['/v1/devices/revoke', '/v1/devices/status', '/v1/devices/status'].map(p => RELAYER + p));
+    });
+
     it('does not sign a replacement or claim success on a stale read', async () => {
         const { fetcher, calls } = relayer([[200, { state: 'submitted' }]]);
         await expect(run([{ ...before, device_epoch: 1 }], fetcher)).rejects.toThrow('device_epoch_stale');
