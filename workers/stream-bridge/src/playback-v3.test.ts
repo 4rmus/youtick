@@ -87,6 +87,7 @@ async function setup(input: {
     flags?: Partial<Env>;
     profileId?: string;
     unavailableReads?: number;
+    firstResponse?: () => Response;
     publicationDown?: boolean;
     voidOnRetry?: boolean;
     change?: 'voided' | 'refunded' | 'removed' | 'takedown' | 'purchased';
@@ -108,6 +109,7 @@ async function setup(input: {
     const backend = await streamBackend(keys);
     backend.state.rpc = rpc => {
         views.push(String(rpc.params.method_name ?? ''));
+        if (views.length === 1 && input.firstResponse) return input.firstResponse();
         if (views.length <= (input.unavailableReads ?? 0)
             || (input.publicationDown && rpc.params.method_name === 'get_publication')) {
             return Response.json({ error: { name: 'INTERNAL_ERROR' } });
@@ -174,12 +176,31 @@ describe('/v3/playback-tokens', () => {
         expect(cancelled.markWatched).not.toHaveBeenCalled();
     });
 
+    it('recovers a short outage before the first watch and never replays the watch', async () => {
+        const run = await setup({ status: 'purchased', unavailableReads: 2 });
+        expect((await run.call()).status).toBe(200);
+        expect(run.markWatched).toHaveBeenCalledOnce();
+        expect(run.views.slice(0, 4)).toEqual(['get_ticket', 'get_ticket', 'get_ticket', 'get_publication']);
+    });
+
+    it.each([
+        () => new Response(null, { status: 403 }),
+        () => Response.json({ result: { block_hash: '', result: [...Buffer.from('{}')] } }),
+        () => Response.json({ result: { block_hash: 'a', result: [256] } }),
+        () => Response.json({ error: { name: 'CONTRACT_EXECUTION_ERROR' } }),
+    ])('fails closed without retrying a permanent or malformed response', async firstResponse => {
+        const run = await setup({ status: 'purchased', firstResponse });
+        expect((await run.call()).status).toBe(503);
+        expect(run.views).toEqual(['get_ticket']);
+        expect(run.markWatched).not.toHaveBeenCalled();
+    });
+
     it('fails closed if the final state remains unavailable', async () => {
         const down = await setup({ status: 'watched', unavailableReads: 5 });
         const response = await down.call();
         expect(response.status).toBe(503);
         expect(await response.json()).toEqual({ error: 'playback_authorization_unavailable' });
-        expect(down.views).toEqual(['get_ticket', 'get_ticket']);
+        expect(down.views).toEqual(['get_ticket', 'get_ticket', 'get_ticket']);
         expect(down.markWatched).not.toHaveBeenCalled();
     });
 

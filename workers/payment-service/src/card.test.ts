@@ -9,7 +9,7 @@ import { MAX_SEND_ATTEMPTS, RESERVE_HEADROOM_REFUSAL, outcomeOf, runCardOperator
 import { cardPurchaseMessage, paymentReferenceHmac, ticketIdOf } from './card-orders';
 import { verifyCleengSignature, type CardProvider } from './card-provider';
 import { handle, type Env } from './index';
-import { rpcView, type View } from './market';
+import { rpcView, TemporaryRpcError, type View } from './market';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
 
 const MARKET = 'v2-market-261007.youtick-dev-v3.testnet';
@@ -188,7 +188,32 @@ describe('card orders', () => {
         expect(h.orders()).toBe(1);
     });
 
-    it('stops after two failed reads without opening a provider or local order', async () => {
+    it('recovers two short RPC interruptions with one shared budget and one provider order', async () => {
+        const h = harness();
+        const methods: string[] = [];
+        h.deps.view = async (...args) => {
+            methods.push(args[1]);
+            if (methods.length <= 2) throw new TemporaryRpcError('upstream');
+            return h.view(...args);
+        };
+        expect((await openOrder(h)).response.status).toBe(201);
+        expect(methods).toEqual(['get_publication', 'get_publication', 'get_publication', 'get_ticket']);
+        expect(h.orders()).toBe(1);
+    });
+
+    it('never retries a malformed final result or opens checkout with it', async () => {
+        const h = harness();
+        let reads = 0;
+        h.deps.view = rpcView('https://rpc.example', async () => {
+            reads++;
+            return Response.json({ result: { result: [256] } });
+        });
+        expect((await openOrder(h)).response.status).toBe(503);
+        expect(reads).toBe(1);
+        expect(h.orders()).toBe(0);
+    });
+
+    it('stops after three failed reads without opening a provider or local order', async () => {
         const h = harness();
         let reads = 0;
         h.deps.view = rpcView('https://rpc.example', async () => {
@@ -198,7 +223,7 @@ describe('card orders', () => {
         const { response, order } = await openOrder(h);
         expect(response.status).toBe(503);
         expect(order).toEqual({ error: 'rpc_unavailable' });
-        expect(reads).toBe(2);
+        expect(reads).toBe(3);
         expect(h.orders()).toBe(0);
         expect(await h.db.prepare('SELECT order_id FROM card_orders').first()).toBeNull();
     });
@@ -208,7 +233,7 @@ describe('card orders', () => {
         let attempts = 0;
         h.deps.view = async (...args) => {
             if (args[1] !== 'get_ticket') return h.view(...args);
-            if (++attempts === 1) throw new Error('rpc_unavailable');
+            if (++attempts === 1) throw new TemporaryRpcError('node');
             return { ticket_id: args[2].ticket_id } as never;
         };
         const { response, order } = await openOrder(h);

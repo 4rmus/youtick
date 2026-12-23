@@ -160,7 +160,7 @@ export async function openCardOrder(input: {
     for (let attempt = 0; attempt < MAX_KEY_ATTEMPTS; attempt += 1) {
         const ticketIndex = input.startIndex + attempt;
         const ticket = ticketKey(root, ticketIndex);
-        // Allow for two Market reads with one retry each, then three Cleeng calls. Never replay a lost POST.
+        // Allow for two Market reads with two shared retries, then three Cleeng calls. Never replay a lost POST.
         const created = await cardRequest(fetcher, `${input.paymentServiceUrl}/v1/card-orders`, 'POST', {
             publication_id: input.publicationId, ticket_public_key: ticket.publicKey, consent_version: input.consentVersion,
         }, 60_000);

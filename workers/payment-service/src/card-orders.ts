@@ -3,7 +3,7 @@
 // payment reference and the charged amount. The price comes from Market V2, never from the request.
 import { PublicKey } from 'near-api-js';
 import type { CardProvider, CheckoutSession } from './card-provider';
-import { readPurchasablePublication, type View } from './market';
+import { readPurchasablePublication, TemporaryRpcError, type View } from './market';
 import { TICKET_SIGNATURE_DOMAIN } from './refunds';
 
 /** The contract accepts a ticket signature at most one hour ahead of block time. */
@@ -148,14 +148,18 @@ interface Context {
  */
 export async function createCardOrder(context: Context, input: OrderRequest): Promise<{ order: CardOrderRow; checkout?: CheckoutSession }> {
     const ticketId = await ticketIdOf(input.ticket_public_key);
-    // Only final Market reads are safe to repeat. Never retry provider or database writes here.
+    // Share two retries across both final reads. The provider and database writes run once.
+    const delays = [500, 1_250];
     const read: View = async <T>(...args: Parameters<View>) => {
-        try {
-            return await context.view<T>(...args);
-        } catch (error) {
-            if (!(error instanceof Error) || error.message !== 'rpc_unavailable') throw error;
-            await new Promise(resolve => setTimeout(resolve, 500));
-            return context.view<T>(...args);
+        for (;;) {
+            try {
+                return await context.view<T>(...args);
+            } catch (error) {
+                const delay = delays.shift();
+                if (!(error instanceof TemporaryRpcError) || delay === undefined) throw error;
+                console.warn(JSON.stringify({ event: 'card_ticket_read_retry', method: args[1], reason: error.reason }));
+                await new Promise(resolve => setTimeout(resolve, delay));
+            }
         }
     };
     const { price, creatorId } = await readPurchasablePublication(read, context.contractId, input.publication_id);

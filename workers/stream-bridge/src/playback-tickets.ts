@@ -15,27 +15,30 @@ import {
     safeErrorCode,
     json,
 } from './helpers';
-import { nearPlaybackView } from './near-rpc';
+import { nearPlaybackView, TemporaryPlaybackReadError } from './near-rpc';
 import { mediaProvider, publicationProfileHash } from './provider-registry';
 import { forwardMarkWatched } from './operator-outbox';
 // Retry only the final reads. A new final block requires a new ticket check too.
-async function playbackViews(env: Env, ticketId: string, retry = true): Promise<{
+async function playbackViews(env: Env, ticketId: string, remaining = 4): Promise<{
     ticket: Record<string, unknown>;
     publication: unknown;
 }> {
     try {
+        remaining--;
         const view = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
         if (view.value === null) throw new Error('playback_denied');
         const ticket = requireObject(view.value, 'playback_authorization_unavailable');
         if (ticket.status === 'voided' || ticket.status === 'refunded') throw new Error('playback_denied');
+        remaining--;
         const publication = await nearPlaybackView(
             env, env.MARKET_CONTRACT_ID!, 'get_publication', { publication_id: ticket.publication_id }, view.blockHash,
         );
         return { ticket, publication: publication.value };
     } catch (error) {
-        if (!retry || safeErrorCode(error) !== 'playback_authorization_unavailable') throw error;
-        await new Promise(resolve => setTimeout(resolve, 200));
-        return playbackViews(env, ticketId, false);
+        // Keep room for a fresh ticket and its pinned publication within the four-read budget.
+        if (!(error instanceof TemporaryPlaybackReadError) || remaining < 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, remaining === 3 ? 300 : 1_000));
+        return playbackViews(env, ticketId, remaining);
     }
 }
 
