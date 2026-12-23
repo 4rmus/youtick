@@ -25,7 +25,7 @@ function playbackAllowed(): boolean {
  * Background video of the landing hero. It is decorative (aria-hidden) and starts only from script, so it
  * never plays without JavaScript, under prefers-reduced-motion: reduce, or with Save-Data on; the poster
  * frame is then the hero picture. A visible button pauses and resumes it (WCAG 2.2.2), and it pauses while
- * off screen, in a hidden tab or behind the film dialog.
+ * off screen, in a hidden tab or behind the film dialog. Only the viewer can replay it after it ends.
  */
 export function HeroVideo({ labels, suspended }: { labels: { pause: string; play: string }; suspended: boolean }) {
     const video = useRef<HTMLVideoElement>(null);
@@ -40,7 +40,7 @@ export function HeroVideo({ labels, suspended }: { labels: { pause: string; play
         element.muted = true;
         let visible = true;
         const sync = () => {
-            if (stopped || !visible || document.hidden) element.pause();
+            if (stopped || element.ended || !visible || document.hidden) element.pause();
             else void element.play().catch(() => setPlaying(false));
         };
         const observer = new IntersectionObserver((entries) => { visible = entries[entries.length - 1].isIntersecting; sync(); }, { threshold: 0.1 });
@@ -50,7 +50,6 @@ export function HeroVideo({ labels, suspended }: { labels: { pause: string; play
         return () => {
             observer.disconnect();
             document.removeEventListener('visibilitychange', sync);
-            // Stops the loop when playback stops being allowed (reduced motion switched on) or on unmount.
             element.pause();
         };
     }, [allowed, stopped, suspended]);
@@ -61,13 +60,12 @@ export function HeroVideo({ labels, suspended }: { labels: { pause: string; play
                 ref={video}
                 aria-hidden="true"
                 muted
-                loop
                 playsInline
                 preload={allowed ? 'auto' : 'none'}
                 poster={poster.src}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
-                className="absolute right-0 top-0 h-[58vw] w-full object-cover object-[40%_top] max-sm:mask-b-from-41% max-sm:mask-b-to-86% sm:h-full sm:w-[62%] sm:object-[7%_30%]"
+                className="absolute right-0 top-0 h-[58vw] w-full object-cover object-[40%_top] max-sm:mask-b-from-41% max-sm:mask-b-to-86% sm:h-full sm:max-h-[48vw] sm:w-[62%] sm:object-[26%_top] sm:max-xl:mask-b-from-65%"
             >
                 {allowed && <source src={HERO_VIDEO_SRC} type="video/mp4" />}
             </video>
@@ -86,7 +84,7 @@ export function HeroVideo({ labels, suspended }: { labels: { pause: string; play
                         }
                     }}
                     aria-label={playing ? labels.pause : labels.play}
-                    className="absolute right-4 top-5 z-20 flex size-11 items-center justify-center rounded-full border border-white/25 bg-black/40 text-white backdrop-blur-sm transition-colors hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white sm:bottom-10 sm:right-[max(2rem,calc((100vw-74rem)/2))] sm:top-auto"
+                    className="absolute right-4 top-5 z-20 flex size-11 items-center justify-center rounded-full border border-white/25 bg-black/40 text-white backdrop-blur-sm transition-colors hover:bg-black/60 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-white xl:bottom-10 xl:right-[max(2rem,calc((100vw-74rem)/2))] xl:top-auto"
                 >
                     {playing ? <Pause className="size-4 fill-current stroke-none" /> : <Play className="size-4 fill-current stroke-none" />}
                 </button>

@@ -26,9 +26,11 @@ The silver treatment applies to the interface graphics and end cards. The phone 
 screens use tracked masks to keep the film in color as the camera moves.
 Keep the playback element free of page-level photo filters.
 
-The silent `hero.mp4` loop uses the concert shot at 8.50–12.375 s from the English master, scaled to
-1280×720 with a half-second crossfade. Only the decorative loop has reduced saturation and
-brightness. `hero-poster.jpg` is its first frame and is also used for link previews.
+The silent 12-second `hero.mp4` combines two sections of the wide concert shot from the Turkish
+master with the singer and front-row angles from the same Higgsfield shoot as the films.
+The 1280×720 edit slows the action and reduces saturation and brightness for the background.
+It plays once and holds the final wide shot until the viewer replays it. `hero-poster.jpg` is
+the opening frame and is also used for link previews.
 
 ## Supporting photography
 
