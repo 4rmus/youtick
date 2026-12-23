@@ -526,11 +526,30 @@ The repository and release tests run in parallel with other checks on every
 non-draft CI run. CI Gate requires their success, even for changes outside
 the instruction directories. Changes limited to the testnet queue checker
 and its tests use this job without triggering unrelated builds.
-It checks skill routing, the shared Claude link, reviewer tools and preloaded
-skills, upstream checksums and local references in active agent instructions.
+It checks skill routing, the shared Claude link, matching reviewer names,
+descriptions and skills, Claude tool lists, Codex feature restrictions,
+upstream checksums and local references in active agent instructions.
 Write local links relative to their document. Put repository paths in backticks,
 including the top-level directory.
 The check excludes archived examples and does not run an agent or a provider.
+
+### Reviewer checks
+
+Use a fresh session in a trusted checkout. Ask each client to delegate a
+synthetic diff to the named reviewer. Use the same cases in both clients.
+
+| Reviewer | Expected question |
+| --- | --- |
+| `contract-reviewer` | Does a failed transfer callback restore the ticket and its liabilities? |
+| `payment-reviewer` | Can two deliveries of one verified refund debit the creator twice? |
+| `access-reviewer` | Can a removed device obtain a new playback token while removal is being reconciled? |
+
+Check that the reviewer cites the relevant lines and identifies missing evidence.
+Claude Code should preload the listed skills and expose only Read, Grep and Glob.
+In Codex, supply the relevant skill text, diff, callers and tests in the handoff.
+The reviewer must avoid tool calls. Its disabled shell leaves other inherited
+capabilities in place. For an enforced filesystem boundary, start the parent
+with `codex --sandbox read-only --ask-for-approval never`.
 
 ### Manual agent trials
 

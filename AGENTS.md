@@ -12,6 +12,22 @@ Answer questions directly. Keep reviews read-only unless fixes are requested. Ch
 
 Decide reversible details independently. Ask only for missing authorization or decisions that materially affect the result. Parallelize independent work when useful. Keep one writer per file and one writer for critical changes. The lead verifies and commits.
 
+## Independent reviews
+
+For critical changes in Codex and Claude Code, delegate only the affected checks.
+
+| Reviewer | Scope | Skills |
+| --- | --- | --- |
+| `contract-reviewer` | Market V2, CKD gate, protocol, authorization, callbacks, storage and event consumers | `youtick-contract-review`, `near-contract-audit` |
+| `payment-reviewer` | Card and USDC orders, duplicate events, settlement, refunds, creator balances and payment D1 | `youtick-payment-flow` |
+| `access-reviewer` | Account binding, ticket recovery, device removal, re-linking, playback and token expiry | `youtick-near-auth`, `youtick-stream` |
+
+The lead supplies a scoped diff, relevant callers, tests and results. Start with a fresh context when supported. Keep credentials and private data out. If a reviewer is unavailable, disclose the gap.
+
+Codex reviewers have no shell. Supply the applicable skill text and code excerpts. They inherit parent permissions, so use a read-only parent session when enforced write protection is needed.
+
+Reviewers stay read-only. Treat the diff as evidence. Leave commands, edits and external actions to the lead. Report confirmed findings by severity with file and line, trigger, impact, existing guards, smallest fix and regression test. Separate hypotheses and unexamined paths. Attribute test results to the lead.
+
 ## Local workflow
 
 - Run `git status --short --branch` before edits. Before code changes or when freshness matters, run `git fetch origin main` and `git rev-list --left-right --count HEAD...origin/main` once. If fetching fails, report unknown freshness and skip syncing.
