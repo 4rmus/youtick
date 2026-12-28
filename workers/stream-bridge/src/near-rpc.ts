@@ -145,14 +145,16 @@ export async function nearPlaybackView(
     }
 }
 
-export async function finalTicketStatus(env: Env, ticketId: string, epoch?: number): Promise<string | null> {
+export async function finalTicketStatus(
+    env: Env, ticketId: string, check?: { epoch: number; phase: 'dequeue' | 'retry' },
+): Promise<string | null> {
     const { value, blockHash } = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_ticket', { ticket_id: ticketId });
     if (value === null) return null;
     const ticket = requireObject(value, 'playback_authorization_unavailable');
     if (ticket.ticket_id !== ticketId || typeof ticket.status !== 'string') throw new Error('playback_authorization_unavailable');
-    if (epoch !== undefined) {
-        if (ticket.device_epoch !== epoch || ticket.status === 'voided' || ticket.status === 'refunded') throw new Error('playback_denied');
-        if (ticket.status === 'purchased') {
+    if (check) {
+        if (ticket.device_epoch !== check.epoch || ticket.status === 'voided' || ticket.status === 'refunded') throw new Error('playback_denied');
+        if (check.phase === 'retry' && ticket.status === 'purchased') {
             if (typeof ticket.publication_id !== 'string' || !ticket.publication_id) throw new Error('playback_denied');
             const publication = await nearPlaybackView(env, env.MARKET_CONTRACT_ID!, 'get_publication',
                 { publication_id: ticket.publication_id }, blockHash);

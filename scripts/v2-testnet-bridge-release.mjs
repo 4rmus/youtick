@@ -440,8 +440,11 @@ export function releaseSecrets(env, expected = EXPECTED_KEYS, { streamEnabled = 
     const cloudflare = mediaCredentials(env);
     const rpc = validateRpcUrl(env.NEAR_RPC_URL ?? '');
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.MEDIA_OPERATOR_TOKEN ?? '')) fail('operator_token_invalid');
-    const operatorPublicKey = nearPublicKey(env.NEAR_OPERATOR_PRIVATE_KEY);
+    const keys = (env.NEAR_OPERATOR_PRIVATE_KEY ?? '').split(',');
+    if (keys.length > 4) fail('operator_key_count');
+    const [operatorPublicKey, ...watchPublicKeys] = keys.map(nearPublicKey);
     if (operatorPublicKey !== expected.operator) fail('operator_key_mismatch');
+    if (new Set([operatorPublicKey, ...watchPublicKeys]).size !== keys.length) fail('operator_key_reused');
     const names = [...BASE_SECRETS];
     let stream = null;
     if (streamEnabled) {
@@ -462,6 +465,7 @@ export function releaseSecrets(env, expected = EXPECTED_KEYS, { streamEnabled = 
         cloudflare,
         rpc,
         operatorPublicKey,
+        watchPublicKeys,
         stream,
         worker: Object.fromEntries(names.map((name) => [name, name === 'NEAR_RPC_URL' ? rpc : env[name]])),
     };
@@ -492,6 +496,15 @@ export async function preflight(secrets, fetchImpl, policy = DEFAULT_OPERATOR_KE
     const keySet = call?.receiver_id === MARKET_V2 ? operatorKeySetOf(call.method_names) : null;
     if (!keySet) fail('operator_key_not_on_chain');
     if (!/^[1-9][0-9]*$/.test(call.allowance ?? '')) fail('operator_allowance_invalid');
+    for (const publicKey of secrets.watchPublicKeys) {
+        const result = await rpcCall(fetchImpl, secrets.rpc, 'query', {
+            finality: 'final', request_type: 'view_access_key', account_id: BRIDGE_ACCOUNT, public_key: publicKey,
+        });
+        const watch = result.result?.permission?.FunctionCall;
+        if (result.error || watch?.receiver_id !== MARKET_V2 || !Array.isArray(watch.method_names)
+            || watch.method_names.length !== 1 || watch.method_names[0] !== 'mark_watched') fail('watch_key_scope');
+        if (!/^[1-9][0-9]*$/.test(watch.allowance ?? '')) fail('operator_allowance_invalid');
+    }
     const governance = await rpcCall(fetchImpl, secrets.rpc, 'query', {
         finality: 'final', request_type: 'call_function', account_id: MARKET_V2, method_name: 'get_governance_state',
         args_base64: Buffer.from('{}').toString('base64'),

@@ -109,9 +109,10 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
   through the Bridge.
 - Playback tokens live at most 180 seconds and never longer than the device's
   remaining validity.
-- The Bridge operator key is a function-call key limited to
+- The primary Bridge operator key is a function-call key limited to
   `finalize_publication`, `suspend_sales`, `mark_watched` and
-  `release_expired`.
+  `release_expired`. Up to three additional keys on that account can call
+  only `mark_watched`. All use the same operator object and ticket outbox.
 - Card checkout uses Cleeng Sandbox by default for localhost testnet acceptance only. The payment
   operator uses a separate restricted key for `issue_card_ticket` and
   `void_card_ticket` after verified provider events or imported reports.

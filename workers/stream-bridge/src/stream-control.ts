@@ -38,7 +38,7 @@ import {
     safeErrorCode,
     json,
 } from './helpers';
-import { isMarketV2, streamStuckTimeoutMs } from './config';
+import { isMarketV2, operatorSigners, streamStuckTimeoutMs } from './config';
 import {
     readFinalMediaJob,
 } from './near-rpc';
@@ -120,16 +120,29 @@ const STREAM_PROCESSING_POLL_MS = 60 * 1000;
 
 export class StreamControl {
     private operatorTail = Promise.resolve();
+    private readonly watchTails = new Map<number, Promise<void>>();
 
     constructor(
         private readonly state: DurableObjectState,
         private readonly env: Env,
     ) {}
 
-    async alarm(): Promise<void> {
-        const run = this.operatorTail.then(() => this.advanceAlarm());
-        this.operatorTail = run.then(() => undefined, () => undefined);
+    // A ticket always waits behind its own key. Maintenance and non-watch work
+    // wait for all signers and block new watches until the shared state is safe.
+    private enqueueOperator<T>(task: () => Promise<T>, lane?: number): Promise<T> {
+        const ready = lane === undefined ? Promise.all([this.operatorTail, ...this.watchTails.values()])
+            : this.watchTails.get(lane) ?? this.operatorTail;
+        const run = ready.then(task);
+        const tail = run.then(() => undefined, () => undefined);
+        if (lane === undefined) {
+            this.watchTails.clear();
+            this.operatorTail = tail;
+        } else this.watchTails.set(lane, tail);
         return run;
+    }
+
+    async alarm(): Promise<void> {
+        return this.enqueueOperator(() => this.advanceAlarm());
     }
 
     private async advanceAlarm(): Promise<void> {
@@ -205,9 +218,7 @@ export class StreamControl {
                 return await this.heartbeatUploadLease(request);
             }
             if (request.method === 'POST' && url.pathname === '/v1/upload-cancellations') {
-                const run = this.operatorTail.then(() => this.cancelUpload(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                return await this.enqueueOperator(() => this.cancelUpload(request));
             }
             if (request.method === 'POST' && url.pathname === '/internal/outbox') {
                 return await this.enqueueOutbox(request);
@@ -216,24 +227,18 @@ export class StreamControl {
                 return await this.handleStreamWebhook(request);
             }
             if (request.method === 'POST' && url.pathname === '/internal/finalize') {
-                const run = this.operatorTail.then(() => this.finalizePublication(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                return await this.enqueueOperator(() => this.finalizePublication(request));
             }
             if (request.method === 'POST' && url.pathname === '/internal/mark-watched') {
-                const run = this.operatorTail.then(() => this.markWatched(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                const input = await parseMarkWatchedInput(await readJsonObject(request));
+                const lane = parseInt(input.ticketId.slice(-8), 16) % operatorSigners(this.env).length;
+                return await this.enqueueOperator(() => processMarkWatchedOutbox(this.state, this.env, input, lane), lane);
             }
             if (request.method === 'POST' && url.pathname === '/internal/release-expired') {
-                const run = this.operatorTail.then(() => this.releaseExpired(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                return await this.enqueueOperator(() => this.releaseExpired(request));
             }
             if (request.method === 'POST' && url.pathname === '/internal/suspend-sales') {
-                const run = this.operatorTail.then(() => this.suspendSales(request));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
+                return await this.enqueueOperator(() => this.suspendSales(request));
             }
             if (request.method === 'POST' && url.pathname === '/internal/admission/reserve') {
                 return await reserveAdmission(this.state, this.env, await readJsonObject(request));
@@ -273,10 +278,8 @@ export class StreamControl {
                 return await readAdmissionStatus(this.state, this.env);
             }
             if (request.method === 'POST' && url.pathname === '/internal/archive-voided-watch') {
-                const run = this.operatorTail.then(() => archiveVoidedWatch(this.state, this.env,
+                return await this.enqueueOperator(() => archiveVoidedWatch(this.state, this.env,
                     '9212c3a7ef7802310eb7b024b2c3a15cc51c5df2e7c0026f0b0f46f9b3a272d0'));
-                this.operatorTail = run.then(() => undefined, () => undefined);
-                return await run;
             }
             if (request.method === 'GET' && url.pathname === '/internal/operator-outbox/status') {
                 const inspect = url.search === '?inspect' && this.env.VIDEO_ENVIRONMENT === 'v2-testnet'
@@ -922,10 +925,5 @@ export class StreamControl {
     private async releaseExpired(request: Request): Promise<Response> {
         const input = await parseReleaseExpiredInput(await readJsonObject(request));
         return processReleaseExpiredOutbox(this.state, this.env, input);
-    }
-
-    private async markWatched(request: Request): Promise<Response> {
-        const input = await parseMarkWatchedInput(await readJsonObject(request));
-        return processMarkWatchedOutbox(this.state, this.env, input);
     }
 }

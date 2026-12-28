@@ -10,7 +10,7 @@ import {
     BASE_SECRETS, BRIDGE, CREATOR_ALLOWLIST, DEFAULT_OPERATOR_KEY_SET, FIXED_VARS, FLAGS, NEAR_AUTH_CREATOR_ALLOWLIST, OPERATOR_KEY_METHOD_SETS,
     OPERATOR_METHODS, OPTIONAL_STREAM_SECRETS, RATE_LIMIT_NAMESPACE, READ_MODEL_D1_NAME, RELEASE_CRON, RETIRED_SECRETS, SECRETS, STREAM,
     STREAM_SECRETS, STREAM_SENTINELS, WALLET_CREATOR_ALLOWLIST,
-    bridgeHost, bridgeVars, deployRelease, preflightStreamWebhook, webhookSecretPreflight, releaseSecrets, releaseStream, releaseVars, rsaKeyMatches,
+    bridgeHost, bridgeVars, deployRelease, preflight, preflightStreamWebhook, webhookSecretPreflight, releaseSecrets, releaseStream, releaseVars, rsaKeyMatches,
     sanitizeBridgeConfig, setStreamOverride, smoke, streamFlag, streamSigningKeyFormat, streamWebhookUrl, wranglerArgs,
 } from './v2-testnet-bridge-release.mjs';
 import { ACCEPTANCE_ORIGIN, MARKET_V2, MEDIA_ACCOUNT, base58Encode, setMediaAccountOverride } from './v2-testnet-release.mjs';
@@ -391,6 +391,37 @@ test('secrets with the Stream flag off: the base set only, Stream values ignored
         [{ NEAR_OPERATOR_PRIVATE_KEY: nearKeyPair().secret }, /operator_key_mismatch/],
     ]) {
         assert.throws(() => releaseSecrets(env(overrides), expected), error, JSON.stringify(Object.keys(overrides)));
+    }
+});
+
+test('parallel watch keys keep the pinned primary and require a funded watch-only key on the same account', async () => {
+    const extra = nearKeyPair();
+    const keys = (...items) => releaseSecrets(env({ NEAR_OPERATOR_PRIVATE_KEY: items.map(key => key.secret).join(',') }), expected);
+    assert.throws(() => keys(extra, operator), /operator_key_mismatch/);
+    assert.throws(() => keys(operator, operator), /operator_key_reused/);
+    assert.throws(() => keys(operator, extra, extra), /operator_key_reused/);
+    assert.throws(() => keys(operator, extra, extra, extra, extra), /operator_key_count/);
+    assert.throws(() => keys(operator, { secret: '' }), /near_secret_key_invalid/);
+    const secrets = keys(operator, extra);
+    await assert.rejects(preflight(secrets, fakeFetch().impl), /watch_key_scope/);
+    const scope = { receiver_id: MARKET_V2, method_names: ['mark_watched'], allowance: '5000' };
+    const check = permission => {
+        const fixture = fakeFetch();
+        return preflight(secrets, async (url, init) => {
+            const { params } = JSON.parse(init.body);
+            if (params.public_key !== extra.public) return fixture.impl(url, init);
+            assert.equal(params.account_id, 'v2-bridge-261215.youtick-dev-v3.testnet');
+            assert.equal(params.finality, 'final');
+            return jsonResponse(200, { result: { permission } });
+        });
+    };
+    assert.equal(await check({ FunctionCall: scope }), 'neutral');
+    await assert.rejects(check('FullAccess'), /watch_key_scope/);
+    for (const allowance of ['0', null]) {
+        await assert.rejects(check({ FunctionCall: { ...scope, allowance } }), /operator_allowance_invalid/);
+    }
+    for (const change of [{ receiver_id: 'other.testnet' }, { method_names: OPERATOR_METHODS }, { method_names: [] }]) {
+        await assert.rejects(check({ FunctionCall: { ...scope, ...change } }), /watch_key_scope/);
     }
 });
 

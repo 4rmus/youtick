@@ -34,6 +34,7 @@ export interface Env {
     NEAR_RPC_URL?: string;
     MARKET_CONTRACT_ID?: string;
     NEAR_OPERATOR_ACCOUNT_ID?: string;
+    /** Secret. Primary Bridge key, optionally followed by up to three comma-separated watch-only keys. */
     NEAR_OPERATOR_PRIVATE_KEY?: string;
     NEAR_OPERATOR_KEY_EPOCH?: string;
     MULTI_ASSET_PAYMENTS_MODE?: string;

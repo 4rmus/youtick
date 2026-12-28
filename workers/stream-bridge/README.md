@@ -189,9 +189,22 @@ Off unless `MARKET_PROTOCOL=v2` and `MEDIA_PLAYBACK_V3_ENABLED=true` (with the u
     verification never substitutes zero sales or triggers another payment.
   - A pending outcome returns `503 playback_pending`. A contract refusal (refunded or voided
     ticket, takedown) returns `403 playback_denied`. No token is issued in either case.
-- **Operator key.** In V2 the on-chain operator function-call key must allow exactly
+- **Operator keys.** In V2 the primary on-chain operator function-call key must allow exactly
   `finalize_publication`, `suspend_sales`, `mark_watched` and `release_expired` (the
   provider-neutral names). A partial, mixed or legacy method set is refused.
+  `NEAR_OPERATOR_PRIVATE_KEY` still accepts a single key. An optional comma-separated
+  suffix of up to three distinct keys on the same Bridge account enables parallel
+  first plays. Each extra key must target the same Market with exactly `mark_watched`
+  and a positive allowance. Only the primary can sign other operations.
+  - The primary key and epoch still identify the sole Durable Object. It routes each
+    validated ticket ID by its last eight hex digits modulo the number of signers.
+    Each signer runs serially. Other operator actions and reconciliation alarms wait
+    for all queues. The existing 256-record limit is shared by all signers.
+  - The operator checks the signed request's expiry and device epoch again on dequeue.
+    The Bridge still checks final ticket and publication state after the watch.
+  - The primary keeps its existing nonce slot. Each additional signer has a durable
+    nonce slot by public key. Reservations and broadcasts stay in the same per-ticket
+    outbox and cannot move to a different key. Existing primary records need no migration.
 - Before `mark_watched` the service checks the publication against the Stream descriptor.
   A retired job can neither trigger settlement nor receive a token.
 

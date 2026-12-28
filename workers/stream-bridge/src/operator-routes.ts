@@ -1,6 +1,5 @@
 import { BRIDGE_SCHEMA } from './storage-compatibility';
 import { DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
-import { KeyPairSigner } from 'near-api-js';
 import type { Env } from './env';
 import type { JsonObject, AdmissionReopenInput } from './types';
 import { JOB_ID_PATTERN, PROVIDER_ID_PATTERN } from './constants';
@@ -13,7 +12,7 @@ import {
     safeErrorCode,
     json,
 } from './helpers';
-import { validOperatorArchiveConfig, validAdmissionReopenConfig, validOperatorStatusConfig } from './config';
+import { operatorSigners, validOperatorArchiveConfig, validAdmissionReopenConfig, validOperatorStatusConfig } from './config';
 import { jobObjectName, operatorObjectName, admissionObjectName } from './object-names';
 import { parseAdmissionReopenInput } from './admission';
 
@@ -96,7 +95,7 @@ async function operatorControlObject(env: Env): Promise<DurableObjectStub> {
     if (!env.STREAM_CONTROL || !validOperatorStatusConfig(env)) {
         throw new Error('runtime_not_configured');
     }
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const signer = operatorSigners(env)[0];
     const publicKey = (await signer.getPublicKey()).toString();
     return env.STREAM_CONTROL.get(env.STREAM_CONTROL.idFromName(operatorObjectName(
         env.NEAR_NETWORK!,

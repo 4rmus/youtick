@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { SignedTransaction } from 'near-api-js';
+import { KeyPair, SignedTransaction } from 'near-api-js';
 import { vi } from 'vitest';
 import handler, { StreamControl } from '../src/index';
 import { CONTRACT_ID, ORIGIN, RPC_URL, API, DELIVERY_HOST, createState, createStreamKeys,
@@ -12,11 +12,26 @@ import { emit, summary, wave } from './measure.mjs';
 
 export async function playback(viewers, tickets) {
     const keys = await createStreamKeys();
+    const signers = Array.from({ length: 4 }, () => KeyPair.fromRandom('ed25519'));
+    for (const [width, delay] of [[1, 0], [1, 2], [4, 2], [4, 0]]) {
+        // Each trial starts from the same purchased tickets in a fresh operator fixture.
+        for (const ticket of tickets.values()) ticket.status = 'purchased';
+        await trial(viewers, tickets, keys, signers.slice(0, width), delay);
+    }
+}
+
+async function trial(viewers, tickets, keys, signers, sendDelay) {
+    const width = signers.length;
+    const control = width !== 4 || sendDelay !== 0;
+    const lanes = signers.map(key => ({ publicKey: key.getPublicKey().toString(), nonce: 0, busy: false }));
     const backend = await streamBackend(keys, { master: await streamText('master.m3u8') });
-    const env = streamEnv(keys);
+    const env = streamEnv(keys, {
+        NEAR_OPERATOR_PRIVATE_KEY: signers.map(key => key.toString()).join(','),
+        CF_VERSION_METADATA: { id: 'load-' + width + '-' + sendDelay, tag: 'test', timestamp: '2026-10-22T00:00:00.000Z' },
+    });
     const operator = new StreamControl(createState().state, env);
     const waits = [];
-    let pending = 0, maxPending = 0, active = 0, peak = 0, nonce = 0;
+    let pending = 0, maxPending = 0, active = 0, peak = 0, sends = 0;
     let reads = 0, policies = 0;
     env.STREAM_CONTROL = { idFromName: name => name, get: () => ({
         async fetch(request) {
@@ -36,12 +51,17 @@ export async function playback(viewers, tickets) {
         const { method, params } = JSON.parse(init.body);
         if (method === 'query') {
             reads++;
-            if (params.request_type === 'view_access_key') return Response.json({ result: {
-                nonce, block_hash: '1'.repeat(32), permission: { FunctionCall: {
-                    allowance: '5000000', receiver_id: CONTRACT_ID,
-                    method_names: ['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired'],
-                } },
-            } });
+            if (params.request_type === 'view_access_key') {
+                const lane = lanes.find(item => item.publicKey === params.public_key);
+                assert.ok(lane);
+                return Response.json({ result: {
+                    nonce: lane.nonce, block_hash: '1'.repeat(32), permission: { FunctionCall: {
+                        allowance: '5000000', receiver_id: CONTRACT_ID,
+                        method_names: lane === lanes[0] ? ['finalize_publication', 'suspend_sales', 'mark_watched', 'release_expired']
+                            : ['mark_watched'],
+                    } },
+                } });
+            }
             const args = JSON.parse(atob(params.args_base64));
             if (params.method_name === 'get_ticket') return rpcValue(tickets.get(args.ticket_id) ?? null);
             if (params.method_name === 'get_publication' && args.publication_id === V.JOB_ID) return rpcValue(publication);
@@ -53,11 +73,17 @@ export async function playback(viewers, tickets) {
         assert.equal(call.methodName, 'mark_watched');
         const ticket = tickets.get(JSON.parse(Buffer.from(call.args).toString()).ticket_id);
         assert.equal(ticket.status, 'purchased');
-        assert.equal(Number(transaction.nonce), nonce + 1);
-        nonce++;
+        const lane = lanes.find(item => item.publicKey === transaction.publicKey.toString());
+        assert.ok(lane && !lane.busy);
+        assert.equal(Number(transaction.nonce), lane.nonce + 1);
+        lane.busy = true;
+        lane.nonce++;
+        sends++;
         peak = Math.max(peak, ++active);
-        await new Promise(resolve => setImmediate(resolve));
+        if (sendDelay) await new Promise(resolve => setTimeout(resolve, sendDelay));
+        else await new Promise(resolve => setImmediate(resolve));
         active--;
+        lane.busy = false;
         ticket.status = 'watched';
         return Response.json({ result: { status: { SuccessValue: '' } } });
     });
@@ -76,7 +102,8 @@ export async function playback(viewers, tickets) {
         reads = policies = 0;
         let late = 0, expiredAtStart = 0, expiredAtManifest = 0;
         const remaining = [];
-        await wave(stage, viewers, async viewer => {
+        const label = control ? 'watch-control-' + width + '-' + sendDelay : stage;
+        await wave(label, viewers, async viewer => {
             if (stage === 'renewal') {
                 const left = viewer.expiry - Date.now();
                 remaining.push(left);
@@ -91,13 +118,17 @@ export async function playback(viewers, tickets) {
             assert.ok(body.hls_url === 'https://' + DELIVERY_HOST + '/' + body.token + '/manifest/video.m3u8');
             viewer.expiry = Number(body.expires_at_ms);
             assert.ok(viewer.expiry > Date.now() && viewer.expiry <= Date.now() + 180_000);
-            viewer.hls = body.hls_url;
+            if (!control) viewer.hls = body.hls_url;
         });
-        emit({ stage, reads, policies, within30s: viewers.length - late, over30s: late, watchSendsTotal: nonce });
+        emit({ stage: label, width, sendDelay, reads, policies, within30s: viewers.length - late, over30s: late, watchSendsTotal: sends });
         if (remaining.length) emit({ atRenewal: { expiredAtStart, minRemainingMs: Math.min(...remaining) } });
-        assert.equal(nonce, viewers.length);
+        assert.equal(sends, viewers.length);
         if (stage === 'first-play') {
-            emit({ operator: 'watch', peakSends: peak, maxPending, ...summary(waits) });
+            assert.ok(peak >= 1 && peak <= width);
+            if (viewers.length === 10_000) assert.equal(peak, width);
+            emit({ operator: 'watch', stage: label, width, sendDelay, peakSends: peak, maxPending,
+                sendsPerKey: lanes.map(lane => lane.nonce), ...summary(waits) });
+            if (control) return;
         }
         // Every request checks the returned token against the synthetic Stream signing key.
         await wave(stage + '-manifest', viewers, async viewer => {

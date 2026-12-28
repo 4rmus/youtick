@@ -222,7 +222,15 @@ line is an aggregate. Check the exit status before using the results.
   delays. The final four-key run without added latency supplies tickets to playback.
   The load fixture replaces the signer. The payment RPC tests separately exercise
   real local transaction encoding, permission checks and durable nonce reservations.
-- **Playback.** Run the Bridge handler and serialized watch operator, verify signed
+- **Playback.** Replay the same purchased tickets in independent Bridge fixtures
+  with one and four signing keys. Each gets a control with no added delay and a
+  second trial with a 2 ms timer on every simulated `send_tx`. The `watch-control-W-D`
+  stages identify the key count W and added delay D in milliseconds. The four-key
+  run without added delay keeps the original `first-play` label for comparison.
+  Check independent nonce sequences, one send per ticket, peak sends and per-key
+  counts. The operator duration includes both queueing and work. The full request
+  time also includes device signing, Bridge authorization and Stream token creation.
+  On the final four-key run, verify signed
   HLS manifests, retrieve a synthetic first segment, sample one active ticket read,
   then advance time by 120 seconds for a synchronized renewal. The variant fixture
   uses 32 file-read lanes. Check that renewals add no watches and a voided ticket

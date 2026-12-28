@@ -1011,6 +1011,16 @@ preflight checks that the operator key targets Market V2 and grants exactly
 A legacy, mixed or incomplete set fails before deployment. The reviewed choice is recorded
 in the attested manifest and the release receipt.
 
+For parallel first plays, the protected `V2_BRIDGE_NEAR_OPERATOR_PRIVATE_KEY`
+binding accepts the same pinned primary key followed by up to three comma-separated
+watch-only keys. Each extra key must be distinct and registered on that Bridge
+account with a positive allowance for only `mark_watched` on the same Market.
+Provisioning, gas budgets and deployment require separate owner approval.
+Keep the primary and epoch stable. Before changing the list, its order or rolling
+back to a single key, close issuance and reconcile pending records with the
+original signers. A different key cannot reuse a pending reservation or retry a
+throttled broadcast. The existing closed queue inspection covers all signers.
+
 Known gaps:
 - The Bridge caches publication covers with `caches.default`. How that cache behaves on a
   workers.dev host is UNPROVEN; M1.5-G3 checks it.
