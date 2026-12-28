@@ -1,11 +1,11 @@
-// The single card operator (roadmap E8). One Durable Object instance sends every card ticket
-// transaction, so the payment operator key's nonce is never raced. It runs when woken by a
-// webhook or a signature, and again from an alarm while orders still wait.
+// A single Durable Object owns all payment keys. One alarm selects a disjoint set
+// of orders for each key, so webhooks never start independent signing loops.
 import { runCardOperator, nearSigner } from './card-operator';
 import { cardConfig, paymentConfig, type Env } from './env';
 import { expiredWithoutTicket, rpcView } from './market';
 
 const RETRY_MS = 30_000;
+const DRAIN_MS = 1_000;
 export const CARD_OPERATOR_NAME = 'card-operator';
 
 export class CardOperator {
@@ -20,13 +20,16 @@ export class CardOperator {
         const config = paymentConfig(this.env);
         const card = cardConfig(this.env);
         if (!config || !card || !this.env.REFUNDS) return;
-        const { sign, txStatus } = nearSigner({ rpcUrl: config.rpcUrl, operatorId: card.operatorId, privateKey: card.operatorPrivateKey, contractId: config.marketContractId });
+        const common = { rpcUrl: config.rpcUrl, operatorId: card.operatorId, contractId: config.marketContractId,
+            storage: this.state.storage };
+        const { sign, txStatus } = nearSigner({ ...common, privateKey: card.operatorPrivateKey });
+        const ticketSigners = card.ticketPrivateKeys.map(privateKey => nearSigner({ ...common, privateKey, ticketOnly: true }).sign);
         // Orders with an unknown outcome are not counted here; the cron (every 5 minutes) re-reads them.
-        const { waiting } = await runCardOperator({
-            db: this.env.REFUNDS, view: rpcView(config.rpcUrl), contractId: config.marketContractId, now: Date.now, sign, txStatus,
+        const { waiting, drain } = await runCardOperator({
+            db: this.env.REFUNDS, view: rpcView(config.rpcUrl), contractId: config.marketContractId, now: Date.now, sign, txStatus, ticketSigners,
             expiredWithoutTicket: (id, expiry) => expiredWithoutTicket(config.rpcUrl, config.marketContractId, id, expiry),
         });
-        if (waiting > 0) await this.state.storage.setAlarm(Date.now() + RETRY_MS);
+        if (waiting > 0) await this.state.storage.setAlarm(Date.now() + (drain ? DRAIN_MS : RETRY_MS));
     }
 }
 

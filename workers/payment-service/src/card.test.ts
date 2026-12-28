@@ -9,6 +9,7 @@ import { applyCardEvent } from './card-events';
 import { MAX_SEND_ATTEMPTS, RESERVE_HEADROOM_REFUSAL, outcomeOf, runCardOperator, type SendOutcome, type SignCall, type TxStatus } from './card-operator';
 import { cardPurchaseMessage, paymentReferenceHmac, ticketIdOf } from './card-orders';
 import { verifyCleengSignature, type CardProvider } from './card-provider';
+import { cardConfig } from './env';
 import { handle, type Env } from './index';
 import { rpcView, TemporaryRpcError, type View } from './market';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
@@ -360,7 +361,7 @@ describe('card events and operator', () => {
     async function paidOrder(h: ReturnType<typeof harness>) {
         const { ticket, order } = await openOrder(h);
         await h.call(`/v1/card-orders/${order.order_id}/device`, { body: signDevice(ticket, order) });
-        const providerOrderId = 'po-1';
+        const providerOrderId = 'po-' + h.orders();
         h.events.push([purchase(`evt-${order.order_id}`, providerOrderId)]);
         const response = await h.call('/webhooks/card', { body: {}, headers: { 'x-test-signature': 'ok' } });
         return { ticket, order, providerOrderId, response };
@@ -372,6 +373,94 @@ describe('card events and operator', () => {
         h.events.push([purchase('evt-1', 'po-1')]);
         expect((await h.call('/webhooks/card', { body: {} })).status).toBe(401);
         expect(await status(h, order.order_id)).toMatchObject({ status: 'created' });
+    });
+
+    it('drains independent tickets concurrently, never overlapping a single signer', async () => {
+        const h = harness();
+        for (let i = 0; i < 21; i++) await paidOrder(h);
+        const chain = chainSigner(h);
+        let active = 0, peak = 0, overlap = false;
+        function lane(): SignCall {
+            let busy = false;
+            return async (...args) => {
+                if (busy) overlap = true;
+                busy = true;
+                const call = await chain.sign(...args);
+                return { hash: call.hash, send: async () => {
+                    peak = Math.max(peak, ++active);
+                    const result = await call.send();
+                    active--;
+                    busy = false;
+                    return result;
+                } };
+            };
+        }
+        const deps = { db: h.db, view: h.view, contractId: MARKET, sign: lane(), ticketSigners: [lane()],
+            now: () => NOW, txStatus: async () => 'unknown' as const, expiredWithoutTicket: async () => false };
+        expect(await runCardOperator(deps)).toMatchObject({ processed: 20, waiting: 1, drain: true });
+        expect(await runCardOperator(deps)).toMatchObject({ processed: 1, waiting: 0 });
+        expect(peak).toBe(2);
+        expect(overlap).toBe(false);
+        expect(chain.sent).toHaveLength(21);
+        expect(h.tickets.size).toBe(21);
+    });
+
+    it('rejects malformed, repeated, VAT and excess card keys without enabling a disabled path', () => {
+        const { env } = harness();
+        const primary = operatorKey.toString();
+        const extras = Array.from({ length: 4 }, () => KeyPair.fromRandom('ed25519').toString());
+        const parse = (...keys: string[]) => cardConfig({ ...env, PAYMENT_OPERATOR_PRIVATE_KEY: [primary, ...keys].join(',') });
+        expect(parse()?.ticketPrivateKeys.length).toBe(0);
+        expect(parse(...extras.slice(0, 3))?.ticketPrivateKeys.length).toBe(3);
+        for (const wrong of [[primary], [extras[0], extras[0]], [vatKey.toString()], [''], ['invalid'], extras]) {
+            expect(parse(...wrong)).toBeNull();
+        }
+        expect(cardConfig({ ...env, CARD_PATH_ENABLED: 'false' })).toBeNull();
+    });
+
+    it('does not fast-retry a full parallel batch with a pending transaction', async () => {
+        const h = harness();
+        for (let i = 0; i < 21; i++) await paidOrder(h);
+        const primary = chainSigner(h);
+        const secondary = chainSigner(h);
+        const throttleLast: SignCall = async (...args) => secondary.sent.length === 9
+            ? { hash: TX, send: async () => 'rpc_rate_limited' as const }
+            : secondary.sign(...args);
+        const result = await runCardOperator({ db: h.db, view: h.view, contractId: MARKET,
+            sign: primary.sign, ticketSigners: [throttleLast], now: () => NOW,
+            txStatus: async () => 'unknown', expiredWithoutTicket: async () => false });
+        expect(result).toEqual({ processed: 20, waiting: 2 });
+        expect(h.tickets.size).toBe(19);
+    });
+
+    it('isolates a lost response from a concurrent refund and never sends an uncertain issue twice', async () => {
+        const h = harness();
+        const lost = await paidOrder(h);
+        const refunded = await paidOrder(h);
+        const chain = chainSigner(h);
+        const sent: string[] = [];
+        const sign: SignCall = async (method, args, deposit) => {
+            const call = await chain.sign(method, args, deposit);
+            const ref = String(args.payment_reference_hmac);
+            return { hash: ref, send: async () => {
+                sent.push(ref);
+                if (ref === lost.order.payment_reference_hmac) return 'rpc_timeout';
+                await applyCardEvent(h.db, 'test', { ...purchase('during-send', refunded.providerOrderId), kind: 'refund' }, NOW);
+                return call.send();
+            } };
+        };
+        const deps = { db: h.db, view: h.view, contractId: MARKET, now: () => NOW, sign,
+            ticketSigners: [async (...args: Parameters<SignCall>) => sign(...args)],
+            txStatus: async () => 'tx_not_found' as const, expiredWithoutTicket: async () => false };
+        expect((await runCardOperator(deps)).drain).toBeFalsy();
+        expect(await status(h, refunded.order.order_id)).toMatchObject({ status: 'void_pending' });
+        await runCardOperator({ ...deps, sign: chain.sign, ticketSigners: [chainSigner(h).sign] });
+        expect(sent).toHaveLength(2);
+        expect(await status(h, refunded.order.order_id)).toMatchObject({ status: 'voided', issue_tx_hash: refunded.order.payment_reference_hmac });
+        expect(await status(h, lost.order.order_id)).toMatchObject({ status: 'paid', attempts: 1, last_error: 'tx_not_found' });
+        const pending = await h.db.prepare('SELECT pending_tx_hash FROM card_orders WHERE order_id=?')
+            .bind(lost.order.order_id).first<{ pending_tx_hash: string }>();
+        expect(pending?.pending_tx_hash).toBe(lost.order.payment_reference_hmac);
     });
 
     it('issues a ticket once after a verified purchase and ignores a redelivery', async () => {
@@ -756,6 +845,27 @@ describe('creator card uploads', () => {
         order_id: 'a'.repeat(32), creator_id: 'a'.repeat(64), job_id: 'lp-card', title: 'İstanbul',
         price_usdc: '9000000', expected_source_bytes: '10500000000', profile_config_sha256: STREAM_PROFILE.profile_config_sha256,
     };
+
+    it('reserves the primary key for ten uploads behind ten older ticket orders', async () => {
+        const h = harness();
+        for (let i = 1; i <= 10; i++) {
+            const { ticket, order } = await openOrder(h);
+            await h.call(`/v1/card-orders/${order.order_id}/device`, { body: signDevice(ticket, order) });
+            expect(await applyCardEvent(h.db, 'test', purchase('ticket-' + i, 'po-' + i), NOW)).toBe('applied');
+        }
+        for (let i = 1; i <= 10; i++) {
+            const input = { ...body, order_id: String(i).padStart(32, '0'), job_id: 'job-' + i };
+            expect((await h.call(path, { body: input })).status).toBe(201);
+            expect(await applyCardEvent(h.db, 'test', purchase('upload-' + i, 'po-' + (10 + i), 550), NOW + 1)).toBe('applied');
+        }
+        const primary = chainSigner(h);
+        const tickets = chainSigner(h);
+        const result = await runCardOperator({ db: h.db, view: h.view, contractId: MARKET, now: () => NOW + 2,
+            sign: primary.sign, ticketSigners: [tickets.sign], txStatus: async () => 'unknown', expiredWithoutTicket: async () => false });
+        expect(result).toMatchObject({ processed: 20, waiting: 0 });
+        expect(primary.sent.map(call => call.method)).toEqual(Array(10).fill('issue_card_upload'));
+        expect(tickets.sent.map(call => call.method)).toEqual(Array(10).fill('issue_card_ticket'));
+    });
 
     it.each(['rate limit', 'node error', 'timeout', 'network'])('recovers a temporary upload fee read (%s) before opening exactly one order', async failure => {
         const h = harness();

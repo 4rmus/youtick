@@ -38,6 +38,17 @@ describe('final expiry proof', () => {
 });
 
 describe('card operator RPC', () => {
+    function nonceStore() {
+        const slots = new Map<string, string>();
+        const storage = {
+            transaction: (run: (tx: unknown) => Promise<unknown>) => run({
+                get: async (key: string) => slots.get(key),
+                put: async (key: string, value: string) => slots.set(key, value),
+            }),
+        } as unknown as DurableObjectStorage;
+        return { storage, slots };
+    }
+
     function rpc(respond: (method: string) => Response) {
         const key = KeyPair.fromRandom('ed25519');
         const calls: { method: string; params: Record<string, string> }[] = [];
@@ -47,7 +58,7 @@ describe('card operator RPC', () => {
             if (method === 'query') return Response.json({ result: { nonce: 123, block_hash: HASH, block_height: 999 } });
             return respond(method);
         });
-        return { calls, ...nearSigner({ operatorId: OPERATOR, contractId: MARKET, privateKey: key.toString(), rpcUrl: RPC }) };
+        return { calls, ...nearSigner({ storage: nonceStore().storage, operatorId: OPERATOR, contractId: MARKET, privateKey: key.toString(), rpcUrl: RPC }) };
     }
 
     it('signs from one final key read, sends once and waits for proof without reusing a nonce', async () => {
@@ -66,6 +77,36 @@ describe('card operator RPC', () => {
         expect(baseEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', encodeTransaction(transaction))))).toBe(call.hash);
         await expect(h.sign('void_card_ticket', {}, 0n)).rejects.toThrow('nonce_pending');
         expect(h.calls.filter(v => v.method === 'send_tx')).toHaveLength(1);
+    });
+
+    it('keeps a separate high-water mark per public key across alarms and rejects overprivileged ticket keys', async () => {
+        const { storage, slots } = nonceStore();
+        const sent: bigint[] = [];
+        const scope = { receiver_id: MARKET, method_names: ['void_card_ticket', 'issue_card_ticket'], allowance: '100' };
+        let permission: unknown = { FunctionCall: scope };
+        vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+            const { method, params } = JSON.parse(String(init.body));
+            if (method === 'query') return Response.json({ result: { nonce: 123, block_hash: HASH, block_height: 999, permission } });
+            sent.push(decodeSignedTransaction(base64Decode(params.signed_tx_base64)).transaction.nonce);
+            return new Response('', { status: 429 });
+        });
+        const first = KeyPair.fromRandom('ed25519').toString();
+        const second = KeyPair.fromRandom('ed25519').toString();
+        const fresh = (privateKey: string) => nearSigner({ rpcUrl: RPC, operatorId: OPERATOR, contractId: MARKET,
+            privateKey, storage, ticketOnly: true });
+        for (const key of [first, second, first]) {
+            const call = await fresh(key).sign('issue_card_ticket', { gross_minor: '500' }, 0n);
+            expect(await call.send()).toBe('rpc_rate_limited');
+        }
+        expect(sent).toEqual([124n, 124n, 125n]);
+        expect(slots.size).toBe(2);
+        await expect(fresh(first).sign('issue_card_upload', {}, 0n)).rejects.toThrow('invalid_access_key');
+        for (permission of ['FullAccess', { FunctionCall: { ...scope, allowance: null } },
+            { FunctionCall: { ...scope, receiver_id: 'another.testnet' } },
+            { FunctionCall: { ...scope, method_names: [...scope.method_names, 'refund_ticket'] } }]) {
+            await expect(fresh(first).sign('void_card_ticket', {}, 0n)).rejects.toThrow('invalid_access_key');
+        }
+        expect(sent).toHaveLength(3);
     });
 
     it('distinguishes send rejection from ambiguous transport, missing tx and non-final replies', async () => {

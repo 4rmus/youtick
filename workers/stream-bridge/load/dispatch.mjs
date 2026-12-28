@@ -8,32 +8,38 @@ import * as market from '../../payment-service/src/market';
 import { CONTRACT_ID } from '../src/stream-test-harness';
 import { emit, summary } from './measure.mjs';
 
-// Run the real alarm and order loop against the same local database twice. First use the
-// alarm's virtual schedule. Then remove idle gaps to supply the whole playback cohort.
+// Replay the same paid cohort for each control. Only the last run feeds playback.
 export async function dispatch(db, tickets, count, start) {
-    let clock = start, alarm = null, active = 0, peak = 0, reads = 0;
+    let clock = start, alarm = null, peak = 0, reads = 0, delay = 0;
+    const keys = Array.from({ length: 4 }, () => KeyPair.fromRandom('ed25519').toString());
+    const active = new Set();
     const storage = { getAlarm: async () => alarm, setAlarm: async at => { alarm = at; } };
-    const control = new CardOperator({ storage }, {
+    const env = {
         PAYMENT_SERVICE_ENABLED: 'true', NEAR_NETWORK: 'testnet', VAT_POLICY: 'fixed-testnet',
         VAT_RATE_BPS: '0', VAT_KEY_VERSION: '1', VAT_SIGNER_PRIVATE_KEY: KeyPair.fromRandom('ed25519').toString(),
         MARKET_V2_CONTRACT_ID: CONTRACT_ID, NEAR_RPC_URL: 'https://rpc.invalid',
         CARD_PATH_ENABLED: 'true', REFUNDS: db, CARD_OPERATOR: {}, PAYMENT_OPERATOR_ID: 'card.testnet',
-        CARD_REFERENCE_SECRET: 'a'.repeat(64), PAYMENT_OPERATOR_PRIVATE_KEY: KeyPair.fromRandom('ed25519').toString(),
-    });
+        CARD_REFERENCE_SECRET: 'a'.repeat(64), PAYMENT_OPERATOR_PRIVATE_KEY: keys[0],
+    };
+    const control = new CardOperator({ storage }, env);
     const time = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     const view = vi.spyOn(market, 'rpcView').mockReturnValue(async (_contract, method, args) => {
         assert.equal(method, 'get_ticket');
         reads++;
         return tickets.get(args.ticket_id) ?? null;
     });
-    const signer = vi.spyOn(operator, 'nearSigner').mockReturnValue({
+    const signer = vi.spyOn(operator, 'nearSigner').mockImplementation(({ privateKey }) => ({
         sign: async (method, args, deposit) => {
             assert.ok(method === 'issue_card_ticket' && deposit === 0n);
             const id = await ticketIdOf(args.ticket_public_key);
             return { hash: id, send: async () => {
-                peak = Math.max(peak, ++active);
-                await new Promise(resolve => setImmediate(resolve));
-                active--;
+                const lane = keys.indexOf(privateKey);
+                assert.ok(lane >= 0 && !active.has(lane));
+                active.add(lane);
+                peak = Math.max(peak, active.size);
+                if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+                else await new Promise(resolve => setImmediate(resolve));
+                active.delete(lane);
                 assert.ok(!tickets.has(id));
                 tickets.set(id, {
                     ticket_id: id, ticket_public_key: args.ticket_public_key, rail: 'card', status: 'purchased',
@@ -45,13 +51,23 @@ export async function dispatch(db, tickets, count, start) {
                 return 'success';
             } };
         },
-    });
+    }));
     const tick = async () => {
         alarm = null;
         await control.alarm();
     };
-    try {
-        await db.prepare('SAVEPOINT paid_cohort').run();
+    async function reset(width, sendDelay = 0) {
+        await db.prepare('ROLLBACK TO paid_cohort').run();
+        assert.equal(active.size, 0);
+        tickets.clear();
+        reads = peak = 0;
+        clock = start;
+        alarm = null;
+        delay = sendDelay;
+        env.PAYMENT_OPERATOR_PRIVATE_KEY = keys.slice(0, width).join(',');
+    }
+    async function scheduled(width, fixedInterval = false) {
+        await reset(width);
         await control.fetch();
         const checkpoints = [];
         for (let i = 0; alarm !== null && alarm <= start + 480_000; i++) {
@@ -59,19 +75,19 @@ export async function dispatch(db, tickets, count, start) {
             clock = alarm;
             await tick();
             checkpoints.push({ seconds: (clock - start) / 1000, issued: tickets.size, paid: count - tickets.size });
+            if (fixedInterval && alarm !== null) alarm = clock + 30_000;
         }
         const totals = await db.prepare(`SELECT COUNT(*) paid,
             COUNT(CASE WHEN last_error='device_signature_expired' THEN 1 END) expiredRowsVisited
             FROM card_orders WHERE status='paid'`).first();
         assert.equal(totals.paid + tickets.size, count);
         assert.ok(checkpoints.length && checkpoints[0].issued > 0);
-        emit({ virtualCardAlarm: checkpoints, expiredRowsVisited: totals.expiredRowsVisited });
-        await db.prepare('ROLLBACK TO paid_cohort').run();
-        await db.prepare('RELEASE paid_cohort').run();
-
-        tickets.clear();
-        reads = peak = 0;
-        clock = start;
+        emit({ width, fixedInterval, peakSends: peak, rounds: checkpoints.length,
+            virtualCardAlarm: checkpoints.filter(point => point.seconds % 30 === 0 || point === checkpoints.at(-1)),
+            expiredRowsVisited: totals.expiredRowsVisited });
+    }
+    async function drain(width, sendDelay) {
+        await reset(width, sendDelay);
         const times = [];
         const begin = performance.now();
         let rounds = 0;
@@ -84,7 +100,18 @@ export async function dispatch(db, tickets, count, start) {
         }
         const issued = await db.prepare("SELECT COUNT(*) n FROM card_orders WHERE status='issued' AND attempts=1 AND pending_tx_hash IS NULL").first();
         assert.equal(issued.n, count);
-        emit({ stage: 'issue-no-idle', issued: issued.n, rounds, peakSends: peak, views: reads, ...summary(times) });
+        if (sendDelay) assert.equal(peak, Math.min(width, count));
+        emit({ stage: 'issue-no-idle', width, sendDelay, issued: issued.n, rounds, peakSends: peak, views: reads, ...summary(times) });
+    }
+    try {
+        await db.prepare('SAVEPOINT paid_cohort').run();
+        await scheduled(1);
+        await scheduled(4, true);
+        await scheduled(4);
+        await drain(1, 2);
+        await drain(4, 2);
+        await drain(4, 0);
+        await db.prepare('RELEASE paid_cohort').run();
     } finally {
         signer.mockRestore();
         view.mockRestore();

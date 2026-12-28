@@ -1,4 +1,4 @@
-import { KeyPair } from 'near-api-js';
+import { baseDecode, KeyPair } from 'near-api-js';
 
 export interface Env {
     PAYMENT_SERVICE_ENABLED?: string;
@@ -33,7 +33,7 @@ export interface Env {
     CARD_PATH_ENABLED?: string;
     /** The Market V2 payment operator account the card path signs as. */
     PAYMENT_OPERATOR_ID?: string;
-    /** Secret. A key of PAYMENT_OPERATOR_ID kept only for the card path; never logged. */
+    /** Secret. One primary and up to three additional ticket-only keys, comma-separated. */
     PAYMENT_OPERATOR_PRIVATE_KEY?: string;
     /** Secret. HMAC key of `payment_reference_hmac`: 32 bytes as 64 lowercase hex; never rotated while orders are open. */
     CARD_REFERENCE_SECRET?: string;
@@ -69,6 +69,7 @@ export function cleengConfig(env: Env): CleengEnvConfig | null {
 export interface CardConfig {
     operatorId: string;
     operatorPrivateKey: string;
+    ticketPrivateKeys: string[];
     referenceSecret: string;
 }
 
@@ -78,12 +79,23 @@ export function cardConfig(env: Env): CardConfig | null {
         || !/^[0-9a-f]{64}$/.test(env.CARD_REFERENCE_SECRET ?? '')) {
         return null;
     }
+    const keys = (env.PAYMENT_OPERATOR_PRIVATE_KEY ?? '').split(',');
+    if (keys.length > 4) return null;
     try {
-        if (KeyPair.fromString(env.PAYMENT_OPERATOR_PRIVATE_KEY as `ed25519:${string}`).getPublicKey().keyType !== 0) return null;
+        const identities = new Set<string>();
+        for (const key of keys) {
+            if (!/^ed25519:[1-9A-HJ-NP-Za-km-z]{80,100}$/.test(key) || key === env.VAT_SIGNER_PRIVATE_KEY) return null;
+            const bytes = baseDecode(key.slice(8));
+            const derived = KeyPair.fromString(key as `ed25519:${string}`).getPublicKey();
+            if (bytes.length !== 64 || !derived.data.every((byte, i) => byte === bytes[i + 32])) return null;
+            identities.add(derived.toString());
+        }
+        if (identities.size !== keys.length) return null;
     } catch {
         return null;
     }
-    return { operatorId: env.PAYMENT_OPERATOR_ID!, operatorPrivateKey: env.PAYMENT_OPERATOR_PRIVATE_KEY!, referenceSecret: env.CARD_REFERENCE_SECRET! };
+    return { operatorId: env.PAYMENT_OPERATOR_ID!, operatorPrivateKey: keys[0], ticketPrivateKeys: keys.slice(1),
+        referenceSecret: env.CARD_REFERENCE_SECRET! };
 }
 
 export interface PaymentConfig {

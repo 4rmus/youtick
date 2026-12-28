@@ -352,9 +352,15 @@ export function releaseSecrets(env, card = 'off', privateLogin = false) {
     if (env.REFUND_ADMIN_TOKEN === env.RELAYER_ADMIN_TOKEN) fail('admin_tokens_must_differ');
     const rpc = validateRpcUrl(env.NEAR_RPC_URL ?? '');
     const payment = { NEAR_RPC_URL: rpc, VAT_SIGNER_PRIVATE_KEY: env.VAT_SIGNER_PRIVATE_KEY, REFUND_ADMIN_TOKEN: env.REFUND_ADMIN_TOKEN };
-    let cardOperatorPublicKey = null;
+    const relayerPublicKey = nearPublicKey(env.RELAYER_PRIVATE_KEY);
+    const vatPublicKey = nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY);
+    let cardOperatorPublicKeys = [];
     if (card === 'sandbox') {
-        cardOperatorPublicKey = nearPublicKey(env.PAYMENT_OPERATOR_PRIVATE_KEY);
+        const keys = (env.PAYMENT_OPERATOR_PRIVATE_KEY ?? '').split(',');
+        if (keys.length > 4) fail('card_operator_key_count');
+        cardOperatorPublicKeys = keys.map(nearPublicKey);
+        if (new Set(cardOperatorPublicKeys).size !== keys.length
+            || cardOperatorPublicKeys.some(key => key === relayerPublicKey || key === vatPublicKey)) fail('card_operator_key_reused');
         if (!/^[0-9a-f]{64}$/.test(env.CARD_REFERENCE_SECRET ?? '')) fail('card_reference_secret_invalid');
         if (!/^[\x21-\x7e]{16,4096}$/.test(env.CLEENG_PUBLISHER_TOKEN ?? '')) fail('cleeng_publisher_token_invalid');
         if (!/^whsec_[A-Za-z0-9+/=_-]{16,200}$/.test(env.CLEENG_WEBHOOK_SECRET ?? '')) fail('cleeng_webhook_secret_invalid');
@@ -369,9 +375,7 @@ export function releaseSecrets(env, card = 'off', privateLogin = false) {
         cloudflare: { accountId: env.CLOUDFLARE_ACCOUNT_ID, apiToken: env.CLOUDFLARE_API_TOKEN },
         mediaCloudflare: { accountId: env.MEDIA_CLOUDFLARE_ACCOUNT_ID, apiToken: env.MEDIA_CLOUDFLARE_API_TOKEN },
         rpc,
-        relayerPublicKey: nearPublicKey(env.RELAYER_PRIVATE_KEY),
-        vatPublicKey: nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY),
-        cardOperatorPublicKey,
+        relayerPublicKey, vatPublicKey, cardOperatorPublicKeys,
         relayer: { NEAR_RPC_URL: rpc, RELAYER_PRIVATE_KEY: env.RELAYER_PRIVATE_KEY, RELAYER_ADMIN_TOKEN: env.RELAYER_ADMIN_TOKEN,
             PRIVATE_TICKET_KEY_V1: ticketKey },
         'payment-service': payment,
@@ -411,17 +415,17 @@ export async function preflight(secrets, fetchImpl) {
         fail('vat_key_unreadable');
     }
     if (registered !== secrets.vatPublicKey) fail('vat_key_not_registered');
-    if (!secrets.cardOperatorPublicKey) return;
-    // Keep the ticket-only key valid. Uploads require both extra methods on the same restricted Market key.
-    const card = await rpcQuery(fetchImpl, secrets.rpc, {
-        request_type: 'view_access_key', account_id: PAYMENT_OPERATOR, public_key: secrets.cardOperatorPublicKey,
-    });
-    const call = card.result?.permission?.FunctionCall;
-    if (!call) fail(card.result?.permission === 'FullAccess' ? 'card_operator_key_full_access' : 'card_operator_key_not_on_chain');
-    const methods = [...(call.method_names ?? [])].sort().join(',');
-    const allowed = [CARD_OPERATOR_METHODS, [...CARD_OPERATOR_METHODS, 'issue_card_upload', 'void_card_upload']];
-    if (call.receiver_id !== MARKET_V2 || !allowed.some(scope => [...scope].sort().join(',') === methods)) {
-        fail('card_operator_key_scope');
+    for (const [index, publicKey] of secrets.cardOperatorPublicKeys.entries()) {
+        const card = await rpcQuery(fetchImpl, secrets.rpc, {
+            request_type: 'view_access_key', account_id: PAYMENT_OPERATOR, public_key: publicKey,
+        });
+        const call = card.result?.permission?.FunctionCall;
+        if (!call) fail(card.result?.permission === 'FullAccess' ? 'card_operator_key_full_access' : 'card_operator_key_not_on_chain');
+        const allowed = [CARD_OPERATOR_METHODS];
+        if (index === 0) allowed.push([...CARD_OPERATOR_METHODS, 'issue_card_upload', 'void_card_upload']);
+        if (call.receiver_id !== MARKET_V2 || !Array.isArray(call.method_names)
+            || !allowed.some(scope => scope.length === call.method_names.length && scope.every(name => call.method_names.includes(name)))
+            || (index > 0 && !/^[1-9][0-9]*$/.test(call.allowance ?? ''))) fail('card_operator_key_scope');
     }
 }
 

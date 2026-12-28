@@ -1,6 +1,6 @@
 // Card path (roadmap E8): the payment operator's transaction sender. It writes `issue_card_ticket`
-// for `paid` orders and `void_card_ticket` for `void_pending` orders, one at a time, from a single
-// Durable Object so that two sends never race for the same access key nonce. Every transaction is
+// for `paid` orders and `void_card_ticket` for `void_pending` orders. A single Durable Object
+// runs a serial queue per distinct access key. Every transaction is
 // recorded in D1 before it is sent. An unknown outcome is settled by reading the ticket from final
 // state, never by resending blindly, and the contract refuses a second ticket for the same key or
 // payment reference anyway.
@@ -41,6 +41,8 @@ export interface OperatorDeps {
     db: D1Database;
     view: View;
     sign: SignCall;
+    /** Additional distinct keys on the same account. Upload work stays on the primary. */
+    ticketSigners?: readonly SignCall[];
     txStatus: TxStatus;
     expiredWithoutTicket: (ticketId: string, expiryMs: number) => Promise<boolean>;
     contractId: string;
@@ -95,7 +97,10 @@ function failed(outcome: SendOutcome): boolean {
         'insufficient_balance', 'invalid_transaction'].includes(outcome);
 }
 
-export function nearSigner(input: { rpcUrl: string; operatorId: string; privateKey: string; contractId: string }): { sign: SignCall; txStatus: TxStatus } {
+export function nearSigner(input: {
+    rpcUrl: string; operatorId: string; privateKey: string; contractId: string;
+    storage: DurableObjectStorage; ticketOnly?: boolean;
+}): { sign: SignCall; txStatus: TxStatus } {
     const provider = new JsonRpcProvider({ url: input.rpcUrl }, { retries: 1 });
     const signer = KeyPairSigner.fromSecretKey(input.privateKey as `ed25519:${string}`);
     let sentNonce: bigint | undefined;
@@ -140,14 +145,29 @@ export function nearSigner(input: { rpcUrl: string; operatorId: string; privateK
     }
     const txStatus: TxStatus = hash => rpc('tx', hash, { tx_hash: hash, sender_account_id: input.operatorId, wait_until: 'NONE' });
     const sign: SignCall = async (method, args, deposit) => {
-        // One final access-key read supplies both fields. Do not advance a cached nonce after a rejected send.
+        // Always start with a final key read, including on a new alarm.
         const publicKey = await signer.getPublicKey();
         const key = await provider.viewAccessKey({
             accountId: input.operatorId, publicKey, finalityQuery: { finality: 'final' },
         });
+        if (input.ticketOnly) {
+            const call = key.permission !== 'FullAccess' && key.permission.FunctionCall;
+            if (!call || call.receiver_id !== input.contractId || call.allowance == null || BigInt(call.allowance) <= 0n
+                || call.method_names.length !== 2 || !call.method_names.includes('issue_card_ticket') || !call.method_names.includes('void_card_ticket')
+                || !call.method_names.includes(method)) throw new Error('invalid_access_key');
+        }
         // Inclusion can precede the next final block. Defer another order rather than reusing the nonce.
         if (sentNonce !== undefined && key.nonce < sentNonce) throw new Error('nonce_pending');
-        const transaction = createTransaction(input.operatorId, publicKey, input.contractId, key.nonce + 1n,
+        // A stale RPC after a restart must not reuse a nonce on another order. Reserving
+        // before the D1 claim may leave a gap, which ordinary NEAR access keys permit.
+        const slot = `nonce:${input.operatorId}:${publicKey}`;
+        const nonce = await input.storage.transaction(async txn => {
+            const last = BigInt(await txn.get<string>(slot) ?? '0');
+            const next = (last > key.nonce ? last : key.nonce) + 1n;
+            await txn.put(slot, String(next));
+            return next;
+        });
+        const transaction = createTransaction(input.operatorId, publicKey, input.contractId, nonce,
             [actions.functionCall(method, args, CARD_OPERATOR_GAS, deposit)], baseDecode(key.block_hash));
         const { txHash, signedTransaction } = await signer.signTransaction(transaction);
         const hash = baseEncode(txHash);
@@ -284,8 +304,8 @@ async function issue(deps: OperatorDeps, order: OrderRow): Promise<'issued' | un
     const outcome = await sendRecorded(order, call);
     const after = await readFulfillment(deps, order);
     if (ours(after, order)) {
-        await update(deps, order, { status: 'issued', issue_tx_hash: call.hash, pending_tx_hash: null, last_error: null });
-        return 'issued';
+        if (await update(deps, order, { status: 'issued', issue_tx_hash: call.hash, pending_tx_hash: null, last_error: null })) return 'issued';
+        return;
     }
     // A confirmed failure with no ticket on chain releases the order (a refund may cancel it and the
     // buyer may sign again); an unknown outcome keeps the hash until the ticket is read again.
@@ -362,21 +382,39 @@ async function voidTicket(deps: OperatorDeps, order: OrderRow): Promise<unknown>
  * Works through orders waiting for the chain, oldest first. Returns how many still wait, so the
  * caller can schedule another run. An RPC failure leaves the order as it was.
  */
-export async function runCardOperator(deps: OperatorDeps): Promise<{ processed: number; waiting: number }> {
+export async function runCardOperator(deps: OperatorDeps): Promise<{ processed: number; waiting: number; drain?: boolean }> {
+    const signers = [deps.sign, ...(deps.ticketSigners ?? [])];
+    const limit = BATCH * signers.length;
     const rows = (await deps.db.prepare(`SELECT * FROM card_orders WHERE status IN ('paid', 'void_pending') AND (attempts < ? OR pending_tx_hash IS NOT NULL)
-        ORDER BY updated_at_ms LIMIT ?`).bind(MAX_SEND_ATTEMPTS, BATCH).all<OrderRow>()).results ?? [];
-    let processed = 0;
-    let issued = false;
-    for (const order of rows) {
-        try {
-            if (order.status === 'paid') issued = (await issue(deps, order)) === 'issued' || issued;
-            else await voidTicket(deps, order);
-            processed += 1;
-        } catch (error) {
-            const code = error instanceof Error && error.message === 'nonce_pending' ? 'nonce_pending' : 'rpc_unavailable';
-            await update(deps, order, { last_error: code }).catch(() => undefined);
-        }
+        ORDER BY updated_at_ms LIMIT ?`).bind(MAX_SEND_ATTEMPTS, limit).all<OrderRow>()).results ?? [];
+    // Reserve primary capacity for uploads before assigning tickets. Keep the
+    // original order within each batch and leave excess uploads for the next alarm.
+    const batches = signers.map(() => [] as OrderRow[]);
+    const loads = signers.map(() => 0);
+    loads[0] = Math.min(BATCH, rows.filter(row => row.upload_request).length);
+    for (const row of rows) {
+        const index = row.upload_request ? 0 : loads.indexOf(Math.min(...loads));
+        if (batches[index].length >= BATCH) continue;
+        batches[index].push(row);
+        if (!row.upload_request) loads[index]++;
     }
+    let processed = 0;
+    let issued = 0;
+    await Promise.all(batches.map(async (batch, index) => {
+        const lane = { ...deps, sign: signers[index] };
+        for (const order of batch) {
+            try {
+                if (order.status === 'paid') {
+                    if (await issue(lane, order) === 'issued') issued++;
+                } else await voidTicket(lane, order);
+                processed++;
+            } catch (error) {
+                const code = error instanceof Error && (error.message === 'nonce_pending' || error.message === 'invalid_access_key')
+                    ? error.message : 'rpc_unavailable';
+                await update(lane, order, { last_error: code }).catch(() => undefined);
+            }
+        }
+    }));
     // Orders that wait for the buyer, the chain or the Market's NEAR are left to the cron. Once a
     // ticket was issued again the Market can pay, so a backlog of `reserve_exhausted` orders is
     // drained batch by batch instead of ten per cron tick.
@@ -385,5 +423,6 @@ export async function runCardOperator(deps: OperatorDeps): Promise<{ processed: 
     const waiting = await deps.db.prepare(`SELECT COUNT(*) AS n FROM card_orders WHERE status IN ('paid', 'void_pending') AND attempts < ?
         AND (last_error IS NULL OR last_error NOT IN (${parked.map(() => '?').join(', ')}))`)
         .bind(MAX_SEND_ATTEMPTS, ...parked).first<{ n: number }>();
-    return { processed, waiting: Number(waiting?.n ?? 0) };
+    // Accelerate a healthy parallel backlog only. Never fast-retry a partially failed batch.
+    return { processed, waiting: Number(waiting?.n ?? 0), ...(signers.length > 1 && issued === limit ? { drain: true } : {}) };
 }

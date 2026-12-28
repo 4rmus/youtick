@@ -212,11 +212,16 @@ line is an aggregate. Check the exit status before using the results.
   ledger, re-read each order once and scan the populated library after issuance.
 - **Ticket delivery.** All payments start together with fresh signatures. The actual
   card operator alarm controls virtual time through 480 seconds. No additional wakes,
-  cron or buyer re-signing. Each mocked send becomes visible immediately. The
-  `expiredRowsVisited` count covers only rows the operator examined. Restore the same
-  paid cohort with a SQLite savepoint and run alarms back-to-back at a fixed clock.
-  This second pass isolates batch cost and supplies all tickets to playback. Its
-  percentiles use batch completion times and exclude scheduled idle time.
+  cron or buyer re-signing. Mocked sends become visible immediately. A SQLite
+  savepoint restores the same paid cohort for each trial. Compare one key, four
+  keys with the test forcing the old 30-second interval, and four keys with the
+  actual scheduler. `expiredRowsVisited` covers only rows the operator examined.
+  These virtual times exclude execution and network time. The separate
+  `issue-no-idle` passes measure wall-clock batch completion at one and four keys
+  with identical 2 ms mock sends and a fixed signature clock. They exclude alarm
+  delays. The final four-key run without added latency supplies tickets to playback.
+  The load fixture replaces the signer. The payment RPC tests separately exercise
+  real local transaction encoding, permission checks and durable nonce reservations.
 - **Playback.** Run the Bridge handler and serialized watch operator, verify signed
   HLS manifests, retrieve a synthetic first segment, sample one active ticket read,
   then advance time by 120 seconds for a synchronized renewal. The variant fixture
