@@ -71,6 +71,8 @@ export async function login(viewers) {
     const coldReads = jwksReads;
     assert.equal((await post('private-login', replay)).status, 401);
     emit({ coldJwksReads: coldReads, warmReplayJwksReads: jwksReads - coldReads });
+    assert.equal(coldReads, 1, 'cold logins must share one JWKS request');
+    assert.equal(jwksReads, coldReads, 'a warm replay must not trigger a refresh');
     await wave('device-session', viewers, async viewer => {
         const response = await post('devices/session', { device_session: viewer.login });
         delete viewer.login;

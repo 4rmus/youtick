@@ -77,10 +77,10 @@ const RATE_LIMIT_ROUTES = new Set([
 let edgeColdStartPending = true;
 
 const bridgeWorker = {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
         const url = new URL(request.url);
         if (url.pathname !== '/__health' && !isMarketV2(env)) return json({ error: 'not_found' }, 404);
-        if (url.pathname === '/v2/creator-report') return creatorReport(request, env);
+        if (url.pathname === '/v2/creator-report') return creatorReport(request, env, undefined, context);
         // The V2 web reads `streamConfigured` here before it takes an upload fee, so the configured
         // web origins may read health cross-origin (GET only, no credentials).
         if (request.method === 'OPTIONS' && url.pathname === '/__health') {
@@ -304,13 +304,13 @@ const bridgeWorker = {
 };
 
 export default {
-    async fetch(request: Request, env: Env, _context?: ExecutionContext): Promise<Response> {
+    async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
         const startedAtMs = Date.now();
         const coldStart = request.cf ? edgeColdStartPending : false;
         if (request.cf) edgeColdStartPending = false;
         let status = 500;
         try {
-            const response = await bridgeWorker.fetch(request, env);
+            const response = await bridgeWorker.fetch(request, env, context);
             status = response.status;
             return response;
         } finally {

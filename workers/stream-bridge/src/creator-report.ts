@@ -45,7 +45,7 @@ async function addCardEarnings(items: ScreeningStats[], market: string, creator:
     }
 }
 
-export async function creatorReport(request: Request, env: Env, verify?: (token: unknown) => Promise<VerifiedIdentity>) {
+export async function creatorReport(request: Request, env: Env, verify?: (token: unknown) => Promise<VerifiedIdentity>, context?: ExecutionContext) {
     const origin = request.headers.get('Origin') || '';
     if (!allowedOrigins(env).has(origin)) return json({ error: 'origin_denied' }, 403);
     let stage = 'configuration';
@@ -75,7 +75,7 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
     try {
         stage = 'identity';
         if (verifier?.clientId !== clientId) verifier = { clientId, verify: createJwtVerifier({ issuer: provider.issuer, clientId }) };
-        const identity = await (verify ?? verifier.verify)(body.id_token);
+        const identity = await (verify ? verify(body.id_token) : verifier.verify(body.id_token, { context }));
         if (identity.nonce !== await reportNonce(new URL(request.url).origin, market, creator, issued, salt)) return fail(401);
         stage = 'creator_key';
         const read = rpcReadBudget();

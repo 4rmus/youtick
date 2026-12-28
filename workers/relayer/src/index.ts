@@ -10,7 +10,7 @@
 // Worker is trusted with managed ticket recovery, but never with NEAR account keys.
 import { privateNonce } from '../../../protocol/youtick-market-v2/private-login';
 import { relayerConfig, relayerControlId, type Env, type RelayerConfig } from './env';
-import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity } from './jwt';
+import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity, type VerifyOptions } from './jwt';
 import { createNearClient, fastAuthAccount, fastAuthKey, type NearClient } from './near';
 import { checkDeviceArgs, checkPurchaseMessage, checkUploadKeyArgs, checkUploadMessage, parseDeviceArgs } from './market';
 import { MAX_DELEGATE_TTL_BLOCKS, NONCE_RANGE_MULTIPLIER, parsePurchaseFields, purchaseDelegate, sameBytes } from './purchase';
@@ -39,19 +39,21 @@ const PURCHASE_REJECTIONS: Record<string, number> = {
 };
 
 export interface RelayerDeps {
+    context?: ExecutionContext;
     verify?: (token: unknown, options?: { audience?: string }) => Promise<VerifiedIdentity>;
     near?: NearClient;
     now?: () => number;
 }
 
-let cachedVerifier: { key: string; verify: (token: unknown) => Promise<VerifiedIdentity> } | null = null;
+let cachedVerifier: { key: string; verify: ReturnType<typeof createJwtVerifier> } | null = null;
 
-function verifierFor(config: RelayerConfig) {
+function verifierFor(config: RelayerConfig, context?: ExecutionContext) {
     const key = `${config.provider.issuer}|${config.clientId}`;
     if (cachedVerifier?.key !== key) {
         cachedVerifier = { key, verify: createJwtVerifier({ issuer: config.provider.issuer, clientId: config.clientId }) };
     }
-    return cachedVerifier.verify;
+    const { verify } = cachedVerifier;
+    return (token: unknown, options?: VerifyOptions) => verify(token, { ...options, context });
 }
 
 function json(value: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -148,7 +150,7 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
         const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
         if (limiter && !(await limiter.limit({ key: `screening:ip:${ip}` })).success) return json({ error: 'rate_limited' }, 429, cors);
         try {
-            const response = await handleScreening(request, env, config, deps.near ?? createNearClient(env.NEAR_RPC_URL!), deps.verify ?? verifierFor(config));
+            const response = await handleScreening(request, env, config, deps.near ?? createNearClient(env.NEAR_RPC_URL!), deps.verify ?? verifierFor(config, deps.context));
             const headers = new Headers(response.headers);
             for (const [key, value] of Object.entries(cors)) headers.set(key, value);
             headers.set('Cache-Control', 'no-store');
@@ -177,7 +179,7 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     } catch {
         return json({ error: 'invalid_request' }, 400, cors);
     }
-    const verify = deps.verify ?? verifierFor(config);
+    const verify = deps.verify ?? verifierFor(config, deps.context);
     const near = deps.near ?? createNearClient(env.NEAR_RPC_URL!);
 
     /**
@@ -411,5 +413,5 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
 }
 
 export default {
-    fetch: (request: Request, env: Env) => handle(request, env),
+    fetch: (request: Request, env: Env, context?: ExecutionContext) => handle(request, env, { context }),
 };

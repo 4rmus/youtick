@@ -28,6 +28,95 @@ const claims = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe('id_token verification', () => {
+    it('shares one cold key read but verifies each caller, including a separate guard audience', async () => {
+        const key = await keyPair('k1');
+        const wrong = await keyPair('k1');
+        const fetcher = vi.fn(async () => Response.json({ keys: [key.jwk] }));
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => NOW });
+        const tokens = await Promise.all([
+            sign(key, claims({ sub: 'viewer-one', nonce: 'a' })),
+            sign(key, claims({ sub: 'viewer-two', nonce: 'b' })),
+            sign(key, claims({ aud: 'guard', azp: CLIENT, fatxn: [3, 5] })),
+            sign(wrong, claims()), sign(key, claims({ exp: NOW / 1000 })), sign(key, claims({ aud: 'foreign' })),
+        ]);
+        const results = await Promise.allSettled(tokens.map((token, i) =>
+            verify(token, i === 2 ? { audience: 'guard' } : {})));
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        expect(results[0]).toMatchObject({ status: 'fulfilled', value: { sub: 'viewer-one', nonce: 'a', fatxn: null } });
+        expect(results[1]).toMatchObject({ status: 'fulfilled', value: { sub: 'viewer-two', nonce: 'b', fatxn: null } });
+        expect(results[2]).toMatchObject({ status: 'fulfilled', value: { fatxn: Uint8Array.from([3, 5]) } });
+        for (const result of results.slice(3)) expect(result).toMatchObject({ status: 'rejected', reason: new Error('invalid_token') });
+    });
+
+    it('coalesces forced rotation and TTL expiry, including unknown key IDs', async () => {
+        const old = await keyPair('k1');
+        const current = await keyPair('k2');
+        let now = NOW;
+        let keys = [old.jwk];
+        const fetcher = vi.fn(async () => Response.json({ keys }));
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => now });
+        const value = claims({ exp: NOW / 1000 + 3600 });
+        const before = await sign(old, value);
+        const after = await sign(current, value);
+        const unknown = await sign(current, value, { kid: 'missing' });
+        await verify(before);
+        keys = [current.jwk];
+        now += 59_999;
+        await expect(verify(after)).rejects.toThrow('invalid_token');
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        now++;
+        const rotated = await Promise.allSettled([verify(unknown), ...Array.from({ length: 32 }, () => verify(after))]);
+        expect(rotated[0].status).toBe('rejected');
+        expect(rotated.slice(1).every(r => r.status === 'fulfilled')).toBe(true);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        await expect(verify(before)).rejects.toThrow('invalid_token');
+        now += 600_000;
+        await Promise.all(Array.from({ length: 32 }, () => verify(after)));
+        expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+
+    it('shares one retry, rejects all waiters on failure and allows a later recovery', async () => {
+        const key = await keyPair('k1');
+        const token = await sign(key, claims());
+        let outage = true;
+        const fetcher = vi.fn(async () => outage ? new Response(null, { status: 503 }) : Response.json({ keys: [key.jwk] }));
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => NOW });
+        const results = await Promise.allSettled(Array.from({ length: 16 }, () => verify(token)));
+        expect(results.every(r => r.status === 'rejected' && r.reason.message === 'jwks_unavailable')).toBe(true);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        outage = false;
+        await expect(verify(token)).resolves.toMatchObject({ iss: ISSUER });
+        expect(fetcher).toHaveBeenCalledTimes(3);
+    });
+
+    it('isolates overlapping verifier instances even for the same key ID', async () => {
+        const [one, two] = await Promise.all([keyPair('shared'), keyPair('shared')]);
+        const otherIssuer = 'https://other.invalid/';
+        const fetcher = vi.fn(async (url: RequestInfo | URL) =>
+            Response.json({ keys: [String(url).startsWith(ISSUER) ? one.jwk : two.jwk] }));
+        const config = { clientId: CLIENT, fetch: fetcher, now: () => NOW };
+        const first = createJwtVerifier({ ...config, issuer: ISSUER });
+        const second = createJwtVerifier({ ...config, issuer: otherIssuer });
+        const [a, b] = await Promise.all([sign(one, claims()), sign(two, claims({ iss: otherIssuer }))]);
+        const identities = await Promise.all([first(a), second(b)]);
+        expect(identities.map(identity => identity.iss)).toEqual([ISSUER, otherIssuer]);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not use expired keys when a shared refresh is throttled', async () => {
+        const key = await keyPair('k1');
+        const token = await sign(key, claims({ exp: NOW / 1000 + 3600 }));
+        const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ keys: [key.jwk] }))
+            .mockImplementation(async () => new Response(null, { status: 429, headers: { 'Retry-After': '60' } }));
+        let now = NOW;
+        const verify = createJwtVerifier({ issuer: ISSUER, clientId: CLIENT, fetch: fetcher, now: () => now });
+        await verify(token);
+        now += 600_000;
+        const results = await Promise.allSettled([verify(token), verify(token)]);
+        expect(results.every(r => r.status === 'rejected' && r.reason.message === 'jwks_unavailable')).toBe(true);
+        expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+
     it('accepts a signed token for this issuer and client and refetches keys once on an unknown kid', async () => {
         const first = await keyPair('k1');
         const second = await keyPair('k2');

@@ -202,8 +202,9 @@ publication. It waits for each stage to finish before starting the next. Each JS
 line is an aggregate. Check the exit status before using the results.
 
 - **Login.** A synthetic RSA issuer exercises the relayer's verifier and private
-  testnet card login. Count cold JWKS fetches and check replay rejection and the
-  device session. A separate internal CKD quota probe starts with unused counters
+  testnet card login. A successful burst must make exactly one JWKS read on a
+  cold verifier. A replay must fail without another key read. The suite also
+  checks the device session. A separate internal CKD quota probe starts with unused counters
   and the daily limit from the relayer template. Expected quota refusals do not
   affect the private cohort. This probe skips external identity and MPC processing.
 - **Checkout.** Run the browser's actual key derivation and empty-library lookups on
@@ -333,6 +334,13 @@ The tests use a decoded-transaction chain model and fake id_tokens (real RS256 v
 tested with generated keys). They are LOCAL_TEST only: no NEAR Auth, MPC, `ckd-gate` or USDC
 provider was called. Device tests replay the `add_device` and `revoke_device` vectors
 against a chain model. Real gas usage and the deployed Market are not exercised.
+
+`jwt.test.ts` checks that concurrent requests share public keys across a refresh
+while verifying each token separately. It covers different issuers, mixed audiences,
+expiry, key rotation, throttling and outage recovery. `jwt-runtime.test.mjs` runs the
+verifier in local workerd using the relayer's compatibility settings. It disconnects
+the first client during the key read and checks that other clients can finish their
+own requests. Outbound requests are intercepted locally.
 
 ## Payment service
 
