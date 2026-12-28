@@ -177,6 +177,61 @@ the passkey itself is created, and the second attempt signs in; and a fresh pass
 needs USDC from the Circle faucet (https://faucet.circle.com, NEAR Testnet) when no invite
 code is at hand.
 
+## V2 local load test
+
+Use Node 24 and the installed lockfile dependencies in `apps/web`, `workers/relayer`,
+`workers/payment-service` and `workers/stream-bridge`. From the repository root:
+
+```bash
+# Small rehearsal
+V2_LOAD_USERS=32 npm --prefix workers/stream-bridge run load:local
+# Full run (10,000 viewers by default). Preserve failures when filtering the JSON lines.
+set -o pipefail
+npm --prefix workers/stream-bridge run load:local | grep '^{"'
+```
+
+This opt-in suite lives in `workers/stream-bridge/load/` outside the ordinary Worker
+test glob. It accepts 1–10,000 viewers. There is no target URL or live mode.
+Vitest disables env file loading. The suite uses synthetic keys and fixtures,
+in-memory Durable Object doubles and SQLite with the payment migrations. It replaces
+global fetch and injects local identity, Cleeng, RPC and Stream responses. It needs
+no accounts, wallets, provider services or video assets beyond the checked-in fixtures.
+
+The workload is **one simultaneous burst per stage**, with the same viewers and one
+publication. It waits for each stage to finish before starting the next. Each JSON
+line is an aggregate. Check the exit status before using the results.
+
+- **Login.** A synthetic RSA issuer exercises the relayer's verifier and private
+  testnet card login. Count cold JWKS fetches and check replay rejection and the
+  device session. A separate internal CKD quota probe starts with unused counters
+  and the daily limit from the relayer template. Expected quota refusals do not
+  affect the private cohort. This probe skips external identity and MPC processing.
+- **Checkout.** Run the browser's actual key derivation and empty-library lookups on
+  open and recheck. Create one card order per viewer, sign device bindings, apply
+  authenticated synthetic sales and replay the parsed deliveries. Check the sales
+  ledger, re-read each order once and scan the populated library after issuance.
+- **Ticket delivery.** All payments start together with fresh signatures. The actual
+  card operator alarm controls virtual time through 480 seconds. No additional wakes,
+  cron or buyer re-signing. Each mocked send becomes visible immediately. The
+  `expiredRowsVisited` count covers only rows the operator examined. Restore the same
+  paid cohort with a SQLite savepoint and run alarms back-to-back at a fixed clock.
+  This second pass isolates batch cost and supplies all tickets to playback. Its
+  percentiles use batch completion times and exclude scheduled idle time.
+- **Playback.** Run the Bridge handler and serialized watch operator, verify signed
+  HLS manifests, retrieve a synthetic first segment, sample one active ticket read,
+  then advance time by 120 seconds for a synchronized renewal. The variant fixture
+  uses 32 file-read lanes. Check that renewals add no watches and a voided ticket
+  cannot obtain fresh access. This does not decode video or measure CDN bandwidth.
+
+Times are local wall-clock milliseconds from each burst's common start, including
+event-loop backlog. Percentiles use nearest ranks. `perSecond` is completed successes
+divided by elapsed seconds. Playback also reports individual calls over 30 seconds
+without aborting them, and checks remaining validity at renewal. Treat these as
+single-process measurements. Browser CPU work would normally be distributed.
+External latency, chain capacity, production limits, shared IPs, real Google consent,
+bank checkout, USDC and continual playback are outside this LOCAL_TEST. For comparisons,
+keep the same Node version, host, viewer count and stage definitions.
+
 ## Stream Bridge
 
 ```bash
