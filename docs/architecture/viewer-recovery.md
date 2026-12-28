@@ -58,6 +58,32 @@ Do not infer spending authority from the self-transfer demonstration.
    ZK proof. After `void_card_ticket`, the Bridge refuses new access and
    Market rejects replaying the prior device link.
 
+## Offline cohort
+
+The [optional cohort test](../testing.md#offline-viewer-cohort) gives each
+synthetic subject a new salt, browser profiles and ticket. All subjects share
+an issuer, a disposable CKD root and one set of public proving parameters.
+Two local prover processes load those parameters by digest. The driver runs
+the MPC simulation in process and creates a separate lab verifier VM per
+identity, preserving its two-use limit. There is one independent recovery
+session per viewer. This tests neither isolation between infrastructure
+operators nor the capacity of a shared on-chain verifier.
+
+After enrollment, all recovery intents enter a local queue. The driver starts
+consent and login only after admission. It rejects another registered account
+at lookup and separately tests the browser adapter with a genuine recovered
+key against another owner's ticket. It checks the fresh Market state, a
+retargeted device signature and a signed playback request for the wrong ticket.
+The all-pairs check runs the Bridge decision function on saved watched states.
+Only the adjacent wrong-owner playback requests traverse the complete Bridge
+handler. Closing a browser models device loss. The original device stays
+listed until the test voids the ticket.
+
+The sandbox groups up to ten actions from the same signer into a transaction
+and waits for canonical final outcomes. Bridge calls use a serial test backend.
+Queue timings include these barriers. They cannot establish production
+transaction, payment provider, video delivery or cloud prover capacity.
+
 ## Boundaries before activation
 
 - **Compatibility.** Classic CKD uses the existing gate and `v1/<account>`.
@@ -88,5 +114,5 @@ Do not infer spending authority from the self-transfer demonstration.
   transport and Google issuer are simulated. Already issued Stream tokens
   remain subject to their normal expiry.
 - **Capacity.** Proof setup and recovery are separate from routine playback.
-  The lab does not demonstrate a multi-user proving service, concurrent
-  enrollment or recovery of a previously live user.
+  The local queue is a test fixture. It does not provide a deployed service,
+  shared admission control or recovery of a previously live user.

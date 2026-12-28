@@ -60,7 +60,7 @@ async function check() {
         banner: { js: "import {createRequire as loadFrom} from 'node:module';const require=loadFrom(" + JSON.stringify(entry) + ");" },
         define: { 'import.meta.url': JSON.stringify(new URL('../../../../workers/stream-bridge/src/stream-test-fixtures.ts', import.meta.url).href) },
     });
-    const { checkLink, localBridge } = await import('data:text/javascript;base64,' + Buffer.from(checks.outputFiles[0].contents).toString('base64'));
+    const { checkLink, localBridge, decideTicketPlayback } = await import('data:text/javascript;base64,' + Buffer.from(checks.outputFiles[0].contents).toString('base64'));
     const authorize = await localBridge();
     stage = 'launch';
     const browser = await launchBrowser();
@@ -68,8 +68,6 @@ async function check() {
     try {
         stage = 'local authority';
         process.chdir(lab);
-        authority = await localAuthority();
-        const { root } = authority;
         const subject = '123456789012345678901';
         const salt = randomBytes(32);
         const login = (nonce, sub = subject) => issuer.token(nonce, now(), {
@@ -103,6 +101,13 @@ async function check() {
             const device = await app.evaluate(() => window.describeDevice());
             return { context, app, client, device };
         }
+        if (config.users !== undefined) {
+            const { runCohort } = await import('./cohort.mjs');
+            return await runCohort(config.users, { load, login, authenticate, challenge, origin,
+                independentRecovery, freshDevice, authorize, checkLink, decideTicketPlayback, send, receive });
+        }
+        authority = await localAuthority();
+        const { root } = authority;
         stage = 'enrollment browser';
         const first = await freshDevice();
         let original;

@@ -2,6 +2,7 @@
 // Stream endpoint verifies the actual Bridge signature and never serves a real video.
 import { checkDeviceArgs, parseDeviceArgs } from '../../../../workers/relayer/src/market';
 import { issueTicketPlaybackToken } from '../../../../workers/stream-bridge/src/playback-tickets';
+export { decideTicketPlayback } from '../../../../workers/stream-bridge/src/playback-v3';
 import { controlNamespace, createStreamKeys, DELIVERY_HOST, rpcValue, streamBackend, streamEnv } from '../../../../workers/stream-bridge/src/stream-test-harness';
 
 const contractId = 'paid-media-v1.testnet';

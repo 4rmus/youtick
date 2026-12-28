@@ -449,6 +449,41 @@ change, playback after the first watch, and denial after a void. The first
 proof timing includes setup. The test uses separate, temporary browser
 contexts and a synthetic issuer. See [trust boundaries](architecture/viewer-recovery.md).
 
+### Offline viewer cohort
+
+With the same prerequisites, run the ignored cohort test separately on an
+idle host. Allow time for the public parameter setup and 200 real proofs.
+Set `YOUTICK_RECOVERY_USERS=4` for a short interop check with two provers.
+The default 100 is the only size that compares one and two active provers.
+
+```bash
+cd contracts/market-v2
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab \
+  cargo +1.97.1 test --offline --locked --test sandbox \
+  viewer_recovery::google_viewer_cohort -- --ignored --exact --nocapture
+```
+
+Use only aggregate `COHORT` records from stderr and require a successful
+Rust test exit. Never save the private protocol between the processes.
+
+- `setup` measures one fresh setup and parallel restoration of the same
+  parameters. Both happen before any enrollment timing.
+- `enroll` alternates five groups of ten at each width. `elapsedMs` spans
+  browser creation through signed orders and profile destruction, excluding
+  Market submission. Compare throughput by dividing the total count at
+  each width by the sum of its elapsed seconds. `issued` includes Sandbox
+  confirmation and reports the faster width selected for recovery.
+- `recovered` measures browser creation through Relayer checks. `batchMs`
+  additionally includes linking, playback tests, voids and cleanup. In both
+  phases `proofMs` measures a single prover request, `peak` counts overlapping
+  requests and `proofSpanMs` spans first submission to last response in a
+  group, including gaps. Percentiles use nearest rank in milliseconds.
+- `complete` includes recovery queue wait and time to first authorized
+  manifest, both from a common start for all intents. Earlier groups'
+  negative checks and cleanup also delay admission. Expect 200 proofs and
+  9,900 off-diagonal playback decisions for 100 users. See the
+  [cohort limits](architecture/viewer-recovery.md#offline-cohort).
+
 ## ckd-gate
 
 `contracts/ckd-gate` verifies RS256 using RustCrypto's `rsa` crate and the fast-auth guard's public keys.

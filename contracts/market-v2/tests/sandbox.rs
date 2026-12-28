@@ -242,7 +242,13 @@ async fn transact_final(
     worker: &Worker<Sandbox>,
     call: CallTransaction,
 ) -> anyhow::Result<ExecutionFinalResult> {
-    let pending = call.transact_async().await?;
+    await_final(worker, call.transact_async().await?).await
+}
+
+async fn await_final(
+    worker: &Worker<Sandbox>,
+    pending: near_workspaces::operations::TransactionStatus,
+) -> anyhow::Result<ExecutionFinalResult> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         match pending.status().await {
