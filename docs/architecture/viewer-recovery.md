@@ -1,0 +1,92 @@
+# Google recovery and Market V2
+
+**LOCAL_TEST.** The opt-in experiment exercises a new card ticket from the
+[recovery lab](https://github.com/4rmus/yt-bls-testnet-lab/tree/84c290af8734a32eb650bcc00838832c0d89b356)
+against an actual Market V2 WASM in a disposable NEAR sandbox. Neither the app
+nor a deployed Worker imports the experiment. It adds no login option or live
+trust root. See [the test procedure](../testing.md#offline-google-recovery).
+
+## Two authorities
+
+| | Viewer | Studio |
+|---|---|---|
+| Principal | A holder of the key on one Market card ticket | A separately verified creator account |
+| Recovery authority | A Google-bound proof for a fresh CKD recipient in domain 2, scoped to the recovery gate and path | Separate approval per operation. The lab uses MPC signing in domain 1, a distinct gate, counter, path and purpose |
+| Allowed output | A short-lived Market `add_device` for a specific ticket, session key and device epoch | The current Studio still requires NEAR Auth and the existing approval flow for each paid action |
+| Excluded | Account funding, purchases, refunds, uploads, withdrawals, arbitrary signing, direct Stream access | A viewer receipt, device key or a matching email cannot authorize Studio |
+
+The Studio lab can approve only its fixed self-transfer. The rehearsal checks
+that a Studio challenge and a viewer challenge cannot be interchanged even
+with the same issuer, client and synthetic user. It never requests a Studio
+transaction. A future Studio gate would need to bind the exact authorized
+operation, contract, amount, recipient, network, sequence and expiration.
+Do not infer spending authority from the self-transfer demonstration.
+
+## What the rehearsal does
+
+1. A synthetic Google-shaped RS256 login binds a fresh browser recipient pair
+   to the lab's fixed `youtick.auth.v3` transcript. The trusted local prover
+   handles the signed identity and a random 32-byte salt in memory. The
+   separate MPC simulator verifies the public proof through the lab's NEAR
+   VM and checks the resulting domain, recipient and path. Only the initiating
+   recovery browser opens the encrypted response.
+2. Enrollment uses index 3 to test the indexed Market V2 ticket derivation.
+   The browser converts the lab's Base58 public key and base64url signatures
+   to the existing Market formats. The sandbox payment operator submits a
+   fixed synthetic USD 5.00 card ticket. There is no real payment or Cleeng
+   request. The first browser context is destroyed.
+3. A clean browser gets a different non-extractable device key on the viewer
+   origin. The test driver provides the ticket locator. A recovery client on
+   a separate origin checks the Market owner and publication, free slot and
+   device certificate. A fixture stands in for explicit viewer confirmation.
+   The device proves possession over the precise action and separately signs
+   the lab consent challenge. A second synthetic Google account is rejected
+   at the salt lookup before proving.
+4. For the original account a fresh proof recovers the same ticket. The
+   independent service checks a receipt against the previously issued
+   Market owner and refuses a replay. The client re-reads Market before
+   signing and checks the public key, ticket ID, epoch, status and expiry.
+   [The adapter](../../apps/web/lib/v2/viewer-recovery.ts) returns only
+   canonical `add_device` arguments. The experiment closes the recovery
+   page and stops the proof service at this point.
+5. The ordinary viewer signs a playback request. The Bridge refuses the
+   unlinked device. The test runs the Relayer's device argument checks and
+   submits the signed action through a local sandbox account. An unconfirmed
+   watch yields no token. The test sends `mark_watched` through the sandbox
+   Bridge account, verifies final state, then checks the Bridge's signed
+   URL against a synthetic Stream manifest. A second request needs no new
+   ZK proof. After `void_card_ticket`, the Bridge refuses new access and
+   Market rejects replaying the prior device link.
+
+## Boundaries before activation
+
+- **Compatibility.** Classic CKD uses the existing gate and `v1/<account>`.
+  Managed cards use `private:v1`. This fixture uses a different predecessor
+  and `yt/auth/v3/<pseudonym>`. Identical ticket formats do not make those
+  secrets interchangeable. Keep legacy recovery available. An existing
+  ticket needs its original owner proof for any migration. Never match by
+  email or silently replace a lost salt.
+- **Discovery.** The fixture knows the ticket ID and index. A production
+  flow needs private, authenticated discovery or a bounded scan on the
+  independent origin. It must not expose the ticket root to the regular
+  application.
+- **Trust.** The mock issuer, lab binaries, single-owner salt fixture,
+  disposable proof setup and simulator are trusted here. The simulator
+  owns the full test secret. The test pins the lab source tree and verifier
+  WASM, and assumes locally built prover and VM binaries. There is no
+  independence from the local machine's administrator. A real rollout
+  requires independent client delivery and verifier governance, managed
+  salt custody and restore drills, issuer key and layout rotation, and
+  review of Google takeover and account loss. Public pseudonyms may link
+  operations. Never place a Google token, subject, salt, CKD secret or
+  signing key in Market, logs or persistent application storage.
+- **Transport.** Browser automation bridges the two origins in the test.
+  Production needs authenticated pairing, origin and session checks, a
+  trusted confirmation screen and a revocable device session. The local
+  submitter exercises Market's ticket signature check, not the Relayer's
+  live session, sponsorship or quota system. The Stream endpoint, RPC
+  transport and Google issuer are simulated. Already issued Stream tokens
+  remain subject to their normal expiry.
+- **Capacity.** Proof setup and recovery are separate from routine playback.
+  The lab does not demonstrate a multi-user proving service, concurrent
+  enrollment or recovery of a previously live user.

@@ -900,11 +900,18 @@ async fn self_upgrade_reverts_a_failed_migrate_then_deploys_the_proposed_code() 
     Ok(())
 }
 
-#[tokio::test]
-async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
-) -> anyhow::Result<()> {
+#[path = "support/viewer_recovery.rs"]
+mod viewer_recovery;
+
+async fn published_fixture() -> anyhow::Result<(
+    Worker<Sandbox>,
+    Contract,
+    Account,
+    Account,
+    Account,
+    Contract,
+)> {
     let (worker, contract, bridge, _guardian, creator, usdc, _admin) = init_with_worker().await?;
-    let operator = payment_operator(&worker)?;
     let buyer = creator
         .create_subaccount("buyer")
         .initial_balance(NearToken::from_near(5))
@@ -963,7 +970,7 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
                 "profile_id": "paid-media-v1",
                 "profile_config_sha256": PROFILE_HASH,
                 "asset_id_hash": ASSET_HASH,
-                "playback_id": "playback_settle",
+                "playback_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
                 "project_id_hash": PROJECT_HASH,
                 "verified_source_bytes": "1000000",
                 "provider_source_fingerprint": null,
@@ -974,6 +981,14 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
         .transact()
         .await?
         .into_result()?;
+    Ok((worker, contract, bridge, creator, buyer, usdc))
+}
+
+#[tokio::test]
+async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
+) -> anyhow::Result<()> {
+    let (worker, contract, bridge, creator, buyer, usdc) = published_fixture().await?;
+    let operator = payment_operator(&worker)?;
     let mut tickets = Vec::new();
     for label in ["sandbox-watch", "sandbox-refund"] {
         let (msg, ticket_id) =

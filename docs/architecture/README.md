@@ -11,6 +11,10 @@ storage identities and signed message formats during the source migration.
 
 ## V2
 
+The [offline viewer recovery experiment](viewer-recovery.md) tests a separate
+Google proof and CKD path against sandbox card tickets. The active sign-in
+paths below retain their original gates and keys.
+
 ### Private ticket login (opt-in, card-only testnet checkout)
 
 Google or passkey authentication still uses NEAR Auth. The browser binds a fresh

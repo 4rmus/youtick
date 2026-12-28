@@ -426,6 +426,29 @@ cargo +1.97.1 near build non-reproducible-wasm --locked
 exports the V1 method names (`finalize_livepeer_publication`, `suspend_livepeer_sales`,
 `takedown_livepeer_publication`).
 
+### Offline Google recovery
+
+The optional test uses the same local Market sandbox and locked toolchain as
+above, Node 24, the installed Web, Relayer and Bridge dependencies, Chromium
+and a trusted local build of the
+[lab revision](https://github.com/4rmus/yt-bls-testnet-lab/tree/84c290af8734a32eb650bcc00838832c0d89b356).
+The lab must have its locked dependencies and matching `out/prover`,
+`out/meter` and `out/bls.wasm`. No hosted workflow or external account is involved.
+The ordinary Web unit suite covers the adapter without these extra fixtures.
+
+```bash
+cd contracts/market-v2
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab \
+  cargo +1.97.1 test --offline --locked --test sandbox \
+  viewer_recovery::google_card_recovery -- --ignored --exact --nocapture
+```
+
+The Rust test starts the private browser driver. Do not invoke the driver
+directly or capture its pipes. Expect two local proofs, a verified browser
+change, playback after the first watch, and denial after a void. The first
+proof timing includes setup. The test uses separate, temporary browser
+contexts and a synthetic issuer. See [trust boundaries](architecture/viewer-recovery.md).
+
 ## ckd-gate
 
 `contracts/ckd-gate` verifies RS256 using RustCrypto's `rsa` crate and the fast-auth guard's public keys.
