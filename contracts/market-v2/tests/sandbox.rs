@@ -1027,6 +1027,16 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
         .await?
         .json()?;
     assert_eq!(with_device["devices"].as_array().unwrap().len(), 2);
+    let mut ids = vec!["0".repeat(64); 20];
+    ids[19] = tickets[0].clone();
+    let window: Vec<Option<serde_json::Value>> = contract
+        .view("get_tickets")
+        .args_json(json!({ "ticket_ids": ids }))
+        .await?
+        .json()?;
+    assert_eq!(window.len(), 20);
+    assert!(window[..19].iter().all(Option::is_none));
+    assert_eq!(window[19].as_ref(), Some(&with_device));
 
     // Watch: the watch is recorded and the money stays in escrow until release or refund.
     let creator_before: u128 = ft_balance(&usdc, creator.id()).await?.parse()?;
@@ -1130,6 +1140,69 @@ async fn watched_ticket_stays_in_escrow_and_the_operator_refunds_gross_on_chain(
     assert_eq!(refunded["devices"], json!([]));
     let escrow: String = contract.view("get_escrow_balance").await?.json()?;
     assert_eq!(escrow, "5000000");
+    check_full_recovery_window(&contract, &operator).await?;
+    Ok(())
+}
+
+// Exercise the full response through WASM using the existing active publication.
+async fn check_full_recovery_window(market: &Contract, operator: &Account) -> anyhow::Result<()> {
+    use near_workspaces::operations::Function;
+    let mut ids = Vec::new();
+    let expires = (now_ms() + 1_800_000).to_string();
+    let certificate = "e".repeat(64);
+    for _ in 0..2 {
+        let mut batch = operator.batch(market.id());
+        for _ in 0..10 {
+            let i = ids.len();
+            let key = test_key(&format!("batch-ticket-{i}"));
+            let id = sha256_hex(&key.verifying_key().to_bytes());
+            let session = near_key(&test_key(&format!("batch-device-{i}")));
+            let reference = format!("{:064x}", i + 1);
+            let signature = sign_lines(
+                &key,
+                &[
+                    "youtick.market-v2.ticket-sig.v1",
+                    "testnet",
+                    market.id().as_str(),
+                    "card_purchase",
+                    &id,
+                    &expires,
+                    "job-settle",
+                    &session,
+                    &certificate,
+                    &reference,
+                    "500",
+                    "USD",
+                ],
+            );
+            batch = batch.call(
+                Function::new("issue_card_ticket")
+                    .gas(Gas::from_tgas(20))
+                    .args_json(json!({
+                        "ticket_public_key": near_key(&key), "publication_id": "job-settle",
+                        "device": {"session_public_key":session,"certificate_sha256":certificate,
+                            "expires_at_ms":expires,"signature":signature},
+                        "payment_reference_hmac":reference,"gross_minor":"500","currency":"USD",
+                    })),
+            );
+            ids.push(id);
+        }
+        batch.transact().await?.into_result()?;
+    }
+    let response = market
+        .view("get_tickets")
+        .args_json(json!({"ticket_ids": ids}))
+        .await?;
+    // The browser's proxy caps the complete JSON-RPC envelope at 2 MiB.
+    let encoded = serde_json::to_vec(&response.result)?.len();
+    assert!(encoded < 2 * 1024 * 1024 - 4096);
+    println!("Full recovery window: {encoded} bytes for the RPC result array");
+    let tickets: Vec<serde_json::Value> = response.json()?;
+    assert_eq!(tickets.len(), ids.len());
+    for (ticket, id) in tickets.iter().zip(ids) {
+        assert_eq!(ticket["ticket_id"], id);
+        assert_eq!(ticket["rail"], "card");
+    }
     Ok(())
 }
 

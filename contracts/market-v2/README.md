@@ -20,6 +20,11 @@ The byte formats it accepts are defined in `protocol/youtick-market-v2`.
   `ticket_id = sha256(ticket public key)` and never records the buyer account.
   - `has_entitlement` and the `livepeer-v1:entitlements` collection are gone.
   - `get_ticket(ticket_id)` reads a ticket.
+  - `get_tickets({ ticket_ids })` is a read-only recovery view for 1–20 lowercase
+    SHA-256 hex IDs. It returns the same ticket or explicit null at every position,
+    including duplicates. It uses the existing ticket store without a migration.
+    The RPC provider can associate IDs submitted together. Use a final view call,
+    never a transaction, and never log the request body.
 - **Purchase.** USDC `ft_transfer_call` with `msg.action = "buy_ticket_v2"` (strict JSON,
   unknown fields rejected). The contract verifies:
   - canonical keys, hex values and integers, and signature expiries at most one hour ahead;

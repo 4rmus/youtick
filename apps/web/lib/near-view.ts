@@ -13,6 +13,13 @@ export function viewBody(contractId: string, methodName: string, args: Record<st
 export async function parseViewResponse<T>(response: Response): Promise<T> {
     if (!response.ok) throw new Error(`near_view_http_${response.status}`);
     const payload = await response.json();
+    // Older Market deployments do not export the recovery batch view. Only a
+    // method-resolution error can select the legacy path, never a failed read.
+    const cause = payload?.error?.cause;
+    if (!payload?.result && cause?.name === 'CONTRACT_EXECUTION_ERROR'
+        && typeof cause.info?.vm_error === 'string' && /\bMethodNotFound\b/.test(cause.info.vm_error)) {
+        throw new Error('near_view_method_not_found');
+    }
     const bytes: unknown = payload?.result?.result;
     if (payload?.error || !Array.isArray(bytes) || bytes.length > 2 * 1024 * 1024
         || !bytes.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) {

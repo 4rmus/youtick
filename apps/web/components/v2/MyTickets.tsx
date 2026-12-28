@@ -192,7 +192,7 @@ function TicketLibrary() {
             }
         }
         refreshPlayer.current = refresh;
-        // Two browsers share 60 reads/minute. A library scan alone costs at least 20.
+        // Browsers on the same IP share the proxy's 60 reads/minute.
         // Check a playing video promptly. An idle or failed player needs only a slow check.
         let polls = 0;
         const timer = setInterval(() => {

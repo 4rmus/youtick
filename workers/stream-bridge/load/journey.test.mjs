@@ -23,6 +23,7 @@ it('local card viewer bursts', async () => {
         assert.equal(tickets.size, count);
         const library = await scan(viewers, tickets, 'library');
         emit({ browserTicketReads: open + recheck + library, readsPerViewer: (open + recheck + library) / count });
+        assert.ok(open + recheck + library <= 6 * count, 'ticket recovery exceeded the per-viewer read budget');
         await playback(viewers, tickets);
     } finally {
         vi.unstubAllGlobals();

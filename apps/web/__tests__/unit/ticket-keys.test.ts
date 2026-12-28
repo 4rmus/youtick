@@ -310,22 +310,23 @@ describe('recovery scan', () => {
 
     it('finds tickets across gaps shorter than 20 and stops after 20 misses', async () => {
         const present = idsAt([0, 1, 5, 24]);
-        const getTicket = vi.fn(async (id: string) => (present.has(id) ? { ticket_id: id } : null));
-        const result = await scanTickets(ckdKey, getTicket);
+        const getTickets = vi.fn(async (ids: string[]) => ids.map(id => present.has(id) ? { ticket_id: id } : null));
+        const result = await scanTickets(ckdKey, getTickets);
         expect(result.tickets.map((ticket) => ticket.key.index)).toEqual([0, 1, 5, 24]);
         expect(result.nextIndex).toBe(25);
-        expect(getTicket).toHaveBeenCalledTimes(25 + RECOVERY_GAP);
+        expect(getTickets.mock.calls.map(([ids]) => ids.length)).toEqual([20, 6, 19]);
+        expect(new Set(getTickets.mock.calls.flatMap(([ids]) => ids)).size).toBe(25 + RECOVERY_GAP);
     });
 
     it('does not see a ticket after a gap of 20 and starts at 0 for a new identity', async () => {
         const present = idsAt([21]);
-        const result = await scanTickets(ckdKey, async (id) => (present.has(id) ? {} : null));
+        const result = await scanTickets(ckdKey, async ids => ids.map(id => present.has(id) ? {} : null));
         expect(result).toEqual({ tickets: [], nextIndex: 0 });
     });
 
     it('honours a custom gap and the scan limit', async () => {
         const present = idsAt([0, 3]);
-        const lookup = async (id: string) => (present.has(id) ? {} : null);
+        const lookup = async (ids: string[]) => ids.map(id => present.has(id) ? {} : null);
         expect((await scanTickets(ckdKey, lookup, { gap: 2 })).nextIndex).toBe(1);
         expect((await scanTickets(ckdKey, lookup, { gap: 3 })).nextIndex).toBe(4);
         await expect(scanTickets(ckdKey, lookup, { maxIndex: 10 })).rejects.toThrow('recovery_scan_limit');
@@ -333,7 +334,31 @@ describe('recovery scan', () => {
     });
 
     it('rejects an undefined lookup result instead of counting it as a ticket', async () => {
-        await expect(scanTickets(ckdKey, async () => undefined as unknown as null)).rejects.toThrow('invalid_ticket_lookup');
+        await expect(scanTickets(ckdKey, async ids => ids.map(() => undefined as unknown as null))).rejects.toThrow('invalid_ticket_lookup');
+    });
+
+    it('stops at the exact gap even across a window boundary and never reads past the maximum', async () => {
+        const present = idsAt([19, 39, 60]);
+        const reads: string[] = [];
+        const lookup = async (ids: string[]) => {
+            reads.push(...ids);
+            return ids.map(id => present.has(id) ? {} : null);
+        };
+        const result = await scanTickets(ckdKey, lookup);
+        expect(result.tickets.map(t => t.key.index)).toEqual([19, 39]);
+        expect(reads).toHaveLength(60);
+        reads.length = 0;
+        await expect(scanTickets(ckdKey, lookup, { maxIndex: 38 })).rejects.toThrow('recovery_scan_limit');
+        expect(reads).toHaveLength(39);
+    });
+
+    it('does not reuse candidate IDs when a login buffer changes', async () => {
+        const secret = Uint8Array.from(ckdKey);
+        const lookup = vi.fn(async (ids: string[]) => ids.map(() => null));
+        await scanTickets(secret, lookup);
+        secret.fill(9);
+        await scanTickets(secret, lookup);
+        expect(lookup.mock.calls[1][0]).toEqual(Array.from({ length: 20 }, (_, i) => ticketKey(deriveRootKey(secret), i).ticketId));
     });
 
     it('propagates RPC failures instead of treating them as gaps', async () => {

@@ -16,11 +16,17 @@ export const publication = { ...STREAM_PROFILE, publication_id: V.JOB_ID, creato
     availability: 'ACTIVE', price_usdc: '5000000', playback_id: V.UID };
 
 export async function scan(viewers, tickets, stage) {
-    let reads = 0;
+    let reads = 0, candidates = 0;
     const view = async (contract, method, args) => {
         assert.equal(contract, CONTRACT_ID);
-        assert.equal(method, 'get_ticket');
         reads++;
+        if (method === 'get_tickets') {
+            assert.ok(Array.isArray(args.ticket_ids) && args.ticket_ids.length >= 1 && args.ticket_ids.length <= 20);
+            candidates += args.ticket_ids.length;
+            return args.ticket_ids.map(id => tickets.get(id) ?? null);
+        }
+        assert.equal(method, 'get_ticket');
+        candidates++;
         return tickets.get(args.ticket_id) ?? null;
     };
     await wave(stage, viewers, async viewer => {
@@ -34,7 +40,7 @@ export async function scan(viewers, tickets, stage) {
             delete viewer.key;
         }
     });
-    emit({ stage, ticketReads: reads });
+    emit({ stage, ticketReads: reads, candidateIds: candidates });
     return reads;
 }
 

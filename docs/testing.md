@@ -43,7 +43,7 @@ body delivery as well as headers. The proxy retains its existing 6,000ms budget.
 The proxy also fails over on temporary JSON-RPC errors returned with HTTP 200.
 The deadline applies per read. Sign-in and ticket scans may repeat a failed
 read once. A rate-limited scan waits for the 60-second read window, resumes
-at the same key and never continues a purchase from an earlier click.
+at the same recovery window and never continues a purchase from an earlier click.
 The browser journeys test both payment methods with a simulated clock.
 Transaction submissions are unchanged.
 
@@ -210,6 +210,11 @@ line is an aggregate. Check the exit status before using the results.
   open and recheck. Create one card order per viewer, sign device bindings, apply
   authenticated synthetic sales and replay the parsed deliveries. Check the sales
   ledger, re-read each order once and scan the populated library after issuance.
+  `ticketReads` counts simulated final RPC calls and `candidateIds` counts the
+  individual lookups inside them. The three scans of one gate with the sole
+  purchase at index zero use 1 + 1 + 2 calls for 20 + 20 + 21 IDs. The suite
+  fails above six calls per viewer across those scans. This budget excludes
+  operator, payment and playback checks. Never count an absent response as a miss.
 - **Ticket delivery.** All payments start together with fresh signatures. The actual
   card operator alarm controls virtual time through 480 seconds. No additional wakes,
   cron or buyer re-signing. Mocked sends become visible immediately. A SQLite
