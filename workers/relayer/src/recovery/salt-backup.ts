@@ -1,4 +1,5 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
+import { enabled } from './profile';
 import { isEnvelope, valid, type Archive, type Envelope } from './salt-store';
 
 interface Env {
@@ -26,12 +27,12 @@ export default class SaltBackup extends WorkerEntrypoint<Env> implements Archive
     async fetch() { return new Response(null, { status: 404 }); }
 
     async read(id: string) {
-        if (this.env.SALT_MODE !== 'LOCAL_TEST' || !valid(id, 64)) throw new Error('unavailable');
+        if (!enabled(this.env.SALT_MODE) || !valid(id, 64)) throw new Error('unavailable');
         return this.env.COPIES.getByName(id).read();
     }
 
     async create(id: string, envelope: Envelope) {
-        if (this.env.SALT_MODE !== 'LOCAL_TEST' || !valid(id, 64) || !isEnvelope(envelope)) throw new Error('unavailable');
+        if (!enabled(this.env.SALT_MODE) || !valid(id, 64) || !isEnvelope(envelope)) throw new Error('unavailable');
         return this.env.COPIES.getByName(id).create(envelope);
     }
 }

@@ -121,8 +121,8 @@ it('refuses misbound proof output and does not retry the same login', async () =
     expect(calls).toBe(1);
 });
 
-it('has no public HTTP enrollment and does not fall back to a direct prover when disabled', async () => {
-    const worker = await start({ ...config(), SALT_MODE: 'off' });
+it.each(['off', 'TESTNET'])('denies public enrollment and fallback without a reviewed profile in %s', async mode => {
+    const worker = await start({ ...config(), SALT_MODE: mode });
     expect((await worker.fetch('https://local.invalid/enroll', { method: 'POST' })).status).toBe(404);
     expect(await worker.prove(login('enroll', alice))).toBeNull();
     expect(calls).toBe(0);

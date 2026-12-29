@@ -14,6 +14,13 @@ function request() {
 }
 const proof = { p: 'a'.repeat(64), points: 'b'.repeat(1152) };
 
+it('rejects a synthetic witness in testnet mode even with valid fixture fields', async () => {
+    let calls = 0;
+    runtime = await localProver(() => { calls++; return Response.json(proof); }, 'TESTNET');
+    expect(await runtime.worker.prove(request())).toBeNull();
+    expect(calls).toBe(0);
+});
+
 it('offers no HTTP access and starts nothing without explicit local enablement', async () => {
     const config = JSON.parse(readFileSync(new URL('../../recovery/wrangler.json', import.meta.url), 'utf8'));
     expect(config.workers_dev).toBe(false);

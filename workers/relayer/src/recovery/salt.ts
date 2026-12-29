@@ -1,6 +1,8 @@
 // Private viewer-only issuer adapter. No public enrollment, export or reset API.
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { createJwtVerifier } from '../jwt';
+import { verifyGoogleLogin } from './google';
+import { enabled, reviewedTestnetProfile, type ViewerProfile } from './profile';
 import { accountId, bytes, digest, hex, openSalt, utf8, valid, type Archive, type SaltKeys } from './salt-store';
 import type RecoveryProver from './worker';
 
@@ -24,22 +26,18 @@ interface Operation {
 // Pinned to the direct Google layout and challenge in the offline viewer lab.
 // This is a separate protocol from the classic ckd-gate sign-in.
 const issuer = 'https://accounts.google.com';
-const clientId = '123456789012-example.apps.googleusercontent.com';
-const gate = 'yt-salt-261227.testnet';
-const prefix = 'yt/auth/v3|' + issuer + '|' + clientId + '|google-direct|';
-const scope = JSON.stringify(['youtick.viewer-salt.v1', 'testnet', gate, prefix]);
+const fixture = { clientId: '123456789012-example.apps.googleusercontent.com', gate: 'yt-salt-261227.testnet' };
 const encode = (value: string) => btoa(value).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const header = encode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'fixture' }));
 const denied = (): never => { throw new Error('recovery_unavailable'); };
 
-async function verified(input: Operation, env: Env) {
-    const modulus = env.FIXTURE_MODULUS;
+async function verified(input: Operation, env: Env, profile: ViewerProfile | null) {
+    const { gate, clientId } = profile ?? fixture;
     if (!input || Object.keys(input).sort().join() !== 'action,approval,pk1,pk2,token'
         || (input.action !== 'enroll' && input.action !== 'recover')
         || typeof input.token !== 'string' || input.token.length > 7168
         || typeof input.pk1 !== 'string' || !/^bls12381g1:[1-9A-HJ-NP-Za-km-z]{60,70}$/.test(input.pk1)
-        || typeof input.pk2 !== 'string' || !/^bls12381g2:[1-9A-HJ-NP-Za-km-z]{120,135}$/.test(input.pk2)
-        || typeof modulus !== 'string' || !/^[A-Za-z0-9_-]{342}$/.test(modulus)) return denied();
+        || typeof input.pk2 !== 'string' || !/^bls12381g2:[1-9A-HJ-NP-Za-km-z]{120,135}$/.test(input.pk2)) return denied();
     const { pk1, pk2, token } = input;
     // The existing ZK transcript binds the recipient. Bind the operation
     // separately, so a missing recovery cannot be converted to enrollment.
@@ -48,6 +46,9 @@ async function verified(input: Operation, env: Env) {
     if (!await crypto.subtle.verify('Ed25519', signer, bytes(input.approval, 64), utf8(JSON.stringify(command)))) return denied();
     const challenge = JSON.stringify(['youtick.auth.v3', 'testnet', 'isolated-lab', gate, 'ckd-2', 'yt-auth', pk1, pk2]);
     const nonce = encode(String.fromCharCode(...await digest(utf8(challenge))));
+    if (profile) return verifyGoogleLogin(profile, token, nonce);
+    const modulus = env.FIXTURE_MODULUS;
+    if (env.SALT_MODE !== 'LOCAL_TEST' || typeof modulus !== 'string' || !/^[A-Za-z0-9_-]{342}$/.test(modulus)) return denied();
     // Only the local issuer's pinned public modulus. No runtime discovery or external fetch.
     const verify = createJwtVerifier({ issuer, clientId, fetch: async () => Response.json({
         keys: [{ kid: 'fixture', kty: 'RSA', n: modulus, e: 'AQAB', alg: 'RS256', use: 'sig' }],
@@ -72,7 +73,7 @@ export class ViewerSalt extends DurableObject<Env> {
         return this.ctx.blockConcurrencyWhile(async () => {
             const id = this.ctx.id.name;
             const now = Date.now();
-            if (this.env.SALT_MODE !== 'LOCAL_TEST' || !valid(id, 64) || !valid(used, 64)
+            if (!enabled(this.env.SALT_MODE) || !valid(id, 64) || !valid(used, 64)
                 || !Number.isSafeInteger(until) || now >= until || until > now + 300_000
                 || (action !== 'enroll' && action !== 'recover')) return null;
             const db = this.ctx.storage;
@@ -93,10 +94,14 @@ export default class ViewerSaltService extends WorkerEntrypoint<Env> {
     async fetch() { return new Response(null, { status: 404 }); }
 
     async prove(input: Operation) {
-        if (this.env.SALT_MODE !== 'LOCAL_TEST') return null;
+        if (!enabled(this.env.SALT_MODE)) return null;
         let salt: Uint8Array | null = null;
         try {
-            const job = await verified(input, this.env);
+            const profile = this.env.SALT_MODE === 'TESTNET' ? reviewedTestnetProfile() : null;
+            const { gate, clientId } = profile ?? fixture;
+            const prefix = 'yt/auth/v3|' + issuer + '|' + clientId + '|google-direct|';
+            const scope = JSON.stringify(['youtick.viewer-salt.v1', 'testnet', gate, prefix]);
+            const job = await verified(input, this.env, profile);
             const id = await accountId(this.env, scope, job.hidden.sub);
             const until = Math.min(Number(job.hidden.iat) + 300, Number(job.hidden.exp) - 120) * 1000;
             const used = hex(await digest(utf8(job.nonce)));

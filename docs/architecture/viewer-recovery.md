@@ -119,6 +119,42 @@ transaction, payment provider, video delivery or cloud prover capacity.
   The [mixed rehearsal](../testing.md#mixed-playback-and-recovery) can run
   the shared queue locally. It provides no evidence of hosted capacity.
 
+## Testnet provider checks
+
+Run these checks from the repository root with Node 24 and the locked
+Web dependencies. The second command reads the Google OpenID directory
+and two FastNEAR testnet endpoints. It never starts login or submits a
+transaction. A null result indicates an incomplete read. A successful
+process exit means the diagnostic completed, not that a trial can start.
+
+```bash
+node --test apps/web/scripts/viewer-recovery/testnet.test.mjs
+node apps/web/scripts/viewer-recovery/testnet.mjs
+```
+
+The historical gate `yt-salt-261227.testnet` consumed both calls in
+[the original experiment](https://github.com/4rmus/yt-bls-testnet-lab/actions/runs/52124163649).
+It is ineligible for new sessions. The archive check binds each hash and
+argument digest to a final self-call, follows the returned promise through
+MPC and validates the encrypted reply format. It cannot establish who
+logged in, recover an old ticket or prove playback.
+
+The [testnet profile](../../workers/relayer/src/recovery/profile.ts) is
+unconfigured. Setting a mode flag cannot activate a Google client or
+adopt keys from a request. The [Google verifier](../../workers/relayer/src/recovery/google.ts)
+checks the exact reviewed issuer key and ordered claim layout, including
+the recipient nonce. The Google signing directory must still list that
+same key. A changed key or layout stops the flow before salt access.
+
+Before activation, verify the separate viewer OAuth client and exact
+redirect URI, then match the client, signed layout and public parameters
+to a reviewed verifier. Check its code, setup history, restricted authority
+and remaining capacity before exposing a viewer pseudonym. The existing
+private login, classic CKD and Studio profiles cannot substitute for it.
+The new device also needs an authorized Relayer session, a matching Market
+ticket, a free slot and a fresh Stream authorization. Verify advancing video
+on a clean device separately from the transaction and manifest checks.
+
 ## Multi-user viewer salt (disabled)
 
 The [salt service](../../workers/relayer/src/recovery/salt.ts) adapts the

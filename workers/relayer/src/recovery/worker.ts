@@ -2,6 +2,8 @@
 // relayer credentials. The caller must independently verify every result.
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { MAX_DEMAND, MAX_PROVERS, ProofQueue } from './queue';
+import { matchesLayout } from './google';
+import { enabled as modeEnabled, reviewedTestnetProfile } from './profile';
 
 interface Env {
     RECOVERY_MODE?: string;
@@ -14,29 +16,34 @@ interface Witness {
     nonce: string;
     signature: string;
     salt: string;
-    hidden: { sub: string; iat: string; exp: string; nbf: string; sid: string; jti: string };
+    hidden: Record<string, string>;
 }
 
 interface Proof { p: string; points: string }
 
-const enabled = (env: Env) => env.RECOVERY_MODE === 'LOCAL_TEST';
+const enabled = (env: Env) => modeEnabled(env.RECOVERY_MODE);
 const hex = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const MAX_WAIT_MS = 120_000;
 const FRESH_MS = 300_000;
 
 // The trusted caller has checked the signed login, consent and CKD recipient.
-// Accept only the synthetic lab layout. Never accept verifier keys or URLs.
-function deadline(input: Witness, now: number) {
+// Never accept verifier keys, claim layouts or URLs from an incoming request.
+function deadline(input: Witness, now: number, env: Env) {
     const h = input.hidden;
     if (input.op !== 'prove' || Object.keys(input).sort().join() !== 'hidden,nonce,op,salt,signature'
         || !hex(input.salt) || typeof input.nonce !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(input.nonce)
-        || typeof input.signature !== 'string' || !/^[A-Za-z0-9_-]{341}[AQgw]$/.test(input.signature)
-        || Object.keys(h).sort().join() !== 'exp,iat,jti,nbf,sid,sub' || h.sid !== 'simulated-oidc-session'
-        || h.jti !== 'synthetic' || typeof h.sub !== 'string' || !/^[0-9]{21}$/.test(h.sub)
-        || ![h.iat, h.exp, h.nbf].every(t => typeof t === 'string' && /^[1-9][0-9]{9}$/.test(t))) return 0;
+        || typeof input.signature !== 'string' || !/^[A-Za-z0-9_-]{341}[AQgw]$/.test(input.signature)) return 0;
+    if (env.RECOVERY_MODE === 'LOCAL_TEST') {
+        if (Object.keys(h).sort().join() !== 'exp,iat,jti,nbf,sid,sub' || h.sid !== 'simulated-oidc-session'
+            || h.jti !== 'synthetic' || typeof h.sub !== 'string' || !/^[0-9]{21}$/.test(h.sub)
+            || ![h.iat, h.exp, h.nbf].every(t => typeof t === 'string' && /^[1-9][0-9]{9}$/.test(t))) return 0;
+    } else {
+        const profile = reviewedTestnetProfile();
+        if (!profile || !matchesLayout(profile, h)) return 0;
+    }
     const issued = Number(h.iat) * 1000;
     const expires = Number(h.exp) * 1000;
-    if (issued > now || h.nbf > h.iat || expires <= now + MAX_WAIT_MS) return 0;
+    if (issued > now || h.nbf > h.iat || h.auth_time > h.iat || expires <= now + MAX_WAIT_MS) return 0;
     return Math.min(now + MAX_WAIT_MS, issued + FRESH_MS, expires - 30_000);
 }
 
@@ -46,7 +53,7 @@ export default class RecoveryProver extends WorkerEntrypoint<Env> {
     async prove(input: Witness): Promise<Proof | null> {
         if (!enabled(this.env)) return null;
         try {
-            const until = deadline(input, Date.now());
+            const until = deadline(input, Date.now(), this.env);
             if (until <= Date.now()) return null;
             const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('viewer-proof-v1|' + input.nonce));
             const id = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
@@ -121,7 +128,7 @@ export class ProofLane extends DurableObject<Env> {
     async prove(input: Witness, until: number): Promise<Proof | null> {
         const container = this.container;
         if (!enabled(this.env) || !container || this.busy || !Number.isSafeInteger(until)
-            || until <= Date.now() || until > deadline(input, Date.now())) return null;
+            || until <= Date.now() || until > deadline(input, Date.now(), this.env)) return null;
         this.busy = true;
         try {
             if (!container.running) {
