@@ -102,6 +102,9 @@ printf '%s %s %s %s %s' "$web" "$bridge" "$contracts" "$protocol" "$docs"`;
         ['scripts/ci-security.test.mjs', 'false false false false false'],
         ['scripts/check-v2-testnet-queues-extra.mjs', 'true true true true true'],
         ['.github/workflows/check-v2-testnet-queues.yml', 'true true true true true'],
+        ['contracts/viewer-gate/bootstrap-policy.json', 'false false true false false'],
+        ['workers/relayer/recovery/install-viewer.mjs', 'false false true false false'],
+        ['.github/workflows/bootstrap-viewer-testnet.yml', 'true true true true true'],
         ['.github/workflows/ci.yml', 'true true true true true'],
         ['read-model/schema.sql', 'true true true true true'],
     ]) {

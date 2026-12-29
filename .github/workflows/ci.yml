@@ -179,6 +179,11 @@ jobs:
                 workers/stream-bridge/*)
                   bridge=true
                   ;;
+                workers/relayer/recovery/*|workers/relayer/src/recovery/*|contracts/viewer-gate/*)
+                  # The isolated install requires a same-commit gate and Relayer checks.
+                  contracts=true
+                  relayer=true
+                  ;;
                 workers/relayer/*)
                   relayer=true
                   ;;
@@ -328,6 +333,7 @@ jobs:
           cache-dependency-path: workers/relayer/package-lock.json
       - run: npm ci --no-audit --no-fund --prefer-offline
       - run: npm test -- --run
+      - run: node --test recovery/bootstrap*.test.mjs
       - run: npm run check
       - run: npx wrangler deploy --dry-run
 

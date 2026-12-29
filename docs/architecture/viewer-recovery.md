@@ -184,6 +184,9 @@ logged in, recover an old ticket or prove playback.
 
 ### Viewer gate candidate
 
+See the [protected installation runbook](../viewer-gate-testnet.md) for the
+separate disabled policy, owner signature and read-only reconciliation.
+
 The [viewer verifier](https://github.com/4rmus/youtick/blob/main/contracts/viewer-gate/verifier.rs) fixes both
 the account and the login challenge to `yt-viewer-v3.testnet`. It uses
 a BLS verifier with two additional public inputs for the issuer fingerprint. Only a self-call may
