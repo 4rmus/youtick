@@ -273,6 +273,20 @@ To rerun a single interrupted ratio, add `V2_LOAD_RECOVERY_PERCENT=10`
 baseline, matched controls and full mixed trial. Never splice partial
 queues, retain sessions across runs or relax clock checks after sleep.
 
+To exercise the [shared proof service](architecture/viewer-recovery.md#shared-proof-service-disabled),
+add `V2_LOAD_RECOVERY_QUEUE=local V2_LOAD_USERS=100` after `env -i`.
+This runs the isolated Worker and SQLite Durable Objects in workerd.
+The local port uses the same proof handler with prestarted lab processes.
+Only two recovery consumers submit work, so one slot serves this check.
+This mode tests interoperability and proof verification. It does not test
+Container startup, image sizing or cloud throughput. With the variable
+unset the original two-prover comparison runs directly. Neither mode
+contacts Cloudflare. For quick queue, private port and runtime checks run
+`npm --prefix workers/relayer test -- --run src/recovery` from the repository root.
+Run `node workers/relayer/recovery/burst.mjs` for 1,000 concurrent jobs with
+synthetic proof responses. It requires 1,000 distinct completions, a peak
+of 50 active slots and zero remaining calls. It measures dispatch only.
+
 All viewers already have a purchased card ticket for the same publication.
 Fixtures and proof setup are outside the timed bursts. First run a 0% control.
 For 1%, 5% and 10%, time the ready viewers alone immediately before and after

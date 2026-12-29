@@ -105,6 +105,8 @@ it('compares ready and recovering ticket holders at a common start', async () =>
     const total = size(process.env.V2_LOAD_USERS ?? '10000');
     assert.ok(total % 100 === 0, 'Use a multiple of 100 for exact recovery ratios');
     const selected = process.env.V2_LOAD_RECOVERY_PERCENT;
+    const mode = process.env.V2_LOAD_RECOVERY_QUEUE;
+    assert.ok(mode === undefined || mode === 'local', 'Expected local or unset');
     assert.ok(selected === undefined || ['1', '5', '10'].includes(selected), 'Expected 1, 5 or 10');
     const ratios = selected === undefined ? [1, 5, 10] : [Number(selected)];
     const cwd = process.cwd();
@@ -113,10 +115,10 @@ it('compares ready and recovering ticket holders at a common start', async () =>
     let test;
     let phase = 'setup';
     try {
-        emit({ scope: 'LOCAL_TEST', total, provers: 2, signers: 4, ratios });
+        emit({ scope: 'LOCAL_TEST', total, provers: 2, signers: 4, ratios, queue: mode ?? 'direct' });
         const keys = await createStreamKeys();
         const signers = Array.from({ length: 4 }, () => KeyPair.fromRandom('ed25519'));
-        test = { keys, signers, ...await recoveryFixture(process.env.YOUTICK_RECOVERY_LAB) };
+        test = { keys, signers, ...await recoveryFixture(process.env.YOUTICK_RECOVERY_LAB, mode === 'local') };
         emit({ stage: phase, ...test.pool.setup });
         const people = Array.from({ length: total }, (_, index) => registered(index));
         let serial = 100000000000000000000n;
@@ -149,7 +151,7 @@ it('compares ready and recovering ticket holders at a common start', async () =>
         emit({ stage: 'failed', phase, source, type: error.name });
         throw new Error('mixed_test_failed');
     } finally {
-        test?.pool.close();
+        await test?.pool.close();
         process.chdir(cwd);
         vi.unstubAllGlobals();
         vi.restoreAllMocks();

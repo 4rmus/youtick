@@ -16,7 +16,7 @@ const origin = 'https://recover.example.test';
 const clientId = '123456789012-example.apps.googleusercontent.com';
 const now = () => Math.floor(Date.now() / 1000);
 
-export async function recoveryFixture(directory) {
+export async function recoveryFixture(directory, shared) {
     const lab = pinnedLab(directory);
     const require = createRequire(import.meta.url);
     const load = file => require(join(lab, file));
@@ -32,8 +32,9 @@ export async function recoveryFixture(directory) {
     });
     const nonce = randomBytes(32).toString('base64url');
     const sample = authenticate(login(nonce, '100000000000000000000'), nonce);
+    const openQueue = shared ? (await import('../../relayer/recovery/local-pool.mjs')).openLocalQueue : undefined;
     process.chdir(lab);
-    const pool = await proofPool(load, sample, 2);
+    const pool = await proofPool(load, sample, 2, openQueue);
 
     async function link(slot, sub, viewer, ticket) {
         const sessionPublicKey = viewer.session;

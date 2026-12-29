@@ -1,10 +1,12 @@
 # Google recovery and Market V2
 
-**LOCAL_TEST.** The opt-in experiment exercises a new card ticket from the
+**LOCAL_TEST.** The opt-in sandbox experiment exercises a new card ticket from the
 [recovery lab](https://github.com/4rmus/yt-bls-testnet-lab/tree/84c290af8734a32eb650bcc00838832c0d89b356)
 against an actual Market V2 WASM in a disposable NEAR sandbox. Neither the app
 nor a deployed Worker imports the experiment. It adds no login option or live
 trust root. See [the test procedure](../testing.md#offline-google-recovery).
+The separate [shared proof service](#shared-proof-service-disabled) runs
+with a simulated Market in the mixed load test.
 
 ## Two authorities
 
@@ -114,5 +116,46 @@ transaction, payment provider, video delivery or cloud prover capacity.
   transport and Google issuer are simulated. Already issued Stream tokens
   remain subject to their normal expiry.
 - **Capacity.** Proof setup and recovery are separate from routine playback.
-  The local queue is a test fixture. It does not provide a deployed service,
-  shared admission control or recovery of a previously live user.
+  The [mixed rehearsal](../testing.md#mixed-playback-and-recovery) can run
+  the shared queue locally. It provides no evidence of hosted capacity.
+
+## Shared proof service (disabled)
+
+The [proof Worker](../../workers/relayer/src/recovery/worker.ts) shares the
+Relayer toolchain only. It has a [separate configuration](../../workers/relayer/recovery/wrangler.json),
+no public HTTP API, no Relayer bindings and no selected image. Only the
+local driver enables its synthetic input format. No login, purchase,
+legacy recovery or playback endpoint calls it.
+
+1. The independent recovery fixture verifies consent, the signed login
+   and its nonce against a fresh recipient before requesting a proof.
+   The Worker accepts one fixed lab layout. It neither authenticates users
+   nor selects an issuer, salt, verification key or MPC recipient.
+2. The coordinator receives a domain-separated nonce hash and a deadline.
+   It retains spent hashes in SQLite for the five-minute login freshness
+   window. Requests wait in memory in arrival order. Eviction drops waiting
+   RPCs. A lost response requires a fresh login and nonce. There is no
+   automatic resubmission or fallback to a different authority.
+3. Each burst uses one slot per 20 outstanding requests, rounded up, with
+   a high-water mark until drain. Demand is capped at 1,000 jobs and 50
+   named slots. A free slot takes the oldest pending job. Expiry or a
+   mismatched completion cannot release another job's slot.
+4. The requesting Worker sends the witness directly to its assigned
+   producer. A lane starts its Container on demand with 2 vCPUs, 1 GiB RAM,
+   outbound networking disabled and a 60-second inactivity timeout. Only
+   readiness probes may repeat. The queue and its storage never receive
+   the signed claims, salt or proof. The requesting Worker and producer do
+   see the witness and are inside the local trust boundary.
+5. The Container returns proof bytes and the public pseudonym. The existing
+   fixture checks the expected pseudonym, verifies the proof in its VM and
+   checks the exact CKD domain, path and recipient before simulated MPC.
+   A proof result grants no device, spending or playback authority.
+
+The [private port](../../workers/relayer/recovery/server.mjs) expects Node 24,
+the pinned `./out/prover serve` executable and `out/parameters.bin` with a
+reviewed public `PROOF_PARAMETERS_SHA256` supplied by the image. Before a
+hosted trial, validate a compatible Linux image under the actual memory and
+startup limits, pin it as `images.proof`, and review witness confidentiality,
+parameter rotation and the independent service binding. The earlier cloud
+benchmark used a different producer. Do not route real identities to this
+fixture or reuse its temporary setup for a live verifier.

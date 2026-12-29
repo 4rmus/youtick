@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 const need = value => { if (!value) throw new Error('invalid_proof_fixture'); };
 const now = () => Math.floor(Date.now() / 1000);
 
-export async function proofPool(load, sample, width) {
+export async function proofPool(load, sample, width, openQueue) {
     const { worker } = await load('src/lab.mjs');
     const { meter } = await load('src/meter.mjs');
     const { G1, G2, encode1, encode2, checkPair, appPoint, pathFor, randomScalar, challenge, client, gate } = await load('src/ckd.mjs');
@@ -22,6 +22,7 @@ export async function proofPool(load, sample, width) {
     const used = new Set();
     const busy = new Set();
     const stats = [];
+    let queue;
     const setupStart = performance.now();
     const close = () => {
         for (const item of workers) item.close();
@@ -31,6 +32,7 @@ export async function proofPool(load, sample, width) {
         }
         records.clear();
         rmSync(directory, { recursive: true, force: true });
+        return queue?.close();
     };
     try {
         mkdirSync(join(directory, 'out'));
@@ -46,6 +48,10 @@ export async function proofPool(load, sample, width) {
         const setups = await Promise.all(workers.map(w => w.ready));
         const vk = setups[0].vk;
         need(setups.every(value => value.vk === vk && value.modulus === modulus));
+        if (openQueue) {
+            queue = await openQueue(workers);
+            need(typeof queue?.prove === 'function' && typeof queue.close === 'function');
+        }
         const ready = performance.now();
         const setup = { prepareMs: Math.round(prepared - setupStart), restoreMs: Math.round(ready - prepared) };
 
@@ -89,8 +95,10 @@ export async function proofPool(load, sample, width) {
                     need((await record.vm.init(vk)).valid);
                 }
                 const started = performance.now();
-                const { p, points } = await workers[slot].send({ op: 'prove', signature, nonce, hidden,
-                    salt: record.salt.toString('hex') });
+                const job = { op: 'prove', signature, nonce, hidden, salt: record.salt.toString('hex') };
+                const proof = queue ? await queue.prove(job) : await workers[slot].send(job);
+                need(proof);
+                const { p, points } = proof;
                 const proved = performance.now();
                 need(!record.p || record.p === p);
                 const { pk1, pk2 } = keys;
@@ -114,7 +122,7 @@ export async function proofPool(load, sample, width) {
         }
         return { root: encode2(root), purchasedFixture, issue, setup, stats, close };
     } catch (error) {
-        close();
+        await close();
         throw error;
     }
 }
