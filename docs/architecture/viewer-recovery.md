@@ -184,6 +184,9 @@ logged in, recover an old ticket or prove playback.
 
 ### Viewer gate candidate
 
+See the [protected installation runbook](../viewer-gate-testnet.md) for the
+separate disabled policy, owner signature and read-only reconciliation.
+
 The [viewer verifier](https://github.com/4rmus/youtick/blob/main/contracts/viewer-gate/verifier.rs) fixes both
 the account and the login challenge to `yt-viewer-v3.testnet`. It uses
 a BLS verifier with two additional public inputs for the issuer fingerprint. Only a self-call may
@@ -222,8 +225,10 @@ response or ambiguous previous setup requires reconciliation.
 
 The fee diagnostic reserves 64,000 storage bytes, 350 Tgas for setup and
 two calls including overhead, and two yoctoNEAR. It uses integer units,
-protocol 89 and a one-test-NEAR ceiling. Recheck actual funding, fees and
-storage before submitting. This estimate neither authorizes a release nor
+protocol 89 and a one-test-NEAR reserve ceiling. The bootstrap accepts
+a pre-funded balance up to 10 test NEAR. Its recovery key allowance has
+a separate one-test-NEAR cap. Recheck actual funding, fees and storage
+before submitting. This estimate neither authorizes a release nor
 accounts for ticket issuance, device linking or playback transactions.
 
 ### Automatic Google signing-key updates

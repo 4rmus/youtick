@@ -1,0 +1,15 @@
+{
+  "network": "testnet",
+  "account": "yt-viewer-v3.testnet",
+  "enabled": false,
+  "wasmSha256": null,
+  "ownerPublicKey": null,
+  "recoveryPublicKey": null,
+  "allowanceYocto": null,
+  "verifierSha256": null,
+  "verifierHex": null,
+  "voters": [],
+  "accountHistoryReviewSha256": null,
+  "setupReviewSha256": null,
+  "recoveryLifecycleReviewSha256": null
+}
