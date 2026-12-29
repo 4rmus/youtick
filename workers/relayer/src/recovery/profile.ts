@@ -2,11 +2,15 @@ import type { GoogleProfile } from './google';
 
 export const VIEWER_GATE = 'yt-viewer-v3.testnet';
 
-export interface ViewerProfile extends GoogleProfile {
+export interface ViewerProfile extends Pick<GoogleProfile, 'clientId' | 'fields'> {
     readonly gate: typeof VIEWER_GATE;
+    readonly portalOrigin: string;
     readonly codeHash: string;
     readonly recoveryKey: string;
     readonly verifierSha256: string;
+    readonly voters: readonly [string, string, string];
+    readonly observers: readonly [string, string, string];
+    readonly publisher: { account: string; publicKey: string };
 }
 
 // Populate only after independent verification of the Google client, gate,

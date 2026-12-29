@@ -3,7 +3,10 @@
 // key and the `card_purchase` signature over the provider reference and the price. The buyer pays
 // in the card provider's hosted checkout (Cleeng, merchant of record). A redirect or a widget
 // message is never proof: the ticket counts only when `get_ticket` shows it on chain.
-import { deriveRootKey, ticketKey, type TicketKey } from '../ticket-keys/keys';
+import { baseDecode, PublicKey } from 'near-api-js';
+import { base64Decode } from '../crypto/codec';
+import type { ViewerCheckout, ViewerOrderKey } from './viewer-client';
+import { ticketIdFromPublicKey, deriveRootKey, ticketKey, type TicketKey } from '../ticket-keys/keys';
 import { buildCardPurchaseDevice, signatureExpiry } from '../ticket-keys/messages';
 import type { V2Config } from './config';
 import type { DeviceKey } from './device-key';
@@ -56,6 +59,7 @@ export interface CardOrder {
 
 export interface CardCheckoutDeps {
     view: ViewContract;
+    signal?: AbortSignal;
     releaseUnusedIndex?: (index: number) => void;
     fetch?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
@@ -130,16 +134,36 @@ function sameOrder(value: Record<string, unknown>, expected: CardOrder) {
 
 /** Signs `card_purchase` with the ticket key for this order and stores it with the payment service. */
 export async function signCardOrder(input: {
-    config: V2Config; paymentServiceUrl: string; order: CardOrder; ticket: TicketKey; device: DeviceKey; deps: CardCheckoutDeps;
+    config: V2Config; paymentServiceUrl: string; order: CardOrder; ticket: TicketKey | ViewerOrderKey; device: DeviceKey; deps: CardCheckoutDeps;
 }): Promise<CardOrder> {
     const { order, ticket } = input;
     if (ticket.ticketId !== order.ticketId) throw new CheckoutError('checkout_unavailable');
+    // Rebuild and verify the exact card message locally even if the
+    // independent viewer service returned a different device or amount.
+    const signedDevice = 'authorize' in ticket ? await ticket.authorize(Object.freeze({ ...order })) : null;
+    const now = (input.deps.now ?? Date.now)();
+    if ('authorize' in ticket && (!signedDevice || signedDevice.session_public_key !== input.device.sessionPublicKey
+        || signedDevice.certificate_sha256 !== input.device.certificateSha256
+        || !/^[1-9][0-9]{12}$/.test(signedDevice.expires_at_ms)
+        || Number(signedDevice.expires_at_ms) <= now || Number(signedDevice.expires_at_ms) > now + 600_000)) {
+        throw new CheckoutError('checkout_unavailable');
+    }
+    const signer: TicketKey = 'authorize' in ticket ? {
+        ...ticket, sign(text) {
+            const signature = signedDevice!.signature;
+            if (!PublicKey.from(ticket.publicKey).verify(new TextEncoder().encode(text), base64Decode(signature))) {
+                throw new CheckoutError('checkout_unavailable');
+            }
+            return signature;
+        },
+    } : ticket;
     const device = buildCardPurchaseDevice({
-        binding: { network: input.config.auth.network, contractId: input.config.marketContractId }, ticket, publicationId: order.publicationId,
+        binding: { network: input.config.auth.network, contractId: input.config.marketContractId }, ticket: signer, publicationId: order.publicationId,
         device: { sessionPublicKey: input.device.sessionPublicKey, certificateSha256: input.device.certificateSha256 },
         paymentReferenceHmac: order.paymentReferenceHmac, grossMinor: order.grossMinor, currency: order.currency,
-        expiresAtMs: signatureExpiry((input.deps.now ?? Date.now)()),
+        expiresAtMs: signedDevice?.expires_at_ms ?? signatureExpiry(now),
     });
+    input.deps.signal?.throwIfAborted();
     const signed = await cardRequest(fetcherOf(input.deps), `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}/device`, 'POST', device);
     if (signed.status !== 200) throw new CheckoutError(errorCode(signed.value, 'checkout_unavailable'));
     return sameOrder(signed.value, order);
@@ -150,24 +174,47 @@ export async function signCardOrder(input: {
  * comes from the recovery scan; an index held by an earlier unpaid order is skipped.
  */
 export async function openCardOrder(input: {
-    config: V2Config; paymentServiceUrl: string; rail: CardRail; ckdKey: Uint8Array; startIndex: number;
+    config: V2Config; paymentServiceUrl: string; rail: CardRail;
     publicationId: string; expectedPrice: string; device: DeviceKey; deps: CardCheckoutDeps;
     /** The instant-access consent version the buyer ticked; stored with the order. */
     consentVersion: string;
-}): Promise<{ order: CardOrder; ticket: TicketKey; ticketIndex: number; checkout: CardCheckoutSession }> {
-    const root = deriveRootKey(input.ckdKey);
+} & ({ viewer: ViewerCheckout; ckdKey?: never; startIndex?: never }
+    | { viewer?: never; ckdKey: Uint8Array; startIndex: number })): Promise<{ order: CardOrder; ticket: TicketKey | ViewerOrderKey; ticketIndex: number; checkout: CardCheckoutSession }> {
+    if ('viewer' in input && (typeof input.viewer !== 'function' || 'ckdKey' in input || 'startIndex' in input
+        || input.config.auth.network !== 'testnet' || input.paymentServiceUrl !== input.config.paymentServiceUrl
+        || input.rail !== 'sandbox')) throw new CheckoutError('checkout_unavailable');
+    const viewer = input.viewer ? await input.viewer(Object.freeze({
+        contractId: input.config.marketContractId, publicationId: input.publicationId, price: input.expectedPrice,
+        consentVersion: input.consentVersion, sessionPublicKey: input.device.sessionPublicKey,
+        certificateSha256: input.device.certificateSha256,
+    })) : null;
+    if (input.viewer && !viewer) throw new CheckoutError('checkout_unavailable');
+    const start = viewer ? viewer.nextIndex : input.startIndex!;
+    const root = viewer ? null : deriveRootKey(input.ckdKey!);
     const fetcher = fetcherOf(input.deps);
     for (let attempt = 0; attempt < MAX_KEY_ATTEMPTS; attempt += 1) {
-        const ticketIndex = input.startIndex + attempt;
-        const ticket = ticketKey(root, ticketIndex);
+        const ticketIndex = start + attempt;
+        const ticket = viewer ? await viewer.candidate(ticketIndex) : ticketKey(root!, ticketIndex);
+        if (viewer && (!Number.isSafeInteger(ticketIndex) || ticketIndex < 0 || ticketIndex > 10_000
+            || ticket.index !== ticketIndex || !('authorize' in ticket) || typeof ticket.authorize !== 'function'
+            || !/^ed25519:[1-9A-HJ-NP-Za-km-z]{43,44}$/.test(ticket.publicKey)
+            || baseDecode(ticket.publicKey.slice(8)).length !== 32
+            || ticketIdFromPublicKey(baseDecode(ticket.publicKey.slice(8))) !== ticket.ticketId)) {
+            throw new CheckoutError('checkout_unavailable');
+        }
         // Allow for two Market reads with two shared retries, then three Cleeng calls. Never replay a lost POST.
+        input.deps.signal?.throwIfAborted();
         const created = await cardRequest(fetcher, `${input.paymentServiceUrl}/v1/card-orders`, 'POST', {
             publication_id: input.publicationId, ticket_public_key: ticket.publicKey, consent_version: input.consentVersion,
         }, 60_000);
-        if (created.status === 409 && created.value?.error === 'ticket_key_used') continue;
+        if (created.status === 409 && created.value?.error === 'ticket_key_used') {
+            // Never skip past an unresolved order in the independent key space.
+            if (viewer) throw new CheckoutError('card_payment_timeout');
+            continue;
+        }
         if (created.status === 503 && created.value?.error === 'rpc_unavailable' && Object.keys(created.value).length === 1) {
             // The service stopped before creating an order. Earlier conflicts still hold their keys.
-            for (let index = ticketIndex; index < input.startIndex + MAX_KEY_ATTEMPTS; index++) {
+            for (let index = ticketIndex; !viewer && index < start + MAX_KEY_ATTEMPTS; index++) {
                 input.deps.releaseUnusedIndex?.(index);
             }
             throw new CheckoutError('card_check_unavailable');
@@ -198,7 +245,7 @@ export async function refreshCardCheckout(input: { paymentServiceUrl: string; ra
  * in My tickets once issued.
  */
 export async function waitForCardTicket(input: {
-    config: V2Config; paymentServiceUrl: string; order: CardOrder; ticket: TicketKey; device: DeviceKey; deps: CardCheckoutDeps;
+    config: V2Config; paymentServiceUrl: string; order: CardOrder; ticket: TicketKey | ViewerOrderKey; device: DeviceKey; deps: CardCheckoutDeps;
     signal?: AbortSignal; timeoutMs?: number; onStatus?: (status: CardOrder['status']) => void;
 }): Promise<MarketTicket> {
     const sleep = input.deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));

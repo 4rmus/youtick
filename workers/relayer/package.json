@@ -18,6 +18,7 @@
         "wrangler": "4.173.1"
     },
     "dependencies": {
+        "@noble/curves": "2.2.0",
         "near-api-js": "7.3.0"
     }
 }

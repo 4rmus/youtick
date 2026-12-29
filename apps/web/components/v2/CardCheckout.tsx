@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CreditCard, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import type { ViewerCheckout } from '../../lib/v2/viewer-client';
 import {
     CLEENG_WIDGET_SCRIPT, openCardOrder, refreshCardCheckout, waitForCardTicket,
     type CardCheckoutDeps, type CardCheckoutSession, type CardOrder, type CardRail,
@@ -70,21 +71,19 @@ export function CardCheckout(props: {
     config: V2Config;
     paymentServiceUrl: string;
     rail: CardRail;
-    ckdKey: Uint8Array;
     device: DeviceKey | null;
     publicationId: string;
     priceLabel: string;
     tr?: boolean;
     /** The instant-access consent version, or null while the buyer has not ticked it. */
     consentVersion: string | null;
-    /** The first unused ticket index for this purchase (recovery scan plus this page's reservations). */
-    reserveIndex: () => Promise<number>;
     deps: CardCheckoutDeps;
     onBusyChange?: (busy: boolean) => void;
-    onDone: () => void;
+    onDone: (ticketId: string) => void;
     onFailure: (code: string) => void;
     onStep: (step: 'approval_started' | 'purchase_submitted') => void;
-}) {
+} & ({ viewer: (signal: AbortSignal) => ViewerCheckout; checkOwnership: () => Promise<unknown>; ckdKey?: never; reserveIndex?: never }
+    | { viewer?: never; ckdKey: Uint8Array; reserveIndex: () => Promise<number> })) {
     const [phase, setPhase] = useState<'idle' | 'opening' | 'paying'>('idle');
     const [session, setSession] = useState<CardCheckoutSession | null>(null);
     const [order, setOrder] = useState<CardOrder | null>(null);
@@ -95,7 +94,7 @@ export function CardCheckout(props: {
     const { onDone, onFailure, onStep, tr = false } = props;
 
     async function start() {
-        if (!props.device || !props.consentVersion) return;
+        if (!props.device || !props.consentVersion || abort.current) return;
         const consentVersion = props.consentVersion;
         setStatus(null);
         setReloadState('idle');
@@ -104,9 +103,15 @@ export function CardCheckout(props: {
         props.onBusyChange?.(true);
         onStep('approval_started');
         try {
+            const controller = new AbortController();
+            abort.current = controller;
+            const source = props.viewer ? { viewer: props.viewer(controller.signal) }
+                : { ckdKey: props.ckdKey, startIndex: await props.reserveIndex() };
+            if (props.viewer) await props.checkOwnership();
+            controller.signal.throwIfAborted();
             const opened = await openCardOrder({
-                config: props.config, paymentServiceUrl: props.paymentServiceUrl, rail: props.rail, ckdKey: props.ckdKey,
-                startIndex: await props.reserveIndex(), expectedPrice: props.priceLabel, publicationId: props.publicationId, device: props.device, deps: props.deps, consentVersion,
+                config: props.config, paymentServiceUrl: props.paymentServiceUrl, rail: props.rail, ...source,
+                expectedPrice: props.priceLabel, publicationId: props.publicationId, device: props.device, deps: { ...props.deps, signal: controller.signal }, consentVersion,
             });
             checkoutOpened = true;
             setStatus(opened.order.status);
@@ -114,12 +119,12 @@ export function CardCheckout(props: {
             setSession(opened.checkout);
             setPhase('paying');
             onStep('purchase_submitted');
-            abort.current = new AbortController();
             await waitForCardTicket({
                 config: props.config, paymentServiceUrl: props.paymentServiceUrl, order: opened.order, ticket: opened.ticket, device: props.device,
-                deps: props.deps, signal: abort.current.signal, onStatus: setStatus,
+                deps: { ...props.deps, signal: controller.signal }, signal: controller.signal, onStatus: setStatus,
             });
-            onDone();
+            controller.signal.throwIfAborted();
+            onDone(opened.ticket.ticketId);
         } catch (failure) {
             const code = failure instanceof Error ? failure.message : '';
             if (code === 'checkout_left') return;
@@ -127,6 +132,8 @@ export function CardCheckout(props: {
             setSession(null);
             onFailure(checkoutOpened && code !== 'card_payment_cancelled' && code !== 'card_void_pending' ? 'card_payment_timeout' : code);
         } finally {
+            abort.current?.abort();
+            abort.current = null;
             props.onBusyChange?.(false);
         }
     }

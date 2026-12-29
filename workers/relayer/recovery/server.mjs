@@ -1,11 +1,13 @@
 // Entrypoint inside a private proof image, with no outbound network or user
 // configuration. The image supplies the pinned binary and public parameters.
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { proofEndpoint, proofServer } from './container.mjs';
 
 const digest = process.env.PROOF_PARAMETERS_SHA256;
-if (!/^[a-f0-9]{64}$/.test(digest ?? '')) process.exit(1);
+const verifier = process.env.PROOF_VERIFIER_SHA256;
+if (![digest, verifier].every(value => /^[a-f0-9]{64}$/.test(value ?? ''))) process.exit(1);
 const child = spawn('./out/prover', ['serve', digest], {
     env: { GOMAXPROCS: '2', GOMEMLIMIT: '800MiB' }, stdio: ['pipe', 'pipe', 'ignore'],
 });
@@ -27,7 +29,9 @@ const handle = proofEndpoint(async job => {
     return reply();
 });
 try {
-    if ((await reply()).ready !== true) stop();
+    const setup = await reply();
+    if (setup.ready !== true || !/^[a-f0-9]{4050}$/.test(setup.vk)
+        || createHash('sha256').update(Buffer.from(setup.vk, 'hex')).digest('hex') !== verifier) stop();
     const server = proofServer(handle);
     server.on('error', stop);
     server.listen(8080, '0.0.0.0');

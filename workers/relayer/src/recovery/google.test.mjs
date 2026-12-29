@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { verifyGoogleLogin } from './google';
+import { rotatingLogin } from './google';
+import { fingerprint } from './jwks';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const kid = '1'.repeat(40);
@@ -20,6 +21,8 @@ function login(change = {}, key = privateKey) {
     const text = header + '.' + base64({ ...claims, ...change });
     return text + '.' + sign('RSA-SHA256', Buffer.from(text), key).toString('base64url');
 }
+const accepted = [await fingerprint(kid,jwk.n)];
+const verifyGoogleLogin = (profile, token, nonce, fetcher) => rotatingLogin(profile, token, nonce, accepted, fetcher);
 const certs = (keys = [jwk]) => vi.fn(async () => Response.json({ keys }));
 
 it('verifies the signed recipient and exact Google proof layout with a pinned, still published key', async () => {
@@ -44,7 +47,11 @@ it('rejects a foreign signature, replay to a different recipient, stale login, e
         login({ sub: '2'.repeat(20) }), login({ jti: 'different-length' })]) {
         await expect(verifyGoogleLogin(profile, token, nonce, fetcher)).rejects.toThrow();
     }
-    expect(fetcher).not.toHaveBeenCalled();
+    // A lookup only contacts the fixed public directory, without the identity.
+    for (const [url, init] of fetcher.mock.calls) {
+        expect(url).toBe('https://www.googleapis.com/oauth2/v3/certs');
+        expect(init.body).toBeUndefined();
+    }
 });
 
 it('never adopts a replacement key or follows a redirect from the issuer', async () => {

@@ -3,8 +3,10 @@
 //! The caller can only request CKD domain 2 for the verified viewer path.
 #![no_std]
 mod history;
+mod registry;
 use core::arch::wasm32::unreachable;
 use history::{HISTORY, WINDOW};
+use registry::{SET, UPDATE, VOTERS};
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -12,12 +14,13 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 const G: usize = 96;
-const VK: usize = 19 * G + 7;
+const VK: usize = 21 * G + 9;
 const DST: &[u8] = b"bsb22-commitment";
 
 #[link(wasm_import_module = "env")]
 extern "C" {
     fn input(reg: u64);
+    fn ed25519_verify(sl: u64, sp: u64, ml: u64, mp: u64, kl: u64, kp: u64) -> u64;
     fn register_len(reg: u64) -> u64;
     fn read_register(reg: u64, ptr: u64);
     fn current_account_id(r: u64);
@@ -59,7 +62,7 @@ fn hash(data: &[u8]) -> [u8; 32] {
 }
 // RFC 9380 expand_message_xmd(SHA-256, 48), as used by gnark's hash-to-field.
 fn commitment_scalar(msg: &[u8]) -> [u8; 32] {
-    let mut buf = [0u8; 64 + G + 192 + 3 + 17];
+    let mut buf = [0u8; 64 + G + 3 + 17];
     buf[64..64 + msg.len()].copy_from_slice(msg);
     let n = 64 + msg.len();
     buf[n + 1] = 48;
@@ -121,9 +124,9 @@ fn pairs(data: &[u8]) -> bool {
         return bls12381_pairing_check(data.len() as u64, ptr(data)) == 0;
     }
 }
-fn check(proof: &[u8], vk: &[u8], inputs: &[[u8; 32]; 6]) -> bool {
+fn check(proof: &[u8], vk: &[u8], inputs: &[[u8; 32]; 8]) -> bool {
     let k = |i: usize| &vk[G * i..G * (i + 1)];
-    let g2 = |i: usize| &vk[G * (9 + i * 2)..G * (11 + i * 2)];
+    let g2 = |i: usize| &vk[G * (11 + i * 2)..G * (13 + i * 2)];
     let commitment = &proof[4 * G..5 * G];
     let mut pok = [0; 6 * G];
     native(commitment, &mut pok[..G]);
@@ -133,18 +136,12 @@ fn check(proof: &[u8], vk: &[u8], inputs: &[[u8; 32]; 6]) -> bool {
     if !pairs(&pok) {
         return false;
     }
-    let mut preimage = [0; G + 192];
-    preimage[..G].copy_from_slice(commitment);
-    let count = vk[19 * G] as usize;
-    for j in 0..count {
-        let i = vk[19 * G + 1 + j] as usize;
-        preimage[G + j * 32..G + (j + 1) * 32].copy_from_slice(&inputs[i - 1]);
-    }
-    let extra = commitment_scalar(&preimage[..G + count * 32]);
-    let mut mult = [0; 7 * (G + 32)];
+    // init only accepts a single commitment with no committed public inputs.
+    let extra = commitment_scalar(commitment);
+    let mut mult = [0; 9 * (G + 32)];
     for (i, slot) in mult.chunks_exact_mut(G + 32).enumerate() {
         native(k(i + 1), &mut slot[..G]);
-        if i == 6 {
+        if i == 8 {
             slot[G..].copy_from_slice(&extra)
         } else {
             slot[G..].copy_from_slice(&inputs[i]);
@@ -172,7 +169,7 @@ fn check(proof: &[u8], vk: &[u8], inputs: &[[u8; 32]; 6]) -> bool {
     native(g2(2), &mut main[4 * G..6 * G]);
     main[6 * G..7 * G].copy_from_slice(&register::<G>());
     native(g2(1), &mut main[7 * G..9 * G]);
-    native(k(8), &mut main[9 * G..10 * G]);
+    native(k(10), &mut main[9 * G..10 * G]);
     native(g2(0), &mut main[10 * G..]);
     pairs(&main)
 }
@@ -199,9 +196,19 @@ pub extern "C" fn init() {
     unsafe {
         assert_eq!(storage_read(2, ptr(b"vk"), 0), 0);
         input(0);
-        let vk = register::<VK>();
-        assert_eq!(&vk[19 * G..], &[0; 7]);
-        assert_eq!(storage_write(2, ptr(b"vk"), VK as u64, ptr(&vk), 0), 0);
+        let config = register::<{ VK + VOTERS }>();
+        let (vk, keys) = config.split_at(VK);
+        assert_eq!(&vk[21 * G..], &[0; 9]);
+        assert!(registry::voters(keys));
+        assert_eq!(
+            storage_write(7, ptr(b"oracles"), VOTERS as u64, ptr(keys), 0),
+            0
+        );
+        assert_eq!(
+            storage_write(4, ptr(b"jwks"), SET as u64, ptr(&[0; SET]), 0),
+            0
+        );
+        assert_eq!(storage_write(2, ptr(b"vk"), VK as u64, ptr(vk), 0), 0);
         let mut history = [0u8; HISTORY];
         assert_eq!(
             storage_write(
@@ -212,6 +219,35 @@ pub extern "C" fn init() {
                 0
             ),
             0
+        );
+    }
+}
+
+// Anyone may deliver two independent votes. No signer, including the
+// recovery relayer, can replace the circuit or bypass the quorum.
+#[no_mangle]
+pub extern "C" fn rotate_verifier() {
+    unsafe {
+        current_account_id(0);
+        assert!(register::<{ ACCOUNT.len() }>() == ACCOUNT);
+        input(0);
+        let update = register::<UPDATE>();
+        assert_eq!(storage_read(7, ptr(b"oracles"), 0), 1);
+        let keys = register::<VOTERS>();
+        assert_eq!(storage_read(4, ptr(b"jwks"), 0), 1);
+        let old = register::<SET>();
+        assert!(registry::authorized(
+            &update,
+            &old,
+            &keys,
+            block_timestamp() / 1_000_000_000,
+            |sig, msg, key| {
+                ed25519_verify(64, ptr(sig), msg.len() as u64, ptr(msg), 32, ptr(key)) == 1
+            }
+        ));
+        assert_eq!(
+            storage_write(4, ptr(b"jwks"), SET as u64, ptr(&update[..SET]), 0),
+            1
         );
     }
 }
@@ -267,10 +303,10 @@ fn remember(nonce: &[u8; 32], now: u64, until: u64) {
 fn verify_call() -> bool {
     require_self();
 
-    let mut data = [0u8; 50 + 300 + 6 * G];
+    let mut data = [0u8; 82 + 300 + 6 * G];
     unsafe { input(0) }
     let len = unsafe { register_len(0) } as usize;
-    if len > data.len() || len < 50 + 6 * G {
+    if len > data.len() || len < 82 + 6 * G {
         return false;
     }
     unsafe { read_register(0, data.as_mut_ptr() as u64) }
@@ -287,7 +323,7 @@ fn verify_call() -> bool {
         return false;
     }
     let (n, m) = (data[48] as usize, data[49] as usize);
-    if n > 150 || m > 150 || len != 50 + n + m + 6 * G {
+    if n > 150 || m > 150 || len != 82 + n + m + 6 * G {
         return false;
     }
     let (a, b) = (&data[50..50 + n], &data[50 + n..50 + n + m]);
@@ -316,7 +352,16 @@ fn verify_call() -> bool {
         off += part.len()
     }
     let nonce = hash(&transcript[..off]);
-    let mut fields = [[0u8; 32]; 6];
+    let key = &data[50 + n + m..82 + n + m];
+    unsafe {
+        assert_eq!(storage_read(4, ptr(b"jwks"), 0), 1);
+    }
+    if !registry::accepts(&register::<SET>(), now, key) {
+        return false;
+    }
+    let mut fields = [[0u8; 32]; 8];
+    fields[6][16..].copy_from_slice(&key[..16]);
+    fields[7][16..].copy_from_slice(&key[16..]);
     fields[0][24..].copy_from_slice(&iat.to_be_bytes());
     fields[1][24..].copy_from_slice(&exp.to_be_bytes());
     fields[2][16..].copy_from_slice(&nonce[..16]);

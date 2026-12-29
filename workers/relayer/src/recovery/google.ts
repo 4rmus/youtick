@@ -1,7 +1,8 @@
+import { fingerprint, googleKeys } from './jwks';
 import { createJwtVerifier } from '../jwt';
 
-// Only a reviewed build may select a client, issuer key and the ordered claim
-// lengths of the deployed viewer circuit. Neither a login nor JWKS selects them.
+// The reviewed build fixes the client and claim layout. Only a published
+// Google key also approved by the on-chain quorum can fill the other fields.
 export interface GoogleProfile {
     readonly clientId: string;
     readonly kid: string;
@@ -22,7 +23,7 @@ function canonical(part: string): Record<string, unknown> {
     return data;
 }
 
-export function matchesLayout(profile: GoogleProfile, hidden: Record<string, string>) {
+export function matchesLayout(profile: Pick<GoogleProfile, 'fields'>, hidden: Record<string, string>) {
     const names = new Set<string>();
     for (const { name, size } of profile.fields) {
         if (names.has(name)) return false;
@@ -43,7 +44,7 @@ export function matchesLayout(profile: GoogleProfile, hidden: Record<string, str
         && Object.keys(hidden).length === profile.fields.filter(field => field.size > 0).length;
 }
 
-export async function verifyGoogleLogin(profile: GoogleProfile, token: string, nonce: string, fetcher = fetch) {
+async function signedLogin(profile: GoogleProfile, token: string, nonce: string) {
     const { kid, clientId, modulus } = profile;
     requireLogin(/^[a-f0-9]{40}$/.test(kid) && /^[0-9]{4,24}-[a-z0-9_-]{4,96}\.apps\.googleusercontent\.com$/.test(clientId)
         && /^[A-Za-z0-9_-]{342}$/.test(modulus) && /^[A-Za-z0-9_-]{43}$/.test(nonce));
@@ -70,14 +71,19 @@ export async function verifyGoogleLogin(profile: GoogleProfile, token: string, n
     const iat = Number(hidden.iat);
     requireLogin(iat <= now && iat > now - 300 && Number(hidden.exp) > now + 120
         && (!hidden.nbf || Number(hidden.nbf) <= iat) && (!hidden.auth_time || Number(hidden.auth_time) <= iat));
-    // A live directory can revoke the circuit key, but cannot introduce one.
-    const response = await fetcher('https://www.googleapis.com/oauth2/v3/certs', {
-        redirect: 'manual', signal: AbortSignal.timeout(5000),
-    });
-    requireLogin(response.status === 200);
-    const { keys } = await response.json<{ keys: Record<string, unknown>[] }>();
-    requireLogin(Array.isArray(keys));
-    const matches = keys.filter(key => key?.kid === kid);
-    requireLogin(matches.length === 1 && Object.entries(pinned).every(([name, value]) => matches[0][name] === value));
     return { nonce, signature, hidden };
+}
+
+// A directory entry can only be used if both final RPC reads agree with
+// the quorum-approved fingerprint. Require the exact JOSE encoding proved.
+export async function rotatingLogin(profile: Pick<GoogleProfile, 'clientId' | 'fields'>, token: string,
+    nonce: string, approved: readonly string[], fetcher = fetch) {
+    const { kid } = canonical(token.split('.')[0]);
+    requireLogin(typeof kid === 'string' && /^[0-9a-f]{40}$/.test(kid));
+    const header = encode(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }));
+    requireLogin(token.startsWith(header + '.'));
+    const key = (await googleKeys(fetcher)).find(jwk => jwk.kid === kid);
+    requireLogin(key && approved.includes(await fingerprint(kid, key.n)));
+    const login = await signedLogin({ ...profile, kid, modulus: key.n, header }, token, nonce);
+    return { ...login, kid, modulus: key.n };
 }

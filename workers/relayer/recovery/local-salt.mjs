@@ -38,6 +38,6 @@ export async function saltWorker(name, bindings) {
         name: config.name, modules: true, script: bundle.outputFiles[0].text, compatibilityDate: config.compatibility_date,
         bindings, outboundService: () => new Response(null, { status: 403 }),
         durableObjects: Object.fromEntries(config.durable_objects.bindings.map(b => [b.name, { className: b.class_name, useSQLite: true }])),
-        serviceBindings: Object.fromEntries((config.services ?? []).map(s => [s.binding, s.service])),
+        serviceBindings: Object.fromEntries((config.services ?? []).filter(b => b.binding !== 'MPC').map(s => [s.binding, s.service])),
     };
 }

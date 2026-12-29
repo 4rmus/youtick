@@ -2,6 +2,7 @@
 // relayer credentials. The caller must independently verify every result.
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { MAX_DEMAND, MAX_PROVERS, ProofQueue } from './queue';
+import { modulusBytes } from './jwks';
 import { matchesLayout } from './google';
 import { enabled as modeEnabled, reviewedTestnetProfile } from './profile';
 
@@ -13,6 +14,8 @@ interface Env {
 
 interface Witness {
     op: 'prove';
+    kid?: string;
+    modulus?: string;
     nonce: string;
     signature: string;
     salt: string;
@@ -27,12 +30,18 @@ const MAX_WAIT_MS = 120_000;
 const FRESH_MS = 300_000;
 
 // The trusted caller has checked the signed login, consent and CKD recipient.
-// Never accept verifier keys, claim layouts or URLs from an incoming request.
+// Only Google public key material travels with a dynamic proof. Layout, VK and RPC endpoints stay pinned.
 function deadline(input: Witness, now: number, env: Env) {
     const h = input.hidden;
-    if (input.op !== 'prove' || Object.keys(input).sort().join() !== 'hidden,nonce,op,salt,signature'
+    const dynamic = env.RECOVERY_MODE !== 'LOCAL_TEST' || Object.hasOwn(input, 'kid');
+    const fields = !dynamic ? 'hidden,nonce,op,salt,signature' : 'hidden,kid,modulus,nonce,op,salt,signature';
+    if (input.op !== 'prove' || Object.keys(input).sort().join() !== fields
         || !hex(input.salt) || typeof input.nonce !== 'string' || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(input.nonce)
         || typeof input.signature !== 'string' || !/^[A-Za-z0-9_-]{341}[AQgw]$/.test(input.signature)) return 0;
+    if (dynamic) {
+        if (typeof input.kid !== 'string' || !/^[0-9a-f]{40}$/.test(input.kid) || typeof input.modulus !== 'string') return 0;
+        modulusBytes(input.modulus);
+    }
     if (env.RECOVERY_MODE === 'LOCAL_TEST') {
         if (Object.keys(h).sort().join() !== 'exp,iat,jti,nbf,sid,sub' || h.sid !== 'simulated-oidc-session'
             || h.jti !== 'synthetic' || typeof h.sub !== 'string' || !/^[0-9]{21}$/.test(h.sub)

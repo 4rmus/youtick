@@ -1,0 +1,12 @@
+{
+    "$schema": "../../node_modules/wrangler/config-schema.json",
+    "name": "youtick-viewer-key-publisher",
+    "main": "../../src/recovery/publisher.ts",
+    "compatibility_date": "2026-12-01",
+    "compatibility_flags": ["nodejs_compat"],
+    "workers_dev": false,
+    "preview_urls": false,
+    "observability": { "enabled": false },
+    "vars": { "PUBLISH_MODE": "off" },
+    "triggers": { "crons": ["* * * * *"] }
+}

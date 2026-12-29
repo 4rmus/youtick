@@ -13,6 +13,7 @@
     "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ViewerSalt"] }],
     "services": [
         { "binding": "ARCHIVE", "service": "youtick-viewer-salt-backup" },
+        { "binding": "MPC", "service": "youtick-viewer-mpc" },
         { "binding": "PROVER", "service": "youtick-viewer-recovery" }
     ]
 }

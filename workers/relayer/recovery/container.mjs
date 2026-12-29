@@ -20,7 +20,9 @@ export function proofEndpoint(send) {
                 text += decoder.decode(part, { stream: true });
             }
             const job = JSON.parse(text + decoder.decode());
-            if (job.op !== 'prove' || Object.keys(job).sort().join() !== 'hidden,nonce,op,salt,signature') throw new Error();
+            const fields = Object.keys(job).sort().join();
+            if (job.op !== 'prove' || (fields !== 'hidden,nonce,op,salt,signature'
+                && fields !== 'hidden,kid,modulus,nonce,op,salt,signature')) throw new Error();
             const { p, points } = await send(job);
             return Response.json({ p, points }, { headers: { 'Cache-Control': 'no-store' } });
         } catch {

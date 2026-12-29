@@ -1,10 +1,12 @@
 // Private viewer-only issuer adapter. No public enrollment, export or reset API.
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { createJwtVerifier } from '../jwt';
-import { verifyGoogleLogin } from './google';
+import { rotatingLogin } from './google';
+import { fingerprint } from './jwks';
 import { checkViewerGate } from './gate';
 import { enabled, reviewedTestnetProfile, type ViewerProfile } from './profile';
 import { accountId, bytes, digest, hex, openSalt, utf8, valid, type Archive, type SaltKeys } from './salt-store';
+import type ViewerMpc from './mpc';
 import type RecoveryProver from './worker';
 
 interface Env extends SaltKeys {
@@ -13,6 +15,7 @@ interface Env extends SaltKeys {
     CALLER_PUBLIC: string;
     ACCOUNTS: DurableObjectNamespace<ViewerSalt>;
     ARCHIVE: Archive;
+    MPC?: Pick<ViewerMpc, 'recover'>;
     PROVER: Pick<RecoveryProver, 'prove'>;
 }
 
@@ -47,7 +50,7 @@ async function verified(input: Operation, env: Env, profile: ViewerProfile | nul
     if (!await crypto.subtle.verify('Ed25519', signer, bytes(input.approval, 64), utf8(JSON.stringify(command)))) return denied();
     const challenge = JSON.stringify(['youtick.auth.v3', 'testnet', 'isolated-lab', gate, 'ckd-2', 'yt-auth', pk1, pk2]);
     const nonce = encode(String.fromCharCode(...await digest(utf8(challenge))));
-    if (profile) return verifyGoogleLogin(profile, token, nonce);
+    if (profile) return rotatingLogin(profile, token, nonce, await checkViewerGate(profile));
     const modulus = env.FIXTURE_MODULUS;
     if (env.SALT_MODE !== 'LOCAL_TEST' || typeof modulus !== 'string' || !/^[A-Za-z0-9_-]{342}$/.test(modulus)) return denied();
     // Only the local issuer's pinned public modulus. No runtime discovery or external fetch.
@@ -95,7 +98,7 @@ export default class ViewerSaltService extends WorkerEntrypoint<Env> {
     async fetch() { return new Response(null, { status: 404 }); }
 
     async prove(input: Operation) {
-        if (!enabled(this.env.SALT_MODE)) return null;
+        if (!enabled(this.env.SALT_MODE) || (this.env.SALT_MODE === 'TESTNET' && !this.env.MPC)) return null;
         let salt: Uint8Array | null = null;
         try {
             const profile = this.env.SALT_MODE === 'TESTNET' ? reviewedTestnetProfile() : null;
@@ -103,7 +106,6 @@ export default class ViewerSaltService extends WorkerEntrypoint<Env> {
             const prefix = 'yt/auth/v3|' + issuer + '|' + clientId + '|google-direct|';
             const scope = JSON.stringify(['youtick.viewer-salt.v1', 'testnet', gate, prefix]);
             const job = await verified(input, this.env, profile);
-            if (profile) await checkViewerGate(profile);
             const id = await accountId(this.env, scope, job.hidden.sub);
             const until = Math.min(Number(job.hidden.iat) + 300, Number(job.hidden.exp) - 120) * 1000;
             const used = hex(await digest(utf8(job.nonce)));
@@ -117,9 +119,13 @@ export default class ViewerSaltService extends WorkerEntrypoint<Env> {
             value.fill(0);
             const result = await this.env.PROVER.prove({ op: 'prove', ...job, salt: hex(salt) });
             if (!result || result.p !== expected || Date.now() >= until) return null;
-            // The independent client still has to verify these points, the CKD
-            // recipient, domain and expected ticket owner before linking a device.
-            return { p: result.p, points: result.points };
+            if (!profile) return { p: result.p, points: result.points };
+            if (!('kid' in job) || !this.env.MPC) return null;
+            // Clear the salt before waiting for final NEAR receipts.
+            salt.fill(0);
+            return await this.env.MPC.recover({ p: result.p, points: result.points,
+                keyHash: await fingerprint(job.kid, job.modulus), iat: Number(job.hidden.iat),
+                exp: Number(job.hidden.exp), pk1: input.pk1, pk2: input.pk2 });
         } catch {
             return null;
         } finally {

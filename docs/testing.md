@@ -554,6 +554,43 @@ change, playback after the first watch, and denial after a void. The first
 proof timing includes setup. The test uses separate, temporary browser
 contexts and a synthetic issuer. See [trust boundaries](architecture/viewer-recovery.md).
 
+### New viewer tickets and automatic issuer rotation
+
+The new route is restricted to testnet and defaults to off. Run from the
+repository root with the same pinned lab, Node 24 and existing packages,
+Rust 1.97.1 with the WASM target, and Go 1.27.5 with the lab modules already
+cached. The prover builder uses the exact lab Git tree, applies the viewer
+overlay in a fresh directory, and checks the pinned module graph offline.
+
+```bash
+npm --prefix apps/web test -- --run __tests__/unit/viewer-client.test.ts __tests__/unit/viewer-recovery.test.ts __tests__/unit/v2-card-checkout.test.ts
+npm --prefix workers/relayer run check
+npm --prefix workers/relayer test -- --run src/recovery
+node apps/web/scripts/viewer-recovery/portal-test.mjs
+node workers/relayer/recovery/burst.mjs
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab bash contracts/viewer-gate/verify-local.sh
+```
+
+The browser check uses two intercepted HTTPS origins with disposable
+contexts, synthetic card service, Market, relayer and encrypted MPC
+responses. The VM check uses the real patched circuit and shared queue,
+two synthetic issuers and a simulated MPC response. One unused proof is
+deliberately rejected after retirement. The 1,000-job burst checks only
+distribution with synthetic proof responses. No test contacts a live issuer,
+submits a transaction or verifies production playback.
+
+Build the static independent site with
+`node apps/web/scripts/viewer-portal/build.mjs /path/to/new-directory`.
+Serve viewer.html at /viewer and google/callback.html at /google/callback
+on the pinned independent origin. Preserve the security headers.
+Build the Linux producer with
+`YOUTICK_RECOVERY_LAB=/path/to/lab bash contracts/viewer-gate/build-prover.sh /path/to/new-directory linux-amd64`.
+The [image recipe](../workers/relayer/recovery/Dockerfile) expects a clean
+context containing only prover, approved public parameters.bin, container.mjs
+and server.mjs. Supply a digest-pinned Node 24 runtime and both reviewed
+hashes. Never publish temporary rehearsal material. See the
+[authority and rollover requirements](architecture/viewer-recovery.md#automatic-google-signing-key-updates).
+
 ### Offline viewer cohort
 
 With the same prerequisites, run the ignored cohort test separately on an

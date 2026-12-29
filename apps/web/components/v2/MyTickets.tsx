@@ -22,6 +22,8 @@ import { RefundRequest } from './RefundRequest';
 import { ScreeningCover, screeningTitle } from './ScreeningCover';
 import { SignInPanel } from './SignInPanel';
 import { TicketPlayer } from './TicketPlayer';
+import { ViewerCards } from './ViewerCards';
+import { knownViewerCards, rememberViewerCard, reviewedViewer } from '@/lib/v2/viewer-portal';
 
 const STATUS_LABELS: Record<TicketStatus, string> = {
     purchased: 'Not watched yet',
@@ -112,6 +114,7 @@ function TicketLibrary() {
     const [renewFailed, setRenewFailed] = useState<string | null>(null);
     const signedIn = session.status === 'signed_in';
     const deviceSession = signedIn && DEVICE_LINK_ENABLED ? session.deviceSession : undefined;
+    const viewer = deviceSession && reviewedViewer(config.auth.network, config.marketContractId);
 
     useEffect(() => {
         if (!signedIn) return;
@@ -280,7 +283,9 @@ function TicketLibrary() {
             <button className="min-h-11 underline" disabled={tickets.isFetching} onClick={() => void tickets.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</button>
         </p>}
         {deviceError && <p className="text-red-300" role="alert">{turkish ? 'Bu tarayıcıda gösterim başlatılamıyor. Başka bir tarayıcı dene.' : 'This browser cannot create a playback key, so tickets cannot be played here.'}</p>}
-        {tickets.data?.tickets.length === 0 && !tickets.isError && pendingGates.length === 0 && <Card className="space-y-4 rounded-2xl p-8 text-center">
+        {viewer && device && deviceSession && <ViewerCards portal={viewer} device={device} deviceSession={deviceSession}
+            tr={turkish} known={knownViewerCards(session)} remember={id => rememberViewerCard(session, id)} />}
+        {!(viewer && deviceSession) && tickets.data?.tickets.length === 0 && !tickets.isError && pendingGates.length === 0 && <Card className="space-y-4 rounded-2xl p-8 text-center">
             <Ticket className="mx-auto size-8 text-indigo-300" aria-hidden="true" />
             <p className="text-lg font-medium">{turkish ? 'Henüz biletin yok.' : 'You have no tickets yet.'}</p>
             {(FEATURE_FLAGS.enableStream || FEATURE_FLAGS.enableDerivedReadModel) &&

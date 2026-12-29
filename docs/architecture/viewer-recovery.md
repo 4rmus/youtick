@@ -8,6 +8,49 @@ trust root. See [the test procedure](../testing.md#offline-google-recovery).
 The separate [shared proof service](#shared-proof-service-disabled) runs
 with a simulated Market in the mixed load test.
 
+## New card tickets (disabled by default)
+
+The [reviewed browser profile](../../apps/web/lib/v2/viewer-site.ts) and
+[Worker profile](../../workers/relayer/src/recovery/profile.ts) both default
+to absent. These are build-time decisions. Changing the URL, a login, an
+environment flag or a key returned by RPC cannot enroll a new issuer.
+The existing card, private-login and classic CKD paths remain in place.
+There is no migration, change to Market V2 storage, or email-based matching.
+
+When enabled for an exact testnet Market, BuyTicket rechecks existing
+ownership and opens a separate, reviewed HTTPS origin for new card orders.
+The [portal](../../apps/web/lib/v2/viewer-portal.ts) checks the popup source
+and both origins and uses a one-session MessageChannel. The
+[client](../../apps/web/lib/v2/viewer-client.ts) requests a fresh encrypted
+domain-2 key bound to its ephemeral recipient and verifies the pairing
+against the pinned MPC root. It scans the new key space privately using
+final Market reads and the existing 20-index gap. It exposes a public
+ticket locator and a scoped authorization for the approved device, price,
+publication and exact order. No root or unrestricted signer goes to the app.
+A held order stops checkout. Resolve it with the payment service and final
+Market records before attempting another purchase. Neither a failed
+login nor a missing salt switches the order to another key space.
+
+My Tickets keeps the previous key scans. A separate Google action
+discovers the new cards. One approval can link the selected device to a
+specific ticket within five minutes of the fresh login. Revocation, a
+different epoch, expiry or abort invalidate the link. The app checks the
+signature and forwards the canonical add_device with the authenticated
+device session. Only confirmed Market state enables playback. Discovery
+does not mark a watch. Cached public IDs last only for the current login.
+This path does not grant a general device-removal or spending capability.
+
+The independent origin hosts the static viewer and Google callback,
+with the access Worker serving only POST /v1/viewer/exchange. Keep the
+callback free of third-party scripts, history, referrers, query logs and
+service workers. The caller authorizes a single enroll or recover command.
+The private Salt Worker verifies the signed login, checks both registry
+reads, obtains the correct salt and requests a queued proof. The separate
+MPC Worker receives public data only. It checks the ephemeral pair, serializes
+nonce reservation and broadcast per signing key, and follows final receipts
+outside the signing lane. A lost response is never permission to resubmit.
+A browser checks the encrypted response independently before using a key.
+
 ## Two authorities
 
 | | Viewer | Studio |
@@ -143,7 +186,7 @@ logged in, recover an old ticket or prove playback.
 
 The [viewer verifier](../../contracts/viewer-gate/verifier.rs) fixes both
 the account and the login challenge to `yt-viewer-v3.testnet`. It uses
-the lab's BLS verifier and public packet format. Only a self-call may
+a BLS verifier with two additional public inputs for the issuer fingerprint. Only a self-call may
 initialize the verifier once or request domain-2 CKD for the proved
 `yt/auth/v3/` path. Each request returns the MPC promise directly.
 No legacy gate, Studio signer, payment operator or Market account is changed.
@@ -165,8 +208,10 @@ YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab bash contracts/viewer-
 ```
 
 The VM test checks four real proofs from two synthetic accounts, expiry,
-wrong predecessors, changed recipients, changed pseudonyms, duplicate setup
-and replay. It inspects the outgoing MPC call without sending it. Its
+wrong predecessors, changed recipients, changed pseudonyms, duplicate setup,
+two signed Google rotations, retirement and replay. It uses a real queued
+prover behind a local port and a simulated MPC reply in the Web client.
+The same card is recovered after changing the issuer key. It inspects the outgoing MPC call without sending it. Its
 temporary verifier key must never initialize a hosted account.
 
 The separate CI artifact is a build candidate. Before any creation, check
@@ -181,22 +226,51 @@ protocol 89 and a one-test-NEAR ceiling. Recheck actual funding, fees and
 storage before submitting. This estimate neither authorizes a release nor
 accounts for ticket issuance, device linking or playback transactions.
 
-**Activation is blocked.** The candidate has no key-rotation method.
-Removing its last full-access key would permanently fix the verifier.
-Issuer rotation, relay key loss or exhausted allowance could strand a
-ticket. Resolve the renewal authority and test its lifecycle before
-locking the account. Never keep full access as a fallback. Verify setup
-history and the exact restricted key, WASM and public verifier against
-independently reviewed pins. The [pre-salt check](../../workers/relayer/src/recovery/gate.ts)
-reads final state from two endpoints operated by the same provider.
-It cannot prove historical exclusivity or replace receipt verification.
+### Automatic Google signing-key updates
 
-The [testnet profile](../../workers/relayer/src/recovery/profile.ts) is
-unconfigured. Setting a mode flag cannot activate a Google client or
-adopt keys from a request. The [Google verifier](../../workers/relayer/src/recovery/google.ts)
-checks the exact reviewed issuer key and ordered claim layout, including
-the recipient nonce. The Google signing directory must still list that
-same key. A changed key or layout stops the flow before salt access.
+The ZK setup stays fixed for one audited client, RS256 header layout,
+ordered claim layout and circuit. The [prover overlay](../../contracts/viewer-gate/prover.patch)
+takes a 2048-bit Google modulus and 40-character lowercase key ID per
+proof. It binds the JWT header and RSA check to the same key via two
+public 128-bit halves of SHA-256 over the ASCII kid and the 256-byte
+big-endian modulus. The exponent is 65537. Append these 32 bytes after
+the two public recipient strings and before the proof points in recover.
+The issuer key never enters the ticket KDF. A new claim layout, client,
+circuit or MPC root requires a separate compatibility review.
+
+1. Initialize the fresh gate once by self-call with the verified 2,025-byte
+   Groth16 verifier followed by three distinct raw Ed25519 public keys in
+   approved operator order. These keys and the circuit verifier are fixed.
+   Keep RELAYER, payment signing, publisher and voter permissions separate.
+2. Three independently administered [observers](../../workers/relayer/src/recovery/observer.ts)
+   each obtain the complete [Google signing directory](https://www.googleapis.com/oauth2/v3/certs)
+   from the fixed URL. Each signs the domain in registry.rs and the whole
+   canonical snapshot. Use different operators, hosting accounts and key
+   custody. Three hostnames alone do not establish independence.
+3. The [publisher](../../workers/relayer/src/recovery/publisher.ts) checks
+   every minute. It skips an already finalized period and requires two
+   matching signatures. A snapshot contains an eight-byte little-endian
+   five-minute period, one count byte and eight 32-byte slots. Sort one to
+   eight fingerprints strictly and zero unused slots. Append two ascending
+   zero-based signer indices, each followed by its 64-byte signature.
+   The public rotate_verifier method checks both votes independently.
+   The dedicated publisher account can call only that method. Its request
+   cannot change the trusted verifier, signer list or nonce history.
+4. The gate accepts one update per period. The complete set replaces the
+   previous one. Overlap exists only while Google publishes both keys.
+   A snapshot from the preceding period covers a delayed update. An older
+   snapshot stops new proofs. A separate live Google lookup also rejects
+   removed keys before salt access. An outage may therefore stop recovery.
+   Authorized playback continues under the normal Market and Bridge rules.
+
+**Hosted activation remains disabled.** Review code and key pins, setup
+history, the production-quality proving ceremony, observer independence,
+recovery signer replacement and allowance renewal before locking the
+account. A lost recovery key or depleted allowance can still halt service.
+The pre-salt check reads two endpoints run by the same RPC provider.
+These reads cannot prove historical exclusivity. The gate holds 1,024 live
+nonces. Simultaneous enrollment and recovery share this limit.
+Enforce admission limits and measure receipt throughput before rollout.
 
 Before activation, verify the separate viewer OAuth client and exact
 redirect URI, then match the client, signed layout and public parameters
@@ -257,14 +331,14 @@ salt, legacy ticket or Studio account is imported here.
 
 The [proof Worker](../../workers/relayer/src/recovery/worker.ts) shares the
 Relayer toolchain only. It has a [separate configuration](../../workers/relayer/recovery/wrangler.json),
-no public HTTP API, no Relayer bindings and no selected image. Only the
-local driver enables its synthetic input format. No login, purchase,
-legacy recovery or playback endpoint calls it.
+no public HTTP API, no Relayer bindings and no selected image. The local
+driver enables synthetic inputs. The new private route requires a complete
+reviewed profile. Legacy recovery and playback never call this queue.
 
 1. The independent recovery fixture verifies device consent and login
    before requesting a recovery proof through the salt service. The proof
-   Worker accepts one fixed lab layout and cannot choose its issuer,
-   salt, verification key or MPC recipient.
+   Worker checks the configured claim layout. The circuit verifies the
+   supplied issuer key and the gate checks its approved fingerprint.
 2. The coordinator receives a domain-separated nonce hash and a deadline.
    It retains spent hashes in SQLite for the five-minute login freshness
    window. Requests wait in memory in arrival order. Eviction drops waiting
@@ -287,7 +361,7 @@ legacy recovery or playback endpoint calls it.
 
 The [private port](../../workers/relayer/recovery/server.mjs) expects Node 24,
 the pinned `./out/prover serve` executable and `out/parameters.bin` with a
-reviewed public `PROOF_PARAMETERS_SHA256` supplied by the image. Before a
+reviewed public `PROOF_PARAMETERS_SHA256` and `PROOF_VERIFIER_SHA256` supplied by the image. Before a
 hosted trial, validate a compatible Linux image under the actual memory and
 startup limits, pin it as `images.proof`, and review witness confidentiality,
 parameter rotation and the independent service binding. The earlier cloud
