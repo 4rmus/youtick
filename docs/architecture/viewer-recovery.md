@@ -10,8 +10,8 @@ with a simulated Market in the mixed load test.
 
 ## New card tickets (disabled by default)
 
-The [reviewed browser profile](../../apps/web/lib/v2/viewer-site.ts) and
-[Worker profile](../../workers/relayer/src/recovery/profile.ts) both default
+The [reviewed browser profile](https://github.com/4rmus/youtick/blob/main/apps/web/lib/v2/viewer-site.ts) and
+[Worker profile](https://github.com/4rmus/youtick/blob/main/workers/relayer/src/recovery/profile.ts) both default
 to absent. These are build-time decisions. Changing the URL, a login, an
 environment flag or a key returned by RPC cannot enroll a new issuer.
 The existing card, private-login and classic CKD paths remain in place.
@@ -19,9 +19,9 @@ There is no migration, change to Market V2 storage, or email-based matching.
 
 When enabled for an exact testnet Market, BuyTicket rechecks existing
 ownership and opens a separate, reviewed HTTPS origin for new card orders.
-The [portal](../../apps/web/lib/v2/viewer-portal.ts) checks the popup source
+The [portal](https://github.com/4rmus/youtick/blob/main/apps/web/lib/v2/viewer-portal.ts) checks the popup source
 and both origins and uses a one-session MessageChannel. The
-[client](../../apps/web/lib/v2/viewer-client.ts) requests a fresh encrypted
+[client](https://github.com/4rmus/youtick/blob/main/apps/web/lib/v2/viewer-client.ts) requests a fresh encrypted
 domain-2 key bound to its ephemeral recipient and verifies the pairing
 against the pinned MPC root. It scans the new key space privately using
 final Market reads and the existing 20-index gap. It exposes a public
@@ -91,7 +91,7 @@ Do not infer spending authority from the self-transfer demonstration.
    independent service checks a receipt against the previously issued
    Market owner and refuses a replay. The client re-reads Market before
    signing and checks the public key, ticket ID, epoch, status and expiry.
-   [The adapter](../../apps/web/lib/v2/viewer-recovery.ts) returns only
+   [The adapter](https://github.com/4rmus/youtick/blob/main/apps/web/lib/v2/viewer-recovery.ts) returns only
    canonical `add_device` arguments. The experiment closes the recovery
    page and stops the proof service at this point.
 5. The ordinary viewer signs a playback request. The Bridge refuses the
@@ -184,7 +184,7 @@ logged in, recover an old ticket or prove playback.
 
 ### Viewer gate candidate
 
-The [viewer verifier](../../contracts/viewer-gate/verifier.rs) fixes both
+The [viewer verifier](https://github.com/4rmus/youtick/blob/main/contracts/viewer-gate/verifier.rs) fixes both
 the account and the login challenge to `yt-viewer-v3.testnet`. It uses
 a BLS verifier with two additional public inputs for the issuer fingerprint. Only a self-call may
 initialize the verifier once or request domain-2 CKD for the proved
@@ -229,7 +229,7 @@ accounts for ticket issuance, device linking or playback transactions.
 ### Automatic Google signing-key updates
 
 The ZK setup stays fixed for one audited client, RS256 header layout,
-ordered claim layout and circuit. The [prover overlay](../../contracts/viewer-gate/prover.patch)
+ordered claim layout and circuit. The [prover overlay](https://github.com/4rmus/youtick/blob/main/contracts/viewer-gate/prover.patch)
 takes a 2048-bit Google modulus and 40-character lowercase key ID per
 proof. It binds the JWT header and RSA check to the same key via two
 public 128-bit halves of SHA-256 over the ASCII kid and the 256-byte
@@ -242,12 +242,12 @@ circuit or MPC root requires a separate compatibility review.
    Groth16 verifier followed by three distinct raw Ed25519 public keys in
    approved operator order. These keys and the circuit verifier are fixed.
    Keep RELAYER, payment signing, publisher and voter permissions separate.
-2. Three independently administered [observers](../../workers/relayer/src/recovery/observer.ts)
+2. Three independently administered [observers](https://github.com/4rmus/youtick/blob/main/workers/relayer/src/recovery/observer.ts)
    each obtain the complete [Google signing directory](https://www.googleapis.com/oauth2/v3/certs)
    from the fixed URL. Each signs the domain in registry.rs and the whole
    canonical snapshot. Use different operators, hosting accounts and key
    custody. Three hostnames alone do not establish independence.
-3. The [publisher](../../workers/relayer/src/recovery/publisher.ts) checks
+3. The [publisher](https://github.com/4rmus/youtick/blob/main/workers/relayer/src/recovery/publisher.ts) checks
    every minute. It skips an already finalized period and requires two
    matching signatures. A snapshot contains an eight-byte little-endian
    five-minute period, one count byte and eight 32-byte slots. Sort one to
@@ -283,11 +283,11 @@ on a clean device separately from the transaction and manifest checks.
 
 ## Multi-user viewer salt (disabled)
 
-The [salt service](../../workers/relayer/src/recovery/salt.ts) adapts the
+The [salt service](https://github.com/4rmus/youtick/blob/main/workers/relayer/src/recovery/salt.ts) adapts the
 [single-viewer lab vault](https://github.com/4rmus/yt-bls-testnet-lab/blob/84c290af8734a32eb650bcc00838832c0d89b356/cloud/worker.mjs)
 for the shared proof path. It has two private operations, `enroll` and
-`recover`. The [salt](../../workers/relayer/recovery/salt/wrangler.json)
-and [backup](../../workers/relayer/recovery/backup/wrangler.json) Workers
+`recover`. The [salt](https://github.com/4rmus/youtick/blob/main/workers/relayer/recovery/salt/wrangler.json)
+and [backup](https://github.com/4rmus/youtick/blob/main/workers/relayer/recovery/backup/wrangler.json) Workers
 default to off. Neither exposes HTTP enrollment, lookup, reset or export.
 Only the local driver supplies the synthetic issuer, caller and storage keys.
 
@@ -329,8 +329,8 @@ salt, legacy ticket or Studio account is imported here.
 
 ## Shared proof service (disabled)
 
-The [proof Worker](../../workers/relayer/src/recovery/worker.ts) shares the
-Relayer toolchain only. It has a [separate configuration](../../workers/relayer/recovery/wrangler.json),
+The [proof Worker](https://github.com/4rmus/youtick/blob/main/workers/relayer/src/recovery/worker.ts) shares the
+Relayer toolchain only. It has a [separate configuration](https://github.com/4rmus/youtick/blob/main/workers/relayer/recovery/wrangler.json),
 no public HTTP API, no Relayer bindings and no selected image. The local
 driver enables synthetic inputs. The new private route requires a complete
 reviewed profile. Legacy recovery and playback never call this queue.
@@ -359,7 +359,7 @@ reviewed profile. Legacy recovery and playback never call this queue.
    checks the exact CKD domain, path and recipient before simulated MPC.
    A proof result grants no device, spending or playback authority.
 
-The [private port](../../workers/relayer/recovery/server.mjs) expects Node 24,
+The [private port](https://github.com/4rmus/youtick/blob/main/workers/relayer/recovery/server.mjs) expects Node 24,
 the pinned `./out/prover serve` executable and `out/parameters.bin` with a
 reviewed public `PROOF_PARAMETERS_SHA256` and `PROOF_VERIFIER_SHA256` supplied by the image. Before a
 hosted trial, validate a compatible Linux image under the actual memory and

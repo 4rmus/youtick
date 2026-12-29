@@ -585,7 +585,7 @@ Serve viewer.html at /viewer and google/callback.html at /google/callback
 on the pinned independent origin. Preserve the security headers.
 Build the Linux producer with
 `YOUTICK_RECOVERY_LAB=/path/to/lab bash contracts/viewer-gate/build-prover.sh /path/to/new-directory linux-amd64`.
-The [image recipe](../workers/relayer/recovery/Dockerfile) expects a clean
+The [image recipe](https://github.com/4rmus/youtick/blob/main/workers/relayer/recovery/Dockerfile) expects a clean
 context containing only prover, approved public parameters.bin, container.mjs
 and server.mjs. Supply a digest-pinned Node 24 runtime and both reviewed
 hashes. Never publish temporary rehearsal material. See the
