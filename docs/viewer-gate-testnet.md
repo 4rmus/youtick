@@ -48,8 +48,11 @@ new run. Re-running a job is prohibited. Source or account drift stops
 the operation.
 
 1. Use `PLAN_ONLY` to inspect a proposed deployment. It produces an
-   unsigned plan. The balance must be within the calculated reserve and
-   one test NEAR. The reserve includes 64,000 bytes of storage, 350 Tgas
+   unsigned plan. The existing account must hold at least the calculated
+   reserve and at most 10 test NEAR, inclusive. The recovery key allowance
+   remains capped at one test NEAR and must fit the available balance
+   after storage and initialization. The reserve calculation has its own
+   one-test-NEAR ceiling. It includes 64,000 bytes of storage, 350 Tgas
    and two yoctoNEAR for planning. It is neither a fee quote nor a
    protocol spending cap. The deployment attaches zero deposit and
    makes no transfer. Storage and gas are charged to the gate.

@@ -11,7 +11,11 @@ import { VIEWER_GATE as gate } from '../src/recovery/profile.ts';
 import { viewerBudget } from '../../../contracts/viewer-gate/budget.mjs';
 
 const zero = '1'.repeat(32);
-const maxFunding = 10n ** 24n;
+// A sponsored account can hold 10 NEAR. Its recovery key still has a
+// separate maximum allowance of one NEAR.
+const oneNear = 10n ** 24n;
+const maxAccountBalance = 10n * oneNear;
+const maxRecoveryAllowance = oneNear;
 const initGas = 50_000_000_000_000n;
 const hash = data => createHash('sha256').update(data).digest();
 export const digest = data => hash(data).toString('hex');
@@ -37,7 +41,7 @@ function hash58(value) {
 }
 
 function amount(s) {
-    need(typeof s === 'string' && /^[1-9][0-9]{0,24}$/.test(s), 'amount');
+    need(typeof s === 'string' && /^[1-9][0-9]{0,25}$/.test(s), 'amount');
     return BigInt(s);
 }
 
@@ -68,7 +72,7 @@ function reviewed(policy) {
         const point = ed25519.Point.fromBytes(key);
         need(!point.is0() && point.isTorsionFree() && key.equals(point.toBytes()), 'key_invalid');
     }
-    need(amount(policy.allowanceYocto) <= maxFunding, 'allowance');
+    need(amount(policy.allowanceYocto) <= maxRecoveryAllowance, 'allowance');
     return { policy, vk, voters, codeHash: baseEncode(Buffer.from(policy.wasmSha256,'hex')) };
 }
 
@@ -155,7 +159,7 @@ async function inspect(url, input, receiptBlock, read, now) {
     const config = await read(url,'EXPERIMENTAL_protocol_config',{block_id:header.hash});
     const reserve = BigInt(viewerBudget(config, header.gas_price));
     const balance = amount(account.amount);
-    need(balance >= reserve && balance <= maxFunding && amount(policy.allowanceYocto) <= balance
+    need(balance >= reserve && balance <= maxAccountBalance && amount(policy.allowanceYocto) <= balance
         - BigInt(config.runtime_config.storage_amount_per_byte)*64000n - initGas*BigInt(header.gas_price), 'funding');
     return {block:header.hash, at, nonce:String(BigInt(access_key.nonce)+1n), balance:account.amount, reserve:String(reserve)};
 }

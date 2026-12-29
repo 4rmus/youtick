@@ -34,7 +34,7 @@ const input = materials(policy, wasm);
 const b64 = b => Buffer.from(b).toString('base64');
 const sign = plan => Buffer.from(owner.sign(baseDecode(plan.hash)).signature).toString('hex');
 
-function fixture() {
+function fixture(balance = '800000000000000000000000') {
     let installed = false;
     const seen = [];
     let sent;
@@ -76,7 +76,7 @@ function fixture() {
         assert.equal(params.account_id,gate);
         assert.equal(params.block_id,block);
         const head = {block_hash:block,block_height:42};
-        if (params.request_type === 'view_account') return { ...head, amount:'800000000000000000000000',
+        if (params.request_type === 'view_account') return { ...head, amount:balance,
             code_hash:installed ? input.codeHash : '1'.repeat(32),locked:'0',storage_usage:installed?62000:100 };
         if (params.request_type === 'view_access_key_list') return { ...head, keys:[installed
             ? { public_key:policy.recoveryPublicKey,access_key:{nonce:1,permission:{FunctionCall:{
@@ -138,6 +138,25 @@ test('owner signs one exact self-call batch with no transfer, no retained owner 
     assert.equal(seen.filter(n=>n==='send_tx').length,1);
     assert.equal(seen.filter(n=>n==='tx').length,2);
     await assert.rejects(prepare(input,mock,time),/unexpected_account/);
+});
+
+test('the sponsored 10 NEAR balance changes neither the signed batch nor its spending authority', async () => {
+    const one = 10n ** 24n;
+    const { mock, seen } = fixture(String(10n * one));
+    const plan = await prepare(input, mock, time);
+    const original = await prepare(input, fixture(String(one)).mock, time);
+    assert.equal(plan.balance, '10000000000000000000000000');
+    assert.equal(plan.reserve, '675000000000000000000002');
+    assert.equal(plan.unsigned, original.unsigned);
+    assert.equal(plan.hash, original.hash);
+    await confirm(input, plan, sign(plan), mock, time);
+    await assert.rejects(confirm(input, plan, sign(plan), fixture(String(10n * one - 1n)).mock, time), /changed_plan/);
+    await assert.rejects(prepare(input, fixture(String(10n * one + 1n)).mock, time), /funding/);
+    await assert.rejects(prepare(input, fixture(String(BigInt(plan.reserve) - 1n)).mock, time), /funding/);
+    const maximum = materials({ ...policy, allowanceYocto: String(one) }, wasm);
+    await prepare(maximum, mock, time);
+    assert.throws(() => materials({ ...policy, allowanceYocto: String(one + 1n) }, wasm), /allowance/);
+    assert.equal(seen.includes('send_tx'), false);
 });
 
 test('failure at either independent read stops the plan, even after initial approval',async()=>{
