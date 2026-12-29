@@ -28,7 +28,7 @@ export async function proofPool(load, sample, width, openQueue) {
         for (const item of workers) item.close();
         for (const { vm, salt } of records.values()) {
             vm?.close();
-            salt.fill(0);
+            salt?.fill(0);
         }
         records.clear();
         rmSync(directory, { recursive: true, force: true });
@@ -49,7 +49,7 @@ export async function proofPool(load, sample, width, openQueue) {
         const vk = setups[0].vk;
         need(setups.every(value => value.vk === vk && value.modulus === modulus));
         if (openQueue) {
-            queue = await openQueue(workers);
+            queue = await openQueue(workers, modulus);
             need(typeof queue?.prove === 'function' && typeof queue.close === 'function');
         }
         const ready = performance.now();
@@ -61,11 +61,19 @@ export async function proofPool(load, sample, width, openQueue) {
                 big_c: encode1(appPoint(root, pathFor(p)).multiply(secret).add(checkPair(keys).multiply(y))) };
         }
 
+        async function verify(vm, statement, at) {
+            const { p, pk1, pk2 } = statement;
+            const result = await vm.run(statement, at);
+            need(result.valid && !result.aborted && isDeepStrictEqual(result.call, { request: {
+                domain_id: 2, derivation_path: pathFor(p), app_public_key: { AppPublicKeyPV: { pk1, pk2 } },
+            } }));
+        }
+
         // The mixed playback test starts with paid tickets. Seed only new synthetic
         // identities and expose only public ticket fields. Every subsequent open
         // still needs a fresh signed login, proof and VM check against the same p.
         function purchasedFixture(sub) {
-            need(/^[0-9]{21}$/.test(sub) && shape.googleClient && !records.has(sub));
+            need(!queue && /^[0-9]{21}$/.test(sub) && shape.googleClient && !records.has(sub));
             const salt = randomBytes(32);
             const scope = 'yt/auth/v3|https://accounts.google.com|' + shape.googleClient + '|google-direct|';
             const p = createHash('sha256').update(scope + sub).update(salt).digest('hex');
@@ -75,7 +83,7 @@ export async function proofPool(load, sample, width, openQueue) {
             return { ticket_id: id, ticket_public_key: 'ed25519:' + publicKey };
         }
 
-        async function issue(slot, identity, keys, recovery) {
+        async function issue(slot, identity, keys, recovery, token) {
             const { signature, nonce, hidden, iat, exp } = identity;
             need(!busy.has(slot) && workers[slot] && !used.has(nonce) && nonce === challenge(keys));
             need(isDeepStrictEqual(identity.shape, shape) && identity.modulus === modulus);
@@ -85,7 +93,8 @@ export async function proofPool(load, sample, width, openQueue) {
             try {
                 if (!recovery) {
                     need(!records.has(hidden.sub));
-                    records.set(hidden.sub, { salt: randomBytes(32) });
+                    // In shared mode the independent service alone manages the salt.
+                    records.set(hidden.sub, queue ? {} : { salt: randomBytes(32) });
                 }
                 const record = records.get(hidden.sub);
                 need(record && Boolean(record.p) === recovery && !record.claimed);
@@ -93,28 +102,35 @@ export async function proofPool(load, sample, width, openQueue) {
                 if (!record.vm) {
                     record.vm = await meter('bls');
                     need((await record.vm.init(vk)).valid);
+                    // Rebuild only the disposable VM's first-use state from the
+                    // already verified public enrollment. No second MPC request.
+                    if (queue && recovery) {
+                        need(record.enrollment?.statement.p === record.p);
+                        await verify(record.vm, record.enrollment.statement, record.enrollment.at);
+                        delete record.enrollment;
+                    }
                 }
                 const started = performance.now();
-                const job = { op: 'prove', signature, nonce, hidden, salt: record.salt.toString('hex') };
-                const proof = queue ? await queue.prove(job) : await workers[slot].send(job);
+                const proof = queue
+                    ? await queue.prove({ action: recovery ? 'recover' : 'enroll', token, pk1: keys.pk1, pk2: keys.pk2 })
+                    : await workers[slot].send({ op: 'prove', signature, nonce, hidden, salt: record.salt.toString('hex') });
                 need(proof);
                 const { p, points } = proof;
                 const proved = performance.now();
                 need(!record.p || record.p === p);
-                const { pk1, pk2 } = keys;
-                const path = pathFor(p);
-                const result = await record.vm.run({ p, points, iat, exp, pk1, pk2 }, now());
-                need(result.valid && !result.aborted && isDeepStrictEqual(result.call, { request: {
-                    domain_id: 2, derivation_path: path, app_public_key: { AppPublicKeyPV: { pk1, pk2 } },
-                } }));
+                const statement = { p, points, iat, exp, pk1: keys.pk1, pk2: keys.pk2 };
+                const at = now();
+                await verify(record.vm, statement, at);
                 // Same disposable MPC encryption fixture as the lab, one root for everyone.
                 const reply = encrypt(p, keys);
                 need(iat >= now() - 300 && exp > now() + 30);
                 record.p = p;
-                if (recovery) {
+                // Avoid keeping up to 1,000 verifier processes alive during setup.
+                if (queue && !recovery) record.enrollment = { statement, at };
+                if (recovery || queue) {
                     record.vm.close();
                     record.vm = undefined;
-                    record.salt.fill(0);
+                    record.salt?.fill(0);
                 }
                 stats.push({ started, proved, finished: performance.now() });
                 return reply;

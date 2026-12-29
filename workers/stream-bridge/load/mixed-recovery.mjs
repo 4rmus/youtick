@@ -36,6 +36,16 @@ export async function recoveryFixture(directory, shared) {
     process.chdir(lab);
     const pool = await proofPool(load, sample, 2, openQueue);
 
+    async function purchase(sub) {
+        if (!shared) return pool.purchasedFixture(sub);
+        const recipient = client(pool.root);
+        const nonce = challenge(recipient.keys);
+        const token = login(nonce, sub);
+        const reply = await pool.issue(0, authenticate(token, nonce), recipient.keys, false, token);
+        const owner = recipient.open(reply.p, { gate, path: pathFor(reply.p), ...reply })(3);
+        return { ticket_id: owner.id, ticket_public_key: 'ed25519:' + owner.publicKey };
+    }
+
     async function link(slot, sub, viewer, ticket) {
         const sessionPublicKey = viewer.session;
         const certificate = deviceCertificate({ ...scope, sessionPublicKey });
@@ -54,17 +64,19 @@ export async function recoveryFixture(directory, shared) {
             signal: new AbortController().signal, view, confirm: async intent => intent.sessionPublicKey === sessionPublicKey,
             openTicket: async (intent, expected) => {
                 const recipient = client(pool.root);
+                const nonce = challenge(recipient.keys);
+                let token;
                 const service = independentRecovery({
                     origin, authenticate, prove: async (identity, keys) => {
                         assert.ok(identity.hidden.sub === sub);
-                        return { reply: await pool.issue(slot, identity, keys, true), owner: expected.slice(8) };
+                        return { reply: await pool.issue(slot, identity, keys, true, token), owner: expected.slice(8) };
                     },
                 });
                 const device = sessionPublicKey.slice(8);
                 const { id } = await service('/begin', { device, ...recipient.keys });
-                const nonce = challenge(recipient.keys);
                 const consent = deviceConsent(origin, id, device, nonce);
-                const { reply } = await service('/login', { id, token: login(nonce, sub),
+                token = login(nonce, sub);
+                const { reply } = await service('/login', { id, token,
                     deviceSig: sign(Buffer.from(consent)).toString('base64url') });
                 const recovered = recipient.open(reply.p, { gate, path: pathFor(reply.p), ...reply })(3);
                 const owner = recovered.publicKey;
@@ -85,5 +97,5 @@ export async function recoveryFixture(directory, shared) {
             authorized_at_ms: String(time), expires_at_ms: String(time + 86_400_000) });
     }
 
-    return { pool, link };
+    return { pool, purchase, link };
 }

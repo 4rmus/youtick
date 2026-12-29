@@ -119,6 +119,52 @@ transaction, payment provider, video delivery or cloud prover capacity.
   The [mixed rehearsal](../testing.md#mixed-playback-and-recovery) can run
   the shared queue locally. It provides no evidence of hosted capacity.
 
+## Multi-user viewer salt (disabled)
+
+The [salt service](../../workers/relayer/src/recovery/salt.ts) adapts the
+[single-viewer lab vault](https://github.com/4rmus/yt-bls-testnet-lab/blob/84c290af8734a32eb650bcc00838832c0d89b356/cloud/worker.mjs)
+for the shared proof path. It has two private operations, `enroll` and
+`recover`. The [salt](../../workers/relayer/recovery/salt/wrangler.json)
+and [backup](../../workers/relayer/recovery/backup/wrangler.json) Workers
+default to off. Neither exposes HTTP enrollment, lookup, reset or export.
+Only the local driver supplies the synthetic issuer, caller and storage keys.
+
+1. The independent fixture signs the action, network, gate, ephemeral
+   recipient pair and exact ID token with a separate Ed25519 key. The salt
+   service checks the caller signature and validates the signed login again
+   against the configured fixture modulus, issuer, client, time window and
+   original lab nonce. An approval for recovery cannot enroll an account.
+2. An HMAC over the versioned scope and verified subject selects an account
+   Durable Object. No caller supplies an account ID or salt. The object
+   serializes access and records a nonce hash before processing. At most
+   64 unexpired hashes can be outstanding per account. Every retry requires
+   a fresh recipient and login, including after an uncertain write.
+3. First enrollment creates 32 random bytes. The service saves an encrypted
+   primary and registration marker together before requesting a write-once
+   backup. Each AES-256-GCM envelope binds the account, version and replica
+   role, with distinct wrapping keys and random IVs. The backup Worker gets
+   only opaque IDs and ciphertext. Subsequent enrollment reuses the original.
+4. Both copies must authenticate and agree when present. A missing copy
+   is restored from its healthy peer. A corrupt or conflicting copy, an
+   unreachable archive, or a missing record during recovery stops the
+   request. If both copies disappear the registration marker prevents
+   replacement. Complete loss of both stores and the marker requires
+   external disaster recovery before accepting new enrollments.
+5. The salt service sends the witness privately to the proof service and
+   checks the returned pseudonym against the exact original scope, subject
+   and salt. Only the pseudonym and proof points return to the caller.
+   Existing device consent, verifier, ticket-owner and playback checks
+   still apply. Normal playback never contacts the salt service.
+
+These workers run together in local tests. Separate bindings alone cannot
+establish independent administration. The salt service and prover both
+handle sensitive inputs in memory. A hosted system still needs isolated
+operators, a separately protected backup environment, durable custody of
+the index and wrapping keys, and a verified restore drill. Preserve the
+index key and its pinned fingerprint across restarts. Changing the issuer,
+client, gate or derivation scope requires an explicit migration. No live
+salt, legacy ticket or Studio account is imported here.
+
 ## Shared proof service (disabled)
 
 The [proof Worker](../../workers/relayer/src/recovery/worker.ts) shares the
@@ -127,10 +173,10 @@ no public HTTP API, no Relayer bindings and no selected image. Only the
 local driver enables its synthetic input format. No login, purchase,
 legacy recovery or playback endpoint calls it.
 
-1. The independent recovery fixture verifies consent, the signed login
-   and its nonce against a fresh recipient before requesting a proof.
-   The Worker accepts one fixed lab layout. It neither authenticates users
-   nor selects an issuer, salt, verification key or MPC recipient.
+1. The independent recovery fixture verifies device consent and login
+   before requesting a recovery proof through the salt service. The proof
+   Worker accepts one fixed lab layout and cannot choose its issuer,
+   salt, verification key or MPC recipient.
 2. The coordinator receives a domain-separated nonce hash and a deadline.
    It retains spent hashes in SQLite for the five-minute login freshness
    window. Requests wait in memory in arrival order. Eviction drops waiting

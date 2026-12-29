@@ -256,7 +256,7 @@ keep the same Node version, host, viewer count and stage definitions.
 This separate opt-in test uses Node 24, the installed dependencies above and
 the [pinned local recovery lab](#offline-google-recovery). Run it on an idle
 machine. It creates and verifies a real proof for every recovering viewer.
-A full run requires 1,600 proofs plus two for warmup and may take several hours.
+A full direct run requires 1,600 proofs plus two for warmup and may take several hours.
 Use `V2_LOAD_USERS=100` for a rehearsal. Sizes must be multiples of 100,
 up to the default 10,000. Run on a host that can stay awake for the full
 trial. The default load command never runs this suite.
@@ -275,7 +275,18 @@ queues, retain sessions across runs or relax clock checks after sleep.
 
 To exercise the [shared proof service](architecture/viewer-recovery.md#shared-proof-service-disabled),
 add `V2_LOAD_RECOVERY_QUEUE=local V2_LOAD_USERS=100` after `env -i`.
-This runs the isolated Worker and SQLite Durable Objects in workerd.
+This runs the [multi-user salt service](architecture/viewer-recovery.md#multi-user-viewer-salt-disabled),
+its encrypted archive, the proof Worker and SQLite Durable Objects in workerd.
+Each synthetic account enrolls before the burst and recovers with a new
+recipient during it. The 100-viewer run requires 16 enrollment proofs and
+16 recovery proofs across the three ratios plus four warmup proofs. The
+10,000-viewer version needs 3,204 proofs in all. Enrollment is outside
+the timed burst. In shared mode a missing salt service fails the run.
+The driver closes each enrollment VM after verification. It rebuilds the
+disposable VM's first-use state from the verified public statement and
+original observation time on admission. The fresh recovery proof uses
+the current time. This local reconstruction issues no MPC request. Its
+cost is included in `admittedToPlay`.
 The local port uses the same proof handler with prestarted lab processes.
 Only two recovery consumers submit work, so one slot serves this check.
 This mode tests interoperability and proof verification. It does not test
@@ -283,6 +294,11 @@ Container startup, image sizing or cloud throughput. With the variable
 unset the original two-prover comparison runs directly. Neither mode
 contacts Cloudflare. For quick queue, private port and runtime checks run
 `npm --prefix workers/relayer test -- --run src/recovery` from the repository root.
+The salt tests use isolated, temporary keys. They exercise concurrent
+enrollment, 100 accounts recovering in reverse order, a workerd restart,
+replay and operation substitution, mismatched proof outputs and a wrong
+wrapping key. Storage fault tests cover a partial write, lost copies,
+swapped accounts, conflicting authenticated records and tampering.
 Run `node workers/relayer/recovery/burst.mjs` for 1,000 concurrent jobs with
 synthetic proof responses. It requires 1,000 distinct completions, a peak
 of 50 active slots and zero remaining calls. It measures dispatch only.
@@ -302,7 +318,8 @@ watch transaction per ticket and an authorized signed HLS manifest per viewer.
 - Two consumers take recovery intents in order. `queue` ends at admission,
   before a required signed denial for the new device. `admittedToPlay`
   includes that check, authentication, proving, verification, device linking
-  and playback. `proof` times the prover request alone. `firstProofStartMs`
+  and playback. `proof` times the prover request, including independent
+  authentication, salt retrieval and scheduling in shared mode. `firstProofStartMs`
   and `proofsStartedBeforeLastDirect` show overlap with direct playback.
 - The synthetic issuer, separate lab VM per identity, in-process MPC fixture
   and precomputed public ticket owners are local. After admission the test

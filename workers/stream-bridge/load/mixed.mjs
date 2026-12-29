@@ -122,19 +122,23 @@ it('compares ready and recovering ticket holders at a common start', async () =>
         emit({ stage: phase, ...test.pool.setup });
         const people = Array.from({ length: total }, (_, index) => registered(index));
         let serial = 100000000000000000000n;
-        const purchased = row => {
-            const sub = String(++serial);
-            return { sub, session: row.session, ...test.pool.purchasedFixture(sub) };
+        const purchased = async rows => {
+            const tickets = [];
+            for (const row of rows) {
+                const sub = String(++serial);
+                tickets.push({ sub, session: row.session, ...await test.purchase(sub) });
+            }
+            return tickets;
         };
         phase = 'warmup';
-        await burst(phase, 0, people.slice(2, 202), people.slice(0, 2).map(purchased), test);
+        await burst(phase, 0, people.slice(2, 202), await purchased(people.slice(0, 2)), test);
         phase = 'baseline';
         await burst(phase, 0, people, [], test);
         for (const percent of ratios) {
             phase = 'fixtures';
             emit({ stage: phase, percent });
             const ready = people.filter(p => p.index % 100 >= percent);
-            const recovery = people.filter(p => p.index % 100 < percent).map(purchased);
+            const recovery = await purchased(people.filter(p => p.index % 100 < percent));
             assert.equal(recovery.length, total * percent / 100);
             phase = 'before';
             await burst(phase, percent, ready, [], test);
@@ -146,9 +150,12 @@ it('compares ready and recovering ticket holders at a common start', async () =>
         }
     } catch (error) {
         // Never serialize browser data, signed messages, exceptions or credentials.
-        const location = error.stack?.split('\n').find(line => /load\/mixed(-recovery)?\.mjs:\d+/.test(line));
+        const stack = error.stack?.split('\n').slice(1) ?? [];
+        const location = stack.find(line => /load\/mixed(-recovery)?\.mjs:\d+/.test(line));
         const source = location?.match(/mixed(-recovery)?\.mjs:\d+/)?.[0];
-        emit({ stage: 'failed', phase, source, type: error.name });
+        const pool = stack.find(line => /viewer-recovery\/proof-pool\.mjs:\d+/.test(line) && !line.includes('at need '));
+        const proofSource = pool?.match(/proof-pool\.mjs:\d+/)?.[0];
+        emit({ stage: 'failed', phase, source, proofSource, type: error.name });
         throw new Error('mixed_test_failed');
     } finally {
         await test?.pool.close();

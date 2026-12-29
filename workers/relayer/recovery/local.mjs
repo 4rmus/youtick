@@ -4,23 +4,15 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Log, LogLevel, Miniflare } from 'miniflare';
+import { saltWorker } from './local-salt.mjs';
 
-export async function localProver(processRequest, mode = 'LOCAL_TEST') {
+export async function localProver(processRequest, mode = 'LOCAL_TEST', salt) {
     const config = JSON.parse(readFileSync(new URL('./wrangler.json', import.meta.url), 'utf8'));
     const bundle = await build({
         bundle: true, write: false, platform: 'browser', format: 'esm', external: ['cloudflare:workers'],
         stdin: { resolveDir: fileURLToPath(new URL('../src/recovery/', import.meta.url)), contents: `
-            import RecoveryProver, { ProofLane } from './worker.ts';
-            export { RecoveryQueue } from './worker.ts';
-            // Use asynchronous dispatchFetch: a synchronous RPC proxy would
-            // block the Node thread serving the local prover port.
-            export default class LocalDriver extends RecoveryProver {
-                async fetch(request) {
-                    if (request.url !== 'https://local.invalid/test' ||
-                        request.headers.get('X-Test-Run') !== this.env.RUN) return super.fetch();
-                    return Response.json(await this.prove(await request.json()));
-                }
-            }
+            import { ProofLane } from './worker.ts';
+            export { default, RecoveryQueue } from './worker.ts';
             export class LocalLane extends ProofLane {
                 port = {
                     images: { proof: 'local' }, running: false,
@@ -44,18 +36,38 @@ export async function localProver(processRequest, mode = 'LOCAL_TEST') {
         ` },
     });
     const run = crypto.randomUUID();
+    const services = salt ? [
+        await saltWorker('salt', salt.bindings),
+        await saltWorker('backup', { SALT_MODE: 'LOCAL_TEST' }),
+    ] : [];
+    // Use asynchronous dispatchFetch so the Node thread can serve the port.
+    // Only this loopback test driver can initiate the private service RPC.
+    const driver = {
+        name: 'driver', modules: true, compatibilityDate: config.compatibility_date,
+        script: `export default { async fetch(request, env) {
+            if (request.url !== 'https://local.invalid/test' ||
+                request.headers.get('X-Test-Run') !== env.RUN) return env.TARGET.fetch(request);
+            return Response.json(await env.TARGET.prove(await request.json()));
+        } }`,
+        bindings: { RUN: run }, serviceBindings: { TARGET: salt ? services[0].name : config.name },
+        outboundService: () => new Response(null, { status: 403 }),
+    };
     const instance = new Miniflare({
         ...convertV4MiniflareOptions({
-            modules: true, script: bundle.outputFiles[0].text, cf: false, host: '127.0.0.1', port: 0,
-            compatibilityDate: config.compatibility_date,
-            log: new Log(LogLevel.ERROR), bindings: { RECOVERY_MODE: mode, RUN: run },
-            durableObjects: {
-                RECOVERY_QUEUE: { className: 'RecoveryQueue', useSQLite: true },
-                RECOVERY_PROVERS: { className: 'LocalLane', useSQLite: true },
-            },
-            outboundService: () => new Response(null, { status: 403 }),
-            serviceBindings: { PROCESS: processRequest },
+            cf: false, host: '127.0.0.1', port: 0, log: new Log(LogLevel.ERROR),
+            workers: [driver, ...services, {
+                name: config.name, modules: true, script: bundle.outputFiles[0].text,
+                compatibilityDate: config.compatibility_date,
+                bindings: { RECOVERY_MODE: mode },
+                durableObjects: {
+                    RECOVERY_QUEUE: { className: 'RecoveryQueue', useSQLite: true },
+                    RECOVERY_PROVERS: { className: 'LocalLane', useSQLite: true },
+                },
+                outboundService: () => new Response(null, { status: 403 }),
+                serviceBindings: { PROCESS: processRequest },
+            }],
         }),
+        resourcePersistencePath: salt?.persist,
         enableDevRegistry: false,
     });
     try {
