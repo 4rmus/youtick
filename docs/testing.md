@@ -251,6 +251,80 @@ External latency, chain capacity, production limits, shared IPs, real Google con
 bank checkout, USDC and continual playback are outside this LOCAL_TEST. For comparisons,
 keep the same Node version, host, viewer count and stage definitions.
 
+### Mixed playback and recovery
+
+This separate opt-in test uses Node 24, the installed dependencies above and
+the [pinned local recovery lab](#offline-google-recovery). Run it on an idle
+machine. It creates and verifies a real proof for every recovering viewer.
+A full run requires 1,600 proofs plus two for warmup and may take several hours.
+Use `V2_LOAD_USERS=100` for a rehearsal. Sizes must be multiples of 100,
+up to the default 10,000. Run on a host that can stay awake for the full
+trial. The default load command never runs this suite.
+
+```bash
+cd workers/stream-bridge
+env -i PATH="$PATH" NO_COLOR=1 RAYON_NUM_THREADS=1 \
+  YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab \
+  ./node_modules/.bin/vitest run --config load/mixed.config.mjs
+```
+
+To rerun a single interrupted ratio, add `V2_LOAD_RECOVERY_PERCENT=10`
+(or `1` or `5`) to the environment after `env -i`. This starts a new warmup,
+baseline, matched controls and full mixed trial. Never splice partial
+queues, retain sessions across runs or relax clock checks after sleep.
+
+All viewers already have a purchased card ticket for the same publication.
+Fixtures and proof setup are outside the timed bursts. First run a 0% control.
+For 1%, 5% and 10%, time the ready viewers alone immediately before and after
+the mixed burst. Each control uses the same ready devices and ticket IDs as
+its mixed burst. Each burst starts with fresh in-memory Market state, a fresh
+Bridge operator and the same four test signers. No artificial RPC delay is
+added. A successful test requires every ticket to be watched, exactly one
+watch transaction per ticket and an authorized signed HLS manifest per viewer.
+
+- `direct` and `recovered` measure from one common start to a verified master
+  playlist. Inspect both, since the combined p95 may exclude the slower group.
+  `within30s` and `within5min` are counts, not deadlines.
+- Two consumers take recovery intents in order. `queue` ends at admission,
+  before a required signed denial for the new device. `admittedToPlay`
+  includes that check, authentication, proving, verification, device linking
+  and playback. `proof` times the prover request alone. `firstProofStartMs`
+  and `proofsStartedBeforeLastDirect` show overlap with direct playback.
+- The synthetic issuer, separate lab VM per identity, in-process MPC fixture
+  and precomputed public ticket owners are local. After admission the test
+  uses fresh consent, a signed Google-shaped identity, the independent receipt,
+  Web recovery adapter and Relayer device checks. Market reads and writes are
+  simulated, including the device list and watch transaction effects. The
+  [Sandbox cohort](#offline-viewer-cohort) exercises actual Market WASM.
+- Require checked `baseline`, `before`, `mixed` and `after` results. A
+  `complete` record follows all assertions for a ratio. If the process fails
+  later, discard the unfinished ratio and require a successful rerun for it.
+  Intermediate `ready` and `progress` records do not establish success.
+  The load generator and both provers share one host.
+  Times include local CPU contention. The test excludes checkout, live
+  services, chain finality, production quotas, renewals and video transfer.
+
+#### Local reference run (2026-12-28)
+
+Two local provers shared the load generator's host. Each row covers 10,000
+viewers. Times are in seconds, measured to a verified synthetic HLS playlist.
+Queue and post-admission percentiles are independent and do not add up to
+the end-to-end percentile.
+
+| Recovering | Ready p95 | Queue p95 | After admission p95 | Recovery p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 12.35 | 391.25 | 12.33 | 401.35 |
+| 500 | 15.43 | 2191.33 | 12.22 | 2199.63 |
+| 1,000 | 14.08 | 3676.99 | 9.48 | 3684.27 |
+
+The 1% and 5% records include both matched controls and the checked mixed
+burst, but predate the per-ratio completion marker. Treat them as historical
+observations. The 10% row comes from a separate complete retry after host
+sleep interrupted testing. Each mixed burst recorded 10,000 watch sends,
+one proof and one pre-link denial per recovery. These figures describe
+local queuing pressure. A cloud measurement ending at proof generation
+does not measure the time to first playback.
+
 ## Stream Bridge
 
 ```bash

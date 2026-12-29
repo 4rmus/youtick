@@ -1,14 +1,13 @@
 // LOCAL_TEST only. Stdin/stdout are private pipes to the local Market sandbox.
 // Only a fixed enrollment, a device link and aggregate decisions cross them.
-import { execFileSync } from 'node:child_process';
-import { randomBytes, createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { launchBrowser } from '../test-browser.mjs';
+import { pinnedLab } from './lab.mjs';
 
 const origin = 'https://recover.example.test';
 const viewerOrigin = 'https://viewer.example.test';
@@ -32,12 +31,7 @@ async function check() {
     need(!process.stdin.isTTY && !process.stdout.isTTY);
     const config = await receive('enroll');
     need(config.market === 'paid-media-v1.testnet');
-    const lab = realpathSync(process.argv[2]);
-    const git = (...args) => execFileSync('git', args, { cwd: lab, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    need(git('rev-parse', 'HEAD^{tree}') === '6de19b45d5c36f7956ab8aed4e1bcc738c6cbebd');
-    git('diff', '--quiet', 'HEAD', '--', 'src', 'tests', 'studio', 'proof', 'wasm', 'vm', 'package-lock.json');
-    need(createHash('sha256').update(readFileSync(join(lab, 'out/bls.wasm'))).digest('hex')
-        === 'd08c2865b6805737a1f76012b1c19b458cf773e842b217d13dd5b96e7e220f25');
+    const lab = pinnedLab(process.argv[2]);
     const load = path => import(pathToFileURL(join(lab, path)).href);
     const { localAuthority } = await load('src/local-authority.mjs');
     const { independentRecovery } = await load('src/independent.mjs');

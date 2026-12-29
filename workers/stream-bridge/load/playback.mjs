@@ -20,9 +20,8 @@ export async function playback(viewers, tickets) {
     }
 }
 
-async function trial(viewers, tickets, keys, signers, sendDelay) {
+export async function playbackFixture(tickets, keys, signers, sendDelay) {
     const width = signers.length;
-    const control = width !== 4 || sendDelay !== 0;
     const lanes = signers.map(key => ({ publicKey: key.getPublicKey().toString(), nonce: 0, busy: false }));
     const backend = await streamBackend(keys, { master: await streamText('master.m3u8') });
     const env = streamEnv(keys, {
@@ -98,8 +97,16 @@ async function trial(viewers, tickets, keys, signers, sendDelay) {
             method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
         }), env);
     }
+    return { access, backend, resetReads() { reads = policies = 0; },
+        counts: () => ({ sends, reads, policies, peak, maxPending, lanes, waits }) };
+}
+
+async function trial(viewers, tickets, keys, signers, sendDelay) {
+    const width = signers.length;
+    const control = width !== 4 || sendDelay !== 0;
+    const { access, backend, resetReads, counts } = await playbackFixture(tickets, keys, signers, sendDelay);
     for (const stage of ['first-play', 'renewal']) {
-        reads = policies = 0;
+        resetReads();
         let late = 0, expiredAtStart = 0, expiredAtManifest = 0;
         const remaining = [];
         const label = control ? 'watch-control-' + width + '-' + sendDelay : stage;
@@ -120,6 +127,7 @@ async function trial(viewers, tickets, keys, signers, sendDelay) {
             assert.ok(viewer.expiry > Date.now() && viewer.expiry <= Date.now() + 180_000);
             if (!control) viewer.hls = body.hls_url;
         });
+        const { sends, reads, policies, peak, maxPending, lanes, waits } = counts();
         emit({ stage: label, width, sendDelay, reads, policies, within30s: viewers.length - late, over30s: late, watchSendsTotal: sends });
         if (remaining.length) emit({ atRenewal: { expiredAtStart, minRemainingMs: Math.min(...remaining) } });
         assert.equal(sends, viewers.length);

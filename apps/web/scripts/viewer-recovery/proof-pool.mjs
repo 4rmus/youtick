@@ -1,7 +1,7 @@
 // LOCAL_TEST only. Shared synthetic issuer and public setup. The unchanged
 // two-use lab verifier has a separate VM state for each disposable identity.
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,7 @@ const now = () => Math.floor(Date.now() / 1000);
 export async function proofPool(load, sample, width) {
     const { worker } = await load('src/lab.mjs');
     const { meter } = await load('src/meter.mjs');
-    const { G1, G2, encode1, encode2, checkPair, appPoint, pathFor, randomScalar, challenge } = await load('src/ckd.mjs');
+    const { G1, G2, encode1, encode2, checkPair, appPoint, pathFor, randomScalar, challenge, client, gate } = await load('src/ckd.mjs');
     const secret = randomScalar();
     const root = G2.BASE.multiply(secret);
     const directory = mkdtempSync(join(tmpdir(), 'youtick-parameters-'));
@@ -26,7 +26,7 @@ export async function proofPool(load, sample, width) {
     const close = () => {
         for (const item of workers) item.close();
         for (const { vm, salt } of records.values()) {
-            vm.close();
+            vm?.close();
             salt.fill(0);
         }
         records.clear();
@@ -49,6 +49,26 @@ export async function proofPool(load, sample, width) {
         const ready = performance.now();
         const setup = { prepareMs: Math.round(prepared - setupStart), restoreMs: Math.round(ready - prepared) };
 
+        function encrypt(p, keys) {
+            const y = randomScalar();
+            return { p, big_y: encode1(G1.BASE.multiply(y)),
+                big_c: encode1(appPoint(root, pathFor(p)).multiply(secret).add(checkPair(keys).multiply(y))) };
+        }
+
+        // The mixed playback test starts with paid tickets. Seed only new synthetic
+        // identities and expose only public ticket fields. Every subsequent open
+        // still needs a fresh signed login, proof and VM check against the same p.
+        function purchasedFixture(sub) {
+            need(/^[0-9]{21}$/.test(sub) && shape.googleClient && !records.has(sub));
+            const salt = randomBytes(32);
+            const scope = 'yt/auth/v3|https://accounts.google.com|' + shape.googleClient + '|google-direct|';
+            const p = createHash('sha256').update(scope + sub).update(salt).digest('hex');
+            const recipient = client(encode2(root));
+            const { id, publicKey } = recipient.open(p, { gate, path: pathFor(p), ...encrypt(p, recipient.keys) })(3);
+            records.set(sub, { salt, p });
+            return { ticket_id: id, ticket_public_key: 'ed25519:' + publicKey };
+        }
+
         async function issue(slot, identity, keys, recovery) {
             const { signature, nonce, hidden, iat, exp } = identity;
             need(!busy.has(slot) && workers[slot] && !used.has(nonce) && nonce === challenge(keys));
@@ -59,12 +79,15 @@ export async function proofPool(load, sample, width) {
             try {
                 if (!recovery) {
                     need(!records.has(hidden.sub));
-                    const vm = await meter('bls');
-                    records.set(hidden.sub, { vm, salt: randomBytes(32) });
-                    need((await vm.init(vk)).valid);
+                    records.set(hidden.sub, { salt: randomBytes(32) });
                 }
                 const record = records.get(hidden.sub);
-                need(record && Boolean(record.p) === recovery);
+                need(record && Boolean(record.p) === recovery && !record.claimed);
+                if (recovery) record.claimed = true;
+                if (!record.vm) {
+                    record.vm = await meter('bls');
+                    need((await record.vm.init(vk)).valid);
+                }
                 const started = performance.now();
                 const { p, points } = await workers[slot].send({ op: 'prove', signature, nonce, hidden,
                     salt: record.salt.toString('hex') });
@@ -77,17 +100,19 @@ export async function proofPool(load, sample, width) {
                     domain_id: 2, derivation_path: path, app_public_key: { AppPublicKeyPV: { pk1, pk2 } },
                 } }));
                 // Same disposable MPC encryption fixture as the lab, one root for everyone.
-                const y = randomScalar();
-                const reply = { p, big_y: encode1(G1.BASE.multiply(y)),
-                    big_c: encode1(appPoint(root, path).multiply(secret).add(checkPair(keys).multiply(y))) };
+                const reply = encrypt(p, keys);
                 need(iat >= now() - 300 && exp > now() + 30);
                 record.p = p;
-                if (recovery) record.vm.close();
+                if (recovery) {
+                    record.vm.close();
+                    record.vm = undefined;
+                    record.salt.fill(0);
+                }
                 stats.push({ started, proved, finished: performance.now() });
                 return reply;
             } finally { busy.delete(slot); }
         }
-        return { root: encode2(root), issue, setup, stats, close };
+        return { root: encode2(root), purchasedFixture, issue, setup, stats, close };
     } catch (error) {
         close();
         throw error;
