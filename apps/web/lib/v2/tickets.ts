@@ -34,7 +34,7 @@ export type ViewContract = <T>(contractId: string, method: string, args: Record<
 const STATUSES: TicketStatus[] = ['purchased', 'watched', 'watched_in_escrow', 'refunded', 'released', 'voided'];
 const DECIMAL = /^(0|[1-9][0-9]{0,38})$/;
 
-// Keep the scan cursor on the failed key. The read proxy returns Retry-After: 60.
+// Keep the scan cursor on the failed window. The read proxy returns Retry-After: 60.
 export function ticketScanView(view: ViewContract, signal: AbortSignal, waiting: (limited: boolean) => void): ViewContract {
     return (contract, method, args) => retryView(() => {
         signal.throwIfAborted();
@@ -111,9 +111,25 @@ export interface GateKey {
 export async function findOwnedTickets(view: ViewContract, contractId: string, keys: readonly GateKey[]) {
     if (keys.length === 0) throw new Error('no_ckd_key');
     const tickets: OwnedTicket[] = [];
+    let legacy = false;
+    async function lookup(ids: string[]): Promise<(MarketTicket | null)[]> {
+        if (!legacy && ids.length > 1) {
+            try {
+                const rows = await view<unknown>(contractId, 'get_tickets', { ticket_ids: ids });
+                if (!Array.isArray(rows) || rows.length !== ids.length) throw new Error('invalid_ticket_lookup');
+                return rows.map((row, i) => parseTicket(row, ids[i]));
+            } catch (error) {
+                if (!(error instanceof Error) || error.message !== 'near_view_method_not_found') throw error;
+                legacy = true;
+            }
+        }
+        const rows = [];
+        for (const id of ids) rows.push(await readTicket(view, contractId, id));
+        return rows;
+    }
     let nextIndex = 0;
     for (const [position, { gateAccountId, ckdKey }] of keys.entries()) {
-        const result = await scanTickets(ckdKey, (ticketId) => readTicket(view, contractId, ticketId));
+        const result = await scanTickets(ckdKey, lookup);
         for (const { key, ticket } of result.tickets) {
             if (ticket.ticket_public_key !== key.publicKey || (gateAccountId === 'private:v1' && ticket.rail !== 'card')) {
                 throw new Error('invalid_ticket');

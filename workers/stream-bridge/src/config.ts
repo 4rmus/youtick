@@ -1,4 +1,4 @@
-import { KeyPairSigner } from 'near-api-js';
+import { baseDecode, KeyPair, KeyPairSigner } from 'near-api-js';
 import { STREAM_PROFILE_MAX_DURATION_SECONDS } from './media-provider';
 import { decodeStreamKeyText } from './cloudflare-stream-provider';
 import type { Env } from './env';
@@ -223,17 +223,45 @@ export function validPlaybackConfig(env: Env): boolean {
         && validProviderVerificationConfig(env);
 }
 
+// Parse once per binding set. The first key still names the operator object and
+// signs all non-watch methods. Additional signers can only record first plays.
+const operatorKeys = new WeakMap<Env, { source: string; signers: readonly KeyPairSigner[] }>();
+
+export function operatorSigners(env: Env): readonly KeyPairSigner[] {
+    const source = env.NEAR_OPERATOR_PRIVATE_KEY;
+    if (!source) throw new Error('runtime_not_configured');
+    const cached = operatorKeys.get(env);
+    if (cached?.source === source) return cached.signers;
+    try {
+        const keys = source.split(',');
+        if (keys.length > 4) throw new Error();
+        const seen = new Set<string>();
+        const signers = keys.map(key => {
+            if (!/^ed25519:[1-9A-HJ-NP-Za-km-z]{80,100}$/.test(key)) throw new Error();
+            const pair = KeyPair.fromString(key as `ed25519:${string}`);
+            const publicKey = pair.getPublicKey();
+            const bytes = baseDecode(key.slice(8));
+            if (bytes.length !== 64 || !publicKey.data.every((byte, i) => byte === bytes[i + 32])
+                || seen.has(publicKey.toString())) throw new Error();
+            seen.add(publicKey.toString());
+            return new KeyPairSigner(pair);
+        });
+        operatorKeys.set(env, { source, signers });
+        return signers;
+    } catch {
+        throw new Error('runtime_not_configured');
+    }
+}
+
 export function validOperatorConfig(env: Env): boolean {
     const structurallyValid = isHttpsUrl(env.NEAR_RPC_URL)
         && ACCOUNT_ID_PATTERN.test(env.MARKET_CONTRACT_ID || '')
         && ACCOUNT_ID_PATTERN.test(env.NEAR_OPERATOR_ACCOUNT_ID || '')
-        && typeof env.NEAR_OPERATOR_PRIVATE_KEY === 'string'
-        && /^ed25519:[1-9A-HJ-NP-Za-km-z]{80,100}$/.test(env.NEAR_OPERATOR_PRIVATE_KEY)
         && /^[1-9][0-9]{0,9}$/.test(env.NEAR_OPERATOR_KEY_EPOCH || '')
         && ['testnet', 'mainnet'].includes(env.NEAR_NETWORK || '');
     if (!structurallyValid) return false;
     try {
-        KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+        operatorSigners(env);
         return true;
     } catch {
         return false;

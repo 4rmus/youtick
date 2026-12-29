@@ -1,0 +1,13 @@
+{
+    "$schema": "../../node_modules/wrangler/config-schema.json",
+    "name": "youtick-viewer-mpc",
+    "main": "../../src/recovery/mpc.ts",
+    "compatibility_date": "2026-12-01",
+    "compatibility_flags": ["nodejs_compat"],
+    "workers_dev": false,
+    "preview_urls": false,
+    "observability": { "enabled": false },
+    "durable_objects": { "bindings": [{ "name": "RECOVERY_SIGNER", "class_name": "RecoverySigner" }] },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RecoverySigner"] }],
+    "vars": { "MPC_MODE": "off" }
+}

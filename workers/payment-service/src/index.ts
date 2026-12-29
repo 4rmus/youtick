@@ -22,6 +22,7 @@ export type { Env } from './env';
 export { CardOperator };
 
 export interface PaymentDeps {
+    context?: ExecutionContext;
     view?: View;
     now?: () => number;
     /** The card provider adapter; without one the Cleeng adapter is built from the environment, if configured. */
@@ -182,7 +183,7 @@ export async function handle(request: Request, env: Env, deps: PaymentDeps = {})
                 return json({ error: 'invalid_request' }, 400, cors);
             }
         }
-        if (review) return payoutReview(request, cardBody!, env, card, cors, deps.verifyReviewer);
+        if (review) return payoutReview(request, cardBody!, env, card, cors, deps.verifyReviewer, deps.context);
         return handleCardPublic(request, url, cardBody, card, cors);
     }
 
@@ -264,7 +265,7 @@ export function resetKeyCheckForTests(): void {
 }
 
 export default {
-    fetch: (request: Request, env: Env) => handle(request, env),
+    fetch: (request: Request, env: Env, context?: ExecutionContext) => handle(request, env, { context }),
     // A safety net for the card operator's own alarm (wrangler.toml cron).
     scheduled: async (_controller: ScheduledController, env: Env) => {
         if (cardConfig(env)) await wakeCardOperator(env);

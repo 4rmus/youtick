@@ -599,9 +599,16 @@ for that deployment. Each run resolves the setting again and records `sandbox` o
 - **Every release** ships the `CardOperator` Durable Object (migration `v1`) and a `*/5` cron; both
   do nothing while the card path is off. The payments D1 migrations (`0002_card_orders.sql`) are
   applied by the same idempotent step as the refund inbox.
-- **Preflight:** the payment operator key must target only the configured Market V2. Ticket-only
-  keys allow exactly `issue_card_ticket` and `void_card_ticket`. Studio payments require both
-  `issue_card_upload` and `void_card_upload` in addition. Any other scope is refused.
+- **Preflight.** The existing `V2_PAYMENT_OPERATOR_CARD_PRIVATE_KEY` secret supports a single
+  key or a comma-separated list of two to four distinct keys on the same operator account.
+  Every key must target only the configured Market V2. Ticket-only keys allow exactly
+  `issue_card_ticket` and `void_card_ticket`. Studio payments require both `issue_card_upload`
+  and `void_card_upload` in addition on the first key. Additional keys require positive
+  allowances and ticket-only scope. Account owners approve and provision keys separately.
+  Allocate an aggregate gas budget across keys. Verify D1, RPC and subrequest capacity
+  for up to 40 orders per alarm before enabling parallel sends. For rollback to an older
+  Worker, return to a single primary key through the protected process, preserving
+  pending hashes, D1 and the operator object. Reconcile outstanding orders before retiring keys.
 - **Coordinated upgrade:** keep new uploads closed while updating the catalog consumers, Market
   code, relayer, Bridge, payment service (including migration 0005) and Web to the same fee policy.
   Preserve the Market state and existing payment database. Confirm the operator scope and allowance
@@ -1003,6 +1010,16 @@ preflight checks that the operator key targets Market V2 and grants exactly
 `finalize_publication`, `suspend_sales`, `mark_watched` and `release_expired`.
 A legacy, mixed or incomplete set fails before deployment. The reviewed choice is recorded
 in the attested manifest and the release receipt.
+
+For parallel first plays, the protected `V2_BRIDGE_NEAR_OPERATOR_PRIVATE_KEY`
+binding accepts the same pinned primary key followed by up to three comma-separated
+watch-only keys. Each extra key must be distinct and registered on that Bridge
+account with a positive allowance for only `mark_watched` on the same Market.
+Provisioning, gas budgets and deployment require separate owner approval.
+Keep the primary and epoch stable. Before changing the list, its order or rolling
+back to a single key, close issuance and reconcile pending records with the
+original signers. A different key cannot reuse a pending reservation or retry a
+throttled broadcast. The existing closed queue inspection covers all signers.
 
 Known gaps:
 - The Bridge caches publication covers with `caches.default`. How that cache behaves on a

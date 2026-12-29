@@ -1,0 +1,182 @@
+--- a/proof/circuit.go
++++ b/proof/circuit.go
+@@ -2 +2 @@
+-// Only field names, lengths, verified key and public constants define its shape.
++// Only a reviewed Google client and claim layout define its shape.
+@@ -11 +11 @@
+-	"github.com/consensys/gnark/std/hash/sha2"
++
+@@ -16 +15,0 @@
+-	"strings"
+@@ -50,3 +49 @@
+-// One in-memory issuer per local setup. Its public modulus is a circuit constant.
+-var issuerModulus *big.Int
+-
++// Capacity bound for gnark's variable-modulus arithmetic, never an issuer.
+@@ -58 +55,3 @@
+-func (rsa2048) Modulus() *big.Int { return issuerModulus }
++func (rsa2048) Modulus() *big.Int {
++	return new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 2048), big.NewInt(1))
++}
+@@ -62,0 +62,3 @@
++	KeyHash   [2]frontend.Variable `gnark:",public"`
++	Kid       [40]frontend.Variable
++	Modulus   [256]frontend.Variable
+@@ -96,0 +99,5 @@
++			// Constant triples do not require a lookup.
++			if n, ok := api.Compiler().ConstantValue(v); ok && i+3 <= len(raw) {
++				out = append(out, uints.NewU8Array([]byte(b64.EncodeToString(n.FillBytes(make([]byte, 3)))))...)
++				continue
++			}
+@@ -185 +192 @@
+-	if len(subject) == 0 || off != len(c.Hidden) || strings.Contains(layout.Header, ".") {
++	if len(subject) == 0 || off != len(c.Hidden) {
+@@ -188,2 +195,9 @@
+-	msg := append(uints.NewU8Array([]byte(layout.Header+".")), encode(raw)...)
+-	idHash, err := sha2.New(api)
++	// The same kid bytes go into the signed JOSE header and the public key digest.
++	var kid, modulus []uints.U8
++	for _, b := range c.Kid {
++		kid = append(kid, u.ValueOf(b))
++	}
++	for _, b := range c.Modulus {
++		modulus = append(modulus, u.ValueOf(b))
++	}
++	keyHash, err := newBitDigest(api)
+@@ -192,0 +207,16 @@
++	keyHash.Write(kid)
++	keyHash.Write(modulus)
++	fingerprint := keyHash.Sum()
++	for j, v := range c.KeyHash {
++		for i, b := range unpack(api, u, v, 16) {
++			u.AssertIsEqual(b, fingerprint[16*j+i])
++		}
++	}
++	header := append(uints.NewU8Array([]byte(`{"alg":"RS256","kid":"`)), kid...)
++	header = append(header, uints.NewU8Array([]byte(`","typ":"JWT"}`))...)
++	msg := append(encode(header), uints.NewU8Array([]byte("."))...)
++	msg = append(msg, encode(raw)...)
++	idHash, err := newBitDigest(api)
++	if err != nil {
++		return err
++	}
+@@ -204 +234 @@
+-	h, err := sha2.New(api)
++	h, err := newBitDigest(api)
+@@ -225 +255,9 @@
+-	f.AssertIsInRange(&c.Signature)
++	var keyBits []frontend.Variable
++	for i := len(modulus) - 1; i >= 0; i-- {
++		keyBits = append(keyBits, u.ToBits(modulus[i])...)
++	}
++	api.AssertIsEqual(keyBits[0], 1)
++	api.AssertIsEqual(keyBits[2047], 1)
++	n := f.FromBits(keyBits...)
++	f.AssertIsInRange(n)
++	f.AssertIsLessOrEqual(&c.Signature, n)
+@@ -228 +266 @@
+-		result = f.Mul(result, result)
++		result = f.ModMul(result, result, n)
+@@ -230,2 +268,2 @@
+-	result = f.Mul(result, &c.Signature) // public exponent 65537
+-	f.AssertIsEqual(result, f.FromBits(bits...))
++	result = f.ModMul(result, &c.Signature, n) // public exponent 65537
++	f.ModAssertIsEqual(result, f.FromBits(bits...), n)
+--- a/proof/main.go
++++ b/proof/main.go
+@@ -23,4 +23,4 @@
+-	Op                              string
+-	Shape                           Layout
+-	Modulus, Signature, Nonce, Salt string
+-	Hidden                          map[string]string
++	Op                                   string
++	Shape                                Layout
++	Kid, Modulus, Signature, Nonce, Salt string
++	Hidden                               map[string]string
+@@ -39,5 +38,0 @@
+-	n, err := b64.DecodeString(r.Modulus)
+-	if err != nil || len(n) != 256 || n[0] < 128 {
+-		return nil, invalid
+-	}
+-	issuerModulus = new(big.Int).SetBytes(n)
+@@ -45 +40 @@
+-	if layout.Studio && layout.GoogleClient == "" {
++	if layout.Studio || layout.GoogleClient == "" || layout.Header != "" || r.Kid != "" || r.Modulus != "" {
+@@ -51,3 +46 @@
+-	if len(layout.Header) > 400 || len(layout.Header) == 0 {
+-		return nil, invalid
+-	}
++
+@@ -115,0 +109,4 @@
++	n, err := b64.DecodeString(r.Modulus)
++	if err != nil || len(n) != 256 || n[0] < 128 || n[255]&1 == 0 || b64.EncodeToString(n) != r.Modulus || !regexp.MustCompile("^[a-f0-9]{40}$").MatchString(r.Kid) || new(big.Int).SetBytes(sig).Cmp(new(big.Int).SetBytes(n)) >= 0 {
++		return nil, "", invalid
++	}
+@@ -116,0 +114,10 @@
++	for i, b := range []byte(r.Kid) {
++		c.Kid[i] = int(b)
++	}
++	for i, b := range n {
++		c.Modulus[i] = int(b)
++	}
++	fingerprint := sha256.Sum256(append([]byte(r.Kid), n...))
++	for i := range c.KeyHash {
++		c.KeyHash[i] = new(big.Int).SetBytes(fingerprint[16*i : 16*i+16])
++	}
+--- a/proof/material.go
++++ b/proof/material.go
+@@ -5,0 +6 @@
++	"bufio"
+@@ -56 +57 @@
+-	if _, err = pk.WriteTo(&buf); err != nil {
++	if _, err = pk.WriteRawTo(&buf); err != nil {
+@@ -79,2 +80,5 @@
+-	raw, err := io.ReadAll(io.LimitReader(f, max+1))
+-	if err != nil || len(raw) > max || len(raw) < 4 || !matchesMaterial(raw, pin) {
++	// Authenticate before decoding, then check the bytes read during
++	// decoding too. Do not retain a second complete material buffer.
++	sum := sha256.New()
++	size, err := io.Copy(sum, io.LimitReader(f, max+1))
++	if err != nil || size > max || size < 4 || hex.EncodeToString(sum.Sum(nil)) != pin {
+@@ -83,2 +87,7 @@
+-	n := int(binary.BigEndian.Uint32(raw[:4]))
+-	if n > 4096 || n > len(raw)-4 || json.Unmarshal(raw[4:4+n], &d) != nil {
++	if _, err = f.Seek(0, io.SeekStart); err != nil {
++		return nil, d, err
++	}
++	sum.Reset()
++	b := bufio.NewReaderSize(io.TeeReader(io.LimitReader(f, size+1), sum), 128*1024)
++	var n uint32
++	if binary.Read(b, binary.BigEndian, &n) != nil || n > 4096 {
+@@ -86,0 +96,4 @@
++	header := make([]byte, n)
++	if _, err = io.ReadFull(b, header); err != nil || json.Unmarshal(header, &d) != nil {
++		return nil, d, invalid
++	}
+@@ -91 +104 @@
+-	b := bytes.NewReader(raw[4+n:])
++
+@@ -97 +110 @@
+-	if _, err = l.pk.ReadFrom(b); err != nil || b.Len() != 0 {
++	if _, err = l.pk.ReadFrom(b); err != nil {
+@@ -99,0 +113,3 @@
++	if _, err = b.ReadByte(); err != io.EOF || hex.EncodeToString(sum.Sum(nil)) != pin {
++		return nil, d, invalid
++	}
+--- a/proof/wire.go
++++ b/proof/wire.go
+@@ -20 +20 @@
+-		if len(v.G1.K) != 8 || len(v.CommitmentKeys) != 1 {
++		if len(v.G1.K) != 10 || len(v.CommitmentKeys) != 1 {
+@@ -34 +34 @@
+-		if len(v.G1.K) != 8 || len(v.CommitmentKeys) != 1 {
++		if len(v.G1.K) != 10 || len(v.CommitmentKeys) != 1 {
+@@ -50 +50 @@
+-	if len(indices) != 1 || len(indices[0]) > 6 {
++	if len(indices) != 1 || len(indices[0]) > 8 {
+@@ -53 +53 @@
+-	var mask [7]byte
++	var mask [9]byte
+@@ -56 +56 @@
+-		if j < 1 || j > 6 {
++		if j < 1 || j > 8 {

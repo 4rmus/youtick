@@ -11,6 +11,10 @@ storage identities and signed message formats during the source migration.
 
 ## V2
 
+The [offline viewer recovery experiment](viewer-recovery.md) tests a separate
+Google proof and CKD path against sandbox card tickets. The active sign-in
+paths below retain their original gates and keys.
+
 ### Private ticket login (opt-in, card-only testnet checkout)
 
 Google or passkey authentication still uses NEAR Auth. The browser binds a fresh
@@ -109,9 +113,10 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
   through the Bridge.
 - Playback tokens live at most 180 seconds and never longer than the device's
   remaining validity.
-- The Bridge operator key is a function-call key limited to
+- The primary Bridge operator key is a function-call key limited to
   `finalize_publication`, `suspend_sales`, `mark_watched` and
-  `release_expired`.
+  `release_expired`. Up to three additional keys on that account can call
+  only `mark_watched`. All use the same operator object and ticket outbox.
 - Card checkout uses Cleeng Sandbox by default for localhost testnet acceptance only. The payment
   operator uses a separate restricted key for `issue_card_ticket` and
   `void_card_ticket` after verified provider events or imported reports.

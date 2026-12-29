@@ -133,9 +133,15 @@ is `true` and the Cleeng sandbox configuration is complete.
   issued (or in-flight) one into `void_pending`. Opened and won chargebacks are recorded only.
 - **Operator.** One Durable Object (`CardOperator`) sends `issue_card_ticket` and
   `void_card_ticket`, both without a deposit: the ticket's storage comes from the Market's reserve
-  headroom (gate E8.0), so `PAYMENT_OPERATOR_PRIVATE_KEY` is a function-call key limited to these
-  two methods for tickets alone, or the four methods below when uploads are enabled. Each transaction hash is stored before sending.
-  A final access-key read provides both the nonce and block hash. The sender requests
+  headroom (gate E8.0). `PAYMENT_OPERATOR_PRIVATE_KEY` accepts one restricted Ed25519 key
+  as before, or a comma-separated list of up to four distinct keys of the same account.
+  Only the first can serve uploads and then needs all four methods below. Additional
+  keys must have positive allowances and exactly the two ticket methods on this Market.
+  Each key needs exclusive use by this operator. The keys never enter D1.
+  Each transaction hash is stored before sending. A final access-key read supplies the
+  block hash and chain nonce. The object reserves a strictly higher nonce per public
+  key in durable storage, including across restarts. A failed order claim can leave a gap.
+  The sender requests
   `INCLUDED_FINAL`, checks the stored hash with `tx` using `NONE`, and confirms access from the
   matching final Market ticket. A timeout, rate limit, missing transaction or intermediate
   response never permits a fresh send. Only fixed outcome codes are logged.
@@ -151,6 +157,13 @@ is `true` and the Cleeng sandbox configuration is complete.
   the fix is NEAR on the Market account, not on the operator. That headroom also holds the
   platform's NEAR upload fees, so a leaked operator key can spend them on tickets (never the
   reserve or the storage stake); the guardian's purchase pause stops it.
+- **Scheduling.** One alarm selects up to ten orders per key, reserves primary capacity for
+  uploads, then processes each key's batch serially in parallel with the others. Pending
+  hashes stay with the order and can be checked by any lane using the same sender account.
+  When a full multi-key batch is issued and confirmed in both Market and D1, the next
+  alarm for remaining work runs after one second. Single-key operation, partial batches,
+  voids and failures retain the 30-second retry interval. Parked orders keep their
+  existing cron and reconciliation rules. No extra keys or live permissions are provisioned.
 - **Ledger.** One ticket sale and at most one confirmed full reversal per order, independent of
   delivery IDs. Original historical rows stay intact. The monthly tool refuses duplicate ticket
   rows and charges without confirmed amounts. Missing historical charges require manual review.

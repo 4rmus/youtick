@@ -1,5 +1,5 @@
 import { BRIDGE_SCHEMA } from './storage-compatibility';
-import { KeyPairSigner, type PublicKey, SignedTransaction, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
+import { type PublicKey, SignedTransaction, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
 import { assertDurableObjectRecordCapacity, DURABLE_OBJECT_MAX_PERSISTENT_RECORDS } from './durable-object-capacity';
 import { inspectTransaction, validOperatorOutboxRecord } from './operator-archive-scan';
 import type { Env } from './env';
@@ -40,6 +40,7 @@ import {
 import {
     isMarketV2,
     operatorOutboxMethods,
+    operatorSigners,
     finalizeMethod,
     suspendMethod,
     marketProfileId,
@@ -178,7 +179,7 @@ export function sameOutbox(left: OutboxRecord, right: OutboxRecord): boolean {
 
 export async function forwardFinalize(env: Env, submission: FinalizePublication): Promise<Response> {
     if (!env.STREAM_CONTROL || !validOperatorConfig(env)) throw new Error('runtime_not_configured');
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const signer = operatorSigners(env)[0];
     const publicKey = (await signer.getPublicKey()).toString();
     const keyEpoch = Number(env.NEAR_OPERATOR_KEY_EPOCH);
     const object = env.STREAM_CONTROL.get(env.STREAM_CONTROL.idFromName(
@@ -198,7 +199,7 @@ export async function forwardFinalize(env: Env, submission: FinalizePublication)
 
 async function forwardSalesSuspension(env: Env, publicationId: string): Promise<Response> {
     if (!env.STREAM_CONTROL || !validOperatorConfig(env)) throw new Error('runtime_not_configured');
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const signer = operatorSigners(env)[0];
     const publicKey = (await signer.getPublicKey()).toString();
     const keyEpoch = Number(env.NEAR_OPERATOR_KEY_EPOCH);
     const object = env.STREAM_CONTROL.get(env.STREAM_CONTROL.idFromName(
@@ -218,7 +219,7 @@ async function forwardSalesSuspension(env: Env, publicationId: string): Promise<
 
 export async function forwardMarkWatched(env: Env, ticketId: string, play: MarkWatchedInput['play']): Promise<Response> {
     if (!env.STREAM_CONTROL || !validOperatorConfig(env)) throw new Error('runtime_not_configured');
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const signer = operatorSigners(env)[0];
     const publicKey = (await signer.getPublicKey()).toString();
     const keyEpoch = Number(env.NEAR_OPERATOR_KEY_EPOCH);
     const object = env.STREAM_CONTROL.get(env.STREAM_CONTROL.idFromName(
@@ -291,7 +292,7 @@ export async function archiveVoidedWatch(state: DurableObjectState, env: Env, ta
         || original.createdAtMs < Date.parse('2026-12-23T18:31:00Z') || original.createdAtMs >= Date.parse('2026-12-23T18:32:00Z')) conflict();
     const ticket_id = original.idempotencyKey.slice(0, 64);
     if (await sha256Hex(canonicalJson({ ticket_id })) !== target) conflict();
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const signer = operatorSigners(env)[0];
     const publicKey = await signer.getPublicKey();
     await verifySignedAction(env, original, publicKey, 'mark_watched', { ticket_id }, MARK_WATCHED_GAS);
     const read = rpcReadBudget();
@@ -360,8 +361,10 @@ export async function processMarkWatchedOutbox(
     state: DurableObjectState,
     env: Env,
     input: MarkWatchedInput,
+    lane: number,
 ): Promise<Response> {
     if (!isMarketV2(env)) throw new Error('operator_unauthorized');
+    if (input.play && Date.now() >= input.play.expiresAtMs) throw new Error('playback_denied');
     const key = `outbox:${input.idempotencyKey}`;
     const existing = await state.storage.get<OperatorRecord>(key);
     if (existing !== undefined && (!validOperatorOutboxRecord(key, existing) || existing.method !== 'mark_watched'
@@ -371,16 +374,20 @@ export async function processMarkWatchedOutbox(
     }
     if (existing && (existing.state === 'PENDING' || existing.state === 'RESERVED')
         && (existing.watchCheck || existing.signedTxBase64 || existing.txHash)) throw new Error('outbox_conflict');
+    if (existing?.state === 'PENDING' && (existing.nonce !== undefined || existing.blockHash !== undefined
+        || existing.watchPublicKey !== undefined)) throw new Error('outbox_conflict');
     if (existing && !existing.watchCheck && ['BROADCAST', 'SIGNED'].includes(existing.state)
         && await inspectTransaction(env, existing) !== 'SUCCESS') throw new Error('near_finalize_pending');
     const read = rpcReadBudget();
-    const settled = async () => {
-        const status = await read(() => finalTicketStatus(env, input.ticketId));
+    const settled = async (dequeue = false) => {
+        // A device removal can finalize while this request waits for its signing key.
+        const check = dequeue && input.play ? { epoch: input.play.epoch, phase: 'dequeue' as const } : undefined;
+        const status = await read(() => finalTicketStatus(env, input.ticketId, check));
         if (status === 'purchased') return false;
         if (!status || !WATCHED.has(status)) throw new Error('playback_denied');
         return true;
     };
-    if (await settled()) {
+    if (await settled(true)) {
         if (existing) await state.storage.delete(key);
         return json({ accepted: true, watched: true, tx_hash: null }, 200);
     }
@@ -393,6 +400,7 @@ export async function processMarkWatchedOutbox(
             { ticket_id: input.ticketId },
             settled,
             read,
+            lane,
         );
         return json({ accepted: true, watched: result.confirmed, tx_hash: result.txHash }, result.status);
     } catch (error) {
@@ -417,7 +425,7 @@ async function releaseIdempotencyKey(ticketIds: string[]): Promise<string> {
 
 async function forwardReleaseExpired(env: Env, ticketIds: string[]): Promise<Response> {
     if (!env.STREAM_CONTROL || !validOperatorConfig(env)) throw new Error('runtime_not_configured');
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    const signer = operatorSigners(env)[0];
     const publicKey = (await signer.getPublicKey()).toString();
     const object = env.STREAM_CONTROL.get(env.STREAM_CONTROL.idFromName(
         operatorObjectName(env.NEAR_NETWORK!, publicKey, Number(env.NEAR_OPERATOR_KEY_EPOCH)),
@@ -680,11 +688,11 @@ async function claimThrottledWatch(
     });
     const error = receipt.error as { cause?: { name?: string } } | undefined;
     if ('result' in receipt || error?.cause?.name !== 'UNKNOWN_TRANSACTION') return false;
-    const access = await read(() => readOperatorAccessKey(env, publicKey.toString()));
+    const access = await read(() => readOperatorAccessKey(env, publicKey.toString(), record.watchPublicKey !== undefined));
     if (access.nonce >= BigInt(record.nonce)) return false;
     // Give the RPC bucket room for the final recheck and the actual dispatch.
     await new Promise(resolve => setTimeout(resolve, 1_100));
-    if (await read(() => finalTicketStatus(env, input.ticketId, play.epoch)) !== 'purchased') return false;
+    if (await read(() => finalTicketStatus(env, input.ticketId, { epoch: play.epoch, phase: 'retry' })) !== 'purchased') return false;
     const key = 'outbox:' + input.idempotencyKey;
     return state.storage.transaction(async txn => {
         const stored = await txn.get<OperatorRecord>(key);
@@ -707,16 +715,24 @@ async function processOperatorOutbox(
     args: JsonObject,
     isConfirmed: () => Promise<boolean>,
     read: ReturnType<typeof rpcReadBudget> = query => query(),
+    lane = 0,
 ): Promise<{ confirmed: boolean; txHash: string | null; status: number }> {
     if (!validOperatorConfig(env)) throw new Error('runtime_not_configured');
-    const signer = KeyPairSigner.fromSecretKey(env.NEAR_OPERATOR_PRIVATE_KEY as `ed25519:${string}`);
+    if (lane !== 0 && method !== 'mark_watched') throw new Error('operator_unauthorized');
+    const signer = operatorSigners(env)[lane];
     const publicKey = await signer.getPublicKey();
+    const watchPublicKey = lane === 0 ? undefined : publicKey.toString();
+    const nonceSlot = watchPublicKey ? `operator:watch-nonce:${watchPublicKey}` : 'operator:last-nonce';
     const key = `outbox:${input.idempotencyKey}`;
     let record = await state.storage.transaction(async (transaction) => {
         const existing = await transaction.get<OperatorRecord>(key);
         if (env.MEDIA_PUBLICATION_RECOVERY_SHA256 && (method !== 'finalize_publication'
             || !existing || !['BROADCAST', 'CONFIRMED'].includes(existing.state))) throw new Error('operator_unauthorized');
         if (existing) {
+            // An old reservation belongs to its original key even if the configured
+            // list was reordered. Never sign or redeliver it on a different lane.
+            if (method === 'mark_watched' && existing.state !== 'PENDING'
+                && existing.watchPublicKey !== watchPublicKey) throw new Error('outbox_conflict');
             if (method === 'finalize_publication' && (!validOperatorOutboxRecord(key, existing)
                 || (['PENDING', 'RESERVED'].includes(existing.state) && (existing.signedTxBase64 || existing.txHash)))) {
                 throw new Error('outbox_conflict');
@@ -729,7 +745,7 @@ async function processOperatorOutbox(
         }
         await assertDurableObjectRecordCapacity(transaction, [
             key,
-            'operator:last-nonce',
+            nonceSlot,
             OPERATOR_ARCHIVE_SCAN_KEY,
         ], 'operator');
         const created: OperatorRecord = {
@@ -795,25 +811,26 @@ async function processOperatorOutbox(
     if (!record.signedTxBase64) {
         if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) throw new Error('operator_unauthorized');
         if (!record.nonce || !record.blockHash) {
-            const accessKey = await read(() => readOperatorAccessKey(env, publicKey.toString()));
+            const accessKey = await read(() => readOperatorAccessKey(env, publicKey.toString(), lane !== 0));
             record = await state.storage.transaction(async (transaction) => {
                 const current = await transaction.get<OperatorRecord>(key);
                 if (!current) throw new Error('near_finalize_pending');
                 if (current.nonce && current.blockHash) return current;
-                const lastNonce = BigInt(await transaction.get<string>('operator:last-nonce') || '0');
+                const lastNonce = BigInt(await transaction.get<string>(nonceSlot) || '0');
                 const nonce = (lastNonce > accessKey.nonce ? lastNonce : accessKey.nonce) + 1n;
                 const reserved = {
                     ...current,
                     state: 'RESERVED' as const,
+                    ...(watchPublicKey ? { watchPublicKey } : {}),
                     nonce: String(nonce),
                     blockHash: accessKey.blockHash,
                 };
                 await assertDurableObjectRecordCapacity(
                     transaction,
-                    ['operator:last-nonce'],
+                    [nonceSlot],
                     'operator',
                 );
-                await transaction.put('operator:last-nonce', String(nonce));
+                await transaction.put(nonceSlot, String(nonce));
                 await transaction.put(key, reserved);
                 return reserved;
             });
@@ -895,6 +912,7 @@ async function processOperatorOutbox(
 async function readOperatorAccessKey(
     env: Env,
     publicKey: string,
+    watchOnly = false,
 ): Promise<{ nonce: bigint; blockHash: string }> {
     const payload = await nearRpc(env, {
         request_type: 'view_access_key',
@@ -906,13 +924,14 @@ async function readOperatorAccessKey(
     const permission = requireObject(result.permission, 'runtime_not_configured');
     const functionCall = requireObject(permission.FunctionCall, 'runtime_not_configured');
     const methodNames = functionCall.method_names;
+    const allowed = watchOnly ? new Set<OutboxMethod>(['mark_watched']) : operatorOutboxMethods(env);
     if (functionCall.receiver_id !== env.MARKET_CONTRACT_ID
         || typeof functionCall.allowance !== 'string'
         || !/^[1-9][0-9]*$/.test(functionCall.allowance)
         || !Array.isArray(methodNames)
-        || methodNames.length !== operatorOutboxMethods(env).size
-        || methodNames.some((method) => typeof method !== 'string' || !operatorOutboxMethods(env).has(method as OutboxMethod))
-        || Array.from(operatorOutboxMethods(env)).some((method) => !methodNames.includes(method))
+        || methodNames.length !== allowed.size
+        || methodNames.some((method) => typeof method !== 'string' || !allowed.has(method as OutboxMethod))
+        || Array.from(allowed).some((method) => !methodNames.includes(method))
         || typeof result.nonce !== 'number'
         || !Number.isSafeInteger(result.nonce) || result.nonce < 0
         || typeof result.block_hash !== 'string' || baseDecode(result.block_hash).length !== 32) {
@@ -939,6 +958,7 @@ function normalizeOperatorRecord(record: OperatorRecord, method: OutboxMethod): 
         payloadSha256: record.payloadSha256,
         createdAtMs: record.createdAtMs,
         ...(record.nonce === undefined ? {} : { nonce: record.nonce }),
+        ...(record.watchPublicKey === undefined ? {} : { watchPublicKey: record.watchPublicKey }),
         ...(record.blockHash === undefined ? {} : { blockHash: record.blockHash }),
         ...(record.signedTxBase64 === undefined ? {} : { signedTxBase64: record.signedTxBase64 }),
         ...(record.watchCheck === undefined ? {} : { watchCheck: record.watchCheck }),

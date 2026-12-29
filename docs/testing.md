@@ -43,7 +43,7 @@ body delivery as well as headers. The proxy retains its existing 6,000ms budget.
 The proxy also fails over on temporary JSON-RPC errors returned with HTTP 200.
 The deadline applies per read. Sign-in and ticket scans may repeat a failed
 read once. A rate-limited scan waits for the 60-second read window, resumes
-at the same key and never continues a purchase from an earlier click.
+at the same recovery window and never continues a purchase from an earlier click.
 The browser journeys test both payment methods with a simulated clock.
 Transaction submissions are unchanged.
 
@@ -177,6 +177,185 @@ the passkey itself is created, and the second attempt signs in; and a fresh pass
 needs USDC from the Circle faucet (https://faucet.circle.com, NEAR Testnet) when no invite
 code is at hand.
 
+## V2 local load test
+
+Use Node 24 and the installed lockfile dependencies in `apps/web`, `workers/relayer`,
+`workers/payment-service` and `workers/stream-bridge`. From the repository root:
+
+```bash
+# Small rehearsal
+V2_LOAD_USERS=32 npm --prefix workers/stream-bridge run load:local
+# Full run (10,000 viewers by default). Preserve failures when filtering the JSON lines.
+set -o pipefail
+npm --prefix workers/stream-bridge run load:local | grep '^{"'
+```
+
+This opt-in suite lives in `workers/stream-bridge/load/` outside the ordinary Worker
+test glob. It accepts 1–10,000 viewers. There is no target URL or live mode.
+Vitest disables env file loading. The suite uses synthetic keys and fixtures,
+in-memory Durable Object doubles and SQLite with the payment migrations. It replaces
+global fetch and injects local identity, Cleeng, RPC and Stream responses. It needs
+no accounts, wallets, provider services or video assets beyond the checked-in fixtures.
+
+The workload is **one simultaneous burst per stage**, with the same viewers and one
+publication. It waits for each stage to finish before starting the next. Each JSON
+line is an aggregate. Check the exit status before using the results.
+
+- **Login.** A synthetic RSA issuer exercises the relayer's verifier and private
+  testnet card login. A successful burst must make exactly one JWKS read on a
+  cold verifier. A replay must fail without another key read. The suite also
+  checks the device session. A separate internal CKD quota probe starts with unused counters
+  and the daily limit from the relayer template. Expected quota refusals do not
+  affect the private cohort. This probe skips external identity and MPC processing.
+- **Checkout.** Run the browser's actual key derivation and empty-library lookups on
+  open and recheck. Create one card order per viewer, sign device bindings, apply
+  authenticated synthetic sales and replay the parsed deliveries. Check the sales
+  ledger, re-read each order once and scan the populated library after issuance.
+  `ticketReads` counts simulated final RPC calls and `candidateIds` counts the
+  individual lookups inside them. The three scans of one gate with the sole
+  purchase at index zero use 1 + 1 + 2 calls for 20 + 20 + 21 IDs. The suite
+  fails above six calls per viewer across those scans. This budget excludes
+  operator, payment and playback checks. Never count an absent response as a miss.
+- **Ticket delivery.** All payments start together with fresh signatures. The actual
+  card operator alarm controls virtual time through 480 seconds. No additional wakes,
+  cron or buyer re-signing. Mocked sends become visible immediately. A SQLite
+  savepoint restores the same paid cohort for each trial. Compare one key, four
+  keys with the test forcing the old 30-second interval, and four keys with the
+  actual scheduler. `expiredRowsVisited` covers only rows the operator examined.
+  These virtual times exclude execution and network time. The separate
+  `issue-no-idle` passes measure wall-clock batch completion at one and four keys
+  with identical 2 ms mock sends and a fixed signature clock. They exclude alarm
+  delays. The final four-key run without added latency supplies tickets to playback.
+  The load fixture replaces the signer. The payment RPC tests separately exercise
+  real local transaction encoding, permission checks and durable nonce reservations.
+- **Playback.** Replay the same purchased tickets in independent Bridge fixtures
+  with one and four signing keys. Each gets a control with no added delay and a
+  second trial with a 2 ms timer on every simulated `send_tx`. The `watch-control-W-D`
+  stages identify the key count W and added delay D in milliseconds. The four-key
+  run without added delay keeps the original `first-play` label for comparison.
+  Check independent nonce sequences, one send per ticket, peak sends and per-key
+  counts. The operator duration includes both queueing and work. The full request
+  time also includes device signing, Bridge authorization and Stream token creation.
+  On the final four-key run, verify signed
+  HLS manifests, retrieve a synthetic first segment, sample one active ticket read,
+  then advance time by 120 seconds for a synchronized renewal. The variant fixture
+  uses 32 file-read lanes. Check that renewals add no watches and a voided ticket
+  cannot obtain fresh access. This does not decode video or measure CDN bandwidth.
+
+Times are local wall-clock milliseconds from each burst's common start, including
+event-loop backlog. Percentiles use nearest ranks. `perSecond` is completed successes
+divided by elapsed seconds. Playback also reports individual calls over 30 seconds
+without aborting them, and checks remaining validity at renewal. Treat these as
+single-process measurements. Browser CPU work would normally be distributed.
+External latency, chain capacity, production limits, shared IPs, real Google consent,
+bank checkout, USDC and continual playback are outside this LOCAL_TEST. For comparisons,
+keep the same Node version, host, viewer count and stage definitions.
+
+### Mixed playback and recovery
+
+This separate opt-in test uses Node 24, the installed dependencies above and
+the [pinned local recovery lab](#offline-google-recovery). Run it on an idle
+machine. It creates and verifies a real proof for every recovering viewer.
+A full direct run requires 1,600 proofs plus two for warmup and may take several hours.
+Use `V2_LOAD_USERS=100` for a rehearsal. Sizes must be multiples of 100,
+up to the default 10,000. Run on a host that can stay awake for the full
+trial. The default load command never runs this suite.
+
+```bash
+cd workers/stream-bridge
+env -i PATH="$PATH" NO_COLOR=1 RAYON_NUM_THREADS=1 \
+  YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab \
+  ./node_modules/.bin/vitest run --config load/mixed.config.mjs
+```
+
+To rerun a single interrupted ratio, add `V2_LOAD_RECOVERY_PERCENT=10`
+(or `1` or `5`) to the environment after `env -i`. This starts a new warmup,
+baseline, matched controls and full mixed trial. Never splice partial
+queues, retain sessions across runs or relax clock checks after sleep.
+
+To exercise the [shared proof service](architecture/viewer-recovery.md#shared-proof-service-disabled),
+add `V2_LOAD_RECOVERY_QUEUE=local V2_LOAD_USERS=100` after `env -i`.
+This runs the [multi-user salt service](architecture/viewer-recovery.md#multi-user-viewer-salt-disabled),
+its encrypted archive, the proof Worker and SQLite Durable Objects in workerd.
+Each synthetic account enrolls before the burst and recovers with a new
+recipient during it. The 100-viewer run requires 16 enrollment proofs and
+16 recovery proofs across the three ratios plus four warmup proofs. The
+10,000-viewer version needs 3,204 proofs in all. Enrollment is outside
+the timed burst. In shared mode a missing salt service fails the run.
+The driver closes each enrollment VM after verification. It rebuilds the
+disposable VM's first-use state from the verified public statement and
+original observation time on admission. The fresh recovery proof uses
+the current time. This local reconstruction issues no MPC request. Its
+cost is included in `admittedToPlay`.
+The local port uses the same proof handler with prestarted lab processes.
+Only two recovery consumers submit work, so one slot serves this check.
+This mode tests interoperability and proof verification. It does not test
+Container startup, image sizing or cloud throughput. With the variable
+unset the original two-prover comparison runs directly. Neither mode
+contacts Cloudflare. For quick queue, private port and runtime checks run
+`npm --prefix workers/relayer test -- --run src/recovery` from the repository root.
+The salt tests use isolated, temporary keys. They exercise concurrent
+enrollment, 100 accounts recovering in reverse order, a workerd restart,
+replay and operation substitution, mismatched proof outputs and a wrong
+wrapping key. Storage fault tests cover a partial write, lost copies,
+swapped accounts, conflicting authenticated records and tampering.
+Run `node workers/relayer/recovery/burst.mjs` for 1,000 concurrent jobs with
+synthetic proof responses. It requires 1,000 distinct completions, a peak
+of 50 active slots and zero remaining calls. It measures dispatch only.
+
+All viewers already have a purchased card ticket for the same publication.
+Fixtures and proof setup are outside the timed bursts. First run a 0% control.
+For 1%, 5% and 10%, time the ready viewers alone immediately before and after
+the mixed burst. Each control uses the same ready devices and ticket IDs as
+its mixed burst. Each burst starts with fresh in-memory Market state, a fresh
+Bridge operator and the same four test signers. No artificial RPC delay is
+added. A successful test requires every ticket to be watched, exactly one
+watch transaction per ticket and an authorized signed HLS manifest per viewer.
+
+- `direct` and `recovered` measure from one common start to a verified master
+  playlist. Inspect both, since the combined p95 may exclude the slower group.
+  `within30s` and `within5min` are counts, not deadlines.
+- Two consumers take recovery intents in order. `queue` ends at admission,
+  before a required signed denial for the new device. `admittedToPlay`
+  includes that check, authentication, proving, verification, device linking
+  and playback. `proof` times the prover request, including independent
+  authentication, salt retrieval and scheduling in shared mode. `firstProofStartMs`
+  and `proofsStartedBeforeLastDirect` show overlap with direct playback.
+- The synthetic issuer, separate lab VM per identity, in-process MPC fixture
+  and precomputed public ticket owners are local. After admission the test
+  uses fresh consent, a signed Google-shaped identity, the independent receipt,
+  Web recovery adapter and Relayer device checks. Market reads and writes are
+  simulated, including the device list and watch transaction effects. The
+  [Sandbox cohort](#offline-viewer-cohort) exercises actual Market WASM.
+- Require checked `baseline`, `before`, `mixed` and `after` results. A
+  `complete` record follows all assertions for a ratio. If the process fails
+  later, discard the unfinished ratio and require a successful rerun for it.
+  Intermediate `ready` and `progress` records do not establish success.
+  The load generator and both provers share one host.
+  Times include local CPU contention. The test excludes checkout, live
+  services, chain finality, production quotas, renewals and video transfer.
+
+#### Local reference run (2026-12-28)
+
+Two local provers shared the load generator's host. Each row covers 10,000
+viewers. Times are in seconds, measured to a verified synthetic HLS playlist.
+Queue and post-admission percentiles are independent and do not add up to
+the end-to-end percentile.
+
+| Recovering | Ready p95 | Queue p95 | After admission p95 | Recovery p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 12.35 | 391.25 | 12.33 | 401.35 |
+| 500 | 15.43 | 2191.33 | 12.22 | 2199.63 |
+| 1,000 | 14.08 | 3676.99 | 9.48 | 3684.27 |
+
+The 1% and 5% records include both matched controls and the checked mixed
+burst, but predate the per-ratio completion marker. Treat them as historical
+observations. The 10% row comes from a separate complete retry after host
+sleep interrupted testing. Each mixed burst recorded 10,000 watch sends,
+one proof and one pre-link denial per recovery. These figures describe
+local queuing pressure. A cloud measurement ending at proof generation
+does not measure the time to first playback.
+
 ## Stream Bridge
 
 ```bash
@@ -261,6 +440,13 @@ tested with generated keys). They are LOCAL_TEST only: no NEAR Auth, MPC, `ckd-g
 provider was called. Device tests replay the `add_device` and `revoke_device` vectors
 against a chain model. Real gas usage and the deployed Market are not exercised.
 
+`jwt.test.ts` checks that concurrent requests share public keys across a refresh
+while verifying each token separately. It covers different issuers, mixed audiences,
+expiry, key rotation, throttling and outage recovery. `jwt-runtime.test.mjs` runs the
+verifier in local workerd using the relayer's compatibility settings. It disconnects
+the first client during the key read and checks that other clients can finish their
+own requests. Outbound requests are intercepted locally.
+
 ## Payment service
 
 ```bash
@@ -344,6 +530,101 @@ cargo +1.97.1 near build non-reproducible-wasm --locked
 `protocol/youtick-market-v2/golden-vectors.json`. `sandbox` also asserts that the WASM no longer
 exports the V1 method names (`finalize_livepeer_publication`, `suspend_livepeer_sales`,
 `takedown_livepeer_publication`).
+
+### Offline Google recovery
+
+The optional test uses the same local Market sandbox and locked toolchain as
+above, Node 24, the installed Web, Relayer and Bridge dependencies, Chromium
+and a trusted local build of the
+[lab revision](https://github.com/4rmus/yt-bls-testnet-lab/tree/84c290af8734a32eb650bcc00838832c0d89b356).
+The lab must have its locked dependencies and matching `out/prover`,
+`out/meter` and `out/bls.wasm`. No hosted workflow or external account is involved.
+The ordinary Web unit suite covers the adapter without these extra fixtures.
+
+```bash
+cd contracts/market-v2
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab \
+  cargo +1.97.1 test --offline --locked --test sandbox \
+  viewer_recovery::google_card_recovery -- --ignored --exact --nocapture
+```
+
+The Rust test starts the private browser driver. Do not invoke the driver
+directly or capture its pipes. Expect two local proofs, a verified browser
+change, playback after the first watch, and denial after a void. The first
+proof timing includes setup. The test uses separate, temporary browser
+contexts and a synthetic issuer. See [trust boundaries](architecture/viewer-recovery.md).
+
+### New viewer tickets and automatic issuer rotation
+
+The new route is restricted to testnet and defaults to off. Run from the
+repository root with the same pinned lab, Node 24 and existing packages,
+Rust 1.97.1 with the WASM target, and Go 1.27.5 with the lab modules already
+cached. The prover builder uses the exact lab Git tree, applies the viewer
+overlay in a fresh directory, and checks the pinned module graph offline.
+
+```bash
+npm --prefix apps/web test -- --run __tests__/unit/viewer-client.test.ts __tests__/unit/viewer-recovery.test.ts __tests__/unit/v2-card-checkout.test.ts
+npm --prefix workers/relayer run check
+npm --prefix workers/relayer test -- --run src/recovery
+node apps/web/scripts/viewer-recovery/portal-test.mjs
+node workers/relayer/recovery/burst.mjs
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab bash contracts/viewer-gate/verify-local.sh
+```
+
+The browser check uses two intercepted HTTPS origins with disposable
+contexts, synthetic card service, Market, relayer and encrypted MPC
+responses. The VM check uses the real patched circuit and shared queue,
+two synthetic issuers and a simulated MPC response. One unused proof is
+deliberately rejected after retirement. The 1,000-job burst checks only
+distribution with synthetic proof responses. No test contacts a live issuer,
+submits a transaction or verifies production playback.
+
+Build the static independent site with
+`node apps/web/scripts/viewer-portal/build.mjs /path/to/new-directory`.
+Serve viewer.html at /viewer and google/callback.html at /google/callback
+on the pinned independent origin. Preserve the security headers.
+Build the Linux producer with
+`YOUTICK_RECOVERY_LAB=/path/to/lab bash contracts/viewer-gate/build-prover.sh /path/to/new-directory linux-amd64`.
+The [image recipe](https://github.com/4rmus/youtick/blob/main/workers/relayer/recovery/Dockerfile) expects a clean
+context containing only prover, approved public parameters.bin, container.mjs
+and server.mjs. Supply a digest-pinned Node 24 runtime and both reviewed
+hashes. Never publish temporary rehearsal material. See the
+[authority and rollover requirements](architecture/viewer-recovery.md#automatic-google-signing-key-updates).
+
+### Offline viewer cohort
+
+With the same prerequisites, run the ignored cohort test separately on an
+idle host. Allow time for the public parameter setup and 200 real proofs.
+Set `YOUTICK_RECOVERY_USERS=4` for a short interop check with two provers.
+The default 100 is the only size that compares one and two active provers.
+
+```bash
+cd contracts/market-v2
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab \
+  cargo +1.97.1 test --offline --locked --test sandbox \
+  viewer_recovery::google_viewer_cohort -- --ignored --exact --nocapture
+```
+
+Use only aggregate `COHORT` records from stderr and require a successful
+Rust test exit. Never save the private protocol between the processes.
+
+- `setup` measures one fresh setup and parallel restoration of the same
+  parameters. Both happen before any enrollment timing.
+- `enroll` alternates five groups of ten at each width. `elapsedMs` spans
+  browser creation through signed orders and profile destruction, excluding
+  Market submission. Compare throughput by dividing the total count at
+  each width by the sum of its elapsed seconds. `issued` includes Sandbox
+  confirmation and reports the faster width selected for recovery.
+- `recovered` measures browser creation through Relayer checks. `batchMs`
+  additionally includes linking, playback tests, voids and cleanup. In both
+  phases `proofMs` measures a single prover request, `peak` counts overlapping
+  requests and `proofSpanMs` spans first submission to last response in a
+  group, including gaps. Percentiles use nearest rank in milliseconds.
+- `complete` includes recovery queue wait and time to first authorized
+  manifest, both from a common start for all intents. Earlier groups'
+  negative checks and cleanup also delay admission. Expect 200 proofs and
+  9,900 off-diagonal playback decisions for 100 users. See the
+  [cohort limits](architecture/viewer-recovery.md#offline-cohort).
 
 ## ckd-gate
 

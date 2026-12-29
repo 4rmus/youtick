@@ -53,6 +53,16 @@ nothing is signed unless `RELAYER_MUTATIONS_ENABLED=true`.
   - The storage deposit is capped (`MAX_STORAGE_DEPOSIT_YOCTO`).
   - Invite amounts come from a fixed list.
 - **Identity.** Records use `sha256("youtick-relayer-identity|iss|sub")`, never the raw subject.
+  - A verifier for one issuer and client shares a single in-flight JWKS read and import
+    within a Worker isolate. This covers cold starts, expiry and key rotation. Only
+    imported public keys are shared. Every request verifies its own signature, claims
+    and operation binding. The cache lasts ten minutes. An unknown key ID can trigger a
+    refresh once the cached set is at least one minute old. A failed read clears the
+    pending operation and never grants access with expired keys.
+  - The initiating request keeps the key refresh alive with `waitUntil`. The relayer,
+    payment reviewer and creator report use `handle_cross_request_promise_resolution`
+    so each continuation runs in the right request context. These Workers have separate
+    caches. A new isolate or a different issuer/client can require another read.
   - After token verification, a ready account can be looked up by its identity hash.
     The browser checks the returned ID against its independent derivation before requesting
     CKD or redeeming an invite. New and incomplete registrations still verify the provider.

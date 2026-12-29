@@ -3,8 +3,12 @@
 // account, so the viewer approves nothing and pays nothing. Every device record lasts 30 days from
 // its link or renewal (Market V2), so a listed device is renewed on Watch in its last seven days.
 // A link counts only once `get_ticket` lists the device; the relayer's answer is never proof.
+import type { ViewerEntry } from './viewer-portal';
+import { PublicKey, baseDecode } from 'near-api-js';
+import { base64Decode } from '../crypto/codec';
+import { ticketIdFromPublicKey } from '../ticket-keys/keys';
 import type { TicketKey } from '../ticket-keys/keys';
-import { buildAddDeviceArgs, buildRevokeDeviceArgs, signatureExpiry } from '../ticket-keys/messages';
+import { buildAddDeviceArgs, buildRevokeDeviceArgs, signatureExpiry, ticketMessage } from '../ticket-keys/messages';
 import type { V2Config } from './config';
 import type { DeviceKey } from './device-key';
 import { playableStatus, readTicket, type MarketTicket, type OwnedTicket, type ViewContract } from './tickets';
@@ -159,7 +163,8 @@ export async function revokeDevice(input: {
  * A full ticket must be managed across the library before a new device can be linked.
  */
 export async function linkDevice(input: {
-    config: V2Config; deviceSession: string; ticketKey: TicketKey; device: DeviceKey; deps: DeviceLinkDeps; renewOnly?: boolean; signal?: AbortSignal;
+    config: V2Config; deviceSession: string; ticketKey: TicketKey | ViewerEntry; device: DeviceKey;
+    deps: DeviceLinkDeps; renewOnly?: boolean; signal?: AbortSignal;
 }): Promise<MarketTicket> {
     const { config, ticketKey, device, deps } = input;
     const fetcher = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
@@ -170,7 +175,14 @@ export async function linkDevice(input: {
         const ticket = await readTicket(deps.view, config.marketContractId, ticketKey.ticketId);
         input.signal?.throwIfAborted();
         if (!ticket) throw new DeviceLinkError('ticket_not_found');
-        if (ticket.ticket_public_key !== ticketKey.publicKey || !playableStatus(ticket.status)) throw new DeviceLinkError('ticket_not_playable');
+        if (!playableStatus(ticket.status)) throw new DeviceLinkError('ticket_not_playable');
+        if ('link' in ticketKey) {
+            if (config.auth.network !== 'testnet' || !input.deviceSession || ticket.rail !== 'card'
+                || ticket.publication_id !== ticketKey.publicationId || !ticket.ticket_public_key.startsWith('ed25519:')
+                || ticketIdFromPublicKey(baseDecode(ticket.ticket_public_key.slice(8))) !== ticketKey.ticketId) {
+                throw new DeviceLinkError('ticket_not_playable');
+            }
+        } else if (ticket.ticket_public_key !== ticketKey.publicKey) throw new DeviceLinkError('ticket_not_playable');
         return ticket;
     };
 
@@ -181,13 +193,30 @@ export async function linkDevice(input: {
         if (input.renewOnly) throw new DeviceLinkError('device_removed');
         if (plan.full) throw new DeviceLinkError('eviction_not_confirmed');
     }
-    const args = buildAddDeviceArgs({
+    if ('link' in ticketKey && plan.kind !== 'link') return current;
+    const args = 'link' in ticketKey ? await ticketKey.link() : buildAddDeviceArgs({
         binding: { network: config.auth.network, contractId: config.marketContractId },
         ticket: ticketKey,
         device: { sessionPublicKey: device.sessionPublicKey, certificateSha256: device.certificateSha256 },
         deviceEpoch: String(current.device_epoch),
         expiresAtMs: signatureExpiry(now()),
     });
+    if ('link' in ticketKey) {
+        const expires = Number(args.expires_at_ms);
+        const latest = await read();
+        if (Object.keys(args).sort().join() !== 'certificate_sha256,device_epoch,expires_at_ms,session_public_key,signature,ticket_id'
+            || args.ticket_id !== current.ticket_id || args.certificate_sha256 !== device.certificateSha256
+            || args.session_public_key !== device.sessionPublicKey || args.device_epoch !== String(latest.device_epoch)
+            || current.device_epoch !== latest.device_epoch || !Number.isSafeInteger(expires)
+            || expires <= now() || expires > now() + 300_000) throw new DeviceLinkError('device_epoch_stale');
+        const message = ticketMessage({ network: 'testnet', contractId: config.marketContractId },
+            'add_device', args.ticket_id, args.expires_at_ms, { session_public_key: args.session_public_key,
+                certificate_sha256: args.certificate_sha256, device_epoch: args.device_epoch });
+        if (!PublicKey.from(latest.ticket_public_key).verify(new TextEncoder().encode(message), base64Decode(args.signature))) {
+            throw new DeviceLinkError('device_link_failed');
+        }
+    }
+    input.signal?.throwIfAborted();
     const relayed = await relayDevice(config.relayerUrl, '/v1/devices', { ...args, device_session: input.deviceSession }, fetcher, sleep, input.signal);
     if (relayed.status !== 200) {
         const code = errorCode(relayed.value, 'device_link_failed');

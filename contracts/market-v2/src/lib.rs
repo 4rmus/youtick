@@ -27,6 +27,7 @@ const MAX_TICKET_DEVICES: usize = 3;
 const ESCROW_RELEASE_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 // One ticket_released log is up to ~450 bytes; NEAR caps a call's logs at 16,384 bytes.
 const MAX_RELEASE_BATCH: usize = 25;
+const MAX_TICKET_READ_BATCH: usize = 20;
 // Ticket callbacks restore liabilities on failure; keep headroom above the withdraw callbacks.
 const TICKET_CALLBACK_GAS: Gas = Gas::from_tgas(15);
 const MIN_UPLOAD_FEE_USDC: u128 = 5_000_000;
@@ -2199,6 +2200,21 @@ impl Contract {
 
     pub fn get_ticket(&self, ticket_id: String) -> Option<Ticket> {
         self.tickets.get(&ticket_id)
+    }
+
+    /// One recovery window at one block. Preserve positions, including misses.
+    pub fn get_tickets(&self, ticket_ids: Vec<String>) -> Vec<Option<Ticket>> {
+        require!(
+            (1..=MAX_TICKET_READ_BATCH).contains(&ticket_ids.len()),
+            "Expected 1 to 20 ticket IDs"
+        );
+        for id in &ticket_ids {
+            assert_sha256("ticket_id", id);
+        }
+        ticket_ids
+            .into_iter()
+            .map(|id| self.get_ticket(id))
+            .collect()
     }
 
     pub fn get_escrow_balance(&self) -> U128 {

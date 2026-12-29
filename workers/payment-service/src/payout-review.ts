@@ -7,10 +7,10 @@ import { cardError, type CardContext } from './card-routes';
 import { ACCOUNT_ID, type Env } from './env';
 
 export type ReviewerVerifier = (token: unknown) => Promise<Pick<VerifiedIdentity, 'sub' | 'nonce'>>;
-let verifier: { clientId: string; verify: ReviewerVerifier } | undefined;
+let verifier: { clientId: string; verify: ReturnType<typeof createJwtVerifier> } | undefined;
 
 export async function payoutReview(request: Request, body: Record<string, unknown>, env: Env, context: CardContext,
-    cors: Record<string, string>, verify?: ReviewerVerifier) {
+    cors: Record<string, string>, verify?: ReviewerVerifier, execution?: ExecutionContext) {
     const { db, config, nowMs, provider, view } = context;
     const reviewer = env.CARD_PAYOUT_REVIEWER_ID;
     const clientId = env.NEAR_AUTH_CLIENT_ID;
@@ -25,7 +25,7 @@ export async function payoutReview(request: Request, body: Record<string, unknow
         || typeof historyPage !== 'number' || !Number.isSafeInteger(historyPage) || historyPage < 0 || historyPage > 1000000) return denied(401);
     try {
         if (verifier?.clientId !== clientId) verifier = { clientId, verify: createJwtVerifier({ issuer: auth.issuer, clientId }) };
-        const identity = await (verify ?? verifier.verify)(id_token);
+        const identity = await (verify ? verify(id_token) : verifier.verify(id_token, { context: execution }));
         const expected = await payoutNonce(new URL(request.url).origin, config.marketContractId, request.headers.get('origin')!,
             issued, salt, after, historyPage, action as PayoutAction);
         if (identity.nonce !== expected) return denied(401);

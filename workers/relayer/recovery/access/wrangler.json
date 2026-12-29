@@ -1,0 +1,12 @@
+{
+    "$schema": "../../node_modules/wrangler/config-schema.json",
+    "name": "youtick-viewer-access",
+    "main": "../../src/recovery/access.ts",
+    "compatibility_date": "2026-12-01",
+    "compatibility_flags": ["nodejs_compat"],
+    "workers_dev": false,
+    "preview_urls": false,
+    "observability": { "enabled": false },
+    "vars": { "ACCESS_MODE": "off" },
+    "services": [{ "binding": "SALT", "service": "youtick-viewer-salt" }]
+}

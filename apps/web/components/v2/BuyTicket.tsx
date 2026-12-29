@@ -21,6 +21,8 @@ import { readAccessKey } from '@/lib/v2/near-reads';
 import { buyTicket, CheckoutError } from '@/lib/v2/purchase';
 import { checkoutTickets, ticketScanView } from '@/lib/v2/tickets';
 import type { Screening } from '@/lib/v2/screening-guide';
+import { DEVICE_LINK_ENABLED } from '@/lib/v2/devices';
+import { reviewedViewer, rememberViewerCard } from '@/lib/v2/viewer-portal';
 import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
 import { INSTANT_ACCESS_CONSENT_VERSION, INSTANT_ACCESS_CONSENT_VERSION_TR } from './instant-access-consent';
@@ -301,7 +303,9 @@ function Checkout({ publicationId, track }: {
     const enough = remainder !== null && remainder >= 0n;
 
     /** Keep ticket indices reserved until we know no order was created. */
-    async function reserveIndex(popup?: Window): Promise<number> {
+    const viewer = reviewedViewer(config.auth.network, config.marketContractId);
+    const viewerBlocked = viewer && (!DEVICE_LINK_ENABLED || !session.deviceSession);
+    async function checkOwnership(popup?: Window) {
         if (!signedIn) throw new Error('checkout_failed');
         // Recheck before either payment rail in case a ticket appeared since opening the page.
         const check = { popup };
@@ -311,6 +315,11 @@ function Checkout({ publicationId, track }: {
         if (check !== purchaseCheck.current) throw new CheckoutError('ticket_check_interrupted');
         purchaseCheck.current = null;
         if (popup?.closed) throw new CheckoutError('near_auth_login_cancelled');
+        return scan;
+    }
+
+    async function reserveIndex(popup?: Window): Promise<number> {
+        const scan = await checkOwnership(popup);
         let index = scan.nextIndex;
         while (reserved.current.has(index)) index += 1;
         // A card order may skip a few keys an unpaid order holds; keep them out of later purchases.
@@ -419,14 +428,21 @@ function Checkout({ publicationId, track }: {
         </>}
         {busy && readLimited && <p role="status">{limitNotice}</p>}
         {byCard && CARD_RAIL && cardPrice ? <CardCheckout config={config} tr={turkish} paymentServiceUrl={config.paymentServiceUrl!}
-            rail={CARD_RAIL} ckdKey={session.ckdKey} device={device} publicationId={item.publication_id}
-            priceLabel={cardPrice} consentVersion={consented && !waitingToRetry ? consentVersion : null} reserveIndex={reserveIndex}
+            rail={CARD_RAIL} {...(viewer ? { viewer: viewer.checkout, checkOwnership: () => checkOwnership() }
+                : { ckdKey: session.ckdKey, reserveIndex })} device={device} publicationId={item.publication_id}
+            priceLabel={cardPrice} consentVersion={consented && !waitingToRetry && !viewerBlocked ? consentVersion : null}
             deps={{ view, releaseUnusedIndex: index => reserved.current.delete(index) }}
             onBusyChange={setCardBusy}
             onStep={(step) => { setState('idle'); track(step, undefined, 'card'); }}
-            onDone={() => { track('ticket_confirmed', undefined, 'card'); setPaidBy('card'); setState('done'); }}
+            onDone={id => {
+                if (viewer) rememberViewerCard(session, id);
+                track('ticket_confirmed', undefined, 'card');
+                setPaidBy('card');
+                setState('done');
+            }}
             onFailure={code => failed(code, 'card')} />
             : enough ? <AccountSetup purpose="usdc" tr={turkish}>{usdcButton}</AccountSetup> : usdcButton}
+        {byCard && viewerBlocked && <p role="alert">{turkish ? 'Kartla devam etmek için yeniden giriş yap.' : 'Sign in again to continue with card payment.'}</p>}
         {byCard && waitingToRetry && <p className="text-sm text-red-300" role="alert">{message.card_check_unavailable}</p>}
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
             : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}

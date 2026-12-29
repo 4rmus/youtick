@@ -1,0 +1,19 @@
+{
+    "$schema": "../../node_modules/wrangler/config-schema.json",
+    "name": "youtick-viewer-salt",
+    "main": "../../src/recovery/salt.ts",
+    "compatibility_date": "2026-12-01",
+    "workers_dev": false,
+    "preview_urls": false,
+    "observability": { "enabled": false },
+    "vars": { "SALT_MODE": "off" },
+    "durable_objects": {
+        "bindings": [{ "name": "ACCOUNTS", "class_name": "ViewerSalt" }]
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ViewerSalt"] }],
+    "services": [
+        { "binding": "ARCHIVE", "service": "youtick-viewer-salt-backup" },
+        { "binding": "MPC", "service": "youtick-viewer-mpc" },
+        { "binding": "PROVER", "service": "youtick-viewer-recovery" }
+    ]
+}

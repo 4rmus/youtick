@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
     ACCEPTANCE_ORIGIN, CLEENG_SANDBOX_PUBLISHER_ID, COMPONENTS, MEDIA_ACCOUNT, PAYMENT_OPERATOR, READ_MODEL_D1_NAME, READ_MODEL_START_BLOCK_HEIGHT,
-    base58Decode, base58Encode, componentHost, deployRelease, mediaAccount, nearPublicKey, paymentsD1Id, readModelD1Id, releaseSecrets,
+    base58Decode, base58Encode, componentHost, deployRelease, mediaAccount, nearPublicKey, paymentsD1Id, preflight, readModelD1Id, releaseSecrets,
     releaseVars, sanitizeWranglerConfig, smoke, setMediaAccountOverride, uploadProfileHashAllowlist, validateRpcUrl, workersDevHost, wranglerArgs,
 } from './v2-testnet-release.mjs';
 
@@ -395,8 +395,8 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
     assert.ok(args.includes('CARD_PATH_ENABLED:true'));
     assert.ok(!args.some((arg) => /whsec_|cleeng-publisher-token|PRIVATE_KEY:/.test(arg)));
     // Card secrets are required only with the card path, and checked.
-    assert.equal(releaseSecrets(env()).cardOperatorPublicKey, null);
-    assert.equal(releaseSecrets(env(CARD_SECRETS), 'sandbox').cardOperatorPublicKey, cardKey.public);
+    assert.deepEqual(releaseSecrets(env()).cardOperatorPublicKeys, []);
+    assert.deepEqual(releaseSecrets(env(CARD_SECRETS), 'sandbox').cardOperatorPublicKeys, [cardKey.public]);
     assert.throws(() => releaseSecrets(env(), 'sandbox'), /near_secret_key_invalid/);
     for (const [key, value, error] of [
         ['CARD_REFERENCE_SECRET', 'F'.repeat(64), /card_reference_secret_invalid/],
@@ -452,6 +452,30 @@ test('card reporting and reviewer access are optional, isolated and cleared when
         assert.throws(() => releaseSecrets({ ...input, CARD_EARNINGS_TOKEN: token }, 'sandbox'), /card_earnings_token_invalid/);
     }
     assert.throws(() => releaseSecrets({ ...input, CARD_PAYOUT_REVIEWER_ID: 'other' }, 'sandbox'), /card_reviewer_invalid/);
+});
+
+test('parallel card keys must be distinct, bounded and restricted to tickets on the same Market', async () => {
+    const extra = nearKeyPair();
+    const secrets = (...keys) => releaseSecrets(env({ ...CARD_SECRETS,
+        PAYMENT_OPERATOR_PRIVATE_KEY: [cardKey, ...keys].map(key => key.secret).join(',') }), 'sandbox');
+    for (const key of [cardKey, vatKey, relayerKey]) assert.throws(() => secrets(key), /card_operator_key_reused/);
+    assert.throws(() => secrets(extra, extra, extra, extra), /card_operator_key_count/);
+    assert.throws(() => secrets({ secret: '' }), /near_secret_key_invalid/);
+    const pair = secrets(extra);
+    await assert.rejects(preflight(pair, fakeFetch().impl), /card_operator_key_not_on_chain/);
+    const fixture = fakeFetch();
+    const check = permission => preflight(pair, (url, init) => {
+        const { params } = JSON.parse(init.body);
+        if (params.public_key !== extra.public) return fixture.impl(url, init);
+        assert.equal(params.account_id, PAYMENT_OPERATOR);
+        return jsonResponse(200, { result: { permission } });
+    });
+    await check(CARD_KEY_SCOPE);
+    await assert.rejects(check('FullAccess'), /card_operator_key_full_access/);
+    for (const change of [{ allowance: null }, { allowance: '0' }, { receiver_id: 'other.testnet' },
+        { method_names: [...CARD_KEY_SCOPE.FunctionCall.method_names, 'issue_card_upload', 'void_card_upload'] }]) {
+        await assert.rejects(check({ FunctionCall: { ...CARD_KEY_SCOPE.FunctionCall, ...change } }), /card_operator_key_scope/);
+    }
 });
 
 test('card deploy: the operator key must be the function-call key, and the webhook answers 401 unsigned', async () => {

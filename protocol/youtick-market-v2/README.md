@@ -39,8 +39,17 @@ device re-derives them.
 2. `root = HKDF-SHA256(ikm = ckd_key, salt = "youtick.market-v2.root.v1", info = "youtick.market-v2.ticket-root", 32)`.
 3. `seed_n = HKDF-SHA256(ikm = root, salt = empty, info = "youtick.market-v2.ticket.v1" ‖ u32_be(n), 32)`.
    This is the Ed25519 private-key seed. `n` starts at 0 and increases by one per purchase.
-4. Recovery: derive `n = 0, 1, 2, …` and read `get_ticket(ticket_id)`; stop after 20
-   consecutive missing tickets.
+4. For recovery, derive `n = 0, 1, 2, …` and stop after 20 consecutive misses.
+   - A final `get_tickets({ ticket_ids })` view accepts 1–20 lowercase 64-character
+     ticket IDs and returns an ordered array of tickets or explicit nulls at one block.
+     Query each gate separately. Never request an index beyond the current stop
+     point. A hit extends the scan to 20 positions beyond that hit.
+   - Check array length, ticket ID and derived public key. Abort on a failed or
+     incomplete response. Only an explicit missing method on an older Market
+     selects sequential `get_ticket` reads. Single-ticket checks still use that view.
+   - The browser can reuse the first 20 public IDs in the same in-memory session.
+     Always re-read ownership before payment. A batch links candidate IDs at the
+     RPC provider, so keep it out of transactions, logs and persistent caches.
    - This depends on the contract never deleting a ticket (see the contract rules).
    - A purchase that collides on `n` is refunded by the contract and retried with `n + 1`.
 

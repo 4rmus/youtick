@@ -14,6 +14,8 @@ export interface VerifiedIdentity {
 export interface VerifyOptions {
     /** Defaults to the client ID (id_tokens). Signing access tokens use the fast-auth guard audience. */
     audience?: string;
+    /** Only the caller starting a shared JWKS read keeps its I/O alive. */
+    context?: Pick<ExecutionContext, 'waitUntil'>;
 }
 
 export interface JwtVerifierConfig {
@@ -48,9 +50,21 @@ export function createJwtVerifier(config: JwtVerifierConfig) {
     const fetcher = config.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
     const now = config.now ?? (() => Date.now());
     let cache: { keys: Map<string, CryptoKey>; fetchedAt: number } | null = null;
+    let pending: Promise<Map<string, CryptoKey>> | undefined;
 
-    async function loadKeys(force: boolean): Promise<Map<string, CryptoKey>> {
+    function loadKeys(force: boolean, context: VerifyOptions['context']) {
         if (cache && now() - cache.fetchedAt < (force ? JWKS_FORCED_REFRESH_MS : JWKS_TTL_MS)) return cache.keys;
+        // Share only imported public keys within this verifier. Never share a
+        // response stream, token, verified identity or per-request authorization.
+        if (!pending) {
+            pending = refreshKeys().finally(() => { pending = undefined; });
+            // A disconnected first client must not cancel the fetch for other requests.
+            context?.waitUntil(pending.then(() => undefined, () => undefined));
+        }
+        return pending;
+    }
+
+    async function refreshKeys(): Promise<Map<string, CryptoKey>> {
         // No `cache` option: before compatibility date 2024-11-11 the Workers runtime throws on it.
         async function getKeys(): Promise<{ keys?: unknown } | null> {
             const response = await fetcher(new URL('.well-known/jwks.json', config.issuer), {
@@ -99,9 +113,9 @@ export function createJwtVerifier(config: JwtVerifierConfig) {
             throw new Error('invalid_token');
         }
         if (header.alg !== 'RS256' || typeof header.kid !== 'string') throw new Error('invalid_token');
-        let key = (await loadKeys(false)).get(header.kid);
+        let key = (await loadKeys(false, options.context)).get(header.kid);
         // A key rotation shows up as an unknown kid; refetch once.
-        if (!key) key = (await loadKeys(true)).get(header.kid);
+        if (!key) key = (await loadKeys(true, options.context)).get(header.kid);
         if (!key) throw new Error('invalid_token');
         const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
         if (!await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature as BufferSource, signed)) {

@@ -198,6 +198,8 @@ export type OperatorRecord = {
     idempotencyKey: string;
     payloadSha256: string;
     createdAtMs: number;
+    /** Extra watch key owning this nonce. Absent on legacy and primary reservations. */
+    watchPublicKey?: string;
     nonce?: string;
     blockHash?: string;
     signedTxBase64?: string;

@@ -103,6 +103,142 @@ function rpc(options: {
 describe('mark_watched operator outbox (V2 Market)', () => {
     beforeEach(() => vi.restoreAllMocks());
 
+    it('runs four independent keys, serializes each lane and keeps one send per ticket across a restart', async () => {
+        const keys = Array.from({ length: 4 }, () => KeyPair.fromRandom('ed25519'));
+        const env = createEnv({ NEAR_OPERATOR_PRIVATE_KEY: keys.map(key => key.toString()).join(',') });
+        const publicKeys = keys.map(key => key.getPublicKey().toString());
+        const state = createState();
+        const active = new Set<number>();
+        const sends: { lane: number; ticket: string; nonce: bigint }[] = [];
+        const watched = new Set<string>();
+        let peak = 0, overlap = false;
+        vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+            const { method, params } = JSON.parse(String(init.body));
+            if (params.request_type === 'view_access_key') {
+                const lane = publicKeys.indexOf(params.public_key);
+                return Response.json({ result: { nonce: 10, block_hash: BLOCK_HASH, permission: { FunctionCall: {
+                    receiver_id: CONTRACT_ID, allowance: '5000', method_names: lane === 0 ? V2_METHODS : ['mark_watched'],
+                } } } });
+            }
+            if (params.method_name === 'get_ticket') {
+                const { ticket_id } = JSON.parse(atob(params.args_base64));
+                const status = watched.has(ticket_id) ? 'watched' : 'purchased';
+                return Response.json({ result: { block_hash: BLOCK_HASH,
+                    result: [...new TextEncoder().encode(JSON.stringify({ ticket_id, status }))] } });
+            }
+            if (method !== 'send_tx') throw new Error('unexpected_rpc');
+            const tx = SignedTransaction.decode(Buffer.from(params.signed_tx_base64, 'base64')).transaction;
+            const lane = publicKeys.indexOf(tx.publicKey.toString());
+            const ticket = JSON.parse(new TextDecoder().decode(Uint8Array.from(tx.actions[0].functionCall!.args))).ticket_id;
+            if (active.has(lane)) overlap = true;
+            active.add(lane);
+            peak = Math.max(peak, active.size);
+            sends.push({ lane, ticket, nonce: tx.nonce });
+            await new Promise(resolve => setTimeout(resolve, 30));
+            active.delete(lane);
+            watched.add(ticket);
+            return Response.json({ result: { status: { SuccessValue: '' } } });
+        });
+        const id = (i: number) => i.toString(16).padStart(64, '0');
+        const control = new StreamControl(state.state, env);
+        const results = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7, 1, 5].map(async i =>
+            control.fetch(await markWatchedRequest(id(i)))));
+        expect(results.map(result => result.status)).toEqual(Array(10).fill(200));
+        expect(peak).toBe(4);
+        expect(overlap).toBe(false);
+        expect(sends).toHaveLength(8);
+        expect(new Set(sends.map(send => send.ticket)).size).toBe(8);
+        const restarted = new StreamControl(state.state, env);
+        for (let i = 8; i < 12; i++) expect((await restarted.fetch(await markWatchedRequest(id(i)))).status).toBe(200);
+        for (let lane = 0; lane < 4; lane++) {
+            expect(sends.filter(send => send.lane === lane).map(send => send.nonce)).toEqual([11n, 12n, 13n]);
+        }
+        expect(state.values.get('operator:last-nonce')).toBe('13');
+        expect([...state.values.keys()].filter(key => key.startsWith('outbox:'))).toHaveLength(0);
+    });
+
+    it('refuses malformed or duplicate signers and extra keys with broader permissions', async () => {
+        const primary = KeyPair.fromRandom('ed25519').toString();
+        const extra = KeyPair.fromRandom('ed25519').toString();
+        const fetcher = rpc({ statusAfterSend: 'watched' });
+        vi.stubGlobal('fetch', fetcher);
+        for (const list of [[primary, ''], [primary, primary], [primary, extra, extra], [primary, extra, extra, extra, extra]]) {
+            const env = createEnv({ NEAR_OPERATOR_PRIVATE_KEY: list.join(',') });
+            expect((await new StreamControl(createState().state, env).fetch(await markWatchedRequest())).status).toBe(503);
+        }
+        expect(fetcher).not.toHaveBeenCalled();
+        const env = createEnv({ NEAR_OPERATOR_PRIVATE_KEY: [primary, extra].join(',') });
+        // This ticket selects the secondary key. Even the primary permission set is too broad.
+        expect((await new StreamControl(createState().state, env).fetch(await markWatchedRequest())).status).toBe(503);
+        expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).method)).toEqual(['query', 'query']);
+    });
+
+    it('holds the reconciliation alarm behind an in-flight secondary watch', async () => {
+        const state = createState();
+        const env = createEnv({ NEAR_OPERATOR_PRIVATE_KEY: [0, 1].map(() => KeyPair.fromRandom('ed25519')).join(',') });
+        const backend = rpc({ statusAfterSend: 'watched', methodNames: ['mark_watched'] });
+        let release!: () => void, started!: () => void;
+        const blocked = new Promise<void>(resolve => { release = resolve; });
+        const entered = new Promise<void>(resolve => { started = resolve; });
+        vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+            if (JSON.parse(String(init.body)).method === 'send_tx') {
+                started();
+                await blocked;
+            }
+            return backend(url, init);
+        });
+        const control = new StreamControl(state.state, env);
+        const watch = control.fetch(await markWatchedRequest());
+        await entered;
+        let completed = false;
+        const alarm = control.alarm().then(() => { completed = true; });
+        await new Promise(resolve => setTimeout(resolve, 5));
+        expect(completed).toBe(false);
+        release();
+        expect((await watch).status).toBe(200);
+        await alarm;
+        expect(completed).toBe(true);
+        expect(state.values.has('outbox:' + TICKET_ID + ':mark-watched')).toBe(false);
+    });
+
+    it('finds an uncertain secondary watch after a restart with just the primary key', async () => {
+        const state = createState();
+        const primary = KeyPair.fromRandom('ed25519').toString();
+        const multi = createEnv({ NEAR_OPERATOR_PRIVATE_KEY: [primary, ...Array.from({ length: 3 },
+            () => KeyPair.fromRandom('ed25519').toString())].join(',') });
+        let sends = 0;
+        vi.stubGlobal('fetch', rpc({ statusAfterSend: 'purchased', methodNames: ['mark_watched'], onSend: () => sends++ }));
+        expect((await new StreamControl(state.state, multi).fetch(await markWatchedRequest())).status).toBe(202);
+        const key = 'outbox:' + TICKET_ID + ':mark-watched';
+        const attempt = state.values.get(key);
+        expect(attempt).toMatchObject({ state: 'BROADCAST', watchPublicKey: expect.any(String) });
+        const restart = new StreamControl(state.state, createEnv({ NEAR_OPERATOR_PRIVATE_KEY: primary }));
+        vi.stubGlobal('fetch', rpc({ statusAfterSend: 'watched', onSend: () => sends++ }));
+        expect((await restart.fetch(await markWatchedRequest())).status).not.toBe(200);
+        expect(state.values.get(key)).toEqual(attempt);
+        vi.stubGlobal('fetch', rpc({ initialStatus: 'watched', statusAfterSend: 'watched', onSend: () => sends++ }));
+        expect((await restart.fetch(await markWatchedRequest())).status).toBe(200);
+        expect(state.values.has(key)).toBe(false);
+        expect(sends).toBe(1);
+    });
+
+    it('does not use a nonce left on an unreserved watch to bypass the key check', async () => {
+        const state = createState();
+        const env = createEnv();
+        const request = await markWatchedRequest();
+        const { idempotencyKey, payloadSha256 } = await request.clone().json<{ idempotencyKey: string; payloadSha256: string }>();
+        const backend = rpc({ statusAfterSend: 'watched', methodNames: [] });
+        vi.stubGlobal('fetch', backend);
+        const control = new StreamControl(state.state, env);
+        expect((await control.fetch(request)).status).toBe(503);
+        const key = 'outbox:' + idempotencyKey;
+        expect(state.values.get(key)).toMatchObject({ state: 'PENDING', payloadSha256 });
+        state.values.set(key, { ...state.values.get(key) as object, nonce: '11', blockHash: BLOCK_HASH });
+        backend.mockClear();
+        expect((await control.fetch(await markWatchedRequest())).status).not.toBe(200);
+        expect(backend).not.toHaveBeenCalled();
+    });
+
     it('signs mark_watched with 100 TGas and confirms from the final ticket status', async () => {
         const sent: string[] = [];
         vi.stubGlobal('fetch', rpc({ statusAfterSend: 'watched_in_escrow', onSend: (tx) => sent.push(tx) }));
@@ -271,7 +407,7 @@ describe('mark_watched operator outbox (V2 Market)', () => {
             expect(sends).toBe(1);
         });
 
-    it.each(['recover', 'late', 'nonce', 'expired', 'removed', 'voided', 'repeat', 'lost', 'mismatch', 'unavailable', 'seen', 'timedOut', 'crash', 'takedown', 'cooldown'] as const)(
+    it.each(['recover', 'secondary', 'rotated', 'late', 'nonce', 'expired', 'removed', 'voided', 'repeat', 'lost', 'mismatch', 'unavailable', 'seen', 'timedOut', 'crash', 'takedown', 'cooldown'] as const)(
         'restricts throttled watch recovery to one authorized identical transaction: %s', async outcome => {
             const state = createState();
             const env = createEnv();
@@ -281,7 +417,9 @@ describe('mark_watched operator outbox (V2 Market)', () => {
             const request = (digit: string) => markWatchedRequest(TICKET_ID, {
                 digest: digit.repeat(64), epoch: 0, expiresAtMs: start + 60_000,
             });
-            const base = rpc({ statusAfterSend: 'watched' });
+            const extra = outcome === 'secondary' || outcome === 'rotated';
+            if (extra) env.NEAR_OPERATOR_PRIVATE_KEY += ',' + KeyPair.fromRandom('ed25519').toString();
+            const base = rpc({ statusAfterSend: 'watched', methodNames: extra ? ['mark_watched'] : V2_METHODS });
             let status = 'purchased';
             let lookedUp = false;
             vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -322,6 +460,9 @@ describe('mark_watched operator outbox (V2 Market)', () => {
             const control = new StreamControl(state.state, env);
             expect((await control.fetch(await request('1'))).status).toBe(202);
             const key = 'outbox:' + TICKET_ID + ':mark-watched';
+            if (outcome === 'rotated') {
+                env.NEAR_OPERATOR_PRIVATE_KEY = env.NEAR_OPERATOR_PRIVATE_KEY!.split(',')[0] + ',' + KeyPair.fromRandom('ed25519').toString();
+            }
             if (outcome === 'mismatch') {
                 state.values.set(key, { ...state.values.get(key) as object, nonce: '99' });
             }
@@ -334,13 +475,13 @@ describe('mark_watched operator outbox (V2 Market)', () => {
             }
             clock.mockReturnValue(start + 3500);
             const responses = await Promise.all([restart.fetch(await request('3')), restart.fetch(await request('4'))]);
-            if (outcome === 'recover' || outcome === 'late') expect(responses.at(-1)?.status).toBe(200);
+            if (outcome === 'recover' || outcome === 'late' || outcome === 'secondary') expect(responses.at(-1)?.status).toBe(200);
             else expect(responses.every(response => response.status !== 200)).toBe(true);
             if (outcome === 'crash' || outcome === 'repeat') {
                 clock.mockReturnValue(start + 7000);
                 await new StreamControl(state.state, env).fetch(await request('5'));
             }
-            expect(calls.length).toBe(['recover', 'repeat', 'crash'].includes(outcome) ? 2 : 1);
+            expect(calls.length).toBe(['recover', 'secondary', 'repeat', 'crash'].includes(outcome) ? 2 : 1);
             expect(new Set(calls).size).toBe(1);
         });
 

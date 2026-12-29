@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
-import { expect as check, type Browser, type Page } from '@playwright/test';
+import { expect as check, type Browser, type Page, type Route } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
 import { deriveRootKey, ticketKey } from '@/lib/ticket-keys/keys';
@@ -23,6 +23,15 @@ let errors: Error[];
 let confirmPurchase: boolean;
 let ownsTicket: boolean;
 const key = ticketKey(deriveRootKey(new Uint8Array(32)), 0);
+
+function ticketReply(route: Route, tickets: { ticket_id: string }[]) {
+    const { params } = route.request().postDataJSON();
+    if (!['get_ticket', 'get_tickets'].includes(params.method_name)) return route.fallback();
+    const args = JSON.parse(atob(params.args_base64));
+    const lookup = (id: string) => tickets.find(ticket => ticket.ticket_id === id) ?? null;
+    const value = params.method_name === 'get_tickets' ? args.ticket_ids.map(lookup) : lookup(args.ticket_id);
+    return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(value))] } } });
+}
 
 async function buildScreens(privateLogin = false) {
     const bundle = await build({
@@ -105,9 +114,9 @@ async function newViewerPage() {
             } } });
             const publication = { ...STREAM_PROFILE, publication_id: 'lp-saved', creator_id: 'artist.testnet', title: 'Encore',
                 playback_id: 'screening', published_at_ms: 1791360000000, generation: 1, price_usdc: price, availability: 'ACTIVE' };
+            if (['get_ticket', 'get_tickets'].includes(params.method_name)) return ticketReply(route, ownsTicket ? [ticket] : []);
             const views: Record<string, unknown> = {
                 get_publication: publication, get_publications_count: 1, get_publications: [publication],
-                get_ticket: ownsTicket && JSON.parse(atob(params.args_base64)).ticket_id === key.ticketId ? ticket : null,
                 ft_balance_of: balance, storage_balance_of: { total: '1250000000000000000000', available: '0' },
                 get_media_job: { ...STREAM_PROFILE, job_id: 'lp-saved', creator_id: 'viewer.testnet', title: 'Encore',
                     price_usdc: '5000000', expected_source_bytes: '5', status: 'Authorized', upload_key_expires_at_ms: '1' },
@@ -154,14 +163,14 @@ async function open(path: string, source = script) {
 
 const button = (name: RegExp) => page.getByRole('button', { name });
 
-it('resumes a rate-limited library scan at the same ticket without restarting or showing an empty library', async () => {
+it('resumes a rate-limited library scan at the same window without showing an empty library', async () => {
     await page.clock.install();
-    const reads: string[] = [];
+    const reads: string[][] = [];
     await page.route('**/api/near-rpc', route => {
         const { params } = route.request().postDataJSON();
-        if (params.method_name !== 'get_ticket') return route.fallback();
-        reads.push(JSON.parse(atob(params.args_base64)).ticket_id);
-        if (reads.length === 20) return route.fulfill({ status: 429, headers: { 'Retry-After': '60' } });
+        if (params.method_name !== 'get_tickets') return route.fallback();
+        reads.push(JSON.parse(atob(params.args_base64)).ticket_ids);
+        if (reads.length === 1) return route.fulfill({ status: 429, headers: { 'Retry-After': '60' } });
         return route.fallback();
     });
     await open('/tickets');
@@ -169,12 +178,12 @@ it('resumes a rate-limited library scan at the same ticket without restarting or
     await check(page.getByRole('status')).toContainText('one minute');
     await check(page.getByText(/no tickets yet/)).toHaveCount(0);
     await page.clock.fastForward(58_000);
-    expect(reads).toHaveLength(20);
+    expect(reads).toHaveLength(1);
     await page.clock.fastForward(2_100);
     await check(page.getByText(/no tickets yet/)).toBeVisible();
-    expect(reads).toHaveLength(21);
-    expect(reads[20]).toBe(reads[19]);
-    expect(new Set(reads).size).toBe(20);
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toEqual(reads[0]);
+    expect(new Set(reads[0]).size).toBe(20);
 }, 15000);
 
 it('rechecks a transiently unavailable ticket before purchase without sending a duplicate order', async () => {
@@ -184,8 +193,8 @@ it('rechecks a transiently unavailable ticket before purchase without sending a 
     const reads: string[] = [];
     await page.route('**/api/near-rpc', route => {
         const { params } = route.request().postDataJSON();
-        if (params.method_name !== 'get_ticket') return route.fallback();
-        reads.push(JSON.parse(atob(params.args_base64)).ticket_id);
+        if (params.method_name !== 'get_tickets') return route.fallback();
+        reads.push(params.args_base64);
         if (reads.length === 1) {
             ownsTicket = true;
             return route.fulfill({ status: 502 });
@@ -198,11 +207,41 @@ it('rechecks a transiently unavailable ticket before purchase without sending a 
     expect(requests).toEqual([]);
 });
 
+it('recovers an existing ticket from an older Market without interpreting the missing method as a miss', async () => {
+    ownsTicket = true;
+    let batches = 0;
+    await page.route('**/api/near-rpc', route => {
+        if (route.request().postDataJSON().params.method_name !== 'get_tickets') return route.fallback();
+        batches++;
+        return route.fulfill({ json: { error: { cause: { name: 'CONTRACT_EXECUTION_ERROR',
+            info: { vm_error: 'wasm execution failed with error: MethodResolveError(MethodNotFound)' } } } } });
+    });
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await check(page.getByText('Watch from My tickets')).toBeVisible();
+    expect(batches).toBe(1);
+    expect(requests).toEqual([]);
+});
+
+it('blocks checkout when the pre-payment window is truncated', async () => {
+    await open('/tickets/buy');
+    await button(/Sign in with Google/).click();
+    await page.getByText('Card', { exact: true }).click();
+    await page.getByRole('checkbox').check();
+    await page.route('**/api/near-rpc', route => {
+        if (route.request().postDataJSON().params.method_name !== 'get_tickets') return route.fallback();
+        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(Array(19).fill(null)))] } } });
+    });
+    await button(/Continue to card payment/).click();
+    await check(page.getByRole('alert')).toBeVisible();
+    expect(requests).toEqual([]);
+});
+
 it('stops a paused ownership scan when the viewer signs out', async () => {
     await page.clock.install();
     let reads = 0;
     await page.route('**/api/near-rpc', route => {
-        if (route.request().postDataJSON().params.method_name !== 'get_ticket') return route.fallback();
+        if (route.request().postDataJSON().params.method_name !== 'get_tickets') return route.fallback();
         reads++;
         return route.fulfill({ status: 429 });
     });
@@ -224,7 +263,7 @@ it.each(['USDC', 'Card'])('requires another click after a rate limit during the 
     await page.getByRole('checkbox').check();
     let reads = 0;
     await page.route('**/api/near-rpc', route => {
-        if (route.request().postDataJSON().params.method_name === 'get_ticket' && ++reads === 3) {
+        if (route.request().postDataJSON().params.method_name === 'get_tickets' && ++reads === 1) {
             return route.fulfill({ status: 429 });
         }
         return route.fallback();
@@ -237,7 +276,7 @@ it.each(['USDC', 'Card'])('requires another click after a rate limit during the 
     await page.clock.fastForward(61_000);
     await check(page.getByRole('alert')).toContainText('No payment was started');
     expect(requests).toEqual([]);
-    expect(reads).toBe(21);
+    expect(reads).toBe(2);
     ownsTicket = true;
     await pay.click();
     await check(page.getByText('Watch from My tickets')).toBeVisible();
@@ -418,7 +457,8 @@ it.each([false, true])('removes a second browser and requires re-entry before li
         page.on('request', request => {
             if (!request.url().endsWith('/api/near-rpc')) return;
             const { params } = request.postDataJSON();
-            if (params.method_name === 'get_ticket' && JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) scannedOtherKeys++;
+            if (params.method_name === 'get_tickets'
+                || (params.method_name === 'get_ticket' && JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId)) scannedOtherKeys++;
         });
         if (privateLogin) await page.route('**/v1/private-login', route => {
             const { device_key_hash: device, fingerprint, invite } = route.request().postDataJSON();
@@ -426,11 +466,7 @@ it.each([false, true])('removes a second browser and requires re-entry before li
             privateLogins.push(device);
             return route.fulfill({ json: { ticket_key: '0'.repeat(64), device_session: device } });
         });
-        await page.route('**/api/near-rpc', route => {
-            const { params } = route.request().postDataJSON();
-            if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) return route.fallback();
-            return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
-        });
+        await page.route('**/api/near-rpc', route => ticketReply(route, [ticket]));
         await open('/tickets?card', source);
         await check(button(/Sign in with Google/)).toBeVisible();
         const session = await page.evaluate(() => document.documentElement.dataset.device!);
@@ -550,12 +586,7 @@ it.each([[360, false, false], [1280, false, false], [1280, true, false], [360, f
         card: { currency: 'USD', gross_minor: '500' }, device_epoch: 0, purchased_at_ms: String(Date.now()),
         devices: [linked(current), linked(remote)],
     }));
-    await page.route('**/api/near-rpc', route => {
-        const { params } = route.request().postDataJSON();
-        if (params.method_name !== 'get_ticket') return route.fallback();
-        const ticket = tickets.find(t => t.ticket_id === JSON.parse(atob(params.args_base64)).ticket_id);
-        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket ?? null))] } } });
-    });
+    await page.route('**/api/near-rpc', route => ticketReply(route, tickets));
     const removed: string[] = [];
     await page.route('**/v1/devices/revoke', route => {
         const args = route.request().postDataJSON();
@@ -614,9 +645,8 @@ async function openCardLibrary(crypto = false) {
         const { params } = route.request().postDataJSON();
         if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) {
             otherReads++;
-            return route.fallback();
         }
-        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
+        return ticketReply(route, [ticket]);
     });
     await button(/Sign in with Google/).click();
     await check(button(/^Watch$/)).toBeVisible();
@@ -649,11 +679,7 @@ it('clears a stale warning when the device is removed after a delayed confirmati
         creator_id: 'artist.testnet', gross_usdc_micro: '0', rail: 'card', status: 'watched', purchased_at_ms: '1',
         device_epoch: 0, devices: [current, other].map(session_public_key => ({
             session_public_key, authorized_at_ms: '1', expires_at_ms: String(Date.now() + 864000000) })) };
-    await page.route('**/api/near-rpc', route => {
-        const { params } = route.request().postDataJSON();
-        if (params.method_name !== 'get_ticket' || JSON.parse(atob(params.args_base64)).ticket_id !== key.ticketId) return route.fallback();
-        return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(ticket))] } } });
-    });
+    await page.route('**/api/near-rpc', route => ticketReply(route, [ticket]));
     let submissions = 0;
     await page.route('**/v1/devices/revoke', route => {
         submissions++;
@@ -685,14 +711,14 @@ it('keeps an idle open player within the shared two-browser read budget', async 
     await check(button(/^Play$/)).toBeVisible();
     let reads = 0;
     await page.route('**/api/near-rpc', route => {
-        if (route.request().postDataJSON().params.method_name === 'get_ticket') reads++;
+        if (['get_ticket', 'get_tickets'].includes(route.request().postDataJSON().params.method_name)) reads++;
         return route.fallback();
     });
     for (let i = 0; i < 15; i++) {
         await page.clock.fastForward(4_000);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))));
     }
-    // Two fresh scans (two tickets, a gap of 20 and one publication each) leave 14 reads.
+    // A player refresh must not repeat the full recovery scan.
     expect(reads).toBeGreaterThan(0);
     expect(reads).toBeLessThanOrEqual(7);
     expect(requests).toEqual([]);

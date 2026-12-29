@@ -152,6 +152,41 @@ describe('/v3/playback-tokens on a Stream publication', () => {
         expect(sends.length).toBe(2);
     }, 15_000);
 
+    it('refuses a removed device on the secondary lane before sending the first watch', async () => {
+        const { backend, call, env, session } = await v3();
+        // The ticket ends in a (10 mod 3 = 1).
+        env.NEAR_OPERATOR_PRIVATE_KEY += ',' + [0, 1].map(() => KeyPair.fromRandom('ed25519')).join(',');
+        const control = new StreamControl(createState().state, env);
+        let removed = false, sends = 0;
+        env.STREAM_CONTROL = controlNamespace({ operator: request => {
+            removed = true;
+            return control.fetch(request);
+        } }).namespace;
+        const original = backend.state.rpc!;
+        backend.state.rpc = body => {
+            if (body.params.method_name === 'get_ticket') return rpcValue({
+                ticket_id: TICKET_ID, publication_id: 'job-001', status: sends ? 'watched' : 'purchased',
+                device_epoch: removed ? 1 : 0, devices: removed ? [] : [
+                    { session_public_key: session, expires_at_ms: String(Date.now() + 86_400_000) },
+                ],
+            });
+            if (body.params.request_type === 'view_access_key') return Response.json({ result: {
+                nonce: 5, block_hash: '1'.repeat(32), permission: { FunctionCall: {
+                    allowance: '5000', receiver_id: CONTRACT_ID, method_names: ['mark_watched'],
+                } },
+            } });
+            if (body.method === 'send_tx') {
+                sends++;
+                return Response.json({ result: { status: { SuccessValue: '' } } });
+            }
+            return original(body);
+        };
+        const response = await call();
+        expect(response.status).toBe(403);
+        expect(await response.json()).toEqual({ error: 'playback_denied' });
+        expect(sends).toBe(0);
+    });
+
     it('finalizes mark_watched before the first Stream token', async () => {
         const run = await v3({ status: 'purchased' });
         const response = await run.call();

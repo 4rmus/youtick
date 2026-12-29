@@ -4306,6 +4306,37 @@ fn compact_card_storage_preserves_the_public_ticket_and_payment_reference() {
 }
 
 #[test]
+fn recovery_batches_preserve_ticket_order_gaps_and_limits() {
+    let mut market = card_market("job-card");
+    let sale = card_sale("job-card", "batch", &"1".repeat(64), "500", "USD");
+    operator_env();
+    let ticket = issue(&mut market, "job-card", &sale, "500", "USD");
+    let id = ticket.ticket_id.clone();
+    testing_env!(context("reader.testnet").build());
+    let before = near_sdk::env::storage_usage();
+    let mut ids = vec!["0".repeat(64); 20];
+    ids[0] = id.clone();
+    ids[19] = id.clone();
+    let found = market.get_tickets(ids);
+    assert_eq!(found.len(), 20);
+    assert_eq!(found[0].as_ref(), Some(&ticket));
+    assert!(found[1..19].iter().all(Option::is_none));
+    assert_eq!(found[19], market.get_ticket(id.clone()));
+    assert_eq!(near_sdk::env::storage_usage(), before);
+    assert!(near_sdk::test_utils::get_logs().is_empty());
+    for bad in [
+        vec![],
+        vec![id.clone(); 21],
+        vec!["A".repeat(64)],
+        vec![id, "bad".into()],
+    ] {
+        must_fail(|| {
+            market.get_tickets(bad);
+        });
+    }
+}
+
+#[test]
 fn payment_operator_issues_card_tickets_without_moving_money() {
     let mut market = card_market("job-card");
     let reference = "1".repeat(64);
