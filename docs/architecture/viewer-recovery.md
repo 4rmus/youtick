@@ -139,6 +139,58 @@ argument digest to a final self-call, follows the returned promise through
 MPC and validates the encrypted reply format. It cannot establish who
 logged in, recover an old ticket or prove playback.
 
+### Viewer gate candidate
+
+The [viewer verifier](../../contracts/viewer-gate/verifier.rs) fixes both
+the account and the login challenge to `yt-viewer-v3.testnet`. It uses
+the lab's BLS verifier and public packet format. Only a self-call may
+initialize the verifier once or request domain-2 CKD for the proved
+`yt/auth/v3/` path. Each request returns the MPC promise directly.
+No legacy gate, Studio signer, payment operator or Market account is changed.
+
+The 1,024-entry replay table occupies a fixed 40,960 bytes. A verified
+nonce stays consumed until the earlier of token expiry and five minutes
+after issue. A full table rejects work until capacity returns. Downstream
+MPC failure does not restore a nonce. Reconcile the original transaction
+and require a new login and recipient before another attempt.
+
+Build and exercise the candidate with Rust 1.97.1, the wasm32-unknown-unknown
+target and Node 24. The second command needs the [pinned recovery lab](../testing.md#offline-google-recovery)
+and its locked VM dependencies in the local Cargo cache. It adapts the
+meter account in a disposable copy and leaves the original lab unchanged.
+
+```bash
+bash contracts/viewer-gate/check.sh /tmp/new-viewer-gate-output
+YOUTICK_RECOVERY_LAB=/absolute/path/to/yt-bls-testnet-lab bash contracts/viewer-gate/verify-local.sh
+```
+
+The VM test checks four real proofs from two synthetic accounts, expiry,
+wrong predecessors, changed recipients, changed pseudonyms, duplicate setup
+and replay. It inspects the outgoing MPC call without sending it. Its
+temporary verifier key must never initialize a hosted account.
+
+The separate CI artifact is a build candidate. Before any creation, check
+the exact reviewed main SHA, successful push CI and attestation. Inspect
+both final account reads. Only an explicit `UNKNOWN_ACCOUNT` for that
+account and block establishes absence. An occupied name, incomplete
+response or ambiguous previous setup requires reconciliation.
+
+The fee diagnostic reserves 64,000 storage bytes, 350 Tgas for setup and
+two calls including overhead, and two yoctoNEAR. It uses integer units,
+protocol 89 and a one-test-NEAR ceiling. Recheck actual funding, fees and
+storage before submitting. This estimate neither authorizes a release nor
+accounts for ticket issuance, device linking or playback transactions.
+
+**Activation is blocked.** The candidate has no key-rotation method.
+Removing its last full-access key would permanently fix the verifier.
+Issuer rotation, relay key loss or exhausted allowance could strand a
+ticket. Resolve the renewal authority and test its lifecycle before
+locking the account. Never keep full access as a fallback. Verify setup
+history and the exact restricted key, WASM and public verifier against
+independently reviewed pins. The [pre-salt check](../../workers/relayer/src/recovery/gate.ts)
+reads final state from two endpoints operated by the same provider.
+It cannot prove historical exclusivity or replace receipt verification.
+
 The [testnet profile](../../workers/relayer/src/recovery/profile.ts) is
 unconfigured. Setting a mode flag cannot activate a Google client or
 adopt keys from a request. The [Google verifier](../../workers/relayer/src/recovery/google.ts)

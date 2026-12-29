@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkGate, checkMpcResult, checkGoogle } from './testnet.mjs';
+import { checkGate, checkMpcResult, checkGoogle, viewerAccountState, viewerBudget } from './testnet.mjs';
+
+test('only an explicit absence at the requested final block is an unused viewer account', () => {
+    const info = { requested_account_id: 'yt-viewer-v3.testnet', block_hash: 'final' };
+    const meta = { jsonrpc: '2.0', id: 'viewer-check' };
+    const absent = { ...meta, error: { cause: { name: 'UNKNOWN_ACCOUNT', info } } };
+    assert.equal(viewerAccountState(absent, 'final'), 'absent');
+    assert.equal(viewerAccountState({ ...meta, result: { block_hash: 'final', code_hash: 'hash' } }, 'final'), 'occupied');
+    assert.throws(() => viewerAccountState(absent, 'other'));
+    assert.throws(() => viewerAccountState({ ...meta, error: { cause: { name: 'TIMEOUT', info } } }, 'final'));
+    assert.throws(() => viewerAccountState({ ...absent, result: {} }, 'final'));
+    assert.throws(() => viewerAccountState({ ...meta, result: null }, 'final'));
+    info.requested_account_id = 'other.testnet';
+    assert.throws(() => viewerAccountState(absent, 'final'));
+});
+
+test('keeps the viewer setup estimate in integer yoctoNEAR and stops on fee or protocol drift', () => {
+    const config = { protocol_version: 89, runtime_config: { storage_amount_per_byte: '10000000000000000000' } };
+    assert.equal(viewerBudget(config, '100000000'), '675000000000000000000002');
+    assert.equal(viewerBudget(config, '1000000000'), '990000000000000000000002');
+    for (const price of [null, 1e8, '0', '1000000001']) assert.throws(() => viewerBudget(config, price));
+    assert.throws(() => viewerBudget({ ...config, protocol_version: 90 }, '100000000'));
+    config.runtime_config.storage_amount_per_byte = '10000000000000000001';
+    assert.throws(() => viewerBudget(config, '100000000'));
+});
 
 const gate = 'example.testnet';
 const restricted = { access_key: { permission: { FunctionCall: { receiver_id: gate, method_names: ['recover'] } } } };

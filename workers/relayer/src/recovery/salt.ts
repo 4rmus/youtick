@@ -2,6 +2,7 @@
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { createJwtVerifier } from '../jwt';
 import { verifyGoogleLogin } from './google';
+import { checkViewerGate } from './gate';
 import { enabled, reviewedTestnetProfile, type ViewerProfile } from './profile';
 import { accountId, bytes, digest, hex, openSalt, utf8, valid, type Archive, type SaltKeys } from './salt-store';
 import type RecoveryProver from './worker';
@@ -102,6 +103,7 @@ export default class ViewerSaltService extends WorkerEntrypoint<Env> {
             const prefix = 'yt/auth/v3|' + issuer + '|' + clientId + '|google-direct|';
             const scope = JSON.stringify(['youtick.viewer-salt.v1', 'testnet', gate, prefix]);
             const job = await verified(input, this.env, profile);
+            if (profile) await checkViewerGate(profile);
             const id = await accountId(this.env, scope, job.hidden.sub);
             const until = Math.min(Number(job.hidden.iat) + 300, Number(job.hidden.exp) - 120) * 1000;
             const used = hex(await digest(utf8(job.nonce)));

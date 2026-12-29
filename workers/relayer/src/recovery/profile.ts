@@ -1,7 +1,12 @@
 import type { GoogleProfile } from './google';
 
+export const VIEWER_GATE = 'yt-viewer-v3.testnet';
+
 export interface ViewerProfile extends GoogleProfile {
-    readonly gate: string;
+    readonly gate: typeof VIEWER_GATE;
+    readonly codeHash: string;
+    readonly recoveryKey: string;
+    readonly verifierSha256: string;
 }
 
 // Populate only after independent verification of the Google client, gate,

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { CKD_TRUST_ROOTS, decodeG1, encodeG1 } from '../../lib/ticket-keys/ckd.ts';
 import { MARKET_V2 } from '../../../../scripts/v2-testnet-release.mjs';
+import { VIEWER_GATE } from '../../../../workers/relayer/src/recovery/profile.ts';
 
 const endpoints = ['https://test.rpc.fastnear.com', 'https://archival-rpc.testnet.fastnear.com'];
 const mpc = 'v1.signer-prod.testnet';
@@ -19,6 +20,30 @@ const history = [
 
 function need(ok) {
     if (!ok) throw new Error('unverified');
+}
+
+// Planning reserve, not a receipt. Includes room for the account, code, keys,
+// verifier, nonce table, setup and two recoveries. Recheck before signing.
+export function viewerBudget(config, gasPrice) {
+    const storage = config?.runtime_config?.storage_amount_per_byte;
+    const decimal = value => typeof value === 'string' && /^[1-9][0-9]{0,38}$/.test(value);
+    need(config?.protocol_version === 89 && decimal(gasPrice) && decimal(storage));
+    const bytes = BigInt(storage);
+    const gas = BigInt(gasPrice);
+    const reserve = bytes * 64_000n + gas * 350_000_000_000_000n + 2n;
+    need(bytes <= 10n ** 19n && gas <= 10n ** 9n && reserve <= 10n ** 24n);
+    return reserve.toString();
+}
+
+export function viewerAccountState(doc, block) {
+    need(doc?.id === 'viewer-check' && doc.jsonrpc === '2.0');
+    if (doc.error) {
+        need(!doc.result && doc.error.cause?.name === 'UNKNOWN_ACCOUNT' && doc.error.cause.info?.block_hash === block
+            && doc.error.cause.info?.requested_account_id === VIEWER_GATE);
+        return 'absent';
+    }
+    need(doc.result?.block_hash === block && typeof doc.result?.code_hash === 'string');
+    return 'occupied';
 }
 
 export async function checkGoogle(fetcher = fetch) {
@@ -89,7 +114,7 @@ export function checkMpcResult(raw, gate, hash, argsSha256) {
 
 const lastRead = new Map();
 async function read(host, method, params) {
-    need(endpoints.includes(host) && ['status', 'block', 'query', 'tx'].includes(method));
+    need(endpoints.includes(host) && ['status', 'block', 'query', 'tx', 'EXPERIMENTAL_protocol_config'].includes(method));
     const body = JSON.stringify({ id: 'viewer-check', jsonrpc: '2.0', method, params });
     for (let attempt = 0; attempt < 2; attempt++) {
         const delay = (lastRead.get(host) ?? 0) + 1200 - Date.now();
@@ -106,6 +131,9 @@ async function read(host, method, params) {
         }
         need(res.ok);
         const doc = await res.json();
+        if (method === 'query' && params.request_type === 'view_account' && params.account_id === VIEWER_GATE) {
+            return viewerAccountState(doc, params.block_id);
+        }
         need(doc.id === 'viewer-check' && !doc.error && doc.result && !doc.result.error);
         return doc.result;
     }
@@ -126,12 +154,16 @@ async function inspect(host) {
     };
     const expected = CKD_TRUST_ROOTS.testnet.find(root => root.role === 'current');
     need(expected && await view(mpc, 'public_key', { domain_id: 2 }) === expected.mpcPublicKey);
+    const account = await read(host, 'query', { request_type: 'view_account', account_id: VIEWER_GATE, block_id: header.hash });
+    const config = await read(host, 'EXPERIMENTAL_protocol_config', { block_id: header.hash });
+    const plannedReserveYocto = viewerBudget(config, header.gas_price);
     const publications = await view(MARKET_V2, 'get_publications_count');
     const governance = await view(MARKET_V2, 'get_governance_state');
     need(Number.isSafeInteger(publications) && typeof governance.bridge_frozen === 'boolean');
     const keys = await query(historicalGate, 'view_access_key_list');
     const usage = await query(historicalGate, 'view_state', { prefix_base64: 'bg==', include_proof: false });
     return { block: header.height, domain2Matches: true, publications, bridgeFrozen: governance.bridge_frozen,
+        viewer: { gate: VIEWER_GATE, account, plannedReserveYocto },
         historicalGate: checkGate(historicalGate, keys.keys, usage) };
 }
 
