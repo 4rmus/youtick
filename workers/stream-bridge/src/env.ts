@@ -32,6 +32,8 @@ export interface Env {
     NEAR_NETWORK?: string;
     NEAR_AUTH_CLIENT_ID?: string;
     DIRECT_LOGIN_ENABLED?: string;
+    DIRECT_STREAM_EVENTS_ENABLED?: string;
+    DIRECT_STREAM_SUBSCRIPTION_ID?: string;
     NEAR_RPC_URL?: string;
     MARKET_CONTRACT_ID?: string;
     NEAR_OPERATOR_ACCOUNT_ID?: string;

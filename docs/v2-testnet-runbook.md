@@ -1,5 +1,7 @@
 # V2 testnet runbook
 
+For the Google phone trial use [Direct-01 setup](direct-testnet-setup.md). The shared setup below must not be reused.
+
 ## Stream acceptance bootstrap (261215)
 
 The [protected setup](https://github.com/4rmus/youtick/actions/runs/49620374234) completed

@@ -62,7 +62,7 @@ async function run(changes = {}) {
                 if (changes.down) throw new Error('private-marker');
                 return Response.json({ service: 'stream-bridge', stage: 'ENABLED', streamConfigured: true, newUploadReady: true,
                     playbackReady: true, marketBinding: { network: 'testnet', market },
-                    publicControlImplemented: true, controlPlaneReady: true, operatorMutationEnabled: true, providerMutationEnabled: true,
+                    directStreamEventsReady: true, publicControlImplemented: true, controlPlaneReady: true, operatorMutationEnabled: true, providerMutationEnabled: true,
                     mediaProvider: { kind: 'stream' }, ...changes.bridge },
                 { headers: { 'Access-Control-Allow-Origin': changes.bridgeOrigin ?? init.headers?.Origin ?? '' } });
             }
@@ -149,7 +149,7 @@ test('isolated checks fail closed on missing browser permissions and control-pla
     ]) assert.equal((await run({ isolated: true, route, headers })).report.blockers.length, 1);
     assert.equal((await run({ isolated: true, offlineRoute: '/v1/identity/challenge' })).report.blockers.length, 1);
     assert.deepEqual((await run({ isolated: true, bridgeOrigin: ACCEPTANCE_ORIGIN })).report.blockers, ['bridge']);
-    for (const bridge of [{ streamConfigured: false }, { mediaProvider: { kind: null } }, { controlPlaneReady: false }, { publicControlImplemented: false },
+    for (const bridge of [{ directStreamEventsReady: false }, { streamConfigured: false }, { mediaProvider: { kind: null } }, { controlPlaneReady: false }, { publicControlImplemented: false },
         { operatorMutationEnabled: false }, { providerMutationEnabled: false }]) {
         assert.deepEqual((await run({ isolated: true, bridge })).report.blockers, ['bridge']);
     }

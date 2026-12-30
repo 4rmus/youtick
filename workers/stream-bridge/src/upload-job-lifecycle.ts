@@ -73,7 +73,10 @@ export async function terminateStreamJob(
         toState: record.state,
         code: /^[A-Za-z0-9_]{1,64}$/.test(code) ? code : 'unknown',
     }));
-    record = await deleteStreamUpload(state, env, record);
+    // The shared Stream account also holds legacy assets. A mismatched route never authorizes deletion.
+    if (env.DIRECT_STREAM_EVENTS_ENABLED !== 'true' || code !== 'provider_identity_mismatch') {
+        record = await deleteStreamUpload(state, env, record);
+    }
     await scheduleTerminalArchive(state, env, record);
     await updateAdmission(env, record, record.state as 'PROVIDER_FAILED' | 'UPLOAD_EXPIRED' | 'CANCELLED', extra);
     return record;

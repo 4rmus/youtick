@@ -39,7 +39,10 @@ import {
     safeErrorCode,
     json,
 } from './helpers';
-import { isMarketV2, operatorSigners, streamStuckTimeoutMs } from './config';
+import {
+    isMarketV2, operatorSigners, streamStuckTimeoutMs, creatorAllowed, directStreamEventsReady, requiresDirectStreamEvents,
+} from './config';
+import { DIRECT_STREAM_WAKE } from './direct-stream-events';
 import {
     readFinalMediaJob,
 } from './near-rpc';
@@ -121,6 +124,7 @@ const STREAM_PROCESSING_POLL_MS = 60 * 1000;
 
 export class StreamControl {
     private operatorTail = Promise.resolve();
+    private lastDirectWake = 0;
     private readonly watchTails = new Map<number, Promise<void>>();
 
     constructor(
@@ -171,6 +175,10 @@ export class StreamControl {
             return;
         }
         if (!job) return;
+        if (requiresDirectStreamEvents(this.env) && !directStreamEventsReady(this.env)) {
+            await scheduleReconcile(this.state, Date.now() + RECONCILE_HEALTHY_INTERVAL_MS);
+            return;
+        }
         if (this.env.MEDIA_BRIDGE_ENABLED !== 'true') {
             // Only the reviewed paid job may use its existing alarm in a recovery release.
             if (this.env.MEDIA_PUBLICATION_RECOVERY_SHA256 && job.publication?.job_id === job.jobId
@@ -237,7 +245,12 @@ export class StreamControl {
             if (request.method === 'POST' && url.pathname === '/internal/outbox') {
                 return await this.enqueueOutbox(request);
             }
-            if (request.method === 'POST' && url.pathname === INTERNAL_WEBHOOK_PATH) {
+            if (request.method === 'POST' && url.pathname === DIRECT_STREAM_WAKE && directStreamEventsReady(this.env)) {
+                const hint = await readJsonObject(request);
+                return await this.enqueueOperator(() => this.wakeDirectUpload(hint));
+            }
+            if (request.method === 'POST' && url.pathname === INTERNAL_WEBHOOK_PATH
+                && !requiresDirectStreamEvents(this.env)) {
                 return await this.handleStreamWebhook(request);
             }
             if (request.method === 'POST' && url.pathname === '/internal/finalize') {
@@ -320,6 +333,25 @@ export class StreamControl {
                 error: code,
             }, errorStatus(code));
         }
+    }
+
+    // Only a signed, paid upload can have a matching Studio intent and a reserved Stream UID.
+    // Never pass event payloads to webhook handling or use them to set lifecycle state.
+    private async wakeDirectUpload(hint: Record<string, unknown>): Promise<Response> {
+        const job = await this.state.storage.get<JobRecord>(JOB_KEY);
+        if (!job || job.network !== this.env.NEAR_NETWORK || job.contractId !== this.env.MARKET_CONTRACT_ID
+            || job.jobId !== hint.jobId || job.generation !== hint.generation || job.provider !== 'stream'
+            || !job.assetId || job.assetId !== hint.assetId || job.playbackId !== job.assetId
+            || job.projectId !== this.env.STREAM_ACCOUNT_ID || !creatorAllowed(this.env, job.creator)
+            || job.publication || job.providerVerification || uploadDeadlineExpired(job)
+            || !['UPLOAD_READY', 'UPLOADING', 'PROCESSING'].includes(job.state)) return new Response(null, { status: 204 });
+        const intent = await this.state.storage.get<StudioIntent>(STUDIO_INTENT_KEY);
+        const now = Date.now();
+        if (intent && intent.expiresAtMs > now && now - this.lastDirectWake >= 5_000) {
+            await scheduleAlarmNoLaterThan(this.state, now);
+            this.lastDirectWake = now;
+        }
+        return new Response(null, { status: 204 });
     }
 
     private async reserveUploadIntent(request: Request): Promise<Response> {
@@ -532,11 +564,18 @@ export class StreamControl {
             return;
         }
         const provider = mediaProvider(this.env, record) as CloudflareStreamProvider;
+        const stillCurrent = async () => {
+            if (this.env.DIRECT_STREAM_EVENTS_ENABLED !== 'true') return true;
+            const current = await this.state.storage.get<JobRecord>(JOB_KEY);
+            return current && sameJob(current, record) && current.state === record.state && current.assetId === record.assetId
+                && current.projectId === record.projectId && current.playbackId === record.playbackId && current.provider === 'stream';
+        };
         const nextPollAtMs = now + (record.state === 'PROCESSING' ? STREAM_PROCESSING_POLL_MS : STREAM_UPLOAD_POLL_MS);
         let video: Awaited<ReturnType<CloudflareStreamProvider['readVideo']>>;
         try {
             video = await provider.readVideo(record.assetId);
         } catch (error) {
+            if (!await stillCurrent()) return;
             const code = safeErrorCode(error);
             if (code === 'provider_asset_missing') {
                 await terminateStreamJob(this.state, this.env, record, 'PROVIDER_FAILED', code);
@@ -545,6 +584,7 @@ export class StreamControl {
             await scheduleReconcile(this.state, Math.min(nextPollAtMs, createdAtMs + STREAM_TUS_URL_LIFETIME_MS));
             return;
         }
+        if (!await stillCurrent()) return;
         if (video.uid !== record.assetId || !video.route
             || video.route.jobId !== record.jobId || video.route.generation !== record.generation) {
             await terminateStreamJob(this.state, this.env, record, 'PROVIDER_FAILED', 'provider_identity_mismatch');
@@ -571,7 +611,9 @@ export class StreamControl {
             // shape of 2026-10-21 F3b) is terminal as soon as a poll sees it, before Stream finishes
             // transcoding the extra bytes. Only that definitive shape ends the job here; every other
             // HEAD outcome is left to the ready proof, which fails closed.
-            if (record.tusEndpoint && await streamUploadOverflowed(provider, record.tusEndpoint)) {
+            const overflowed = record.tusEndpoint && await streamUploadOverflowed(provider, record.tusEndpoint);
+            if (!await stillCurrent()) return;
+            if (overflowed) {
                 await terminateStreamJob(this.state, this.env, tracked, 'PROVIDER_FAILED', 'provider_tus_state_invalid');
                 return;
             }
@@ -593,6 +635,7 @@ export class StreamControl {
                 } catch {
                     confirm = null;
                 }
+                if (!await stillCurrent()) return;
                 const unchanged = confirm !== null
                     && confirm.state === progress.state
                     && (Number.isFinite(confirm.pctComplete) ? confirm.pctComplete : 0) === progress.pctComplete;

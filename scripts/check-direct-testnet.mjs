@@ -141,7 +141,7 @@ export async function checkDirectTestnet(fetchImpl = fetch, profile = 'shared') 
     const probes = {
         bridge: health(bridgeUrl, d => d.service === 'stream-bridge' && d.marketBinding?.network === 'testnet'
             && d.marketBinding.market === target.market && d.streamConfigured === true && d.newUploadReady === true && d.playbackReady === true
-            && (!isolated || (d.publicControlImplemented === true && d.controlPlaneReady === true && d.operatorMutationEnabled === true
+            && (!isolated || (d.directStreamEventsReady === true && d.publicControlImplemented === true && d.controlPlaneReady === true && d.operatorMutationEnabled === true
                 && d.providerMutationEnabled === true && d.mediaProvider?.kind === 'stream'))),
         readModel: health(target.catalogUrl, d => d.service === 'market-read-model' && d.network === 'testnet'
             && d.contractId === target.market && d.ingestionEnabled === true),

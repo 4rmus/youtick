@@ -1,0 +1,224 @@
+name: Set up direct-01 testnet
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Current reviewed main SHA
+        required: true
+        type: string
+      ci_run_id:
+        description: Successful main push CI with the attested Market V2 artifact
+        required: true
+        type: string
+      stage:
+        description: One stage only. Plan is unsigned. Close disables the isolated services.
+        type: choice
+        options: [plan, provision, closed, login, acceptance, close]
+        default: plan
+      previous_run_id:
+        description: Successful provision, closed or login run for the next stage only
+        required: false
+        type: string
+      confirmation:
+        description: Type DIRECT_01_ followed by the upper-case stage
+        required: true
+        type: string
+
+concurrency:
+  group: v2-testnet
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+env:
+  SOURCE_SHA: ${{ inputs.sha }}
+  CI_RUN_ID: ${{ inputs.ci_run_id }}
+  PREVIOUS_RUN: ${{ inputs.previous_run_id }}
+  DIRECT_STAGE: ${{ inputs.stage }}
+  CONFIRMATION: ${{ inputs.confirmation }}
+  DIRECT_PINS: ${{ vars.DIRECT_01_PINS }}
+  DIRECT_SETTINGS: ${{ vars.DIRECT_01_SETTINGS }}
+  DIRECT_RESOURCES: ${{ vars.DIRECT_01_RESOURCES }}
+  DIRECT_VERSIONS: ${{ vars.DIRECT_01_VERSIONS }}
+  PREVIOUS_PAYMENTS: ${{ vars.V2_PAYMENTS_D1_ID }}
+  PREVIOUS_CATALOG: ${{ vars.V2_READ_MODEL_D1_ID }}
+  WRANGLER_SEND_METRICS: 'false'
+  NEXT_TELEMETRY_DISABLED: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    if: github.repository == '4rmus/youtick' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
+    outputs:
+      attempt: ${{ steps.gate.outputs.attempt }}
+      digest: ${{ steps.packet.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Bind exact main, protected environment, CI attempt and Market provenance
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/direct-testnet-gate.sh prepare
+      - name: Prepare unsigned owner instructions or validate deployed Market
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/packet"
+          node scripts/direct-testnet-release.mjs metadata
+      - name: Verify the previous stage on the same approved revision
+        if: inputs.stage == 'closed' || inputs.stage == 'login' || inputs.stage == 'acceptance'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$PREVIOUS_RUN" =~ ^[1-9][0-9]*$ && "$PREVIOUS_RUN" != "$GITHUB_RUN_ID" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN" |
+            jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha==$sha and .head_branch=="main" and .head_repository.full_name==$repo and
+            .path==".github/workflows/setup-direct-testnet.yml" and .event=="workflow_dispatch" and
+            .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+          gh run download "$PREVIOUS_RUN" --repo "$GITHUB_REPOSITORY" --name "direct-01-receipt-$PREVIOUS_RUN" \
+            --dir "$RUNNER_TEMP/packet/previous"
+      - name: Inspect the Market against the verified binary
+        run: |
+          set -euo pipefail
+          if [[ "$DIRECT_STAGE" != close ]]; then
+            npm --prefix workers/stream-bridge ci --ignore-scripts --no-audit --no-fund
+            cp "$RUNNER_TEMP/market/youtick_market_v2.wasm" "$RUNNER_TEMP/packet/market.wasm"
+            printf '%s' "$DIRECT_PINS" > "$RUNNER_TEMP/pins.json"
+            mode=closed
+            if [[ "$DIRECT_STAGE" == plan || "$DIRECT_STAGE" == acceptance ]]; then mode="$DIRECT_STAGE"; fi
+            node workers/stream-bridge/scripts/direct-setup.mjs "$mode" "$RUNNER_TEMP/packet/market.wasm" \
+              "$RUNNER_TEMP/pins.json" "$RUNNER_TEMP/packet/near.json"
+          fi
+      - name: Build only the isolated Workers without provider credentials
+        if: inputs.stage != 'plan' && inputs.stage != 'provision'
+        run: |
+          set -euo pipefail
+          for dir in apps/web workers/relayer workers/payment-service workers/stream-bridge; do
+            npm --prefix "$dir" ci --no-audit --no-fund
+          done
+          node scripts/direct-testnet-bundle.mjs "$DIRECT_STAGE" "$RUNNER_TEMP/bundle"
+          mv "$RUNNER_TEMP"/bundle/* "$RUNNER_TEMP/packet/"
+      - name: Bind the packet to this approval
+        id: packet
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          test -z "$(find packet -type l -print -quit)"
+          tar -czf direct-01.tgz packet
+          digest="$(sha256sum direct-01.tgz | cut -d ' ' -f 1)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "direct-01 · $DIRECT_STAGE · $SOURCE_SHA · CI $CI_RUN_ID · packet SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
+          cat packet/metadata.json >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f packet/near.json ]]; then
+            jq -c '{market,mode,blockHeight,wasmSha256,pinsSha256,estimatedFeeYocto}' packet/near.json >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/direct-01.tgz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: direct-01-${{ inputs.stage }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/direct-01.tgz
+          retention-days: 7
+          if-no-files-found: error
+
+  apply:
+    needs: prepare
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.stage != 'plan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: v2-testnet
+    env:
+      CI_ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: direct-01-${{ inputs.stage }}-${{ github.run_id }}
+          path: ${{ runner.temp }}
+      - name: Verify the reviewed packet before extraction
+        env:
+          PACKET_SHA: ${{ needs.prepare.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$PACKET_SHA" =~ ^[a-f0-9]{64}$ && "$(sha256sum direct-01.tgz | cut -d ' ' -f 1)" == "$PACKET_SHA" ]]
+          gh attestation verify direct-01.tgz --repo "$GITHUB_REPOSITORY" --source-digest "$SOURCE_SHA" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/setup-direct-testnet.yml" \
+            --source-ref refs/heads/main --deny-self-hosted-runners --format json |
+            jq -e --arg run "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/1" \
+            'any(.[]; .verificationResult.statement.predicate.runDetails.metadata.invocationId==$run and (.verificationResult.verifiedTimestamps|length)>0)' >/dev/null
+          tar -xzf direct-01.tgz
+      - name: Recheck operator permissions and exact Market after approval
+        run: |
+          set -euo pipefail
+          npm --prefix workers/stream-bridge ci --ignore-scripts --no-audit --no-fund
+          if [[ "$DIRECT_STAGE" != close ]]; then
+            mode=closed
+            if [[ "$DIRECT_STAGE" == acceptance ]]; then mode=acceptance; fi
+            printf '%s' "$DIRECT_PINS" > "$RUNNER_TEMP/pins.json"
+            node workers/stream-bridge/scripts/direct-setup.mjs "$mode" "$RUNNER_TEMP/packet/market.wasm" \
+              "$RUNNER_TEMP/pins.json" "$RUNNER_TEMP/verified.json"
+            diff <(jq -Sc 'del(.blockHeight,.blockHash)' "$RUNNER_TEMP/packet/near.json") \
+              <(jq -Sc 'del(.blockHeight,.blockHash)' "$RUNNER_TEMP/verified.json")
+          fi
+      - name: Refuse any main or CI change during approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/direct-testnet-gate.sh recheck
+      - name: Apply only the approved direct-01 stage
+        env:
+          DIRECT_PROTECTED: v2-testnet
+          PRIMARY_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
+          PRIMARY_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
+          MEDIA_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
+          MEDIA_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}
+          PRIVATE_TICKET_KEY_V1: ${{ (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.DIRECT_01_PRIVATE_TICKET_KEY_V1 || '' }}
+          NEAR_RPC_URL: ${{ (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.V2_NEAR_RPC_URL || '' }}
+          RELAYER_PRIVATE_KEY: ${{ (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.DIRECT_01_RELAYER_PRIVATE_KEY || '' }}
+          VAT_SIGNER_PRIVATE_KEY: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_VAT_SIGNER_PRIVATE_KEY || '' }}
+          PAYMENT_OPERATOR_PRIVATE_KEY: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_PAYMENT_OPERATOR_PRIVATE_KEY || '' }}
+          NEAR_OPERATOR_PRIVATE_KEY: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_NEAR_OPERATOR_PRIVATE_KEY || '' }}
+          CARD_REFERENCE_SECRET: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CARD_REFERENCE_SECRET || '' }}
+          CLEENG_PUBLISHER_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CLEENG_PUBLISHER_TOKEN || '' }}
+          CLEENG_WEBHOOK_SECRET: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CLEENG_WEBHOOK_SECRET || '' }}
+          CARD_EARNINGS_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CARD_EARNINGS_TOKEN || '' }}
+          MEDIA_OPERATOR_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_MEDIA_OPERATOR_TOKEN || '' }}
+          STREAM_API_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_STREAM_API_TOKEN || '' }}
+          STREAM_SIGNING_KEY_PEM: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_STREAM_SIGNING_KEY_PEM || '' }}
+        run: node scripts/direct-testnet-release.mjs apply
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: direct-01-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/receipt.json
+          retention-days: 30
+          if-no-files-found: warn
