@@ -343,6 +343,7 @@ From the repository root on Node 24.19 or a compatible Node 24 release:
 mkdir -p tmp
 node scripts/prepare-direct-testnet.mjs --local tmp/direct-01
 node scripts/prepare-direct-testnet.mjs --check-accounts
+node scripts/prepare-direct-testnet.mjs --check-funding
 ```
 
 The first command with `--local` produces a planning file and two fresh
@@ -354,12 +355,62 @@ for the expected role at one final testnet block. Availability expires as
 soon as another transaction can land. Repeat the check before provisioning
 and reconcile any occupied name or uncertain result before proceeding.
 
+### Funding and phone acceptance
+
+`--check-funding` also compares the parent account's liquid balance after
+storage to the full setup ceiling at the same final block. It reports a
+category only. Missing data, a changed storage price or a protocol change
+blocks this check. All amounts below are test NEAR.
+
+| Allocation | Maximum |
+| --- | ---: |
+| New Market | 11.00 |
+| Relayer | 0.80 |
+| Bridge operator | 0.60 |
+| Payment operator | 0.50 |
+| Tax account | 0.05 |
+| Setup transaction fees | 1.05 |
+| **Total** | **14.00** |
+
+The budget is a planning limit. Before signing, recompute storage using
+the exact attested WASM, state, keys, operational reserve and minimum
+runway. Quote the actual actions and check the remaining debit before
+each submission. Stop on an unknown receipt or excess fees. Do not
+create a CKD gate or register USDC for this trial.
+
+The isolated Web build uses `directWebEnvironment` and `directWebWorker`
+from `scripts/direct-testnet-web.mjs`. Use a clean build directory and
+only the reviewed Google Web client ID, public ticket root fingerprint
+and Stream customer code. Do not merge previous environment variables.
+The Web origin is `https://direct-01-testnet.youtick.net`. Register this
+exact JavaScript origin in the Google Web client and use its hostname as
+the passkey RP ID. Match the client and fingerprint in the two identity
+Workers. Keep Studio key recovery, USDC and payouts disabled. The relayer
+must have only the three base methods. The local sandbox uses six because
+it also tests Studio recovery. The local sandbox must stay on loopback.
+
+Use separate event destinations for the two services.
+
+- Cleeng Sandbox delivers `transactionCreated` and `paymentRefunded` to
+  `https://pay-direct-01-testnet.youtick.net/webhooks/card`.
+- Stream delivers signed ready and error events to
+  `https://youtick-direct-01-bridge-testnet.kocoinci.workers.dev/v1/stream-webhooks`.
+  An account-wide webhook already serving another environment must stay
+  unchanged. Verify a dedicated Stream account or separately reviewed
+  delivery path compatible with the existing signature verifier.
+
+Keep the first Studio browser intact. Register the artist before opening
+uploads and allow only that creator on the Bridge. Use a separate Google
+account as viewer. Test the phone in a supported browser over HTTPS.
+Confirm one upload, one sandbox ticket, playback progress, a second
+device link and revocation. Check expiry separately from sign-out.
+
 ### Remaining release work
 
 1. Require a successful protected main build, verified runtime provenance
    and a separately reviewed provisioning path for this profile. The plan
    is intentionally incomplete as deployment input. It contains no secrets,
-   database IDs, signing keys, authorizations, funding amounts or gas quotes.
+   database IDs, signing keys, authorizations or gas quotes.
    Review the exact owners, guardian, operational reserve, storage, allowances
    and total test NEAR budget before any signing. Keep owner keys and manual
    refund authority out of every Worker.

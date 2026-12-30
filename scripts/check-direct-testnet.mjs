@@ -1,7 +1,7 @@
 // Public observations only. A clean report cannot establish login, payment or playback.
 import { pathToFileURL } from 'node:url';
 import { ACCEPTANCE_ORIGIN, COMPONENTS, MARKET_V2, componentHost } from './v2-testnet-release.mjs';
-import { DIRECT_RELAYER_METHODS as methods, planDirectTestnet } from './prepare-direct-testnet.mjs';
+import { RECOVERY_RELAYER_METHODS, planDirectTestnet } from './prepare-direct-testnet.mjs';
 import { bridgeHost } from './v2-testnet-bridge-release.mjs';
 
 const rpc = 'https://test.rpc.fastnear.com/';
@@ -12,14 +12,14 @@ const observe = async read => {
     try { return await read(); } catch { return unavailable; }
 };
 
-function scoped({ access_key }, market) {
+function scoped({ access_key }, market, methods) {
     const rule = access_key?.permission?.FunctionCall;
     return rule?.receiver_id === market && typeof rule.allowance === 'string' && /^[1-9][0-9]{0,38}$/.test(rule.allowance)
         && Array.isArray(rule.method_names) && rule.method_names.length === methods.length
         && methods.every(name => rule.method_names.includes(name));
 }
 
-async function chain(send, market, relayer) {
+async function chain(send, { market, relayer, signing, bridge, payments, tax }) {
     async function query(params) {
         const response = await send(rpc, { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ jsonrpc: '2.0', id: 'direct-check', method: 'query', params }) });
@@ -49,10 +49,15 @@ async function chain(send, market, relayer) {
         if (!Array.isArray(bytes) || bytes.length > 8192 || !bytes.every(n => count(n) && n <= 255)) throw new Error();
         return JSON.parse(Buffer.from(bytes).toString('utf8'));
     });
-    const [direct, state, total, relayerScope] = await Promise.all([
+    const scope = (account_id, methods) => observe(async () => {
+        const result = check(await query({ request_type: 'view_access_key_list', block_id: block_hash, account_id }));
+        return result.keys.some(key => scoped(key, market, methods));
+    });
+    const [direct, state, total, relayerScope, bridgeScope, paymentsScope, paymentOperator, taxAccount] = await Promise.all([
         view('direct_studio_enabled'), view('get_governance_state'), view('get_publications_count'),
-        observe(async () => check(await query({ request_type: 'view_access_key_list', block_id: block_hash,
-            account_id: relayer })).keys.some(key => scoped(key, market))),
+        scope(relayer, signing?.relayer.methods ?? RECOVERY_RELAYER_METHODS),
+        ...(signing ? [scope(bridge, signing.bridge.methods), scope(payments, signing.payments.methods),
+            view('get_payment_operator_id'), view('get_tax_account_id')] : []),
     ]);
     return {
         blockHeight: block_height, codeHash: code_hash, publications: count(total) ? total : unavailable,
@@ -60,14 +65,16 @@ async function chain(send, market, relayer) {
         marketOpen: typeof state?.new_purchases_paused === 'boolean' && typeof state?.bridge_frozen === 'boolean'
             ? !state.new_purchases_paused && !state.bridge_frozen : unavailable,
         relayerScope,
+        ...(signing && { bridgeScope, paymentsScope, operatorBindings: state?.active_bridge_account_id === bridge
+            && paymentOperator === payments && taxAccount === tax }),
     };
 }
 
 // Only the two reviewed target sets are accepted. Never mix fallback addresses.
 function destination(profile) {
     if (profile === 'isolated') {
-        const { accounts, workers } = planDirectTestnet();
-        return { ...accounts, origin: workers.relayer.vars.ALLOWED_ORIGINS,
+        const { accounts, workers, signing } = planDirectTestnet();
+        return { ...accounts, signing, origin: workers.relayer.vars.ALLOWED_ORIGINS,
             bridgeUrl: workers.bridge.origin, catalogUrl: workers.catalog.origin,
             relayerUrl: workers.relayer.origin, paymentsUrl: workers.payments.origin };
     }
@@ -77,34 +84,96 @@ function destination(profile) {
         relayerUrl: 'https://' + componentHost(COMPONENTS.relayer), paymentsUrl: 'https://' + componentHost(COMPONENTS['payment-service']) };
 }
 
+// Match the provider directives from apps/web/lib/csp.ts. Never retain the page or log its headers.
+async function ticketsWeb(send, origin) {
+    const response = await send(origin + '/tickets', { method: 'GET' });
+    await response.body?.cancel();
+    const headers = response.headers;
+    if (response.status !== 200 || !/^text\/html(?:;|$)/i.test(headers.get('content-type'))
+        || headers.get('cross-origin-opener-policy') !== 'same-origin-allow-popups') return false;
+    const policy = headers.get('content-security-policy');
+    if (!policy || policy.includes(',')) return false;
+    const directives = new Map();
+    for (const part of policy.split(';')) {
+        const [name, ...sources] = part.trim().split(/\s+/);
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (directives.has(key)) return false;
+        directives.set(key, sources);
+    }
+    const scripts = directives.get('script-src-elem') ?? directives.get('script-src') ?? [];
+    const frames = directives.get('frame-src') ?? [];
+    const styles = directives.get('style-src-elem') ?? directives.get('style-src') ?? [];
+    return directives.get('connect-src')?.includes('https:') === true && directives.get('media-src')?.includes('https:') === true
+        && directives.get('media-src').includes('blob:') && scripts.includes("'self'") && !scripts.includes("'strict-dynamic'")
+        && scripts.includes('https://accounts.google.com/gsi/client') && frames.includes('https://accounts.google.com/gsi/')
+        && styles.includes('https://accounts.google.com/gsi/style') && scripts.includes('https://widgets.sandbox.cleeng.com')
+        && frames.includes('https://*.sandbox.cleeng.com');
+}
+
 export async function checkDirectTestnet(fetchImpl = fetch, profile = 'shared') {
     const target = destination(profile);
+    const isolated = profile === 'isolated';
     const send = (url, init) => fetchImpl(url, { ...init, credentials: 'omit', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.timeout(10000) });
     const health = (base, matches) => observe(async () => {
-        const response = await send(base + '/__health', { method: 'GET' });
+        const checkOrigin = isolated && base === target.bridgeUrl;
+        const response = await send(base + '/__health', { method: 'GET', ...(checkOrigin && { headers: { Origin: target.origin } }) });
         const data = await response.json();
-        return response.status === 200 && data.stage === 'ENABLED' && matches(data);
+        return response.status === 200 && data.stage === 'ENABLED' && matches(data)
+            && (!checkOrigin || response.headers.get('Access-Control-Allow-Origin') === target.origin);
     });
-    const cors = (base, path) => observe(async () => {
+    const cors = (base, path, requested = 'content-type') => observe(async () => {
         const r = await send(base + path, { method: 'OPTIONS', headers: {
-            Origin: target.origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type',
+            Origin: target.origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': requested,
         } });
         // Legacy relayers accept generic OPTIONS on unknown paths. Check the negative control too.
         if (path === '/v1/ckd') return r.status === 503 && (await r.json()).error === 'route_disabled';
-        return r.status === 204 && r.headers.get('Access-Control-Allow-Origin') === target.origin;
+        if (r.status !== 204 || r.headers.get('Access-Control-Allow-Origin') !== target.origin) return false;
+        if (!isolated) return true;
+        const verbs = r.headers.get('Access-Control-Allow-Methods')?.split(',').map(item => item.trim()) ?? [];
+        const headers = r.headers.get('Access-Control-Allow-Headers')?.toLowerCase().split(',').map(item => item.trim()) ?? [];
+        return verbs.includes('POST') && requested.split(',').every(name => headers.includes(name));
     });
-    const [market, bridge, readModel, cardPayoutsCors, studioStatusCors, ckdCorsDisabled] = await Promise.all([
-        observe(() => chain(send, target.market, target.relayer)),
-        health(target.bridgeUrl, d => d.service === 'stream-bridge' && d.marketBinding?.network === 'testnet'
-            && d.marketBinding.market === target.market && d.streamConfigured === true && d.newUploadReady === true && d.playbackReady === true),
-        health(target.catalogUrl, d => d.service === 'market-read-model' && d.network === 'testnet'
+    // The placeholder only selects the CORS route. No order is read, created or submitted.
+    const order = '/v1/card-orders/' + '0'.repeat(32);
+    const { bridgeUrl, relayerUrl, paymentsUrl } = target;
+    const probes = {
+        bridge: health(bridgeUrl, d => d.service === 'stream-bridge' && d.marketBinding?.network === 'testnet'
+            && d.marketBinding.market === target.market && d.streamConfigured === true && d.newUploadReady === true && d.playbackReady === true
+            && (!isolated || (d.publicControlImplemented === true && d.controlPlaneReady === true && d.operatorMutationEnabled === true
+                && d.providerMutationEnabled === true && d.mediaProvider?.kind === 'stream'))),
+        readModel: health(target.catalogUrl, d => d.service === 'market-read-model' && d.network === 'testnet'
             && d.contractId === target.market && d.ingestionEnabled === true),
-        cors(target.paymentsUrl, '/v1/creator-payouts'),
-        cors(target.relayerUrl, '/v1/studio/status'), cors(target.relayerUrl, '/v1/ckd'),
+        ...(isolated ? {
+            ticketsWeb: observe(() => ticketsWeb(send, target.origin)),
+            loginChallengeCors: cors(relayerUrl, '/v1/identity/challenge'),
+            loginFinishCors: cors(relayerUrl, '/v1/identity/finish'),
+            studioRegisterCors: cors(relayerUrl, '/v1/studio/register'),
+            studioActivateCors: cors(relayerUrl, '/v1/studio/activate'),
+            deviceLinkCors: cors(relayerUrl, '/v1/devices'),
+            deviceStatusCors: cors(relayerUrl, '/v1/devices/status'),
+            deviceSessionCors: cors(relayerUrl, '/v1/devices/session'),
+            deviceRevokeCors: cors(relayerUrl, '/v1/devices/revoke'),
+            cardUploadCors: cors(paymentsUrl, '/v1/card-uploads'),
+            cardOrderCors: cors(paymentsUrl, '/v1/card-orders'),
+            cardDeviceCors: cors(paymentsUrl, order + '/device'),
+            cardCheckoutCors: cors(paymentsUrl, order + '/checkout'),
+            uploadPreflightCors: cors(bridgeUrl, '/v1/upload-preflight'),
+            uploadIntentCors: cors(bridgeUrl, '/v1/upload-intents', 'content-type,x-youtick-signature'),
+            playbackCors: cors(bridgeUrl, '/v3/playback-tokens'),
+        } : {
+            cardPayoutsCors: cors(paymentsUrl, '/v1/creator-payouts'),
+            studioStatusCors: cors(relayerUrl, '/v1/studio/status'),
+        }),
+        ckdCorsDisabled: cors(relayerUrl, '/v1/ckd'),
+    };
+    const [market, results] = await Promise.all([
+        observe(() => chain(send, target)),
+        Promise.all(Object.entries(probes).map(async ([name, result]) => [name, await result])),
     ]);
     const { blockHeight, codeHash, publications, ...flags } = market === unavailable ? { rpc: unavailable } : market;
-    const checks = { ...flags, bridge, readModel, cardPayoutsCors, studioStatusCors, ckdCorsDisabled };
+    const checks = { ...flags, ...Object.fromEntries(results) };
     const blockers = Object.keys(checks).filter(key => checks[key] !== true);
     if (publications === unavailable) blockers.push('publications');
     return { scope: 'PUBLIC_PREFLIGHT_ONLY', market: target.market, blockHeight, codeHash, publications, ...checks, blockers };

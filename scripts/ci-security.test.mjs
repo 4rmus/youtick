@@ -106,6 +106,8 @@ printf '%s %s %s %s %s' "$web" "$bridge" "$contracts" "$protocol" "$docs"`;
         ['scripts/check-direct-testnet.mjs', 'false false false false false'],
         ['scripts/check-direct-testnet.test.mjs', 'false false false false false'],
         ['scripts/prepare-direct-testnet.mjs', 'false false false false false'],
+        ['scripts/direct-testnet-web.mjs', 'false false false false false'],
+        ['scripts/direct-testnet-web.test.mjs', 'false false false false false'],
         ['scripts/direct-testnet-databases.mjs', 'false false false false false'],
         ['scripts/ci-security.test.mjs', 'false false false false false'],
         ['scripts/check-v2-testnet-queues-extra.mjs', 'true true true true true'],
@@ -172,7 +174,7 @@ test('CI Gate requires parallel tooling tests and waits for the reusable CodeQL 
     assert.doesNotMatch(tooling, /\n    needs:/);
     assert.match(tooling, /if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft/);
     for (const name of ['agent-guidance', 'check-v2-testnet-queues', 'check-direct-testnet', 'prepare-direct-testnet',
-        'direct-testnet-databases', 'ci-security', 'apply-market-read-model-d1',
+        'direct-testnet-databases', 'direct-testnet-web', 'ci-security', 'apply-market-read-model-d1',
         'fastnear-dev', 'fetch-neardata-market-block', 'rebuild-market-read-model', 'market-read-api']) {
         assert.ok(tooling.includes(`scripts/${name}.test.mjs`), name);
     }

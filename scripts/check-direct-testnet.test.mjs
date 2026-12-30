@@ -3,7 +3,12 @@ import test from 'node:test';
 import { checkDirectTestnet } from './check-direct-testnet.mjs';
 import { planDirectTestnet } from './prepare-direct-testnet.mjs';
 import { ACCEPTANCE_ORIGIN, COMPONENTS, MARKET_V2 } from './v2-testnet-release.mjs';
+import { contentSecurityPolicy } from '../apps/web/lib/csp.ts';
 
+const csp = contentSecurityPolicy('test', {
+    script: ' https://widgets.sandbox.cleeng.com', frame: 'https://*.sandbox.cleeng.com',
+}, null, false, true);
+const order = '0'.repeat(32);
 const block = { block_height: 123, block_hash: '4'.repeat(44) };
 const methods = ['activate_card_upload', 'add_device', 'revoke_device', 'enroll_studio_recovery', 'recover_studio', 'enroll_google_studio'];
 
@@ -12,7 +17,8 @@ async function run(changes = {}) {
     const plan = planDirectTestnet();
     const market = changes.isolated ? plan.accounts.market : MARKET_V2;
     const report = await checkDirectTestnet(async (url, init) => {
-        const { hostname, pathname } = new URL(url);
+        const { hostname, pathname, protocol } = new URL(url);
+        assert.equal(protocol, 'https:');
         const call = init.body && JSON.parse(init.body);
         seen.push([hostname, pathname, init, call]);
         if (call) {
@@ -21,7 +27,10 @@ async function run(changes = {}) {
             if (request_type === 'view_account' && changes.offline) throw new Error('private-marker');
             if (request_type === 'view_account') result.code_hash = '6'.repeat(44);
             else if (request_type === 'view_access_key_list') {
-                const permission = { FunctionCall: { allowance: '1', method_names: methods, receiver_id: market, ...changes.permission } };
+                const role = Object.keys(plan.signing).find(role => plan.accounts[role] === call.params.account_id);
+                const required = changes.isolated ? plan.signing[role].methods : methods;
+                const override = (changes.role ?? 'relayer') === (role ?? 'relayer') ? changes.permission : {};
+                const permission = { FunctionCall: { allowance: '1', method_names: required, receiver_id: market, ...override } };
                 result.keys = [{ public_key: 'private-marker', access_key: { permission } }];
             } else {
                 if (method_name === 'direct_studio_enabled' && changes.resultError) {
@@ -36,46 +45,114 @@ async function run(changes = {}) {
                 if (method_name === 'direct_studio_enabled' && changes.stale) result.block_height--;
                 result.result = [...Buffer.from(JSON.stringify({
                     direct_studio_enabled: changes.enabled ?? true, get_publications_count: 4,
-                    get_governance_state: changes.state ?? { bridge_frozen: false, new_purchases_paused: false },
+                    get_governance_state: changes.state ?? { bridge_frozen: false, new_purchases_paused: false, active_bridge_account_id: plan.accounts.bridge },
+                    get_payment_operator_id: changes.operator ?? plan.accounts.payments, get_tax_account_id: plan.accounts.tax,
                 }[method_name]))];
             }
             return Response.json({ id: call.id, jsonrpc: '2.0', result });
+        }
+        if (pathname === '/tickets') {
+            return new Response(null, { status: changes.webStatus ?? 200, headers: {
+                'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp,
+                'Cross-Origin-Opener-Policy': 'same-origin-allow-popups', ...changes.webHeaders,
+            } });
         }
         if (pathname === '/__health') {
             if (hostname.includes('stream-bridge') || hostname === new URL(plan.workers.bridge.origin).hostname) {
                 if (changes.down) throw new Error('private-marker');
                 return Response.json({ service: 'stream-bridge', stage: 'ENABLED', streamConfigured: true, newUploadReady: true,
-                    playbackReady: true, marketBinding: { network: 'testnet', market } });
+                    playbackReady: true, marketBinding: { network: 'testnet', market },
+                    publicControlImplemented: true, controlPlaneReady: true, operatorMutationEnabled: true, providerMutationEnabled: true,
+                    mediaProvider: { kind: 'stream' }, ...changes.bridge },
+                { headers: { 'Access-Control-Allow-Origin': changes.bridgeOrigin ?? init.headers?.Origin ?? '' } });
             }
             return Response.json({ service: 'market-read-model', stage: 'ENABLED', network: 'testnet',
                 contractId: changes.wrong ? 'other.testnet' : market, ingestionEnabled: true });
         }
         if (pathname === '/v1/ckd' && !changes.legacy) return Response.json({ error: 'route_disabled' }, { status: 503 });
         if (pathname === '/v1/creator-payouts' && changes.legacy) return new Response(null, { status: 404 });
-        return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': init.headers.Origin } });
+        if (pathname === changes.offlineRoute) throw new Error('private-marker');
+        return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': init.headers.Origin,
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, X-Youtick-Signature',
+            ...(pathname === changes.route && changes.headers) } });
     }, changes.isolated ? 'isolated' : undefined);
     assert.doesNotMatch(JSON.stringify(report), /private-marker/);
     return { seen, report };
 }
 
-test('an isolated check uses only the matching Market, relayer and four public origins', async () => {
+test('isolated checks use only fixed phone targets without credentials or Worker writes', async () => {
     const { accounts, workers } = planDirectTestnet();
     const { report, seen } = await run({ isolated: true });
     assert.equal(report.market, accounts.market);
     assert.deepEqual(report.blockers, []);
-    const hosts = new Set();
-    for (const [host, , init, call] of seen) {
+    const origin = workers.relayer.vars.ALLOWED_ORIGINS;
+    const options = [];
+    for (const [host, path, init, call] of seen) {
+        assert.equal(init.credentials, 'omit');
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.cache, 'no-store');
+        assert.ok(init.signal instanceof AbortSignal);
         if (call) {
-            assert.equal(call.params.account_id, call.params.request_type === 'view_access_key_list' ? accounts.relayer : accounts.market);
+            assert.equal(host, 'test.rpc.fastnear.com');
+            assert.equal(call.method, 'query');
+            if (call.params.request_type === 'view_access_key_list') {
+                assert.ok([accounts.relayer, accounts.bridge, accounts.payments].includes(call.params.account_id));
+            } else assert.equal(call.params.account_id, accounts.market);
         } else {
-            hosts.add(host);
-            if (init.method === 'OPTIONS') assert.equal(init.headers.Origin, workers.relayer.vars.ALLOWED_ORIGINS);
+            assert.equal(init.body, undefined);
+            assert.equal(init.method, ['/__health', '/tickets'].includes(path) ? 'GET' : 'OPTIONS');
+            if (path === '/tickets') assert.equal('https://' + host, origin);
+            if (path === '/__health') assert.ok([workers.bridge.origin, workers.catalog.origin].includes('https://' + host));
+            if (init.method === 'OPTIONS') {
+                assert.equal(init.headers.Origin, origin);
+                assert.equal(init.headers['Access-Control-Request-Method'], 'POST');
+                options.push('https://' + host + path);
+            }
         }
     }
-    assert.deepEqual(hosts, new Set(['bridge', 'catalog', 'payments', 'relayer'].map(role => new URL(workers[role].origin).hostname)));
+    assert.ok(seen.some(([, path]) => path === '/tickets'));
+    assert.ok(seen.some(([, path, init]) => path === '/v1/upload-intents'
+        && init.headers['Access-Control-Request-Headers'] === 'content-type,x-youtick-signature'));
+    assert.deepEqual(options.sort(), [
+        ...['/v1/identity/challenge', '/v1/identity/finish', '/v1/studio/register', '/v1/studio/activate', '/v1/devices',
+            '/v1/devices/status', '/v1/devices/session', '/v1/devices/revoke', '/v1/ckd'].map(path => workers.relayer.origin + path),
+        ...['/v1/card-orders', '/v1/card-uploads', '/v1/card-orders/' + order + '/device', '/v1/card-orders/' + order + '/checkout']
+            .map(path => workers.payments.origin + path),
+        ...['/v1/upload-preflight', '/v1/upload-intents', '/v3/playback-tokens'].map(path => workers.bridge.origin + path),
+    ].sort());
     const oldKey = await run({ isolated: true, permission: { receiver_id: MARKET_V2 } });
     assert.deepEqual(oldKey.report.blockers, ['relayerScope']);
     await assert.rejects(checkDirectTestnet(() => assert.fail(), 'unknown'), /profile/);
+});
+
+test('isolated Web rejects redirects, unusable Google popups and missing provider sources', async () => {
+    for (const webHeaders of [
+        { 'Content-Type': 'application/json' }, { 'Cross-Origin-Opener-Policy': 'same-origin' },
+        ...['https://accounts.google.com/gsi/client', 'https://accounts.google.com/gsi/style', 'https://accounts.google.com/gsi/',
+            'https://widgets.sandbox.cleeng.com', 'https://*.sandbox.cleeng.com'].map(source => ({
+            'Content-Security-Policy': csp.replaceAll(source, source + 'private-marker'),
+        })),
+        { 'Content-Security-Policy': "script-src 'none'; " + csp },
+        { 'Content-Security-Policy': csp + "; script-src-elem 'none'" },
+        { 'Content-Security-Policy': csp.replace("connect-src 'self' https:", "connect-src 'self'") },
+        { 'Content-Security-Policy': csp.replace("media-src 'self' blob:", "media-src 'self'") },
+    ]) assert.deepEqual((await run({ isolated: true, webHeaders })).report.blockers, ['ticketsWeb']);
+    assert.deepEqual((await run({ isolated: true, webStatus: 302 })).report.blockers, ['ticketsWeb']);
+});
+
+test('isolated checks fail closed on missing browser permissions and control-plane failures', async () => {
+    for (const [route, headers] of [
+        ['/v1/card-orders', { 'Access-Control-Allow-Methods': 'GET, OPTIONS' }],
+        ['/v1/devices', { 'Access-Control-Allow-Origin': '*' }],
+        ['/v1/identity/finish', { 'Access-Control-Allow-Headers': 'X-Content-Type' }],
+        ['/v1/upload-intents', { 'Access-Control-Allow-Headers': 'Content-Type' }],
+    ]) assert.equal((await run({ isolated: true, route, headers })).report.blockers.length, 1);
+    assert.equal((await run({ isolated: true, offlineRoute: '/v1/identity/challenge' })).report.blockers.length, 1);
+    assert.deepEqual((await run({ isolated: true, bridgeOrigin: ACCEPTANCE_ORIGIN })).report.blockers, ['bridge']);
+    for (const bridge of [{ streamConfigured: false }, { mediaProvider: { kind: null } }, { controlPlaneReady: false }, { publicControlImplemented: false },
+        { operatorMutationEnabled: false }, { providerMutationEnabled: false }]) {
+        assert.deepEqual((await run({ isolated: true, bridge })).report.blockers, ['bridge']);
+    }
 });
 
 test('distinguishes a missing method in a final query result from unrelated failures', async () => {
@@ -136,4 +213,14 @@ test('refuses broader permissions, missing methods and unlimited or zero allowan
         { method_names: methods.slice(1) }, { method_names: [...methods, 'withdraw_creator_balance'] }]) {
         assert.deepEqual((await run({ permission })).report.blockers, ['relayerScope']);
     }
+});
+
+test('isolated operator permissions match the phone features and the assigned Market roles', async () => {
+    const isolated = true;
+    for (const role of ['bridge', 'payments', 'relayer']) {
+        const permission = { receiver_id: MARKET_V2 };
+        assert.deepEqual((await run({ isolated, role, permission })).report.blockers, [role + 'Scope']);
+    }
+    assert.deepEqual((await run({ isolated, permission: { method_names: methods } })).report.blockers, ['relayerScope']);
+    assert.deepEqual((await run({ isolated, operator: MARKET_V2 })).report.blockers, ['operatorBindings']);
 });

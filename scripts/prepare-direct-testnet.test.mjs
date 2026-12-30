@@ -32,8 +32,7 @@ test('a closed plan isolates the five roles, workers, destinations and both data
         assert.equal(signing[role].deposit, '0');
         assert.ok(!signing[role].methods.includes('withdraw_creator_balance'));
     }
-    assert.deepEqual(signing.relayer.methods.slice().sort(), ['activate_card_upload', 'add_device', 'enroll_google_studio',
-        'enroll_studio_recovery', 'recover_studio', 'revoke_device']);
+    assert.deepEqual(signing.relayer.methods.slice().sort(), ['activate_card_upload', 'add_device', 'revoke_device']);
     assert.equal(signing.payments.methods.length, 4);
     assert.equal(signing.bridge.methods.length, 4);
     const text = JSON.stringify(plan);
@@ -72,11 +71,16 @@ function mock(change = {}) {
         const { id, method, params } = JSON.parse(init.body);
         const reply = fields => Response.json({ jsonrpc: '2.0', id, ...fields });
         if (method === 'status') return reply({ result: { chain_id: change.network ?? 'testnet' } });
+        if (method === 'EXPERIMENTAL_protocol_config') {
+            assert.deepEqual(params, { block_id: block_hash });
+            return reply({ result: { protocol_version: change.funding.protocol ?? 89,
+                runtime_config: { storage_amount_per_byte: change.funding.price ?? '10000000000000000000' } } });
+        }
         assert.equal(method, 'query');
         assert.equal(params.request_type, 'view_account');
         if (params.account_id === PARENT) {
             assert.equal(params.finality, 'final');
-            return reply({ result: { block_hash, block_height: 1234 } });
+            return reply({ result: { block_hash, block_height: 1234, locked: '0', storage_usage: 100, ...change.funding } });
         }
         assert.equal(params.block_id, block_hash);
         accounts.push(params.account_id);
@@ -102,5 +106,38 @@ test('only a pinned absence for every role permits further planning', async () =
         const report = await checkAccounts(mock(change).fetch);
         assert.ok(report.blockers.length > 0);
         assert.ok(!JSON.stringify(report).includes('sensitive-provider-error'));
+    }
+});
+
+test('the parent ceiling includes all five balances and setup fees without floating point', () => {
+    const { budget } = planDirectTestnet();
+    const unit = 10n ** 24n;
+    assert.equal(budget.parent, PARENT);
+    assert.equal(budget.limitYocto, String(14n * unit));
+    assert.equal(budget.maxFeesYocto, String(105n * unit / 100n));
+    assert.deepEqual(Object.keys(budget.fundingYocto).sort(), Object.keys(planDirectTestnet().accounts).sort());
+    assert.equal(Object.values(budget.fundingYocto).reduce((sum, value) => sum + BigInt(value),
+        BigInt(budget.maxFeesYocto)), 14n * unit);
+});
+
+test('the funding check reserves parent storage and distinguishes a one-yocto shortfall', async () => {
+    const unit = 10n ** 24n;
+    const available = async (extra, change = {}) => {
+        const fixture = mock({ funding: { amount: String(14n * unit + 100n * 10n ** 19n + extra), ...change } });
+        const report = await checkAccounts(fixture.fetch, { funding: true });
+        assert.ok(!JSON.stringify(report).includes('"amount"'));
+        return report;
+    };
+    const exact = await available(0n);
+    assert.equal(exact.scope, 'PUBLIC_NAMES_AND_FUNDING_ONLY');
+    assert.deepEqual(exact.blockers, []);
+    assert.equal(exact.parentFunding, 'sufficient');
+    assert.equal((await available(-1n)).parentFunding, 'insufficient');
+    assert.deepEqual((await available(-1n)).blockers, ['parent_funding']);
+    for (const change of [{ locked: '1' }, { storage_usage: -1 }, { amount: '1e30' },
+        { amount: '9'.repeat(40) }, { protocol: 90 }, { price: '0' }, { price: '10000000000000000001' }]) {
+        const report = await available(0n, change);
+        assert.equal(report.parentFunding, 'unknown');
+        assert.ok(report.blockers.includes('parent_funding'));
     }
 });

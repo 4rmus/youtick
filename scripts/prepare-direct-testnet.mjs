@@ -8,10 +8,36 @@ import { OPERATOR_METHODS } from './v2-testnet-bridge-release.mjs';
 import { createLocalDatabases } from './direct-testnet-databases.mjs';
 
 const roles = ['market', 'relayer', 'bridge', 'payments', 'tax'];
+// Planning caps only. The final artifact size and actual actions still need a fee quote before signing.
+function fundingPlan() {
+    const hundredth = 10n ** 22n;
+    const splits = { market: 1100n, relayer: 80n, bridge: 60n, payments: 50n, tax: 5n };
+    const limit = 14n * 10n ** 24n;
+    const fees = 105n * hundredth;
+    const fundingYocto = Object.fromEntries(roles.map(role => [role, String(splits[role] * hundredth)]));
+    if (Object.values(fundingYocto).reduce((total, n) => total + BigInt(n), fees) !== limit) {
+        throw new Error('Unbalanced direct testnet plan');
+    }
+    return { parent: PARENT, limitYocto: String(limit), maxFeesYocto: String(fees), fundingYocto };
+}
+
+async function parentFunding(rpc, parent, limit) {
+    try {
+        const { result } = await rpc('EXPERIMENTAL_protocol_config', { block_id: parent.block_hash });
+        const price = result?.runtime_config?.storage_amount_per_byte;
+        if (result?.protocol_version !== 89 || price !== '10000000000000000000'
+            || parent.locked !== '0' || !Number.isSafeInteger(parent.storage_usage) || parent.storage_usage <= 0
+            || typeof parent.amount !== 'string' || !/^(0|[1-9][0-9]{0,38})$/.test(parent.amount)
+            || BigInt(parent.amount) >= 2n ** 128n) return 'unknown';
+        const free = BigInt(parent.amount) - BigInt(parent.storage_usage) * BigInt(price);
+        return free >= BigInt(limit) ? 'sufficient' : 'insufficient';
+    } catch { return 'unknown'; }
+}
 const sites = { webOrigin: '', paymentOrigin: 'pay-', relayerOrigin: 'relayer-' };
 const workerName = role => 'youtick-direct-01-' + role + '-testnet';
-export const DIRECT_RELAYER_METHODS = Object.freeze(['activate_card_upload', 'add_device', 'revoke_device',
-    'enroll_studio_recovery', 'recover_studio', 'enroll_google_studio']);
+// checkDirectKey in the relayer requires an exact method set for each recovery policy.
+const phoneMethods = Object.freeze(['activate_card_upload', 'add_device', 'revoke_device']);
+export const RECOVERY_RELAYER_METHODS = Object.freeze([...phoneMethods, 'enroll_studio_recovery', 'recover_studio', 'enroll_google_studio']);
 
 export function planDirectTestnet(profile = target) {
     if (Object.keys(profile).length !== roles.length + Object.keys(sites).length
@@ -27,9 +53,9 @@ export function planDirectTestnet(profile = target) {
     const scope = (role, methods) => ({ account: accounts[role], receiver: market, methods,
         deposit: '0', allowance: 'finite-positive-required' });
     return {
-        scope: 'LOCAL_PREPARATION_ONLY', network: 'testnet', accounts, databases,
+        scope: 'LOCAL_PREPARATION_ONLY', network: 'testnet', accounts, databases, budget: fundingPlan(),
         signing: {
-            relayer: scope('relayer', DIRECT_RELAYER_METHODS),
+            relayer: scope('relayer', phoneMethods),
             bridge: scope('bridge', OPERATOR_METHODS),
             payments: scope('payments', [...CARD_OPERATOR_METHODS, 'issue_card_upload', 'void_card_upload']),
         },
@@ -76,9 +102,9 @@ export function prepareLocal(directory) {
     return { scope: plan.scope, market: plan.accounts.market, databases };
 }
 
-export async function checkAccounts(fetchImpl = fetch) {
+export async function checkAccounts(fetchImpl = fetch, { funding = false } = {}) {
     const plan = planDirectTestnet();
-    const scope = 'PUBLIC_NAMES_ONLY';
+    const scope = funding ? 'PUBLIC_NAMES_AND_FUNDING_ONLY' : 'PUBLIC_NAMES_ONLY';
     const rpc = async (method, params) => {
         const id = 'direct-account-check';
         const res = await fetchImpl('https://test.rpc.fastnear.com/', { method: 'POST', redirect: 'error',
@@ -92,7 +118,8 @@ export async function checkAccounts(fetchImpl = fetch) {
     try {
         if ((await rpc('status', [])).result.chain_id !== 'testnet') throw new Error();
         const request_type = 'view_account';
-        const { block_hash, block_height } = (await rpc('query', { request_type, account_id: PARENT, finality: 'final' })).result;
+        const parent = (await rpc('query', { request_type, account_id: PARENT, finality: 'final' })).result;
+        const { block_hash, block_height } = parent;
         if (typeof block_hash !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(block_hash)
             || !Number.isSafeInteger(block_height) || block_height < 1) throw new Error();
         const observed = {};
@@ -106,22 +133,27 @@ export async function checkAccounts(fetchImpl = fetch) {
                     && cause.info.requested_account_id === account_id) observed[role] = 'absent';
             } catch { /* Never treat an unavailable account lookup as proof of absence. */ }
         }
-        return { scope, blockHeight: block_height, blockHash: block_hash, roles: observed,
-            blockers: roles.filter(role => observed[role] !== 'absent') };
+        const blockers = roles.filter(role => observed[role] !== 'absent');
+        const report = { scope, blockHeight: block_height, blockHash: block_hash, roles: observed, blockers };
+        if (funding) {
+            report.parentFunding = await parentFunding(rpc, parent, plan.budget.limitYocto);
+            if (report.parentFunding !== 'sufficient') blockers.push('parent_funding');
+        }
+        return report;
     } catch { return { scope, blockers: ['network_or_parent'] }; }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const [mode, directory, ...extra] = process.argv.slice(2);
     try {
-        if (mode === '--check-accounts' && directory === undefined) {
-            const report = await checkAccounts();
+        if (['--check-accounts', '--check-funding'].includes(mode) && directory === undefined) {
+            const report = await checkAccounts(fetch, { funding: mode === '--check-funding' });
             console.log(JSON.stringify(report, null, 2));
             if (report.blockers.length) process.exitCode = 1;
         } else if (mode === '--local' && directory && !extra.length) {
             console.log(JSON.stringify(prepareLocal(directory), null, 2));
         } else {
-            console.error('Usage: node scripts/prepare-direct-testnet.mjs --local <new-directory> | --check-accounts');
+            console.error('Usage: node scripts/prepare-direct-testnet.mjs --local <new-directory> | --check-accounts | --check-funding');
             process.exitCode = 1;
         }
     } catch {

@@ -7,13 +7,15 @@ import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { planDirectTestnet } from '../prepare-direct-testnet.mjs';
+import { planDirectTestnet, RECOVERY_RELAYER_METHODS } from '../prepare-direct-testnet.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const market = join(root, 'contracts/market-v2');
 const require = createRequire(join(root, 'workers/relayer/package.json'));
 const { KeyPair, KeyPairSigner, baseDecode, baseEncode, createTransaction, actions, encodeTransaction } = require('near-api-js');
-const { accounts, signing } = planDirectTestnet();
+const { accounts, signing: phone } = planDirectTestnet();
+// This disposable instance also exercises both Studio recovery methods.
+const signing = { ...phone, relayer: { ...phone.relayer, methods: RECOVERY_RELAYER_METHODS } };
 const admin = 'admin.sandbox.testnet';
 const guardian = 'guardian.sandbox.testnet';
 const allowance = String(10n ** 25n);
