@@ -1,4 +1,5 @@
 import { studioMessage, studioProof } from '../../../protocol/youtick-market-v2/direct-studio';
+import directTarget from '../../../protocol/youtick-market-v2/direct-testnet.json';
 import { baseDecode, baseEncode } from 'near-api-js';
 import { reportNonce, type ScreeningStats } from '../../../protocol/youtick-market-v2/creator-report';
 import { validCardBalances, validCardEarnings, type CardScreening } from '../../../protocol/youtick-market-v2/card-earnings';
@@ -12,13 +13,19 @@ import { rateLimitResponse } from './request-limits';
 
 let verifier: { clientId: string; verify: ReturnType<typeof createJwtVerifier> } | undefined;
 
-async function addCardEarnings(items: ScreeningStats[], market: string, creator: string, token?: string) {
+async function addCardEarnings(items: ScreeningStats[], market: string, creator: string, env: Env) {
     const works = items.filter(item => item.cards > 0);
+    const direct = env.DIRECT_LOGIN_ENABLED === 'true';
+    // Never fall back to the old payment service on an unknown direct Market.
+    if (direct !== (market === directTarget.market)) return;
+    const token = direct ? env.DIRECT_CARD_EARNINGS_TOKEN : env.CARD_EARNINGS_TOKEN;
     if (!works.length || !token || token.length < 32) return;
+    if (token === (direct ? env.CARD_EARNINGS_TOKEN : env.DIRECT_CARD_EARNINGS_TOKEN)) return;
     // Fixed testnet destination. Only aggregate amounts cross the service boundary.
+    const origin = direct ? directTarget.paymentOrigin : 'https://pay-v2-testnet.youtick.net';
     let response;
     try {
-        response = await fetch('https://pay-v2-testnet.youtick.net/internal/card-earnings', {
+        response = await fetch(origin + '/internal/card-earnings', {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3000),
             headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ market, creator }),
@@ -119,7 +126,7 @@ export async function creatorReport(request: Request, env: Env, verify?: (token:
         const asOfMs = Number(BigInt(header.timestamp_nanosec) / 1_000_000n);
         if (asOfMs > Date.now() || asOfMs <= 0) return fail(503);
         stage = 'earnings';
-        const cardBalances = await addCardEarnings(report.items, market, creator, env.CARD_EARNINGS_TOKEN);
+        const cardBalances = await addCardEarnings(report.items, market, creator, env);
         // A rotation can finalize while the read model or card service is responding.
         if (direct && (typeof body.creator_public_key !== 'string' || await resolve(body.creator_public_key) !== creator)) return fail(401);
         return withCors(json({ market, creator, asOfMs, withdrawn: report.withdrawn, items: report.items, cardBalances }), origin);

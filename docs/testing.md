@@ -159,11 +159,25 @@ benchmarks have different work inside their measurement intervals.
 
 ### Public checks before a direct testnet trial
 
-Run `node scripts/check-direct-testnet.mjs` from the repository root. It uses
+For [isolated preparation](architecture/direct-identity.md#isolated-testnet-preparation),
+run `node --test scripts/prepare-direct-testnet.test.mjs scripts/direct-testnet-databases.test.mjs scripts/direct-testnet-web.test.mjs scripts/check-direct-testnet.test.mjs`.
+These tests use temporary local files and simulated network responses.
+
+Run `node scripts/check-direct-testnet.mjs` for the **shared** target.
+Only after separate provisioning, use `node scripts/check-direct-testnet.mjs --isolated`
+for the **direct-01** target. Neither mode falls back to the other. Each uses
 the fixed V2 testnet targets, public final-state RPC queries, health reads and
 browser preflights. Run `node --test scripts/check-direct-testnet.test.mjs`
 for offline fixtures. No sign-in, transaction, private API, remote database
 access or service configuration is required.
+
+Before creation use `node scripts/prepare-direct-testnet.mjs --check-funding`
+to check all five names and the parent ceiling. After creation the isolated
+check verifies public operator bindings and candidate function-call keys,
+the phone page's popup and content policies, and browser preflights for
+login, device changes, checkout, uploads and playback. A successful OPTIONS
+response does not verify a Google registration, active Cleeng adapter,
+delivery of a signed webhook or video playback.
 
 The public check exits nonzero on a blocker or an unavailable dependency.
 A missing Market method requires compatible code. A false enablement flag
@@ -185,9 +199,11 @@ failure or untested for each step without personal data or credentials.
 
 1. Sign in with Google and activate a card-paid test upload. Verify a single
    order and job, final publication, Stream readiness and the stable creator.
-   Enroll recovery from that browser. Check the enrolled policy in final state.
+   Only when Studio recovery is separately enabled, enroll it from that
+   browser and check the enrolled policy in final state.
 2. Open a second disposable browser profile. Leave the original intact.
-   Confirm a different account cannot access Studio. Move Studio with fresh
+   Confirm a different account cannot access the first artist’s Studio.
+   For a recovery-enabled trial only, move Studio with fresh
    Google consent and check that the retired key is refused. Upload another
    test file as the same artist. Never repeat a charge on an uncertain reply.
 3. Buy a sandbox ticket as a separate viewer. Check ownership and the first

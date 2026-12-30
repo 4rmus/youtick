@@ -1,5 +1,6 @@
 import { KeyPair } from 'near-api-js';
 import { studioCreator, studioMessage } from '../../../protocol/youtick-market-v2/direct-studio';
+import directTarget from '../../../protocol/youtick-market-v2/direct-testnet.json';
 import { StreamControl } from './stream-control';
 import { createState } from './stream-test-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,9 +32,11 @@ async function setup(withCard = false) {
     const nonce = await reportNonce(bridge, market, creator, now, salt);
     const verify = vi.fn().mockResolvedValue({ sub: 'synthetic', nonce });
     const payments = vi.fn(async (_init: RequestInit) => new Response(null, { status: 503 }));
+    const directPayments = vi.fn(async (_init: RequestInit) => new Response(null, { status: 503 }));
     const authority = new Map<string, string>();
     const rpc = vi.fn(async (_url: string, init: RequestInit) => {
         if (String(_url) === 'https://pay-v2-testnet.youtick.net/internal/card-earnings') return payments(init);
+        if (String(_url) === directTarget.paymentOrigin + '/internal/card-earnings') return directPayments(init);
         const { method, params } = JSON.parse(String(init.body));
         if (method === 'block') return Response.json({ result: { header: { hash: 'tip', height: 55, timestamp_nanosec: String(now * 1000000) } } });
         if (params.method_name === 'resolve_studio_creator') {
@@ -50,10 +53,52 @@ async function setup(withCard = false) {
         method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' },
         body: JSON.stringify({ creator, salt, issued: now, id_token: 'simulated', ...changes }),
     }), env, verify);
-    return { call, verify, env, batch, rpc, payments, authority };
+    return { call, verify, env, batch, rpc, payments, directPayments, authority };
 }
 
 describe('private creator report', () => {
+    it('isolates direct earnings by Market and never forwards a legacy reader credential', async () => {
+        const { env, authority, payments, directPayments, verify } = await setup(true);
+        const key = KeyPair.fromRandom('ed25519');
+        const publicKey = key.getPublicKey().toString();
+        const id = await studioCreator(publicKey);
+        authority.set(publicKey, id);
+        const control = new StreamControl(createState().state, env);
+        env.STREAM_CONTROL = { idFromName: () => 'owner', get: () => control } as unknown as DurableObjectNamespace;
+        env.DIRECT_LOGIN_ENABLED = 'true';
+        env.NEAR_AUTH_CLIENT_ID = undefined;
+        const read = async (target: string) => {
+            env.MARKET_CONTRACT_ID = target;
+            const random = crypto.randomUUID().replaceAll('-', '');
+            const nonce = await reportNonce(bridge, target, id, now, random);
+            const message = studioMessage('testnet', target, 'report', id, nonce);
+            const signature = Buffer.from(key.sign(new TextEncoder().encode(message)).signature).toString('base64');
+            return creatorReport(new Request(bridge + '/v2/creator-report', {
+                method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ creator: id, issued: now, salt: random, signature, creator_public_key: publicKey }),
+            }), env, verify);
+        };
+        env.CARD_EARNINGS_TOKEN = 'r'.repeat(40);
+        await read(directTarget.market);
+        expect(payments).not.toHaveBeenCalled();
+        expect(directPayments).not.toHaveBeenCalled();
+        env.DIRECT_CARD_EARNINGS_TOKEN = env.CARD_EARNINGS_TOKEN;
+        await read(directTarget.market);
+        expect(directPayments).not.toHaveBeenCalled();
+        env.CARD_EARNINGS_TOKEN = undefined;
+        env.DIRECT_CARD_EARNINGS_TOKEN = 's'.repeat(40);
+        await read(market);
+        expect(directPayments).not.toHaveBeenCalled();
+        const earnings = [{ currency: 'USD', gross: 500, refunded: 0, vat: 25, fee: 25, commission: 25, share: 425 }];
+        directPayments.mockResolvedValueOnce(Response.json({ market: directTarget.market, creator: id,
+            items: [{ publication: 'film', cards: 1, cardVoids: 0, earnings }] }));
+        expect(await (await read(directTarget.market)).json()).toMatchObject({ items: [{ cardEarnings: earnings }] });
+        expect(directPayments).toHaveBeenCalledOnce();
+        expect(directPayments.mock.calls[0][0].redirect).toBe('error');
+        expect(payments).not.toHaveBeenCalled();
+        expect(verify).not.toHaveBeenCalled();
+    });
+
     it('authenticates a direct Studio report once, without broker or MPC reads', async () => {
         const { env, verify, rpc, batch, authority } = await setup();
         env.DIRECT_LOGIN_ENABLED = 'true';

@@ -154,10 +154,11 @@ it('preserves increasing counters and rejects a duplicate counter across concurr
 
 it('denies review when the Google proof expires during the counter write', async () => {
     const start = Date.now();
-    const body = proof(await begin(), { claims: { exp: Math.floor(start / 1000) + 20 } });
-    const prepare = db.prepare.bind(db);
+    // Freeze before issuing the challenge so verification cannot run earlier than issuance.
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     try {
+        const body = proof(await begin(), { claims: { exp: Math.floor(start / 1000) + 20 } });
+        const prepare = db.prepare.bind(db);
         db.prepare = sql => {
             const statement = prepare(sql);
             if (sql.includes('INSERT INTO payout_passkey_counters')) clock.mockReturnValue(start + 21_000);
