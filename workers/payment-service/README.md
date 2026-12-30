@@ -116,7 +116,8 @@ is `true` and the Cleeng sandbox configuration is complete.
 | `POST /internal/card-earnings` | dedicated read token, no browser origin, `{ market, creator }` | `{ market, creator, items, balances }` |
 | `POST /internal/card-settlements` | operator tool token, one verified provider settlement line | `{ outcome }` |
 | `POST /internal/card-payouts` | legacy token, exact reconciliation of a pre-approval receipt only | `{ outcome: "duplicate" }` |
-| `POST /v1/payout-review` | one fresh reviewer proof for list, approval, cancellation or receipt | account balances and receipt history |
+| `POST /v1/creator-payouts` | current Studio signature over a list or full-balance request | that creator's balances and latest status per currency |
+| `POST /v1/payout-review` | challenge then Google and passkey verification for one list, approval, decline, cancellation or receipt | account balances and receipt history |
 
 - **Order.** The price comes from Market V2 (`ACTIVE`, at least 5 USDC) in USD cents; a USDC price
   that is not whole cents is refused. The adapter makes the provider order;
@@ -204,8 +205,10 @@ The report covers issued tickets and their reversals. Uploads are excluded.
 
 Migration `0007_creator_balances.sql` keeps provider credits and creator payments in separate
 tables in the payments database. Migration `0008_payout_approvals.sql` adds the approval
-history and links new receipts. Preserve all three in backups. No screen or route sends
-money, signs transactions or changes ticket access.
+history and links new receipts. Migration `0010_creator_payout_requests.sql`
+stores artist requests and declines. Migration `0011_payout_proofs.sql` adds
+short-lived replay guards and reviewer passkey counters. Preserve legacy records.
+These payout screens and routes never send money or change ticket access.
 
 1. An issued ticket with verified tax and costs starts pending. When the provider has paid
    YouTick, submit `market`, `creator`, `provider_order_id`, `provider_payment_id`, a unique
@@ -213,23 +216,62 @@ money, signs transactions or changes ticket access.
    `/internal/card-settlements`. Match the credit to the original charge less VAT and processing
    costs (304 pence above). There is no age threshold. The share (287 pence) becomes payable
    immediately unless held. Unallocated, converted or inconsistent statements need review.
-2. On the testnet web app, open `/admin/payouts` and verify the designated reviewer account.
-   Check the full creator ID against the external beneficiary record and approve all or part
-   of the payable balance. Only one approval can be open per creator and currency. An approval
-   leaves the reported payable balance intact until the receipt is recorded.
-3. Complete the transfer separately at the bank. The same reviewer confirms the exact transfer
+2. The artist opens card payouts on the Studio dashboard, selects a currency and confirms
+   the full payable balance. The current Studio key signs the request. A single SQL write
+   checks available funds and excludes any open request or approval for that currency.
+   The server pins the current external beneficiary version. After a lost response,
+   check the latest status. Never retry a bank transfer based on the browser result.
+3. Open `/admin/payouts` with the designated reviewer. Check the complete creator ID,
+   currency, requested amount and beneficiary version against the verified external record.
+   Approve the exact request or decline it before a transfer. The approval ID equals the
+   request ID. Approval leaves the balance intact until a receipt is recorded.
+4. Refresh and check the open approval, recipient and available credit immediately before
+   sending. Use the approval ID to reconcile with the bank and coordinate a single sender.
+   No database constraint can prevent two independent manual bank sends.
+   Complete the transfer separately at the bank. The same reviewer confirms the exact transfer
    using a unique opaque receipt reference and the local transfer time. The server checks the
    approval and funds again, including the transfer date and any later payments. If the amount
    changed, reconcile it first. Cancel an approval only after confirming no transfer was sent.
-4. Check the current approvals and receipt history after any lost response. Never send the
+5. Check the current approvals and receipt history after any lost response. Never send the
    transfer again based on a timeout. Exact repeats are idempotent. Conflicts (409) require
    reconciliation. Keep receipt files and bank details outside YouTick.
 
-The review service is disabled until the card path, testnet `NEAR_AUTH_CLIENT_ID` and one
-`CARD_PAYOUT_REVIEWER_ID` (64 lowercase hex characters) are configured. Each read and write
-verifies a fresh identity proof scoped to the action, origins, market and page. Resolve open
-approvals before changing the reviewer. No operator token belongs in the browser. The old
-`CARD_PAYOUT_TOKEN` can only confirm an exact repeat of a legacy receipt.
+#### Local setup and custody
+
+Only the direct testnet profile supports this flow. The Web and payment flags
+`NEXT_PUBLIC_V2_CARD_PAYOUTS` and `CARD_PAYOUTS_ENABLED` default off. Use the
+existing testnet payment origin, allowed Web origin, card path and synthetic
+fixtures for local checks. No real credentials or live transfers are needed.
+Before a separately approved trial, independently verify the designated reviewer
+and their existing Google and discoverable passkey enrollment. Pin the verified
+values in protected payment configuration. Never trust a browser-proposed pin.
+
+| Setting | Meaning |
+| --- | --- |
+| `CARD_PAYOUT_REVIEWER_ID` | Stable 64-character lowercase hex audit ID. Preserve the original reviewer attribution for existing approvals |
+| `GOOGLE_CLIENT_ID` | Same Google web client as the direct site |
+| `PAYOUT_REVIEW_ORIGIN` | Exact authorized HTTPS origin, whose hostname is the passkey RP ID. HTTP localhost is for local tests |
+| `PAYOUT_GOOGLE_SUBJECT_HASH` | Lowercase SHA-256 hex of UTF-8 `youtick-relayer-identity\|https://accounts.google.com\|<sub>`, as in the verified identity registry |
+| `PAYOUT_PASSKEY_ID_HASH` | Lowercase SHA-256 hex of UTF-8 `JSON.stringify(['passkey', credentialId])`, using the canonical base64url credential ID |
+| `PAYOUT_PASSKEY_PUBLIC_KEY` | Unpadded base64url of the verified ES256 COSE public key |
+| `CARD_PAYOUT_BENEFICIARIES` | Comma-separated `creator=version` pairs, 64 and 32 lowercase hex characters respectively. Use a unique random reference per external bank record version. Missing entries block requests |
+
+The reviewer needs both pinned proofs for every read and write. The private recovery
+Worker cannot replace the pins. The one-use challenge lasts at most three minutes and
+covers the action, pagination, origins, Market and reviewer configuration. Credentials
+and bank details must stay out of logs, D1 and the blockchain. No operator token
+belongs in the browser. The legacy `CARD_PAYOUT_TOKEN` can only confirm an exact
+repeat of a historical receipt.
+
+Verify a new or changed beneficiary outside YouTick through an independent identity
+and bank ownership check. Google recovery, email or a support message alone cannot
+change it. Pause transfers, reconcile prior requests and bank activity, retire the
+old version and provision a fresh reference through a separate authorized change.
+Never repoint a reference. Decline stale requests and cancel only confirmed unsent
+approvals. Record a completed transfer against the original approval. Do not start
+new transfers from legacy approvals. Reconcile open approvals before changing reviewer.
+If a reviewer loses a factor, close review and verify replacement pins independently.
+No self-service reviewer reset is supported.
 
 Named accounts, accounts with no supported charge currency and creators above the
 10,000-ticket report limit are listed for separate review without payment controls.
@@ -251,9 +293,17 @@ schema and indexes, including Wrangler's migration history when present. The too
 complete migration prefixes and rejects unknown schemas or conflicting histories.
 
 The current schema covers `refund_requests`, `card_orders`, `card_events`, `card_ledger`,
-`card_settlements`, `creator_payout_approvals` and `creator_card_payments`. This includes pending transaction hashes,
+`card_settlements`, `creator_payout_approvals`, `creator_card_payments`, `creator_payout_requests`,
+`payout_proofs` and `payout_passkey_counters`. This includes pending transaction hashes,
 charge evidence, decisions and receipts. The separate catalog projection and on-chain
 USDC balances are outside the payments database.
+
+Freeze writes and transfers before restoration. Keep both payout routes closed until
+the maximum proof lifetime has elapsed since the last issuance (three minutes plus
+clock margin). Verify clock consistency and reconcile passkey counters against the
+latest trustworthy values. Never reduce a counter or reuse an outstanding challenge.
+Reconcile bank transfers, beneficiary versions, provider reversals and receipts after
+the snapshot before reopening. A restored approval is never permission to resend.
 
 Run from `workers/payment-service` under Node 24. Supply a dedicated random 32-byte key as
 64 hexadecimal characters through a private stdin pipe on each invocation. Keep the same key

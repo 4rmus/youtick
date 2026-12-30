@@ -1,6 +1,7 @@
 import { STREAM_PROFILE } from '../../../protocol/paid-media-v1/stream';
 import { KeyPair, SignedTransaction, baseEncode, encodeDelegateAction } from 'near-api-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { handleRecovery, type RecoveryEnv } from './managed-recovery';
 import { RelayerControl } from './control';
 import type { Env } from './env';
 import { handle, ScreeningDetails } from './index';
@@ -121,6 +122,10 @@ function createChain(market = MARKET) {
             if (contractId === market && method === 'get_governance_state') return { new_purchases_paused: chain.purchasesPaused } as T;
             if (contractId === market && method === 'get_public_testnet_beta_state') return chain.beta as T;
             if (contractId === market && method === 'get_vat_public_key') return (args.key_version === 1 ? VAT_KEY.getPublicKey().toString() : null) as T;
+            if (contractId === market && method === 'resolve_studio_creator') {
+                return await accountOf('youtick.studio.v1|' + args.creator_public_key) as T;
+            }
+            if (contractId === market && method === 'is_direct_studio_job') return chain.mediaJobs.has(String(args.job_id)) as T;
             if (contractId === market && method === 'get_media_job') return (chain.mediaJobs.get(String(args.job_id)) ?? null) as T;
             throw new Error(`unexpected view ${contractId}.${method}`);
         },
@@ -195,6 +200,8 @@ function createChain(market = MARKET) {
                     ticket.devices = [...devices, device];
                     outcomes.set(hash, { kind: 'success', value: btoa(JSON.stringify(device)) });
                 }
+            } else if (call && ['activate_card_upload', 'enroll_studio_recovery', 'enroll_google_studio', 'recover_studio'].includes(String(call.methodName))) {
+                outcomes.set(hash, { kind: 'success', value: btoa('{}') });
             } else if (call?.methodName === 'request_key') {
                 outcomes.set(hash, { kind: 'success', value: btoa(JSON.stringify(chain.ckdValue)) });
             }
@@ -210,7 +217,7 @@ function createChain(market = MARKET) {
 
 let clock = Date.UTC(2026, 9, 7, 12);
 
-function setup(overrides: Partial<Env> = {}) {
+function setup({ root, ...overrides }: Partial<Env> & { root?: string } = {}) {
     const { state, values, alarms, fireAlarm } = createState();
     const { chain, near } = createChain(overrides.MARKET_V2_CONTRACT_ID);
     const env: Env = {
@@ -242,8 +249,17 @@ function setup(overrides: Partial<Env> = {}) {
         if (options?.audience) throw new Error('invalid_token');
         const [sub, nonce] = String(token).split('|');
         if (!sub || sub === 'bad') throw new Error('invalid_token');
-        return { iss: ISSUER, sub, exp: clock / 1000 + 600, iat: Math.floor(clock / 1000), nonce: nonce || null, fatxn: null };
+        return { iss: ISSUER, sub, exp: clock / 1000 + 600, iat: Math.floor(clock / 1000), authTime: Math.floor(clock / 1000), nonce: nonce || null, fatxn: null };
     });
+    const recovery: RecoveryEnv = {
+        NEAR_NETWORK: 'testnet', MARKET_V2_CONTRACT_ID: MARKET, NEAR_AUTH_CLIENT_ID: 'client-1',
+        ALLOWED_ORIGINS: ORIGIN, PRIVATE_LOGIN_ENABLED: 'true', PRIVATE_TICKET_KEY_V1: root,
+        PRIVATE_TICKET_FINGERPRINT: '48abc4d5ba8da139bfe43933d7e413f26294cba6c32ce887be719c4eb5070668',
+    };
+    if (root) env.PRIVATE_TICKET_FINGERPRINT = recovery.PRIVATE_TICKET_FINGERPRINT;
+    if (root) env.PRIVATE_TICKET_RECOVERY = {
+        fetch: (request: Request) => handleRecovery(request, recovery, { verify, now: () => clock }),
+    } as unknown as Fetcher;
     const call = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
         const response = await handle(new Request(`https://relayer.test${path}`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', Origin: ORIGIN, ...headers }, body: JSON.stringify(body),
@@ -255,7 +271,7 @@ function setup(overrides: Partial<Env> = {}) {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }), env, { verify, near }).then(async (response) => ({ status: response.status, body: await response.json() as Record<string, unknown> }));
     const alarm = () => { fireAlarm(); return control.alarm(); };
-    return { env, chain, values, alarms, control, alarm, call, admin, verify, near };
+    return { env, recovery, chain, values, alarms, control, alarm, call, admin, verify, near };
 }
 
 async function accountOf(sub: string): Promise<string> {
@@ -268,7 +284,7 @@ beforeEach(() => { clock += DAY; });
 describe('off-chain ticket login', () => {
     const endpoint = '/v1/private-login';
     const secret = '81'.repeat(32);
-    const opts = { PRIVATE_LOGIN_ENABLED: 'true', PRIVATE_TICKET_KEY_V1: secret };
+    const opts = { PRIVATE_LOGIN_ENABLED: 'true', root: secret };
     const fingerprint = async (key: string) => {
         const digest = await crypto.subtle.digest('SHA-256', Uint8Array.from(key.match(/../g)!, h => parseInt(h, 16)));
         return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
@@ -299,8 +315,16 @@ describe('off-chain ticket login', () => {
             expect(JSON.stringify([...values])).not.toContain(value);
         }
     });
+    it('requires recent authentication even when a new token has just been issued', async () => {
+        const { verify, call } = setup(opts);
+        for (const [byte, authTime] of [['1', undefined], ['2', clock / 1000 - 300], ['3', clock / 1000 + 60]] as const) {
+            const request = await login('viewer', byte);
+            verify.mockResolvedValueOnce({ ...await verify(request.id_token), authTime });
+            expect((await call(endpoint, request)).status).toBe(401);
+        }
+    });
     it('rejects replay, changed bindings, public tokens and unexpected key rotation', async () => {
-        const { call, env, chain, verify } = setup(opts);
+        const { call, recovery, chain, verify, env } = setup(opts);
         const request = await login('user', 'a');
         expect((await call(endpoint, { ...request, verifier: 'c'.repeat(64) })).status).toBe(401);
         expect((await call(endpoint, { ...request, id_token: 'user|' + 'x'.repeat(43) })).status).toBe(401);
@@ -314,10 +338,49 @@ describe('off-chain ticket login', () => {
             expect((await call(endpoint, request)).status).toBe(401);
         }
         expect((await Promise.all([call(endpoint, request), call(endpoint, request)])).map(r => r.status).sort()).toEqual([200, 401]);
-        env.PRIVATE_TICKET_KEY_V1 = '82'.repeat(32);
+        recovery.PRIVATE_TICKET_KEY_V1 = '82'.repeat(32);
         expect((await call(endpoint, await login('user', 'b'))).status).toBe(503);
-        expect((await call(endpoint, await login('user', 'b', undefined, env.PRIVATE_TICKET_KEY_V1))).status).toBe(503);
+        expect((await call(endpoint, await login('user', 'b', undefined, recovery.PRIVATE_TICKET_KEY_V1))).status).toBe(503);
+        env.PRIVATE_TICKET_FINGERPRINT = recovery.PRIVATE_TICKET_FINGERPRINT = await fingerprint(recovery.PRIVATE_TICKET_KEY_V1);
+        expect((await call(endpoint, await login('user', 'b', undefined, recovery.PRIVATE_TICKET_KEY_V1))).status).toBe(503);
         expect(chain.sent).toEqual([]);
+    });
+    it('keeps v1 readable on a pinned rotation and refuses replacement or downgrade', async () => {
+        const { call, env, recovery, chain } = setup(opts);
+        const original = await call(endpoint, await login('viewer', '1'));
+        const first = await fingerprint(secret);
+        const rotate = async (next?: string) => {
+            recovery.PRIVATE_TICKET_KEY_V2 = next;
+            const pin = next ? await accountOf(JSON.stringify(['youtick.private.roots.v2', first, await fingerprint(next)])) : first;
+            env.PRIVATE_TICKET_FINGERPRINT = recovery.PRIVATE_TICKET_FINGERPRINT = pin;
+            const verifier = '2'.repeat(64);
+            const nonce = await privateNonce({ network: 'testnet', market: MARKET, origin: ORIGIN, fingerprint: pin, verifier });
+            return call(endpoint, { id_token: 'viewer|' + nonce, verifier, fingerprint: pin, invite: false });
+        };
+        expect((await rotate(secret)).status).toBe(503);
+        const rotated = await rotate('82'.repeat(32));
+        expect(rotated.status).toBe(200);
+        expect(rotated.body.ticket_key).toBeUndefined();
+        expect(rotated.body.ticket_key_v1 === original.body.ticket_key).toBe(true);
+        expect(rotated.body.ticket_key_v2).toBeTruthy();
+        expect(rotated.body.ticket_key_v1 === rotated.body.ticket_key_v2).toBe(false);
+        expect((await rotate('83'.repeat(32))).status).toBe(503);
+        expect((await rotate()).status).toBe(503);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('refuses mismatched service bindings without exposing grant metadata or signing', async () => {
+        for (const change of [{ NEAR_NETWORK: 'mainnet' }, { MARKET_V2_CONTRACT_ID: 'other.testnet' },
+            { PRIVATE_TICKET_FINGERPRINT: '0'.repeat(64) },
+            { ALLOWED_ORIGINS: 'https://other.test' }, { NEAR_AUTH_CLIENT_ID: 'other' }, { PRIVATE_LOGIN_ENABLED: 'false' }]) {
+            const { recovery, call, chain, env, values } = setup(opts);
+            expect(env).not.toHaveProperty('PRIVATE_TICKET_KEY_V1');
+            expect(recovery).not.toHaveProperty('RELAYER_PRIVATE_KEY');
+            Object.assign(recovery, change);
+            expect(await call(endpoint, await login('user', '7'))).toEqual({ status: 503, body: { error: 'private_login_unavailable' } });
+            expect(chain.sent).toHaveLength(0);
+            expect(values.size).toBe(0);
+        }
     });
     it('allows an explicit credit invitation, never funds from stale public sign-in', async () => {
         const { admin, call, chain } = setup(opts);
@@ -343,7 +406,7 @@ describe('off-chain ticket login', () => {
         expect(chain.sent).toEqual([]);
     });
     it('defaults to closed and never falls back to the public gate', async () => {
-        for (const env of [{}, { PRIVATE_LOGIN_ENABLED: 'true' }, { ...opts, PRIVATE_TICKET_KEY_V1: 'bad' },
+        for (const env of [{}, { PRIVATE_LOGIN_ENABLED: 'true' }, { ...opts, root: 'bad' },
             { ...opts, RELAYER_MUTATIONS_ENABLED: 'false' }]) {
             expect((await setup(env).call(endpoint, await login('user', '1'))).status).toBe(503);
         }
@@ -1348,6 +1411,39 @@ describe('device links', () => {
             signature: b64(ticket.sign(new TextEncoder().encode(message)).signature) };
     }
 
+    it('keeps a signed-in browser active but rejects a new link after five minutes', async () => {
+        const { chain, call, fixtureSession } = deviceSetup();
+        const { ticket, ticketId } = await ticketOnChain(chain);
+        const session = sessionKey();
+        const { device } = await fixtureSession(session);
+        clock += 300_000;
+        expect((await call('/v1/devices/session', { device_session: device })).status).toBe(200);
+        expect((await call('/v1/devices', linkArgs(ticket, ticketId, { session }))).status).toBe(401);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it.each(['nonce lookup', 'nonce retry', 'renewal expiry'])('checks freshness after a delayed %s', async phase => {
+        const { chain, call, near, fixtureSession } = deviceSetup();
+        const session = sessionKey();
+        const { ticket, ticketId } = await ticketOnChain(chain, {
+            devices: phase === 'renewal expiry' ? [device(session, clock - 30 * DAY + 301_000)] : [],
+        });
+        await fixtureSession(session);
+        clock += 299_000;
+        const args = linkArgs(ticket, ticketId, { session });
+        for (const extra of [{ listed: true }, { renewal: true }]) {
+            expect((await call('/v1/devices', { ...args, ...extra })).status).toBe(400);
+        }
+        const accessKey = near.accessKey;
+        chain.rejectNextWithInvalidNonce = phase === 'nonce retry';
+        near.accessKey = async (...args) => {
+            if (!chain.rejectNextWithInvalidNonce) clock += 3_000;
+            return accessKey(...args);
+        };
+        expect((await call('/v1/devices', args)).status).toBe(401);
+        expect(addDevices(chain)).toHaveLength(0);
+    });
+
     it('does not relay a new epoch link with a ticket signature alone after removal', async () => {
         const { call, chain } = setup({ DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '3' });
         const { ticket, ticketId } = await ticketOnChain(chain, { device_epoch: 1, devices: [] });
@@ -1407,7 +1503,7 @@ describe('device links', () => {
     it('resolves an abandoned removal before handing out another private session', async () => {
         const secret = '81'.repeat(32);
         const fingerprint = await hex(new Uint8Array(32).fill(0x81));
-        const { call, chain, near } = setup({ PRIVATE_LOGIN_ENABLED: 'true', PRIVATE_TICKET_KEY_V1: secret,
+        const { call, chain, near } = setup({ PRIVATE_LOGIN_ENABLED: 'true', root: secret,
             DAILY_DEVICE_LIMIT: '5', TICKET_DAILY_DEVICE_LIMIT: '4' });
         const phone = sessionKey();
         const login = async (browser: string, byte: string) => {
@@ -2098,10 +2194,353 @@ describe('device links', () => {
     });
 });
 
+const direct = {
+    DIRECT_LOGIN_ENABLED: 'true', GOOGLE_CLIENT_ID: '123-test.apps.googleusercontent.com',
+    NEAR_AUTH_CLIENT_ID: undefined, CKD_GATE_ACCOUNT_IDS: undefined,
+    DAILY_DEVICE_LIMIT: '10', TICKET_DAILY_DEVICE_LIMIT: '3', PRIVATE_TICKET_FINGERPRINT: '7'.repeat(64),
+    PRIVATE_TICKET_RECOVERY: {} as Fetcher,
+};
+const signStudio = (key: KeyPair, ...parts: string[]) => {
+    const text = ['youtick.studio.v1', 'testnet', MARKET, ...parts].join('\n');
+    return Buffer.from(key.sign(new TextEncoder().encode(text)).signature).toString('base64');
+};
+
+const directPermission = {
+    receiver_id: MARKET, method_names: ['activate_card_upload', 'add_device', 'revoke_device'], allowance: '100000000000000000000000',
+};
+
+describe('direct Studio sponsorship', () => {
+    it('refuses a full-access signer, an extra method or the wrong receiver before creator onboarding', async () => {
+        const { call, near, chain, values } = setup(direct);
+        const key = KeyPair.fromRandom('ed25519');
+        const creator_public_key = key.getPublicKey().toString();
+        const creator = await accountOf('youtick.studio.v1|' + creator_public_key);
+        const device_session = '8'.repeat(64);
+        values.set('session:login:' + await accountOf(device_session),
+            { account: await accountOf('first'), scope: await accountOf('browser'), viewer: 'fixture', startedAtMs: clock });
+        const signature = signStudio(key, 'register', creator, await accountOf(device_session));
+        for (const permission of ['FullAccess', { FunctionCall: { ...directPermission, receiver_id: 'wrong.testnet' } },
+            { FunctionCall: { ...directPermission, allowance: null } }, { FunctionCall: { ...directPermission, method_names: [] } },
+            { FunctionCall: { ...directPermission, method_names: [...directPermission.method_names, 'withdraw_creator_balance'] } }]) {
+            near.accessKey = async () => ({ fullAccess: permission === 'FullAccess', permission, nonce: 1n, blockHash: BLOCK_HASH });
+            const result = await call('/v1/studio/register', { creator_public_key, signature, device_session });
+            expect(result.status).toBe(503);
+        }
+        expect(chain.sent).toHaveLength(0);
+    });
+    it.each(['CARD_USD', 'USDC'])('requires the enrolled account and exact %s authorization, even under replay', async asset => {
+        const { call, chain, values, near } = setup(direct);
+        near.accessKey = async () => ({ fullAccess: false, permission: { FunctionCall: directPermission }, nonce: 1n, blockHash: BLOCK_HASH });
+        const owner = KeyPair.fromRandom('ed25519');
+        const creator_public_key = owner.getPublicKey().toString();
+        const creator = await accountOf('youtick.studio.v1|' + creator_public_key);
+        const device_session = 'a'.repeat(64);
+        const hash = await accountOf(device_session);
+        const other = 'b'.repeat(64);
+        const insert = async (token: string, viewer: string) => values.set('session:login:' + await accountOf(token),
+            { account: await accountOf(viewer), scope: await accountOf('device|' + viewer), viewer, startedAtMs: clock });
+        await insert(device_session, 'one');
+        await insert(other, 'two');
+        const register = (key: KeyPair, token: string, id: string, sessionHash: string) => call('/v1/studio/register', {
+            device_session: token, creator_public_key: key.getPublicKey().toString(), signature: signStudio(key, 'register', id, sessionHash),
+        });
+        expect((await register(owner, other, creator, hash)).status).toBe(401);
+        expect(await register(owner, device_session, creator, hash)).toEqual({ status: 200, body: { creator_id: creator } });
+        expect((await register(owner, other, creator, await accountOf(other))).status).toBe(409);
+        const different = KeyPair.fromRandom('ed25519');
+        const changed = await accountOf('youtick.studio.v1|' + different.getPublicKey().toString());
+        expect((await register(different, device_session, changed, hash)).status).toBe(409);
+        const job_id = 'studio-01';
+        const prior = asset === 'USDC' ? different.getPublicKey().toString() : '';
+        const reference = asset === 'USDC' ? null : '5'.repeat(64);
+        const job = { ...STREAM_PROFILE, job_id, creator_id: creator, fee_asset: asset, status: 'Authorized',
+            fee_quote_hash: reference, upload_public_key: prior, upload_key_expires_at_ms: '0' };
+        chain.mediaJobs.set(job_id, job);
+        const new_public_key = KeyPair.fromRandom('ed25519').getPublicKey().toString();
+        const expires_at_ms = String(clock + 3_600_000);
+        const signature = signStudio(owner, 'activate_card_upload', creator, job_id, reference ?? 'USDC', prior, new_public_key, expires_at_ms);
+        const args = { job_id, creator_public_key, new_public_key, expires_at_ms, signature };
+        const activate = (extra = {}) => call('/v1/studio/activate', { device_session, ...args, ...extra });
+        expect((await activate({ device_session: other })).status).toBe(409);
+        expect((await activate({ expires_at_ms: String(clock + 3600001) })).status).toBe(401);
+        expect((await activate({ method: 'withdraw_creator_balance' })).status).toBe(400);
+        job.status = 'Voided';
+        expect((await activate()).status).toBe(409);
+        job.status = 'Authorized';
+        expect(chain.sent).toHaveLength(0);
+        expect((await Promise.all([activate(), activate()])).map(r => r.status)).toEqual([200, 200]);
+        expect(chain.sent).toHaveLength(1);
+        const sent = chain.sent[0].action.functionCall as { args: ArrayLike<number>; methodName: string; deposit: bigint };
+        expect(sent.methodName).toBe('activate_card_upload');
+        expect(String(sent.deposit)).toBe('0');
+        expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(sent.args)))).toEqual(args);
+        await call('/v1/identity/logout', { device_session });
+        expect((await activate()).status).toBe(401);
+        expect(chain.sent).toHaveLength(1);
+    });
+});
+
+describe('direct Studio recovery', () => {
+    const enabled = { ...direct, STUDIO_RECOVERY_ENABLED: 'true' };
+    const methods = [...directPermission.method_names, 'enroll_studio_recovery', 'recover_studio'];
+    const key = () => KeyPair.fromRandom('ed25519');
+    const pub = (signer: KeyPair) => signer.getPublicKey().toString();
+    const ownerToken = '3'.repeat(64), otherToken = '4'.repeat(64);
+    const session = { device_session: ownerToken };
+
+    async function fixture() {
+        const h = setup(enabled);
+        const owner = key(), backup = key(), replacement = key();
+        const creator = await accountOf('youtick.studio.v1|' + pub(owner));
+        const active = { paid: true, available: true, methods, authority: null as null | {
+            creator_public_key: string; recovery_public_key: string; epoch: number;
+        } };
+        const authority = { creator_public_key: pub(owner), recovery_public_key: pub(backup), epoch: 0 };
+        const original = h.near.view;
+        h.near.view = async <T>(contract: string, method: string, args: Record<string, unknown>) => {
+            if (contract !== MARKET) throw new Error('unexpected_contract');
+            if (method === 'resolve_studio_creator') {
+                if (args.creator_public_key === active.authority?.creator_public_key) return creator as T;
+                if (args.creator_public_key === pub(owner) && active.authority) return null as T;
+            }
+            if (method === 'get_studio_authority' && args.creator_id === creator) return active.authority as T;
+            if (method === 'can_enroll_studio_recovery' && args.creator_id === creator) return active.paid as T;
+            if (method === 'is_studio_key_available') return active.available as T;
+            return original<T>(contract, method, args);
+        };
+        h.near.accessKey = async () => ({ fullAccess: false, nonce: 1n, blockHash: BLOCK_HASH,
+            permission: { FunctionCall: { ...directPermission, method_names: active.methods } } });
+        for (const token of [ownerToken, otherToken]) {
+            h.values.set('session:login:' + await accountOf(token), { account: await accountOf('account|' + token),
+                viewer: await accountOf('viewer|' + token), scope: await accountOf('scope|' + token), startedAtMs: clock });
+        }
+        const register = async (actor = owner) => h.call('/v1/studio/register', { ...session, creator_public_key: pub(actor),
+            signature: signStudio(actor, 'register', creator, await accountOf(ownerToken)) });
+        const expires_at_ms = String(clock + 240_000);
+        const enrollMessage = ['enroll_studio_recovery', creator, pub(owner), pub(backup), expires_at_ms];
+        const enrollment = { creator_public_key: pub(owner), recovery_public_key: pub(backup), expires_at_ms,
+            signature: signStudio(owner, ...enrollMessage), recovery_signature: signStudio(backup, ...enrollMessage) };
+        const recoverMessage = ['recover_studio', creator, '0', pub(owner), pub(replacement), expires_at_ms];
+        const change = { creator_id: creator, epoch: 0, new_public_key: pub(replacement), expires_at_ms,
+            signature: signStudio(backup, ...recoverMessage), new_signature: signStudio(replacement, ...recoverMessage) };
+        const enroll = (extra = {}) => h.call('/v1/studio/enroll', { ...session, ...enrollment, ...extra });
+        const recover = (extra = {}) => h.call('/v1/studio/recover', { ...session, ...change, ...extra });
+        return { ...h, active, authority, creator, owner, backup, replacement, register, enrollment, change, enroll, recover };
+    }
+
+    it('returns only the current viewer binding and refuses disabled, extra-field or stale requests', async () => {
+        const path = '/v1/studio/status';
+        expect((await setup(direct).call(path, session)).status).toBe(503);
+        const { register, call, creator, chain } = await fixture();
+        expect(await call(path, session)).toEqual({ status: 200, body: { creator_id: null } });
+        expect((await register()).status).toBe(200);
+        expect(await call(path, session)).toEqual({ status: 200, body: { creator_id: creator } });
+        expect((await call(path, { device_session: otherToken })).body.creator_id).toBeNull();
+        expect((await call(path, { ...session, creator_id: creator })).status).toBe(400);
+        clock += 300_000;
+        expect((await call(path, session)).status).toBe(401);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('sponsors only a separately enabled Google enrollment with two purpose-bound signatures', async () => {
+        const { call, register, backup, owner, creator, enrollment, enroll, active, authority, chain, env } = await fixture();
+        const path = '/v1/studio/enroll-google';
+        const fields = ['enroll_google_studio', creator, pub(owner), pub(backup), enrollment.expires_at_ms];
+        const managed = { ...enrollment, signature: signStudio(owner, ...fields), recovery_signature: signStudio(backup, ...fields) };
+        const send = (extra = {}) => call(path, { ...session, ...managed, ...extra });
+        expect((await register()).status).toBe(200);
+        expect((await send()).status).toBe(503);
+        env.GOOGLE_STUDIO_RECOVERY_ENABLED = 'true';
+        expect((await send()).status).toBe(503); // the old five-method key is insufficient
+        active.methods = [...methods, 'enroll_google_studio'];
+        expect((await send({ device_session: otherToken })).status).toBe(409);
+        expect((await send(enrollment)).status).toBe(401);
+        expect((await enroll(managed)).status).toBe(401);
+        expect((await send({ signature: enrollment.signature })).status).toBe(401);
+        expect((await send({ recovery_signature: enrollment.recovery_signature })).status).toBe(401);
+        expect((await send({ credential: 'unused' })).status).toBe(400);
+        active.authority = authority;
+        expect((await send()).status).toBe(409);
+        active.authority = null;
+        expect(chain.sent).toHaveLength(0);
+        // The replacement authorization gets its own idempotency entry.
+        const expires_at_ms = String(clock + 200_000);
+        const args = [...fields.slice(0, -1), expires_at_ms];
+        const proof = { expires_at_ms, signature: signStudio(owner, ...args), recovery_signature: signStudio(backup, ...args) };
+        expect((await Promise.all([send(proof), send(proof)])).map(result => result.status)).toEqual([200, 200]);
+        expect(chain.sent).toHaveLength(1);
+        const signed = chain.sent[0].action.functionCall as { methodName: string; args: ArrayLike<number>; deposit: bigint };
+        expect(signed.methodName).toBe('enroll_google_studio');
+        expect(String(signed.deposit)).toBe('0');
+        expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(signed.args)))).toEqual({ ...managed, ...proof });
+    });
+
+    it('restricts the Google ceremony to the fresh registered account, browser and verified binding', async () => {
+        const { call, register, active, creator, env, values } = await fixture();
+        const path = '/v1/identity/challenge';
+        const device = 'd'.repeat(64);
+        const body = { ...session, method: 'studio-google', device_key_hash: device, intent: { creator_id: creator } };
+        const hash = await accountOf(ownerToken);
+        const stored = values.get('session:login:' + hash) as { viewer: string; account: string; scope: string };
+        stored.scope = await accountOf(stored.viewer + '|' + device);
+        const bound = vi.fn(async (request: Request) => {
+            if (request.headers.get('X-Session-Hash') !== hash || request.headers.get('X-Session-Account') !== stored.account
+                || request.headers.get('X-Studio-Creator') !== creator || 'device_session' in await request.json<Record<string, unknown>>()) {
+                return new Response(null, { status: 403 });
+            }
+            return Response.json({ challenge: 'fixture', verifier: 'fixture' });
+        });
+        env.PRIVATE_TICKET_RECOVERY = { fetch: bound } as unknown as Fetcher;
+        expect((await call(path, body)).status).toBe(503);
+        env.GOOGLE_STUDIO_RECOVERY_ENABLED = 'true';
+        active.methods = [...methods, 'enroll_google_studio'];
+        expect((await call(path, body)).status).toBe(401);
+        expect((await register()).status).toBe(200);
+        expect((await call(path, { ...body, device_key_hash: 'f'.repeat(64) })).status).toBe(401);
+        expect((await call(path, { ...body, device_session: undefined })).status).toBe(401);
+        expect(bound).not.toHaveBeenCalled();
+        expect((await call(path, body, { 'X-Studio-Creator': 'c'.repeat(64), 'X-Session-Account': '1'.repeat(64) })).status).toBe(200);
+        expect(bound).toHaveBeenCalledOnce();
+        clock += 300_000;
+        expect((await call(path, body)).status).toBe(401);
+        expect(bound).toHaveBeenCalledOnce();
+    });
+
+    it('requires both proofs and a paid account and forwards only canonical zero-deposit arguments', async () => {
+        const { register, enroll, recover, active, authority, enrollment, change, chain, creator, replacement } = await fixture();
+        expect((await register()).status).toBe(200);
+        active.paid = false;
+        expect((await enroll()).status).toBe(409);
+        active.paid = true;
+        expect((await enroll({ device_session: otherToken })).status).toBe(409);
+        expect((await enroll({ signature: enrollment.recovery_signature })).status).toBe(401);
+        expect((await enroll({ recovery_signature: enrollment.signature })).status).toBe(401);
+        expect((await enroll({ recovery_public_key: 'ed25519:' + '1'.repeat(32) })).status).toBe(400);
+        expect((await enroll({ recovery_public_key: enrollment.creator_public_key })).status).toBe(400);
+        expect((await enroll({ expires_at_ms: String(clock + 300_001) })).status).toBe(409);
+        expect((await enroll({ method: 'ft_transfer' })).status).toBe(400);
+        expect(chain.sent).toHaveLength(0);
+        expect((await Promise.all([enroll(), enroll()])).map(r => r.status)).toEqual([200, 200]);
+        expect(chain.sent).toHaveLength(1);
+        active.authority = authority;
+        expect((await enroll()).status).toBe(409);
+        expect((await recover({ signature: change.new_signature })).status).toBe(401);
+        expect((await recover({ new_signature: change.signature })).status).toBe(401);
+        expect((await recover({ device_session: otherToken })).status).toBe(409);
+        expect((await recover({ creator_id: 'b'.repeat(64) })).status).toBe(409);
+        expect((await recover({ epoch: '0' })).status).toBe(400);
+        expect((await recover({ epoch: 1 })).status).toBe(409);
+        expect((await recover({ expires_at_ms: String(clock - 1) })).status).toBe(409);
+        active.available = false;
+        expect((await recover()).status).toBe(409);
+        active.available = true;
+        expect((await recover()).status).toBe(200);
+        expect(chain.sent).toHaveLength(2);
+        for (const [n, expected] of [enrollment, change].entries()) {
+            const sent = chain.sent[n].action.functionCall as { args: ArrayLike<number>; methodName: string; deposit: bigint };
+            expect(sent.methodName).toBe(n ? 'recover_studio' : 'enroll_studio_recovery');
+            expect(chain.sent[n].receiverId).toBe(MARKET);
+            expect(String(sent.deposit)).toBe('0');
+            expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(sent.args)))).toEqual(expected);
+        }
+        active.authority = { ...authority, creator_public_key: pub(replacement), epoch: 1 };
+        expect((await recover()).status).toBe(409);
+        expect((await register()).status).toBe(409);
+        expect(await register(replacement)).toEqual({ status: 200, body: { creator_id: creator } });
+        expect(chain.sent).toHaveLength(2);
+    });
+
+    it.each(['CARD_USD', 'USDC'])('allows only the new authority to reactivate an existing %s job', async asset => {
+        const { register, authority, active, replacement, creator, owner, chain, call, env } = await fixture();
+        expect((await register()).status).toBe(200);
+        active.authority = { ...authority, creator_public_key: pub(replacement), epoch: 1 };
+        const job_id = 'paid-job', expires_at_ms = String(clock + 700_000);
+        const reference = asset === 'USDC' ? null : '9'.repeat(64);
+        const new_public_key = pub(key());
+        chain.mediaJobs.set(job_id, { ...STREAM_PROFILE, job_id, creator_id: creator, fee_asset: asset, status: 'Authorized',
+            fee_quote_hash: reference, upload_public_key: '', upload_key_expires_at_ms: String(clock + 1_000) });
+        const activate = (actor: KeyPair) => call('/v1/studio/activate', { ...session, job_id, creator_public_key: pub(actor),
+            new_public_key, expires_at_ms, signature: signStudio(actor, 'activate_card_upload', creator, job_id,
+                reference ?? 'USDC', '', new_public_key, expires_at_ms) });
+        env.STUDIO_RECOVERY_ENABLED = 'false';
+        active.methods = directPermission.method_names;
+        expect((await activate(owner)).status).toBe(409);
+        expect((await activate(replacement)).status).toBe(200);
+        expect(chain.sent).toHaveLength(1);
+    });
+
+    it('does not recover for a paused Market, a revoked session or a reused credential', async () => {
+        const { register, active, recover, enroll, authority, change, backup, chain, values, call } = await fixture();
+        expect((await register()).status).toBe(200);
+        values.set('studio:creator:' + await accountOf('youtick.studio.v1|' + pub(backup)), 'other');
+        expect((await enroll()).status).toBe(409);
+        active.authority = authority;
+        chain.purchasesPaused = true;
+        expect((await recover()).status).toBe(409);
+        chain.purchasesPaused = false;
+        expect((await recover({ new_public_key: authority.recovery_public_key })).status).toBe(409);
+        expect((await recover({ new_public_key: 'ed25519:' + '1'.repeat(32) })).status).toBe(400);
+        expect((await recover({ signature: change.signature.slice(0, -2) })).status).toBe(401);
+        expect((await call('/v1/identity/logout', session)).status).toBe(200);
+        expect((await recover()).status).toBe(401);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('does not replace a missing owner mapping on a rotated credential', async () => {
+        const { register, active, authority, replacement, chain } = await fixture();
+        active.authority = { ...authority, creator_public_key: pub(replacement), epoch: 1 };
+        expect((await register(replacement)).status).toBe(409);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('polls an uncertain recovery without sending or charging twice', async () => {
+        const { register, active, recover, authority, chain, values } = await fixture();
+        expect((await register()).status).toBe(200);
+        active.authority = authority;
+        chain.dropSends = true;
+        expect((await recover()).status).toBe(202);
+        clock += 40_000;
+        expect((await recover()).status).toBe(202);
+        expect(chain.sent).toHaveLength(1);
+        const day = new Date(clock).toISOString().slice(0, 10);
+        expect(values.get('count:' + day + ':uploads')).toBe('1');
+        expect(values.get('count:' + day + ':studio:' + await accountOf('viewer|' + ownerToken))).toBe('1');
+    });
+
+    it('does not sign a stale recovery when the nonce retry sees a later epoch', async () => {
+        const { register, active, recover, authority, replacement, near, chain } = await fixture();
+        expect((await register()).status).toBe(200);
+        active.authority = authority;
+        const access = near.accessKey;
+        chain.rejectNextWithInvalidNonce = true;
+        near.accessKey = (...args) => {
+            if (!chain.rejectNextWithInvalidNonce) active.authority = { ...authority, creator_public_key: pub(replacement), epoch: 1 };
+            return access(...args);
+        };
+        expect((await recover()).status).toBe(409);
+        expect(chain.sent).toHaveLength(0);
+    });
+
+    it('rechecks permissions and session freshness after delays and refuses an overpowered signer', async () => {
+        const { register, active, enroll, near, chain } = await fixture();
+        expect((await register()).status).toBe(200);
+        active.methods = [...methods, 'withdraw_creator_balance'];
+        expect((await enroll()).status).toBe(503);
+        active.methods = directPermission.method_names;
+        expect((await enroll()).status).toBe(503);
+        active.methods = methods;
+        const access = near.accessKey;
+        clock += 200_000;
+        near.accessKey = async (...args) => { clock += 100_000; return access(...args); };
+        expect((await enroll()).status).toBe(401);
+        expect(chain.sent).toHaveLength(0);
+    });
+});
+
 describe('artist-published screening details', () => {
-    async function studio() {
-        const { env, chain, verify, near } = setup();
-        const creator = await accountOf('artist');
+    async function studio(signer?: KeyPair) {
+        const { env, chain, verify, near } = setup(signer ? direct : {});
+        const creator = await accountOf(signer ? 'youtick.studio.v1|' + signer.getPublicKey().toString() : 'artist');
         const item = { publication_id: 'job-001', creator_id: creator, generation: 2, availability: 'ACTIVE', price_usdc: '5000000' };
         chain.publications.set(item.publication_id, item);
         const { state, values } = createState();
@@ -2121,11 +2560,38 @@ describe('artist-published screening details', () => {
             data.set('salt', 'a'.repeat(32));
             data.set('cover', cover);
             data.set('trailer', trailer);
-            data.set('id_token', sub + '|' + await screeningNonce(new URL(url), data));
+            const nonce = await screeningNonce(new URL(url), data);
+            if (signer) {
+                data.set('creator_public_key', signer.getPublicKey().toString());
+                data.set('signature', signStudio(signer, 'screening', creator, nonce));
+            } else data.set('id_token', sub + '|' + nonce);
             return data;
         }
-        return { env, chain, values, request, publish, copy, item };
+        return { env, chain, values, request, publish, copy, item, near };
     }
+
+    it('refuses a screening edit if the signer retires while reading the publication', async () => {
+        const { near, request, publish, values, item } = await studio(KeyPair.fromRandom('ed25519'));
+        const original = near.view;
+        let active = true;
+        near.view = async <T>(contract: string, method: string, args: Record<string, unknown>) => {
+            if (method === 'resolve_studio_creator') return (active ? item.creator_id : null) as T;
+            if (method === 'get_publication') active = false;
+            return original<T>(contract, method, args);
+        };
+        expect((await request(await publish())).status).toBe(401);
+        expect(values.size).toBe(0);
+    });
+
+    it('accepts direct Studio signatures only on the original screening revision and content', async () => {
+        const { request, publish } = await studio(KeyPair.fromRandom('ed25519'));
+        const form = await publish();
+        const changed = await publish();
+        changed.set('copy', JSON.stringify({ name: 'Wrong', synopsis: '', bio: '' }));
+        expect((await request(changed)).status).toBe(401);
+        expect((await request(form)).status).toBe(200);
+        expect((await request(form)).status).toBe(409);
+    });
 
     it('publishes only the declared public fields, rejects replay, and hides removed works', async () => {
         const { request, publish, item, copy, chain, values } = await studio();

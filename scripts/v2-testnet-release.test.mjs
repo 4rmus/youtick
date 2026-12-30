@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -84,7 +84,7 @@ function fakeFetch({
         if (new URL(url).pathname === '/webhooks/card') {
             return card === 'sandbox' ? jsonResponse(401, { error: 'invalid_webhook' }) : jsonResponse(503, { error: 'card_path_disabled' });
         }
-        if (new URL(url).pathname === '/v1/payout-review') return jsonResponse(401, { error: 'review_unavailable' });
+        if (new URL(url).pathname === '/v1/payout-review') return jsonResponse(503, { error: 'review_unavailable' });
         const origin = init.headers?.Origin;
         if (origin !== ACCEPTANCE_ORIGIN && !(workers === 'preview' && origin === 'https://preview.youtick.net')) return jsonResponse(403, { error: 'origin_denied' });
         if (init.method === 'OPTIONS') return jsonResponse(204, undefined, { 'Access-Control-Allow-Origin': origin });
@@ -385,7 +385,7 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
     assert.equal(releaseVars('payment-service', 'closed').CARD_PATH_ENABLED, 'false');
     assert.deepEqual(releaseVars('payment-service', 'acceptance', 'sandbox'), {
         ...COMPONENTS['payment-service'].vars, PAYMENT_SERVICE_ENABLED: 'true', CARD_PATH_ENABLED: 'true',
-        NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID,
+        CARD_PAYOUTS_ENABLED: 'false',
         PAYMENT_OPERATOR_ID: 'v2-payments-261215.youtick-dev-v3.testnet', CLEENG_ENVIRONMENT: 'sandbox', CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID,
     });
     assert.equal(releaseVars('relayer', 'acceptance', 'sandbox').CARD_PATH_ENABLED, undefined);
@@ -408,28 +408,35 @@ test('the card path is its own switch, acceptance only, with the sandbox publish
 test('private ticket login is isolated to an explicitly requested localhost Sandbox release', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'v2-release-test-'));
     const record = [];
-    const key = '1a'.repeat(32);
+    const pin = '1a'.repeat(32);
+    const template = 'main = "src/index.ts"\n[vars]\n';
+    const config = sanitizeWranglerConfig(template, 'relayer', { privateLogin: true });
+    assert.match(config, /binding = "PRIVATE_TICKET_RECOVERY"\nservice = "youtick-card-recovery-v2-testnet"/);
+    assert.doesNotMatch(sanitizeWranglerConfig(template, 'relayer'), /PRIVATE_TICKET_RECOVERY/);
+    assert.throws(() => sanitizeWranglerConfig(config, 'relayer'), /config_binding_unexpected/);
     const input = { sha: SHA, releaseDir: '/r', receiptPath: join(dir, 'private.json'), mode: 'acceptance', card: 'sandbox',
-        privateLogin: true, env: env({ ...CARD_SECRETS, PRIVATE_TICKET_KEY_V1: key }),
+        privateLogin: true, env: env({ ...CARD_SECRETS, PRIVATE_TICKET_FINGERPRINT: pin }),
         fetchImpl: fakeFetch({ card: 'sandbox', privateLogin: true }).impl, sleep: async () => {}, makeRunner: fakeRunner(record) };
     for (const mode of ['closed', 'preview', 'acceptance']) {
         await assert.rejects(deployRelease({ ...input, mode, card: 'off' }), /private_login_requires_sandbox/);
     }
     for (const invalid of ['', 'short', '0'.repeat(64), CARD_SECRETS.CARD_REFERENCE_SECRET]) {
-        await assert.rejects(deployRelease({ ...input, env: { ...input.env, PRIVATE_TICKET_KEY_V1: invalid } }), /private_ticket_key_invalid/);
+        await assert.rejects(deployRelease({ ...input, env: { ...input.env, PRIVATE_TICKET_FINGERPRINT: invalid } }), /private_ticket_key_invalid/);
     }
     assert.equal(record.length, 0);
     const receipt = await deployRelease(input);
     assert.equal(receipt.private_login, true);
-    assert.equal(receipt.private_key_fingerprint, createHash('sha256').update(Buffer.from(key, 'hex')).digest('hex'));
+    assert.equal(receipt.private_key_fingerprint, pin);
+    assert.equal(record[0].secrets.PRIVATE_TICKET_FINGERPRINT, pin);
+    assert.throws(() => releaseSecrets({ ...input.env, PRIVATE_TICKET_KEY_V1: 'a'.repeat(64) }, 'sandbox', true), /private_ticket_key_invalid/);
     assert.equal(receipt.workers[0].smoke.private_login_status, 400);
-    assert.equal(record[0].secrets.PRIVATE_TICKET_KEY_V1, key);
+    assert.equal(record[0].secrets.PRIVATE_TICKET_KEY_V1, 'disabled');
     assert.ok(record[0].args.includes('PRIVATE_LOGIN_ENABLED:true'));
     for (const entry of record.slice(1)) {
         assert.ok(!('PRIVATE_TICKET_KEY_V1' in entry.secrets));
         assert.ok(!entry.args.includes('PRIVATE_LOGIN_ENABLED:true'));
     }
-    assert.ok(!JSON.stringify([receipt, record.map(r => r.args)]).includes(key));
+    assert.ok(record[0].args.includes('CKD_GATE_ACCOUNT_IDS:'));
     await assert.rejects(smoke('relayer', 'acceptance', fakeFetch().impl, 'sandbox', false, true), /relayer_smoke_private/);
     assert.throws(() => sanitizeWranglerConfig('main = "x"\n[vars]\nPRIVATE_TICKET_KEY_V1 = "x"\n', 'relayer'), /secret_in_vars/);
 });
@@ -488,7 +495,7 @@ test('card deploy: the operator key must be the function-call key, and the webho
     });
     assert.equal(receipt.status, 'PASS');
     assert.equal(receipt.workers[1].smoke.card_webhook_status, 401);
-    assert.equal(receipt.workers[1].smoke.payout_review_status, 401);
+    assert.equal(receipt.workers[1].smoke.payout_review_status, 503);
     assert.deepEqual(Object.keys(record[1].secrets).sort(), [
         'CARD_EARNINGS_TOKEN', 'CARD_PAYOUT_REVIEWER_ID',
         'CARD_REFERENCE_SECRET', 'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET', 'NEAR_RPC_URL', 'PAYMENT_OPERATOR_PRIVATE_KEY',

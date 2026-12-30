@@ -142,7 +142,7 @@ function harness(options: {
     const deps = { view, accessKey, fetch: fetcher, sleep: async () => undefined, now: () => NOW, oidc, randomNonce: () => 'n' };
     const approve = () => void vi.waitFor(() => expect(popup.location.href).not.toBe('about:blank'), { timeout: 2_000 }).then(() => {
         const state = new URL(popup.location.href).searchParams.get('state');
-        listener?.({ origin: new URL(config.auth.provider.issuer).origin, source: popup, data: { type: 'authorization_response', response: { state, code: 'code' } } });
+        listener?.({ origin: new URL(config.auth.provider!.issuer).origin, source: popup, data: { type: 'authorization_response', response: { state, code: 'code' } } });
     }, () => undefined);
     return { popup, requests, view, deps, approve, health, accessKey };
 }

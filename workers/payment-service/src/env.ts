@@ -26,9 +26,16 @@ export interface Env {
     CARD_EARNINGS_TOKEN?: string;
     /** Legacy receipt reconciliation only. */
     CARD_PAYOUT_TOKEN?: string;
-    /** The manual payout screen is closed without a single designated testnet account and client. */
+    /** Direct testnet only. The immutable reviewer audit ID alone confers no access. */
+    CARD_PAYOUTS_ENABLED?: string;
     CARD_PAYOUT_REVIEWER_ID?: string;
-    NEAR_AUTH_CLIENT_ID?: string;
+    GOOGLE_CLIENT_ID?: string;
+    PAYOUT_GOOGLE_SUBJECT_HASH?: string;
+    PAYOUT_PASSKEY_ID_HASH?: string;
+    PAYOUT_PASSKEY_PUBLIC_KEY?: string;
+    PAYOUT_REVIEW_ORIGIN?: string;
+    /** One opaque beneficiary version per creator. No bank details. */
+    CARD_PAYOUT_BENEFICIARIES?: string;
     /** Card path (roadmap E8). Off unless exactly `true` and a provider adapter exists. */
     CARD_PATH_ENABLED?: string;
     /** The Market V2 payment operator account the card path signs as. */

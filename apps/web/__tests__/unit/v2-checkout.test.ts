@@ -115,7 +115,7 @@ function harness(options: { shownPrice?: string; loseResponse?: boolean; vatStat
         pending.catch(() => undefined);
         void vi.waitFor(() => expect(popup.location.href).not.toBe('about:blank'), { timeout: 2_000 }).then(() => {
             const state = new URL(popup.location.href).searchParams.get('state');
-            listener?.({ origin: new URL(config.auth.provider.issuer).origin, source: popup, data: { type: 'authorization_response', response: { state, code: 'code' } } });
+            listener?.({ origin: new URL(config.auth.provider!.issuer).origin, source: popup, data: { type: 'authorization_response', response: { state, code: 'code' } } });
         }, () => undefined);
         return pending;
     };

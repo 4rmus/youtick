@@ -9,8 +9,8 @@ import type { DeviceKey } from '@/lib/v2/device-key';
 import { DeviceLinkError, deviceLinkErrorMessage, linkDevice, MAX_TICKET_DEVICES, type DevicePlan } from '@/lib/v2/devices';
 import type { MarketTicket, ViewContract } from '@/lib/v2/tickets';
 
-export const DEVICE_LINK_HINT = `No payment and nothing to approve. A ticket plays on up to ${MAX_TICKET_DEVICES} devices; `
-    + 'each stays linked for 30 days and is renewed when you watch on it.';
+export const DEVICE_LINK_HINT = `You can link up to ${MAX_TICKET_DEVICES} devices at no charge. `
+    + 'Each stays linked for 30 days and is renewed when you watch on it.';
 
 export function DeviceLink(props: {
     tr?: boolean;
@@ -62,14 +62,14 @@ export function DeviceLink(props: {
     }
 
     return <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5 [&>p]:min-w-0 sm:[&>p]:flex-1 sm:[&>p]:basis-56 [&>[role=alert]]:basis-full">
-        <Button className="min-h-11 gap-2" disabled={linking} onClick={() => void link()}>
+        <Button className="min-h-11 max-w-full gap-2 whitespace-normal" disabled={linking} onClick={() => void link()}>
             {linking
                 ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 : <MonitorSmartphone className="h-4 w-4" aria-hidden="true" />}
-            {linking ? (tr ? 'Cihaz bağlanıyor…' : 'Linking this device…') : (tr ? 'Bu cihazda izle' : 'Watch on this device')}
+            {linking ? (tr ? 'Cihaz bağlanıyor…' : 'Linking this device…') : (tr ? 'Bu cihazı bağla ve izle' : 'Link this device and watch')}
         </Button>
         <p className="text-sm text-white/60">{tr
-            ? `Ek ücret veya ödeme onayı gerekmez. Biletine en fazla ${MAX_TICKET_DEVICES} cihaz bağlayabilirsin. Bağlantı 30 gün geçerlidir ve son hafta izlediğinde yenilenir.`
+            ? `Biletine en fazla ${MAX_TICKET_DEVICES} cihazı ücretsiz bağlayabilirsin. Bağlantı 30 gün geçerlidir ve son hafta izlediğinde yenilenir.`
             : DEVICE_LINK_HINT}</p>
         {error !== null && <p className="text-sm text-red-300" role="alert">{deviceLinkErrorMessage(error, tr)}</p>}
     </div>;

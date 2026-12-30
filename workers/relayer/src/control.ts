@@ -2,6 +2,9 @@
 // records, invite codes and the daily spending counters. The front Worker verifies tokens and
 // derives accounts; this object only receives verified, minimal inputs (never raw subjects).
 import { KeyPairSigner, Signature, actions, baseDecode, baseEncode, createTransaction } from 'near-api-js';
+import { FRESH_LOGIN_MS } from '../../../protocol/youtick-market-v2/private-login';
+import { studioCreator } from '../../../protocol/youtick-market-v2/direct-studio';
+import { checkStudioRequest, type StudioAction } from './direct-studio';
 import type { Env } from './env';
 import { relayerConfig, relayerControlId, type RelayerConfig } from './env';
 import { createNearClient, retryFinalRead, type NearClient, type TxOutcome } from './near';
@@ -94,6 +97,8 @@ interface DeviceRecord {
     evicts: string | null;
     /** The device was already linked; renewals are not charged against the daily limit. */
     renewal?: boolean;
+    /** Final-state expiry at admission. A queued renewal must never become a silent re-link. */
+    renewalUntilMs?: number;
     txHash: string | null;
     error?: string;
     createdAtMs: number;
@@ -101,6 +106,7 @@ interface DeviceRecord {
 }
 
 interface DeviceSession {
+    account?: string;
     viewer: string;
     scope: string;
     startedAtMs: number;
@@ -204,7 +210,38 @@ export class RelayerControl {
             return json({ error: 'invalid_request' }, 400);
         }
         try {
+            if (!config.provider && !['/private-login', '/direct/register', '/direct/activate', '/direct/session',
+                ...(config.googleStudioRecovery ? ['/direct/google-session', '/direct/enroll-google'] : []),
+                ...(config.studioRecovery ? ['/direct/status', '/direct/enroll', '/direct/recover'] : []),
+                '/direct/logout', '/device/session', '/device', '/device/revoke', '/device/status'].includes(path)) {
+                throw new Error('mutations_disabled');
+            }
             switch (path) {
+                case '/direct/logout':
+                    if (config.provider) throw new Error('invalid_request');
+                    await this.state.storage.delete('session:login:' + requireHex64(body.sessionHash));
+                    return json({ active: false });
+                case '/direct/session': {
+                    const session = await this.directSession(config, body.sessionHash);
+                    if (this.now() - session.startedAtMs >= FRESH_LOGIN_MS) throw new Error('device_session_revoked');
+                    return json({ account: session.account });
+                }
+                case '/direct/google-session': {
+                    if (!config.googleStudioRecovery) throw new Error('mutations_disabled');
+                    const session = await this.directSession(config, body.sessionHash);
+                    const creator = await this.state.storage.get<string>('studio:owner:' + session.viewer);
+                    // The browser supplies neither the identity headers nor the Studio owner.
+                    if (!creator || await this.state.storage.get('studio:creator:' + creator) !== session.viewer
+                        || (body.device !== undefined && await sha256Hex(session.viewer + '|' + requireHex64(body.device)) !== session.scope)
+                        || this.now() - session.startedAtMs >= FRESH_LOGIN_MS) throw new Error('device_session_revoked');
+                    return json({ account: session.account, creator });
+                }
+                case '/direct/status':
+                case '/direct/enroll-google':
+                case '/direct/enroll':
+                case '/direct/recover':
+                case '/direct/register':
+                case '/direct/activate': return await this.directStudio(config, body, path.slice('/direct/'.length) as StudioAction | 'status');
                 case '/account/ready': {
                     const identity = requireHex64(body.identityHash);
                     const record = await this.state.storage.get<IdentityRecord>(`identity:${identity}`);
@@ -239,7 +276,7 @@ export class RelayerControl {
                 private_login_unavailable: 503, invalid_token: 401, daily_limit_reached: 429, identity_limit_reached: 429, identity_conflict: 409, account_required: 409,
                 invite_unavailable: 409, invite_already_used: 409, ckd_already_requested: 409, tx_failed: 502,
                 tx_needs_review: 503, mutations_disabled: 503, relayer_key_invalid: 503, rpc_unavailable: 503,
-                payload_conflict: 409, invalid_request: 400, purchase_not_found: 404, approval_rejected: 409,
+                job_conflict: 409, payload_conflict: 409, invalid_request: 400, purchase_not_found: 404, approval_rejected: 409,
                 approval_expired: 409, relay_failed: 502, signature_expired: 409, upload_not_found: 404, upload_key_expired: 409,
                 devices_disabled: 503, device_session_revoked: 401, device_request_not_found: 404, ticket_limit_reached: 429, device_add_failed: 502, device_revoke_failed: 502,
                 device_invalid: 400, ticket_not_found: 404, ticket_not_playable: 409, publication_unavailable: 409,
@@ -286,7 +323,7 @@ export class RelayerControl {
                 continue;
             }
             pending = true;
-            if (!config) continue;
+            if (!config?.provider) continue;
             try {
                 await this.advancePurchase(config, id);
             } catch {
@@ -387,40 +424,36 @@ export class RelayerControl {
         return json({ accountId, ready: true });
     }
 
-    // Managed card tickets only. Derive a stable input to the browser's ticket KDF.
-    // No subject, provider token, verifier or key is written to durable storage.
+    // Keep the existing replay and revocation namespace across migration of root custody.
     private async privateLogin(config: RelayerConfig, body: Record<string, unknown>): Promise<Response> {
-        const secret = this.env.PRIVATE_TICKET_KEY_V1;
-        if (this.env.PRIVATE_LOGIN_ENABLED !== 'true' || !config.mutationsEnabled || config.network !== 'testnet'
-            || !secret || !/^[a-f0-9]{64}$/.test(secret) || secret === this.env.RELAYER_ADMIN_TOKEN) {
-            throw new Error('private_login_unavailable');
-        }
-        const raw = Uint8Array.from(secret.match(/../g)!, pair => parseInt(pair, 16));
-        const fingerprint = await sha256Hex(raw);
-        if (fingerprint !== body.fingerprint) throw new Error('private_login_unavailable');
+        const account = !config.provider ? requireHex64(body.account) : undefined;
+        if ((!account && this.env.PRIVATE_LOGIN_ENABLED !== 'true') || !this.env.PRIVATE_TICKET_RECOVERY
+            || !config.mutationsEnabled || config.network !== 'testnet') throw new Error('private_login_unavailable');
+        const fingerprint = requireHex64(body.fingerprint);
+        const firstPin = requireHex64(body.firstPin);
         const identity = requireHex64(body.identityHash);
         const replay = 'session:private:' + requireHex64(body.nonceHash);
         const startedAtMs = Math.min(this.now(), Number(body.issuedAtMs));
-        if (!Number.isSafeInteger(startedAtMs) || startedAtMs <= this.now() - 300_000) throw new Error('invalid_token');
+        if (!Number.isSafeInteger(startedAtMs) || startedAtMs <= this.now() - FRESH_LOGIN_MS) throw new Error('invalid_token');
         const device = body.device === undefined ? undefined : requireHex64(body.device);
-        if (device && !config.devices) throw new Error('devices_disabled');
+        if ((account && !device) || (device && !config.devices)) throw new Error('devices_disabled');
         const pin = 'private:v1:' + config.marketContractId;
         await this.state.storage.transaction(async txn => {
             const previous = await txn.get<string>(pin);
-            if (previous && previous !== fingerprint) throw new Error('private_login_unavailable');
+            const rotatedPin = 'private:v2:' + config.marketContractId;
+            const rotated = await txn.get<string>(rotatedPin);
+            if ((previous && previous !== firstPin) || (rotated && rotated !== fingerprint)) {
+                throw new Error('private_login_unavailable');
+            }
             if (await txn.get(replay)) throw new Error('invalid_token');
-            if (!previous) await txn.put(pin, fingerprint);
+            if (!previous) await txn.put(pin, firstPin);
+            if (!rotated && fingerprint !== firstPin) await txn.put(rotatedPin, fingerprint);
             await txn.put(replay, { startedAtMs });
         });
         await this.ensureAlarm();
-        const session = device ? await this.startDeviceSession(config, identity, device, startedAtMs) : undefined;
-        const master = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-        raw.fill(0);
-        const scope = JSON.stringify(['youtick.private.ticket.v1', config.network, config.marketContractId, identity]);
-        const key = new Uint8Array(await crypto.subtle.sign('HMAC', master, new TextEncoder().encode(scope)));
-        const ticketKey = Array.from(key, byte => byte.toString(16).padStart(2, '0')).join('');
-        key.fill(0);
-        return json({ ticket_key: ticketKey, device_session: session });
+        const session = device ? await this.startDeviceSession(config, identity, device, startedAtMs, account,
+            body.replaceSessionHash === undefined ? undefined : requireHex64(body.replaceSessionHash)) : undefined;
+        return json({ device_session: session });
     }
 
     /** Submits ckd-gate `request_key` (rule a) and returns the gate's `on_ckd` value. */
@@ -486,7 +519,102 @@ export class RelayerControl {
         return json({ result: value, device_session: session });
     }
 
-    private async startDeviceSession(config: RelayerConfig, identity: string, device: string, startedAtMs: number) {
+    // Direct mode never uses the legacy funding signer. Recheck the on-chain restriction before every new signature.
+    private checkDirectKey(config: RelayerConfig, key: Awaited<ReturnType<NearClient['accessKey']>>) {
+        const permission = key.permission as { FunctionCall?: { receiver_id?: string; method_names?: unknown; allowance?: string } } | null;
+        const call = permission?.FunctionCall;
+        const methods = call?.method_names;
+        const allowed = ['activate_card_upload', 'add_device', 'revoke_device'];
+        if (config.studioRecovery) allowed.push('enroll_studio_recovery', 'recover_studio');
+        if (config.googleStudioRecovery) allowed.push('enroll_google_studio');
+        if (key.fullAccess || !call || call.receiver_id !== config.marketContractId || !Array.isArray(methods)
+            || methods.length !== allowed.length || !allowed.every(m => methods.includes(m))
+            || typeof call.allowance !== 'string' || !/^[1-9][0-9]{0,38}$/.test(call.allowance)) {
+            throw new Error('relayer_key_invalid');
+        }
+    }
+
+    private async directSession(config: RelayerConfig, sessionHash: unknown) {
+        const session = await this.deviceSession(this.state.storage, sessionHash);
+        if (!session.account || config.provider || await this.reconcileRemoval(config, session.scope)) {
+            throw new Error('device_session_revoked');
+        }
+        return session;
+    }
+
+    private async directStudio(config: RelayerConfig, body: Record<string, unknown>, action: StudioAction | 'status') {
+        if (!config.mutationsEnabled || config.provider) throw new Error('mutations_disabled');
+        const hash = requireHex64(body.sessionHash);
+        const session = await this.directSession(config, hash);
+        const fresh = () => {
+            if (action !== 'activate' && this.now() - session.startedAtMs >= FRESH_LOGIN_MS) throw new Error('device_session_revoked');
+        };
+        fresh();
+        const fields = body.fields as Record<string, unknown>;
+        if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error('invalid_request');
+        const binding = 'studio:owner:' + session.viewer;
+        const owner = await this.state.storage.get<string>(binding);
+        if (owner && await this.state.storage.get('studio:creator:' + owner) !== session.viewer) throw new Error('identity_conflict');
+        if (action === 'status') {
+            if (Object.keys(fields).length) throw new Error('invalid_request');
+            return json({ creator_id: owner ?? null });
+        }
+        if (!owner && action !== 'register') throw new Error('identity_conflict');
+        const checked = await checkStudioRequest(config.marketContractId, this.near, fields, hash, action, this.now(), owner);
+        const { creator, method } = checked;
+        if (method === 'register') {
+            this.checkDirectKey(config, await this.near.accessKey(config.accountId, config.publicKey));
+            fresh();
+            await this.state.storage.transaction(async tx => {
+                await this.deviceSession(tx, hash);
+                const known = await tx.get<string>(binding);
+                const inverse = 'studio:creator:' + creator;
+                const owner = await tx.get<string>(inverse);
+                if ((known && known !== creator) || (owner && owner !== session.viewer)) throw new Error('identity_conflict');
+                if (!known) await tx.put(binding, creator);
+                if (!owner) await tx.put(inverse, session.viewer);
+            });
+            return json({ creator_id: creator });
+        }
+
+        // Preserve existing activation outbox IDs. Recovery records commit to both keys or the expected epoch.
+        const { args } = checked;
+        if (method !== 'activate_card_upload') {
+            // An enrolled browser may not yet have a paid job, so the Market alone cannot detect every alias.
+            const candidate = method === 'recover_studio' ? checked.args.new_public_key : checked.args.recovery_public_key;
+            if (await this.state.storage.get('studio:creator:' + await studioCreator(candidate))) throw new Error('identity_conflict');
+        }
+        const intent = method === 'activate_card_upload'
+            ? [config.marketContractId, creator, checked.args.job_id, checked.args.new_public_key, args.expires_at_ms]
+            : method !== 'recover_studio'
+                ? [config.marketContractId, creator, method, checked.args.creator_public_key, checked.args.recovery_public_key, args.expires_at_ms]
+                : [config.marketContractId, creator, method, checked.args.epoch, checked.args.new_public_key, args.expires_at_ms];
+        const id = await sha256Hex(JSON.stringify(intent));
+        const authorize = async () => {
+            await this.directSession(config, hash);
+            if (await this.state.storage.get(binding) !== creator) throw new Error('identity_conflict');
+            fresh();
+            if (Number(args.expires_at_ms) <= this.now() + RELAY_EXPIRY_MARGIN_MS) throw new Error('signature_expired');
+        };
+        await authorize();
+        await this.state.storage.transaction(async tx => {
+            const key = 'studio:requested:' + id;
+            if (await tx.get(key)) return;
+            await this.consumeDaily(tx, 'uploads', 1n, BigInt(config.dailyUploadLimit));
+            await this.consumeDaily(tx, 'studio:' + session.viewer, 1n, BigInt(config.identityDailyUploadLimit));
+            await tx.put(key, true);
+        });
+        const tx = await this.submit(config, 'tx:studio:' + id, config.marketContractId, JSON.stringify(args),
+            () => [actions.functionCall(method, args, 50_000_000_000_000n, 0n)],
+            { recovery: 'poll', authorizeSend: async () => {
+                // The state can change during the signer lookup or a retry after a rejected nonce.
+                await checked.checkCurrent();
+                await authorize();
+            } });
+        return json({ state: tx.done ? 'submitted' : 'pending' }, tx.done ? 200 : 202);
+    }
+
+    private async startDeviceSession(config: RelayerConfig, identity: string, device: string, startedAtMs: number, account?: string, replaceSessionHash?: string) {
         const viewer = await sha256Hex(`viewer|${config.marketContractId}|${identity}`);
         const scope = await sha256Hex(`${viewer}|${device}`);
         // A browser can observe the final removal and sign out before its status check.
@@ -494,7 +622,12 @@ export class RelayerControl {
         const session = await sha256Hex(crypto.getRandomValues(new Uint8Array(32)));
         const hash = await sha256Hex(session);
         await this.state.storage.transaction(async txn => {
-            await txn.put(`session:login:${hash}`, { viewer, scope, startedAtMs });
+            if (replaceSessionHash) {
+                const previous = await this.deviceSession(txn, replaceSessionHash);
+                if (!account || previous.account !== account || previous.scope !== scope) throw new Error('device_session_revoked');
+                await txn.delete('session:login:' + replaceSessionHash);
+            }
+            await txn.put(`session:login:${hash}`, { viewer, scope, startedAtMs, account });
             await this.deviceSession(txn, hash);
         });
         await this.ensureAlarm();
@@ -582,6 +715,8 @@ export class RelayerControl {
      */
     private async advancePurchase(config: RelayerConfig, id: string, expect?: RelayKind): Promise<Response> {
         let record = await this.state.storage.get<PurchaseRecord>(`purchase:${id}`);
+        const provider = config.provider;
+        if (!provider) throw new Error('mutations_disabled');
         const kind: RelayKind = record?.kind ?? 'purchase';
         // The upload status route reads upload and upload-key records; the purchase route only purchases.
         const family = (value: RelayKind) => (value === 'purchase' ? 'purchase' : 'upload');
@@ -594,9 +729,9 @@ export class RelayerControl {
             const token = record.token ?? '';
             let sign: { done: true; value: string | null } | { done: false };
             try {
-                sign = await this.submit(config, `tx:sign:${id}`, config.provider.fastAuthContractId, `sign|${id}`,
+                sign = await this.submit(config, `tx:sign:${id}`, provider.fastAuthContractId, `sign|${id}`,
                     () => [actions.functionCall('sign', {
-                        guard_id: `jwt#${config.provider.issuer}`, verify_payload: token, sign_payload: Array.from(bytes), algorithm: 'eddsa',
+                        guard_id: `jwt#${provider.issuer}`, verify_payload: token, sign_payload: Array.from(bytes), algorithm: 'eddsa',
                     }, FAST_AUTH_SIGN_GAS, ONE_YOCTO)], { recovery: 'resign' });
             } catch (error) {
                 if (error instanceof Error && error.message === 'tx_failed') return this.failPurchase(id, 'approval_rejected', true);
@@ -754,6 +889,9 @@ export class RelayerControl {
             }
             if (!revoke) {
                 const cutoff = await txn.get<Removal>(await ticketSessionKey(args));
+                if (!renewal && !body.listed && this.now() - session.startedAtMs >= FRESH_LOGIN_MS) {
+                    throw new Error('device_session_revoked');
+                }
                 if (session.scope !== scope || (cutoff && session.startedAtMs <= cutoff.startedAtMs)) throw new Error('device_session_revoked');
             }
             if (body.listed || body.removed) return body.removed ? 'removed' : 'listed';
@@ -767,6 +905,7 @@ export class RelayerControl {
             if (!renewal) await this.consumeDaily(txn, 'devices', 1n, BigInt(limits.dailyLimit));
             await txn.put(ticketKey, String(used + 1n));
             const record: DeviceRecord = {
+                renewalUntilMs: renewal ? Number(body.renewalUntilMs) : undefined,
                 state: 'submitting', ticketId: args.ticket_id, args, evicts, renewal, txHash: null, createdAtMs: this.now(), updatedAtMs: this.now(),
                 ...(revoke ? { revokeScope: scope, selfHash: scope === session.scope ? loginHash : undefined } : { loginHash }),
             };
@@ -818,6 +957,8 @@ export class RelayerControl {
         const authorizeSend = revoke ? undefined : async () => {
             if (!record.loginHash) throw new Error('device_session_revoked');
             const session = await this.deviceSession(this.state.storage, record.loginHash);
+            if (record.renewal ? !record.renewalUntilMs || record.renewalUntilMs <= this.now()
+                : this.now() - session.startedAtMs >= FRESH_LOGIN_MS) throw new Error('device_session_revoked');
             if (await this.state.storage.get(`removing:${session.scope}`)) throw new Error('device_epoch_stale');
         };
         try {
@@ -1014,8 +1155,7 @@ export class RelayerControl {
                 if (existing.state !== 'FAILED' || !policy.retryFailed) return existing;
             }
             if (!config.mutationsEnabled) throw new Error('mutations_disabled');
-            await policy.authorizeSend?.();
-            return this.signAndBroadcast(config, key, receiverId, payloadSha256, build);
+            return this.signAndBroadcast(config, key, receiverId, payloadSha256, build, policy.authorizeSend);
         });
 
         for (let attempt = 0; ; attempt += 1) {
@@ -1087,23 +1227,30 @@ export class RelayerControl {
         // The earlier transaction did not land and a new one could only fail: nothing happened on chain.
         if (policy.canResign && !policy.canResign()) return this.settle(key, current, { kind: 'failed' });
         if (!config.mutationsEnabled) throw new Error('mutations_disabled');
-        await policy.authorizeSend?.();
         console.warn(JSON.stringify({ event: 'relayer_tx_resigned', kind: key.split(':')[1], previous: current.txHash }));
-        return this.signAndBroadcast(config, key, current.receiverId, current.payloadSha256, build);
+        return this.signAndBroadcast(config, key, current.receiverId, current.payloadSha256, build, policy.authorizeSend);
     }
 
     private async signAndBroadcast(
         config: RelayerConfig, key: string, receiverId: string, payloadSha256: string, build: () => Action[],
+        authorizeSend?: SubmitPolicy['authorizeSend'],
     ): Promise<TxRecord> {
         const signer = KeyPairSigner.fromSecretKey(config.privateKey as `ed25519:${string}`);
         const publicKey = await signer.getPublicKey();
         if (publicKey.toString() !== config.publicKey) throw new Error('relayer_key_invalid');
         for (let attempt = 0; ; attempt += 1) {
             const accessKey = await this.near.accessKey(config.accountId, config.publicKey);
-            if (!accessKey.fullAccess) throw new Error('relayer_key_invalid');
+            if (!config.provider) {
+                if (receiverId !== config.marketContractId || (!key.startsWith('tx:device:') && !key.startsWith('tx:studio:'))) {
+                    throw new Error('relayer_key_invalid');
+                }
+                this.checkDirectKey(config, accessKey);
+            } else if (!accessKey.fullAccess) throw new Error('relayer_key_invalid');
             const last = BigInt(await this.state.storage.get<string>('relayer:last-nonce') ?? '0');
             const nonce = (last > accessKey.nonce ? last : accessKey.nonce) + 1n;
             await this.state.storage.put('relayer:last-nonce', String(nonce));
+            // A slow access-key read or a rejected nonce can outlive the device approval.
+            await authorizeSend?.();
             const transaction = createTransaction(config.accountId, publicKey, receiverId, nonce, build(), baseDecode(accessKey.blockHash));
             const signed = await signer.signTransaction(transaction);
             const signedTxBase64 = bytesToBase64(signed.signedTransaction.encode());

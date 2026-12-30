@@ -1,6 +1,7 @@
 # Architecture
 
-YouTick uses NEAR Auth, Market V2 and Cloudflare Stream on NEAR testnet.
+YouTick uses Market V2 and Cloudflare Stream. The fresh testnet profile uses
+[direct Google and passkey sign-in](direct-identity.md) and optional NEAR wallet payments.
 The wallet-only V1 pilot has been retired. The Stream Bridge retains existing
 storage identities and signed message formats during the source migration.
 
@@ -11,29 +12,25 @@ storage identities and signed message formats during the source migration.
 
 ## V2
 
-The [offline viewer recovery experiment](viewer-recovery.md) tests a separate
-Google proof and CKD path against sandbox card tickets. The active sign-in
-paths below retain their original gates and keys.
+The fresh profile uses [managed card recovery](managed-card-recovery.md) with
+a direct identity registry and independent Studio approval. The flows below
+describe the earlier NEAR Auth profiles and operations shared with the fresh one.
+The [Google proof experiment](viewer-recovery.md) is retained offline.
+All activation remains gated. Mainnet has no pinned NEAR Auth provider.
 
 ### Private ticket login (opt-in, card-only testnet checkout)
 
-Google or passkey authentication still uses NEAR Auth. The browser binds a fresh
-OIDC nonce to a random verifier, app origin, market, network, key fingerprint,
-optional device and credit intent. The relayer verifies the token signature and
-binding. The Durable Object atomically consumes the proof and derives a 32-byte
-per-identity input for the existing browser ticket KDF using HMAC-SHA-256.
-No ticket key, subject, verifier or ID token is stored by this path. The same
-verified identity can recover the same tickets on another device. Linking a
-device remains a separate signed and checked operation. Separate provider
-identities are never matched by email.
+The existing Google or passkey provider verifies the viewer. A private Worker
+verifies its OIDC token and derives the same scoped input for the browser ticket
+KDF. The relayer owns the one-use nonce and revocable session. It forwards
+per-viewer keys but has no root. The recovery Worker has no financial signers.
+No viewer account lookup, on-chain login, separate site or proof queue is required.
+The service can reproduce managed card keys. Never use them for USDC.
 
-The service can reproduce these ticket keys. Keep the managed root independent
-of the relayer signer. Never use it to authorize USDC ticket purchases. Studio
-opens the actual NEAR account through a provider lookup only after creator sign-in.
-Studio approvals and explicit credit invitations remain separate operations.
-An upload approval can still publish the provider identifier on NEAR.
-The private browser skips all CKD gates, including old test-ticket recovery.
-This mode leaves existing chain state untouched.
+Device addition requires recent authentication and the viewer's explicit action.
+The browser scans managed card keys only. Keep old CKD clients and their relayers
+available separately for existing tickets. Creator account resolution, credit
+invitations and Studio approvals retain their original boundaries.
 
 ### Original CKD flow and shared operations
 
@@ -81,14 +78,13 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
   device list. `get_ticket` in final state is the authority for playback;
   events are not.
 - A ticket is bound to a per-purchase key derived in the browser from the
-  secret that `ckd-gate` returns. The ticket never records the buyer account.
+  managed card input or the original CKD secret. The ticket never records the buyer account.
   Keys are not stored; each device derives them again.
 - The relayer pays gas for NEAR Auth users and sponsors only the transactions
   it rebuilds itself, including purchases, upload fees, upload-key replacements
   and `add_device`. It also funds accounts and pays single-use invite credits.
-  Keep its account separate from the Bridge and payment operators. The
-  key derivation response is encrypted to the browser; the relayer cannot read
-  it.
+  Keep its account separate from the Bridge and payment operators. Only the
+  classic CKD response is encrypted directly to the browser.
 - The payment service issues VAT attestations and keeps refund requests. It
   never moves money. The price is read from the publication in final state,
   never from the request.

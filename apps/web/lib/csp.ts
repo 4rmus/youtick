@@ -26,17 +26,20 @@ export function turnstileSources(
 }
 
 export function contentSecurityPolicy(nonce: string, card = cardRailSources(), turnstile = turnstileSources(),
-    trailers = process.env.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2 === 'true'): string {
+    trailers = process.env.NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2 === 'true',
+    direct = process.env.NEXT_PUBLIC_V2_DIRECT_LOGIN === 'true'): string {
     const isDevelopment = process.env.NODE_ENV !== 'production';
     const frames = [card?.frame, turnstile?.frame].filter(Boolean);
     // Client-side navigation to Studio or a ticket keeps the initial document's policy.
-    if (trailers) frames.push('https://www.youtube-nocookie.com', 'https://player.vimeo.com');
+    if (direct) frames.push('https://accounts.google.com/gsi/');
+    const styles = direct ? ' https://accounts.google.com/gsi/style' : '';
+    if (trailers || direct) frames.push('https://www.youtube-nocookie.com', 'https://player.vimeo.com');
     return [
         "default-src 'self'",
-        `script-src 'self' 'nonce-${nonce}' https://static.cloudflareinsights.com${card?.script ?? ''}${turnstile?.script ?? ''}${isDevelopment ? " 'unsafe-eval'" : ''}`,
+        `script-src 'self' 'nonce-${nonce}' https://static.cloudflareinsights.com${direct ? ' https://accounts.google.com/gsi/client' : ''}${card?.script ?? ''}${turnstile?.script ?? ''}${isDevelopment ? " 'unsafe-eval'" : ''}`,
         ...(frames.length ? [`frame-src ${frames.join(' ')}`] : []),
-        `style-src 'self' 'nonce-${nonce}'`,
-        "style-src-elem 'self' 'unsafe-inline'",
+        `style-src 'self' 'nonce-${nonce}'${styles}`,
+        `style-src-elem 'self' 'unsafe-inline'${styles}`,
         "style-src-attr 'unsafe-inline'",
         "img-src 'self' data: blob: https:",
         "font-src 'self' data:",

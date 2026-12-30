@@ -45,8 +45,22 @@ const SPONSORED_UPLOAD_MAX_BLOCK_WINDOW: u64 = 200;
 const MARKET_STATE_VERSION: u32 = 4;
 const PLAYBACK_DEVICE_LIFETIME_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const PLAYBACK_DEVICE_PREFIX: &[u8] = b"youtick:market:playback-devices:v1:";
-// Kept outside Contract so an emergency purchase control does not change the
-// deployed Market v2 Borsh layout or require a state migration.
+// Keep feature controls, direct-job markers and wallet bindings outside the
+// deployed Market v2 Borsh layout. Each paid Studio creator has at most one binding.
+const STUDIO_DOMAIN: &str = "youtick.studio.v1";
+const DIRECT_STUDIO_KEY: &[u8] = b"youtick:market:direct-studio:enabled:v1";
+const DIRECT_JOB_PREFIX: &[u8] = b"youtick:market:direct-studio:job:v1:";
+const STUDIO_WALLET_PREFIX: &[u8] = b"youtick:market:direct-studio:wallet:v1:";
+// Separate slots keep the deployed Contract and MediaJob layouts unchanged.
+// Each paid creator reserves one original ID, one recovery key and at most 32 rotations.
+const STUDIO_AUTHORITY_PREFIX: &[u8] = b"youtick:market:direct-studio:authority:v1:";
+// Existing passkey authorities have no marker. Keep their serialized layout unchanged.
+const STUDIO_GOOGLE_PREFIX: &[u8] = b"youtick:market:direct-studio:google:v1:";
+const STUDIO_SIGNER_PREFIX: &[u8] = b"youtick:market:direct-studio:signer:v1:";
+const STUDIO_JOB_EPOCH_PREFIX: &[u8] = b"youtick:market:direct-studio:epoch:v1:";
+const MAX_STUDIO_RECOVERIES: u32 = 32;
+const STUDIO_UPLOAD_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+const STUDIO_BIND_TTL_MS: u64 = 5 * 60 * 1000;
 const CARD_UPLOAD_KEY_SEQUENCE: &[u8] = b"market-v2:card-upload-key-sequence";
 const NEW_PURCHASES_PAUSED_KEY: &[u8] = b"youtick:market:control:new-purchases-paused:v1";
 const PUBLIC_TESTNET_BETA_STATE_KEY: &[u8] = b"youtick:market:public-testnet-beta:state:v1";
@@ -122,6 +136,19 @@ pub enum PublicationAvailability {
     Takedown,
 }
 
+enum StudioRecovery {
+    Passkey,
+    Google,
+}
+
+#[near(serializers = [borsh, json])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StudioAuthority {
+    pub creator_public_key: String,
+    pub recovery_public_key: String,
+    pub epoch: u32,
+}
+
 #[near(serializers = [borsh, json])]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaJob {
@@ -170,6 +197,9 @@ pub struct Publication {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicationSubmission {
     pub job_id: String,
+    /// Only for a direct Studio publication. Absent from legacy submissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_upload_key_hash: Option<String>,
     pub generation: u64,
     pub creator_id: AccountId,
     pub expected_source_bytes: U128,
@@ -405,6 +435,22 @@ struct PurchaseMessageV2 {
     ticket_public_key: String,
     device: TicketDeviceBinding,
     vat: VatAttestation,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "near_sdk::serde", deny_unknown_fields)]
+struct StudioUploadMessage {
+    action: String,
+    creator_public_key: String,
+    creator_signature: String,
+    job_id: String,
+    title: String,
+    price_usdc: String,
+    expected_source_bytes: String,
+    profile_id: String,
+    profile_config_sha256: String,
+    upload_public_key: String,
+    upload_key_expires_at_ms: String,
 }
 
 #[derive(Deserialize)]
@@ -816,6 +862,10 @@ impl Contract {
     pub fn start_public_testnet_beta(&mut self) -> PublicTestnetBetaState {
         self.assert_admin();
         require!(
+            !self.direct_studio_enabled(),
+            "Direct Studio already enabled"
+        );
+        require!(
             self.network_id() == "testnet",
             "Public beta is testnet only"
         );
@@ -1166,6 +1216,10 @@ impl Contract {
 
     pub fn create_paid_job(&mut self, request: PaidJobRequest) -> MediaJob {
         require!(
+            !self.direct_studio_enabled(),
+            "Direct Studio approval required"
+        );
+        require!(
             self.public_testnet_beta_state().is_none(),
             "Public beta requires a sponsored upload quote"
         );
@@ -1247,6 +1301,10 @@ impl Contract {
         }
 
         require!(!self.new_purchases_paused(), "New purchases are paused");
+        require!(
+            !self.direct_studio_enabled(),
+            "Direct Studio approval required"
+        );
         assert_paid_job_request(&request);
         let job = MediaJob {
             job_id: request.job_id.clone(),
@@ -1276,6 +1334,177 @@ impl Contract {
         PromiseOrValue::Value(job)
     }
 
+    /// Opt-in for a testnet Market with dedicated card clients. Previously issued jobs
+    /// retain their original authority, even if they have not installed their first key.
+    pub fn enable_direct_studio(&mut self) {
+        self.assert_admin();
+        require!(
+            self.network_id() == "testnet",
+            "Direct Studio is testnet only"
+        );
+        require!(self.new_purchases_paused(), "New purchases must be paused");
+        require!(
+            self.public_testnet_beta_state().is_none(),
+            "Public beta already started"
+        );
+        require!(
+            !self.direct_studio_enabled(),
+            "Direct Studio already enabled"
+        );
+        env::storage_write(DIRECT_STUDIO_KEY, &[1]);
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        emit_governance_event(
+            "direct_studio_enabled",
+            near_sdk::serde_json::json!({ "actor_id": env::predecessor_account_id() }),
+        );
+    }
+
+    pub fn direct_studio_enabled(&self) -> bool {
+        env::current_account_id().as_str().ends_with(".testnet")
+            && env::storage_has_key(DIRECT_STUDIO_KEY)
+    }
+
+    pub fn is_direct_studio_job(&self, job_id: String) -> bool {
+        assert_identifier("job_id", &job_id);
+        is_direct_job(&job_id)
+    }
+
+    /// A null authority means the creator has not enrolled a recovery key.
+    pub fn get_studio_authority(&self, creator_id: AccountId) -> Option<StudioAuthority> {
+        studio_authority(&creator_id)
+    }
+
+    /// A public mode marker contains no Google identifier or credential.
+    pub fn is_google_studio_recovery(&self, creator_id: AccountId) -> bool {
+        self.direct_studio_enabled() && env::storage_has_key(&studio_google_key(&creator_id))
+    }
+
+    /// Resolve the stable creator before accepting Studio signatures off chain.
+    /// A retired key or a recovery-only key must never fall back to its own hash.
+    pub fn resolve_studio_creator(&self, creator_public_key: String) -> Option<AccountId> {
+        if !self.direct_studio_enabled() {
+            return None;
+        }
+        resolve_studio_key(&creator_public_key).map(|(creator, _)| creator)
+    }
+
+    pub fn can_enroll_studio_recovery(&self, creator_id: AccountId) -> bool {
+        self.direct_studio_enabled()
+            && !self.new_purchases_paused()
+            && env::storage_has_key(&studio_wallet_key(&creator_id))
+            && studio_authority(&creator_id).is_none()
+            && !env::storage_has_key(&studio_google_key(&creator_id))
+    }
+
+    pub fn is_studio_key_available(&self, public_key: String) -> bool {
+        if !self.direct_studio_enabled() {
+            return false;
+        }
+        let key = parse_ed25519_key(&public_key);
+        let candidate = studio_key_id(&public_key);
+        valid_studio_key(key)
+            && !env::storage_has_key(&studio_signer_key(&candidate))
+            && !env::storage_has_key(&studio_wallet_key(&candidate))
+            && studio_authority(&candidate).is_none()
+    }
+
+    /// A current browser and an independent recovery credential must both approve.
+    /// The relayer cannot enroll a key with only the creator's public data.
+    pub fn enroll_studio_recovery(
+        &mut self,
+        creator_public_key: String,
+        recovery_public_key: String,
+        expires_at_ms: U64,
+        signature: String,
+        recovery_signature: String,
+    ) {
+        self.enroll_studio_authority(
+            StudioRecovery::Passkey,
+            creator_public_key,
+            recovery_public_key,
+            expires_at_ms,
+            signature,
+            recovery_signature,
+        );
+    }
+
+    /// Both keys approve the managed recovery policy. An existing passkey
+    /// authority cannot be switched to this policy by either party.
+    pub fn enroll_google_studio(
+        &mut self,
+        creator_public_key: String,
+        recovery_public_key: String,
+        expires_at_ms: U64,
+        signature: String,
+        recovery_signature: String,
+    ) {
+        self.enroll_studio_authority(
+            StudioRecovery::Google,
+            creator_public_key,
+            recovery_public_key,
+            expires_at_ms,
+            signature,
+            recovery_signature,
+        );
+    }
+
+    /// Replace the signing authority, never the creator identity, recovery key or payee.
+    pub fn recover_studio(
+        &mut self,
+        creator_id: AccountId,
+        epoch: u32,
+        new_public_key: String,
+        expires_at_ms: U64,
+        signature: String,
+        new_signature: String,
+    ) {
+        require!(
+            self.direct_studio_enabled() && !self.new_purchases_paused(),
+            "Studio recovery unavailable"
+        );
+        let mut authority = studio_authority(&creator_id).expect("Studio recovery not enrolled");
+        require!(
+            authority.epoch == epoch && epoch < MAX_STUDIO_RECOVERIES,
+            "Invalid Studio epoch"
+        );
+        let (new_id, next) = self.unused_studio_key(&new_public_key);
+        let expiry = expires_at_ms.0.to_string();
+        parse_signature_expiry_within(&expiry, env::block_timestamp_ms(), STUDIO_BIND_TTL_MS);
+        let message = signed_lines(&[
+            STUDIO_DOMAIN,
+            &self.network_id(),
+            env::current_account_id().as_str(),
+            "recover_studio",
+            creator_id.as_str(),
+            &epoch.to_string(),
+            &authority.creator_public_key,
+            &new_public_key,
+            &expiry,
+        ]);
+        verify_ed25519(
+            &signature,
+            &message,
+            &parse_ed25519_key(&authority.recovery_public_key),
+            "Invalid recovery approval",
+        );
+        verify_ed25519(
+            &new_signature,
+            &message,
+            &next,
+            "Invalid new Studio approval",
+        );
+        authority.creator_public_key = new_public_key;
+        authority.epoch += 1;
+        write_raw(&studio_signer_key(&new_id), &creator_id);
+        write_raw(&studio_authority_key(&creator_id), &authority);
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        emit_market_event(
+            "studio_key_rotated",
+            &format!("studio-rotation:{creator_id}:{}", authority.epoch),
+            near_sdk::serde_json::json!({"account_id": creator_id, "epoch": authority.epoch}),
+        );
+    }
+
     /// Preflight for the payment service. Returns USD cents, including the started GB.
     pub fn get_card_upload_fee(&self, request: CardUploadRequest, operator_id: AccountId) -> U128 {
         require!(
@@ -1288,6 +1517,12 @@ impl Contract {
             "Public beta requires a sponsored upload quote"
         );
         assert_identifier("job_id", &request.job_id);
+        if self.direct_studio_enabled() {
+            assert_sha256("creator_id", request.creator_id.as_str());
+            if let Some(owner) = read_raw::<AccountId>(&studio_signer_key(&request.creator_id)) {
+                require!(owner == request.creator_id, "Reserved Studio key");
+            }
+        }
         require!(
             self.media_jobs.get(&request.job_id).is_none(),
             "Media job already exists"
@@ -1302,8 +1537,8 @@ impl Contract {
         U128(upload_fee_usdc(request.expected_source_bytes.0) / 10_000)
     }
 
-    /// A verified card payment reserves one job. Only the creator can install its first
-    /// usable key via replace_upload_key. No operator-supplied key can upload on their behalf.
+    /// The operator reserves a job without a usable upload key. Pin its authorization
+    /// mode now, before the creator authorizes the first upload.
     pub fn issue_card_upload(
         &mut self,
         request: CardUploadRequest,
@@ -1341,6 +1576,11 @@ impl Contract {
             upload_key_expires_at_ms: U64(0),
         };
         self.card_references.insert(&payment_reference_hmac);
+        if self.direct_studio_enabled() {
+            env::storage_write(&direct_job_key(&job.job_id), &[1]);
+            // Reserve a first paid creator ID even before the first upload is activated.
+            write_raw(&studio_signer_key(&job.creator_id), &job.creator_id);
+        }
         self.media_jobs.insert(&job.job_id, &job);
         self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
         emit_media_job_authorized(&job);
@@ -1384,23 +1624,163 @@ impl Contract {
         );
     }
 
+    /// A public relay can submit the first card activation or a replacement for either
+    /// direct rail. It cannot choose a key, paid order or creator.
+    pub fn activate_card_upload(
+        &mut self,
+        job_id: String,
+        creator_public_key: String,
+        new_public_key: String,
+        expires_at_ms: U64,
+        signature: String,
+    ) -> MediaJob {
+        require!(self.direct_studio_enabled(), "Direct Studio disabled");
+        assert_identifier("job_id", &job_id);
+        require!(is_direct_job(&job_id), "Not a direct Studio job");
+        let job = self.media_jobs.get(&job_id).expect("Media job not found");
+        require!(
+            job.status == MediaJobStatus::Authorized,
+            "Studio upload is not open"
+        );
+        let reference = match (&job.fee_asset, job.fee_quote_hash.as_deref()) {
+            (FeeAsset::CardUsd, Some(reference)) => reference,
+            (FeeAsset::Usdc, None) if !job.upload_public_key.is_empty() => "USDC",
+            _ => env::panic_str("Invalid Studio upload fee"),
+        };
+        let (creator_id, key) = studio_identity(&creator_public_key);
+        require!(creator_id == job.creator_id, "Wrong Studio creator");
+        require!(
+            new_public_key != creator_public_key && new_public_key != job.upload_public_key,
+            "A new per-job upload key is required"
+        );
+        parse_ed25519_key(&new_public_key);
+        let expiry = expires_at_ms.0.to_string();
+        parse_signature_expiry_within(&expiry, env::block_timestamp_ms(), STUDIO_UPLOAD_TTL_MS);
+        let epoch = studio_epoch(&creator_id);
+        let stale = upload_epoch(&job_id) != epoch;
+        // A stale job requires a new approval from a never-before-used Studio key.
+        // Keep expiries increasing even across recovery so a delayed Bridge
+        // submission never becomes current again after A -> B -> A.
+        require!(
+            expires_at_ms.0 > job.upload_key_expires_at_ms.0,
+            "Stale upload approval"
+        );
+        // Empty previous key for a first installation or a revoked job from an older epoch.
+        let message = [
+            STUDIO_DOMAIN,
+            &self.network_id(),
+            env::current_account_id().as_str(),
+            "activate_card_upload",
+            creator_id.as_str(),
+            &job_id,
+            reference,
+            if stale { "" } else { &job.upload_public_key },
+            &new_public_key,
+            &expiry,
+        ]
+        .join("\n");
+        verify_ed25519(&signature, &message, &key, "Invalid Studio upload approval");
+        let job = self.install_upload_key(job, new_public_key, expires_at_ms);
+        record_upload_epoch(&job.job_id, epoch);
+        // No free account registration. At most one slot per creator of a paid job.
+        let slot = studio_wallet_key(&creator_id);
+        if !env::storage_has_key(&slot) {
+            write_raw(&slot, &None::<AccountId>);
+        }
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        job
+    }
+
+    /// Bind once, with both a fresh Studio signature and a direct wallet transaction.
+    /// This authorizes future USDC sales. It never moves or assigns an existing balance.
+    #[payable]
+    pub fn bind_creator_wallet(
+        &mut self,
+        creator_public_key: String,
+        expires_at_ms: U64,
+        signature: String,
+    ) {
+        require!(
+            env::attached_deposit() == NearToken::from_yoctonear(1),
+            "Attach exactly 1 yoctoNEAR"
+        );
+        let wallet = env::predecessor_account_id();
+        require!(
+            wallet == env::signer_account_id(),
+            "Direct wallet transaction required"
+        );
+        let (creator_id, key) = studio_identity(&creator_public_key);
+        require!(
+            wallet != creator_id && wallet != env::current_account_id(),
+            "Invalid payout wallet"
+        );
+        require!(
+            self.can_bind_creator_wallet(creator_id.clone()),
+            "Studio wallet binding unavailable"
+        );
+        let expiry = expires_at_ms.0.to_string();
+        parse_signature_expiry_within(&expiry, env::block_timestamp_ms(), STUDIO_BIND_TTL_MS);
+        let message = signed_lines(&[
+            STUDIO_DOMAIN,
+            &self.network_id(),
+            env::current_account_id().as_str(),
+            "bind_creator_wallet",
+            creator_id.as_str(),
+            wallet.as_str(),
+            &expiry,
+        ]);
+        verify_ed25519(&signature, &message, &key, "Invalid Studio wallet approval");
+        write_raw(&studio_wallet_key(&creator_id), &Some(wallet.clone()));
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        emit_market_event(
+            "creator_wallet_bound",
+            &format!("studio-wallet:{creator_id}"),
+            near_sdk::serde_json::json!({"account_id": creator_id, "wallet_id": wallet}),
+        );
+    }
+
+    pub fn can_bind_creator_wallet(&self, creator_id: AccountId) -> bool {
+        self.direct_studio_enabled()
+            && !self.new_purchases_paused()
+            && read_raw::<Option<AccountId>>(&studio_wallet_key(&creator_id)) == Some(None)
+            // A managed replacement can publish but must never pick a first payee.
+            // Only the original key may bind before recovery. Passkey policy is unchanged.
+            && (!env::storage_has_key(&studio_google_key(&creator_id))
+                || studio_authority(&creator_id).is_some_and(|authority| authority.epoch == 0))
+    }
+
+    pub fn get_creator_wallet(&self, creator_id: AccountId) -> Option<AccountId> {
+        read_raw::<Option<AccountId>>(&studio_wallet_key(&creator_id)).flatten()
+    }
+
     pub fn replace_upload_key(
         &mut self,
         job_id: String,
         new_public_key: String,
         expires_at_ms: U64,
     ) -> MediaJob {
-        let mut job = self.media_jobs.get(&job_id).expect("Media job not found");
+        require!(!is_direct_job(&job_id), "Direct Studio approval required");
+        let job = self.media_jobs.get(&job_id).expect("Media job not found");
         require!(
             env::predecessor_account_id() == job.creator_id,
             "Only the creator can replace the upload key"
         );
+        self.install_upload_key(job, new_public_key, expires_at_ms)
+    }
+
+    fn install_upload_key(
+        &mut self,
+        mut job: MediaJob,
+        new_public_key: String,
+        expires_at_ms: U64,
+    ) -> MediaJob {
+        let job_id = &job.job_id;
         require!(
             job.status == MediaJobStatus::Authorized,
             "Published media jobs cannot replace upload keys"
         );
         assert_upload_key(&new_public_key, expires_at_ms.0);
-        if let Some(marker) = self.public_testnet_beta_job(&job_id) {
+        if let Some(marker) = self.public_testnet_beta_job(job_id) {
             require!(
                 expires_at_ms.0 <= marker.deadline_at_ms.0,
                 "Upload key exceeds public beta job deadline"
@@ -1408,16 +1788,20 @@ impl Contract {
         }
         job.upload_public_key = new_public_key;
         job.upload_key_expires_at_ms = expires_at_ms;
-        self.media_jobs.insert(&job_id, &job);
+        self.media_jobs.insert(job_id, &job);
         let upload_public_key_sha256 = hex_sha256(job.upload_public_key.as_bytes());
-        let event_id = if job.fee_asset == FeeAsset::CardUsd {
+        let event_id = if job.fee_asset == FeeAsset::CardUsd || is_direct_job(job_id) {
             // Even repeated installations of the same key need distinct, bounded catalog IDs.
             let next = read_raw::<u64>(CARD_UPLOAD_KEY_SEQUENCE)
                 .unwrap_or(0)
                 .checked_add(1)
                 .expect("Key sequence overflow");
             write_raw(CARD_UPLOAD_KEY_SEQUENCE, &next);
-            format!("card-upload-key:{next}")
+            if job.fee_asset == FeeAsset::CardUsd {
+                format!("card-upload-key:{next}")
+            } else {
+                format!("studio-upload-key:{next}")
+            }
         } else {
             format!(
                 "job:{}:{}:upload-key:{}",
@@ -1474,8 +1858,8 @@ impl Contract {
     ) -> MediaJob {
         let mut job = self.media_jobs.get(&job_id).expect("Media job not found");
         require!(
-            job.fee_asset != FeeAsset::CardUsd,
-            "Resume the existing card upload"
+            job.fee_asset != FeeAsset::CardUsd && !is_direct_job(&job_id),
+            "Resume the existing upload"
         );
         require!(
             self.public_testnet_beta_job(&job_id).is_none(),
@@ -1520,6 +1904,10 @@ impl Contract {
 
         let mut job = self.job_for_generation(&submission.job_id, submission.generation);
         require!(
+            !stale_studio_upload(&job),
+            "Studio reauthorization required"
+        );
+        require!(
             job.status != MediaJobStatus::Voided && !job.upload_public_key.is_empty(),
             "Upload not activated"
         );
@@ -1550,6 +1938,22 @@ impl Contract {
                 "Conflicting finalize request"
             );
             return existing;
+        }
+
+        if is_direct_job(&job.job_id) {
+            // The Bridge may have started finalization before a recovery or key replacement.
+            // Bind the asset to the exact approval it verified, even if a key is reused later.
+            let current = hex_sha256(
+                format!(
+                    "{}\n{}",
+                    job.upload_public_key, job.upload_key_expires_at_ms.0
+                )
+                .as_bytes(),
+            );
+            require!(
+                submission.studio_upload_key_hash.as_ref() == Some(&current),
+                "Stale Studio upload"
+            );
         }
 
         if self.public_testnet_beta_state().is_some() {
@@ -1753,6 +2157,97 @@ impl Contract {
         publication
     }
 
+    /// The bound wallet pays for this specific Studio-signed job. No sponsor or
+    /// playback delegation is accepted. A retry can never charge the same job twice.
+    fn create_studio_job(
+        &mut self,
+        sender_id: AccountId,
+        amount: U128,
+        msg: StudioUploadMessage,
+    ) -> PromiseOrValue<U128> {
+        require!(msg.action == "create_studio_job", "Invalid Studio action");
+        assert_identifier("job_id", &msg.job_id);
+        if !self.direct_studio_enabled()
+            || self.new_purchases_paused()
+            || self.media_jobs.get(&msg.job_id).is_some()
+        {
+            return PromiseOrValue::Value(amount);
+        }
+        let (creator, key) = studio_identity(&msg.creator_public_key);
+        require!(
+            self.get_creator_wallet(creator.clone()).as_ref() == Some(&sender_id),
+            "Only the bound wallet may pay for a Studio upload"
+        );
+        let bytes = parse_canonical_decimal(
+            "expected_source_bytes",
+            &msg.expected_source_bytes,
+            PAID_SOURCE_MAX_BYTES,
+        );
+        require!(
+            amount.0 == upload_fee_usdc(bytes),
+            "Incorrect creator upload fee"
+        );
+        let price = parse_canonical_decimal("price_usdc", &msg.price_usdc, u128::MAX);
+        let expiry = parse_signature_expiry_within(
+            &msg.upload_key_expires_at_ms,
+            env::block_timestamp_ms(),
+            STUDIO_UPLOAD_TTL_MS,
+        );
+        require!(
+            msg.upload_public_key != msg.creator_public_key,
+            "Separate upload key required"
+        );
+        parse_ed25519_key(&msg.upload_public_key);
+        assert_title(&msg.title);
+        require!(
+            !msg.title.chars().any(char::is_control),
+            "Invalid Studio title"
+        );
+        let message = signed_lines(&[
+            STUDIO_DOMAIN,
+            &self.network_id(),
+            env::current_account_id().as_str(),
+            &msg.action,
+            creator.as_str(),
+            sender_id.as_str(),
+            &msg.job_id,
+            &hex_sha256(msg.title.as_bytes()),
+            &msg.price_usdc,
+            &msg.expected_source_bytes,
+            &msg.profile_id,
+            &msg.profile_config_sha256,
+            &msg.upload_public_key,
+            &msg.upload_key_expires_at_ms,
+            &amount.0.to_string(),
+        ]);
+        verify_ed25519(
+            &msg.creator_signature,
+            &message,
+            &key,
+            "Invalid Studio fee approval",
+        );
+        let request = PaidJobRequest {
+            creator_id: creator,
+            job_id: msg.job_id,
+            title: msg.title,
+            price_usdc: U128(price),
+            expected_source_bytes: U128(bytes),
+            profile_id: msg.profile_id,
+            profile_config_sha256: msg.profile_config_sha256,
+            upload_public_key: msg.upload_public_key,
+            upload_key_expires_at_ms: U64(expiry),
+        };
+        let job = self.create_usdc_paid_job(request, amount.0, None);
+        env::storage_write(&direct_job_key(&job.job_id), &[1]);
+        record_upload_epoch(&job.job_id, studio_epoch(&job.creator_id));
+        self.platform_balance = self
+            .platform_balance
+            .checked_add(amount.0)
+            .expect("Platform balance overflow");
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        PromiseOrValue::Value(U128(0))
+    }
+
     pub fn ft_on_transfer(
         &mut self,
         sender_id: AccountId,
@@ -1763,10 +2258,21 @@ impl Contract {
             env::predecessor_account_id() == self.usdc_contract_id(),
             "Only Circle USDC is accepted"
         );
-        if transfer_action(&msg).as_deref() == Some(BUY_TICKET_V2_ACTION) {
-            let purchase: PurchaseMessageV2 =
-                near_sdk::serde_json::from_str(&msg).expect("Invalid ticket purchase message");
-            return self.buy_ticket_v2(amount, purchase);
+        match transfer_action(&msg).as_deref() {
+            Some(BUY_TICKET_V2_ACTION) => {
+                let purchase: PurchaseMessageV2 =
+                    near_sdk::serde_json::from_str(&msg).expect("Invalid ticket purchase message");
+                return self.buy_ticket_v2(amount, purchase);
+            }
+            Some("create_studio_job") => {
+                let request =
+                    near_sdk::serde_json::from_str(&msg).expect("Invalid Studio upload message");
+                return self.create_studio_job(sender_id, amount, request);
+            }
+            // Never invoke the permissive legacy decoder on a direct Market. It also
+            // accepts positional arrays which the action probe cannot classify.
+            _ if self.direct_studio_enabled() => return PromiseOrValue::Value(amount),
+            _ => (),
         }
         let message: TransferMessage =
             near_sdk::serde_json::from_str(&msg).expect("Invalid purchase message");
@@ -2064,7 +2570,12 @@ impl Contract {
     }
 
     pub fn get_media_job(&self, job_id: String) -> Option<MediaJob> {
-        self.media_jobs.get(&job_id)
+        let mut job = self.media_jobs.get(&job_id)?;
+        // Revoke all open direct uploads in constant time. Preserve the paid job and history.
+        if stale_studio_upload(&job) {
+            job.upload_public_key.clear();
+        }
+        Some(job)
     }
 
     pub fn get_playback_device(
@@ -2870,6 +3381,69 @@ impl Contract {
             .then_some(state)
     }
 
+    fn enroll_studio_authority(
+        &mut self,
+        mode: StudioRecovery,
+        creator_public_key: String,
+        recovery_public_key: String,
+        expires_at_ms: U64,
+        signature: String,
+        recovery_signature: String,
+    ) {
+        let (creator_id, current) = studio_identity(&creator_public_key);
+        require!(
+            self.can_enroll_studio_recovery(creator_id.clone()),
+            "Studio recovery enrollment unavailable"
+        );
+        let (recovery_id, recovery) = self.unused_studio_key(&recovery_public_key);
+        let expiry = expires_at_ms.0.to_string();
+        parse_signature_expiry_within(&expiry, env::block_timestamp_ms(), STUDIO_BIND_TTL_MS);
+        let message = signed_lines(&[
+            STUDIO_DOMAIN,
+            &self.network_id(),
+            env::current_account_id().as_str(),
+            match mode {
+                StudioRecovery::Passkey => "enroll_studio_recovery",
+                StudioRecovery::Google => "enroll_google_studio",
+            },
+            creator_id.as_str(),
+            &creator_public_key,
+            &recovery_public_key,
+            &expiry,
+        ]);
+        verify_ed25519(&signature, &message, &current, "Invalid Studio approval");
+        verify_ed25519(
+            &recovery_signature,
+            &message,
+            &recovery,
+            "Invalid recovery approval",
+        );
+        let authority = StudioAuthority {
+            creator_public_key,
+            recovery_public_key,
+            epoch: 0,
+        };
+        write_raw(&studio_signer_key(&recovery_id), &creator_id);
+        write_raw(&studio_authority_key(&creator_id), &authority);
+        if matches!(mode, StudioRecovery::Google) {
+            env::storage_write(&studio_google_key(&creator_id), &[1]);
+        }
+        self.assert_runway(PUBLIC_TESTNET_BETA_EMERGENCY_RUNWAY_BYTES);
+        emit_market_event(
+            "studio_recovery_enrolled",
+            &format!("studio-recovery:{creator_id}"),
+            near_sdk::serde_json::json!({"account_id": creator_id, "epoch": 0}),
+        );
+    }
+
+    fn unused_studio_key(&self, public_key: &str) -> (AccountId, [u8; 32]) {
+        require!(
+            self.is_studio_key_available(public_key.to_string()),
+            "Studio key unavailable"
+        );
+        (studio_key_id(public_key), parse_ed25519_key(public_key))
+    }
+
     fn assert_runway(&self, minimum_bytes: u128) {
         require!(
             self.storage_reserve_status().reserve_runway_bytes.0 >= minimum_bytes,
@@ -3593,7 +4167,15 @@ impl Contract {
             .platform_balance
             .checked_add(ticket.platform_usdc_micro.0)
             .expect("Platform balance overflow");
-        self.credit_creator(&ticket.creator_id, ticket.creator_usdc_micro.0);
+        // Only direct jobs use a wallet. Legacy credits remain with their original
+        // creator even if a separate direct job happens to have the same creator ID.
+        let payee = if is_direct_job(&ticket.publication_id) {
+            self.get_creator_wallet(ticket.creator_id.clone())
+                .expect("Missing bound Studio wallet")
+        } else {
+            ticket.creator_id.clone()
+        };
+        self.credit_creator(&payee, ticket.creator_usdc_micro.0);
     }
 
     fn credit_creator(&mut self, creator_id: &AccountId, amount: u128) {
@@ -3640,6 +4222,10 @@ impl Contract {
             || publication.profile_config_sha256 != STREAM_PROFILE_HASH
             || publication.availability != PublicationAvailability::Active
             || amount != publication.price_usdc
+            || (is_direct_job(&publication.publication_id)
+                && self
+                    .get_creator_wallet(publication.creator_id.clone())
+                    .is_none())
             || self.tickets.get(&ticket_id).is_some()
         {
             return PromiseOrValue::Value(amount);
@@ -3742,6 +4328,101 @@ impl Contract {
         );
         PromiseOrValue::Value(U128(0))
     }
+}
+
+fn studio_key_id(public_key: &str) -> AccountId {
+    hex_sha256(format!("{STUDIO_DOMAIN}|{public_key}").as_bytes())
+        .parse()
+        .expect("Invalid Studio creator")
+}
+
+fn studio_signer_key(key_id: &AccountId) -> Vec<u8> {
+    [STUDIO_SIGNER_PREFIX, key_id.as_bytes()].concat()
+}
+
+fn studio_google_key(creator: &AccountId) -> Vec<u8> {
+    [STUDIO_GOOGLE_PREFIX, creator.as_bytes()].concat()
+}
+
+fn studio_authority_key(creator: &AccountId) -> Vec<u8> {
+    [STUDIO_AUTHORITY_PREFIX, creator.as_bytes()].concat()
+}
+
+fn studio_authority(creator: &AccountId) -> Option<StudioAuthority> {
+    read_raw(&studio_authority_key(creator))
+}
+
+fn studio_epoch(creator: &AccountId) -> u32 {
+    studio_authority(creator).map_or(0, |authority| authority.epoch)
+}
+
+fn upload_epoch(job: &str) -> u32 {
+    read_raw(&[STUDIO_JOB_EPOCH_PREFIX, job.as_bytes()].concat()).unwrap_or(0)
+}
+
+fn record_upload_epoch(job: &str, epoch: u32) {
+    if epoch > 0 {
+        write_raw(&[STUDIO_JOB_EPOCH_PREFIX, job.as_bytes()].concat(), &epoch);
+    }
+}
+
+fn stale_studio_upload(job: &MediaJob) -> bool {
+    job.status == MediaJobStatus::Authorized
+        && is_direct_job(&job.job_id)
+        && studio_epoch(&job.creator_id) != upload_epoch(&job.job_id)
+}
+
+// Reject noncanonical field encodings and all small-order keys before the host signature check.
+// The two remaining y coordinates are from @noble/curves ED25519_TORSION_SUBGROUP.
+fn valid_studio_key(mut y: [u8; 32]) -> bool {
+    y[31] &= 0x7f;
+    if (y[0] <= 1 && y[1..] == [0; 31]) || (y[0] >= 0xec && y[1..31] == [0xff; 30] && y[31] == 0x7f)
+    {
+        return false;
+    }
+    !matches!(
+        y,
+        [
+            0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10,
+            0x67, 0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77,
+            0x92, 0xac, 0x03, 0x7a
+        ] | [
+            0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef,
+            0x98, 0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88,
+            0x6d, 0x53, 0xfc, 0x05
+        ]
+    )
+}
+
+fn resolve_studio_key(public_key: &str) -> Option<(AccountId, [u8; 32])> {
+    let key = parse_ed25519_key(public_key);
+    if !valid_studio_key(key) {
+        return None;
+    }
+    let original = studio_key_id(public_key);
+    let creator =
+        read_raw::<AccountId>(&studio_signer_key(&original)).unwrap_or_else(|| original.clone());
+    match studio_authority(&creator) {
+        Some(authority) if authority.creator_public_key != public_key => None,
+        None if original != creator => None,
+        _ => Some((creator, key)),
+    }
+}
+
+fn studio_identity(public_key: &str) -> (AccountId, [u8; 32]) {
+    resolve_studio_key(public_key).expect("Inactive Studio signer")
+}
+
+fn studio_wallet_key(creator_id: &AccountId) -> Vec<u8> {
+    [STUDIO_WALLET_PREFIX, creator_id.as_bytes()].concat()
+}
+
+fn direct_job_key(job_id: &str) -> Vec<u8> {
+    [DIRECT_JOB_PREFIX, job_id.as_bytes()].concat()
+}
+
+fn is_direct_job(job_id: &str) -> bool {
+    env::storage_has_key(&direct_job_key(job_id))
 }
 
 fn public_testnet_beta_job_key(job_id: &str) -> Vec<u8> {

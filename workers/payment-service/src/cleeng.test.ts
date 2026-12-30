@@ -7,7 +7,8 @@ import { runCardOperator, type SignCall } from './card-operator';
 import { handle, type Env } from './index';
 import type { View } from './market';
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
-import { payoutNonce, type PayoutAction } from '../../../protocol/youtick-market-v2/payout-review';
+import { creatorPayoutMessage, type CreatorPayoutAction, type PayoutAction } from '../../../protocol/youtick-market-v2/payout-review';
+import { reviewerConfig, reviewerProof, jwks } from './test-support/payout-reviewer.mjs';
 
 // Payload shapes follow Cleeng's documented examples (developers.cleeng.com, read 2026-10-15), with
 // the missing commas of the published transactionCreated example restored. They are not captured
@@ -198,7 +199,7 @@ describe('Cleeng webhooks', () => {
 });
 
 describe('Cleeng adapter in the service', () => {
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
     function service(cleeng: Partial<Env> = {}, creator = 'creator.testnet') {
         const db = sqliteD1();
@@ -413,23 +414,42 @@ describe('Cleeng adapter in the service', () => {
     });
 
     it('matches actual card costs to a single payment and only exposes scoped aggregates to the report reader', async () => {
-        vi.stubGlobal('fetch', cleengFetch().fetcher);
+        vi.setSystemTime(NOW);
+        const upstream = cleengFetch().fetcher;
+        vi.stubGlobal('fetch', (url: RequestInfo | URL, init?: RequestInit) =>
+            String(url) === 'https://www.googleapis.com/oauth2/v3/certs' ? Promise.resolve(jwks()) : upstream(url, init));
         const reader = 'r'.repeat(40);
         const creator = 'c'.repeat(64);
         const reviewer = 'z'.repeat(40);
-        const s = service({ CARD_EARNINGS_TOKEN: reader, CARD_PAYOUT_TOKEN: reviewer }, creator);
+        const beneficiary_ref = 'f'.repeat(32);
+        const s = service({ CARD_EARNINGS_TOKEN: reader, CARD_PAYOUT_TOKEN: reviewer, ...reviewerConfig,
+            CARD_PAYOUT_BENEFICIARIES: creator + '=' + beneficiary_ref }, creator);
         const origin = 'http://localhost:3000';
-        const salt = '1'.repeat(32);
-        const review = async (action: PayoutAction, authorized: PayoutAction = action, issued = NOW, account = '0'.repeat(64)) => {
-            const nonce = await payoutNonce('https://pay.example', 'market.testnet', origin, issued, salt, '', 0, authorized);
-            const view: View = async <T,>(_contract: string, method: string) => ({
-                paused: false, mpc_address: 'v1.signer-prod.testnet', mpc_domain_id: 1, derived_public_key: 'ed25519:' + '1'.repeat(32),
-            } as Record<string, unknown>)[method] as T;
-            return handle(new Request('https://pay.example/v1/payout-review', {
-                method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, issued, salt, after: '', historyPage: 0, id_token: 'simulated' }),
-            }), { ...s.env, CARD_PAYOUT_REVIEWER_ID: account, NEAR_AUTH_CLIENT_ID: 'test' },
-            { ...s.deps, view, verifyReviewer: async () => ({ sub: 'synthetic', nonce }) });
+        const signer = KeyPair.fromRandom('ed25519');
+        const creator_public_key = signer.getPublicKey().toString();
+        const view: View = async <T,>(_contract: string, method: string, args: Record<string, unknown>) => {
+            if (method === 'resolve_studio_creator') return (args.creator_public_key === creator_public_key ? creator : null) as T;
+            throw new Error('unexpected_view');
+        };
+        const send = (path: string, body: object, extra: Partial<Env> = {}) => handle(new Request('https://pay.example/v1/' + path, {
+            method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        }), { ...s.env, ...extra }, { ...s.deps, view });
+        const artist = (action: CreatorPayoutAction, key = signer) => {
+            const nonce = crypto.randomUUID().replaceAll('-', '');
+            const pub = key.getPublicKey().toString();
+            const text = creatorPayoutMessage('https://pay.example', 'market.testnet', origin, creator, pub, NOW, nonce, action);
+            return { action, creator, creator_public_key: pub, nonce, issued: NOW,
+                signature: btoa(String.fromCharCode(...key.sign(new TextEncoder().encode(text)).signature)) };
+        };
+        const review = async (action: PayoutAction, authorized: PayoutAction = action, issued = NOW, subject = 'reviewer') => {
+            const page = { after: '', historyPage: 0 };
+            const response = await send('payout-review', { step: 'challenge', action: authorized, ...page });
+            if (response.status !== 200) return response;
+            const { challenge, verifier } = await response.json<{ challenge: string; verifier: string }>();
+            const body = { step: 'verify', action, ...page, challenge, verifier, ...reviewerProof(challenge, issued, subject) };
+            const result = await send('payout-review', body);
+            if (result.ok) expect((await send('payout-review', body)).status).toBe(401);
+            return result;
         };
         const order = await (await s.open()).json() as Record<string, string>;
         await handle(await signed(transactionCreated({ customerExternalId: order.order_id })), s.env, s.deps);
@@ -485,17 +505,86 @@ describe('Cleeng adapter in the service', () => {
         expect((await request('payouts', { ...payment, market: 'other.testnet' }, reviewer)).status).toBe(400);
         expect((await request('payouts', payment, reviewer)).status).toBe(409);
         const list = { kind: 'list' } as const;
-        const approve = { kind: 'approve', creator, approval_id: '1'.repeat(32), currency: 'GBP', amount_minor: 287, confirmed: true } as const;
-        expect((await review(list, list, NOW, '')).status).toBe(503);
+        const approve = { kind: 'approve', creator, approval_id: '1'.repeat(32), currency: 'GBP', amount_minor: 287,
+            confirmed: true, beneficiary_ref } as const;
+        const ask = { kind: 'request', request_id: approve.approval_id, currency: 'GBP', amount_minor: 287, beneficiary_ref } as const;
+        const submitRequest = (body: object, extra?: Partial<Env>) => send('creator-payouts', body, extra);
+        expect((await submitRequest(artist(list), { CARD_PAYOUTS_ENABLED: 'false' })).status).toBe(503);
+        expect((await submitRequest(artist(list), { MARKET_V2_CONTRACT_ID: 'market.near' })).status).toBe(503);
+        expect((await submitRequest(artist(ask), { CARD_PAYOUT_BENEFICIARIES: '' })).status).toBe(409);
+        expect((await submitRequest(artist(ask), { CARD_PAYOUT_BENEFICIARIES: creator + '=' + '2'.repeat(32) })).status).toBe(409);
+        expect((await submitRequest(artist(ask), { CARD_PAYOUT_BENEFICIARIES: creator + '=' + beneficiary_ref + ',' + creator + '=' + '1'.repeat(32) })).status).toBe(503);
+        expect((await submitRequest(artist(list, KeyPair.fromRandom('ed25519')))).status).toBe(401);
+        expect((await submitRequest({ ...artist(ask), creator: 'd'.repeat(64) })).status).toBe(401);
+        expect((await submitRequest({ ...artist(ask), issued: NOW - 600000 })).status).toBe(401);
+        expect((await submitRequest({ ...artist(ask), action: { ...ask, amount_minor: 1 } })).status).toBe(401);
+        expect((await submitRequest({ ...artist(ask), bank: 'forbidden' })).status).toBe(400);
+        expect((await submitRequest({ ...artist(ask), action: { ...ask, beneficiary_ref: 'a'.repeat(32) } })).status).toBe(401);
+        const challengeBody = { step: 'challenge', action: list, after: '', historyPage: 0 };
+        expect((await send('payout-review', challengeBody, { CARD_PAYOUTS_ENABLED: 'false' })).status).toBe(503);
+        const late = artist(ask);
+        for (const action of [list, ask]) {
+            let checks = 0;
+            const rotating: View = async <T,>(_market: string, method: string) => {
+                if (method !== 'resolve_studio_creator') throw new Error('unexpected_view');
+                return (++checks === 1 ? creator : null) as T;
+            };
+            const result = await handle(new Request('https://pay.example/v1/creator-payouts', {
+                method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(artist(action)),
+            }), s.env, { ...s.deps, view: rotating });
+            expect(result.status).toBe(401);
+            expect(Object.keys(await result.json() as object)).toEqual(['error']);
+            expect(await s.db.prepare('SELECT COUNT(*) AS n FROM creator_payout_requests').first()).toEqual({ n: 0 });
+        }
+        const slowView: View = async <T,>(market: string, method: string, args: Record<string, unknown>) => {
+            vi.setSystemTime(NOW + 120_001);
+            return view<T>(market, method, args);
+        };
+        const delayed = await handle(new Request('https://pay.example/v1/creator-payouts', {
+            method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(late),
+        }), s.env, { ...s.deps, view: slowView });
+        vi.setSystemTime(NOW);
+        expect(delayed.status).toBe(401);
+        expect((await send('payout-review', { step: 'challenge', action: list, after: '', historyPage: 0 },
+            { CARD_PAYOUT_REVIEWER_ID: undefined })).status).toBe(503);
+        expect((await send('payout-review', { action: list, id_token: 'old', after: '', historyPage: 0 })).ok).toBe(false);
+        expect((await review(approve)).status).toBe(409);
+        // A change of browser after D1 commits can hide the response, never erase the
+        // first instruction or authorize a second one with a different request ID.
+        const interrupted = { ...ask, request_id: '9'.repeat(32) };
+        let reads = 0;
+        const retiredAfterWrite: View = async <T,>() => (++reads <= 2 ? creator : null) as T;
+        const interruptedResponse = await handle(new Request('https://pay.example/v1/creator-payouts', {
+            method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(artist(interrupted)),
+        }), s.env, { ...s.deps, view: retiredAfterWrite });
+        expect(interruptedResponse.status).toBe(401);
+        expect(Object.keys(await interruptedResponse.json() as object)).toEqual(['error']);
+        expect((await submitRequest(artist(ask))).status).toBe(409);
+        expect(await (await submitRequest(artist(list))).json()).toMatchObject({
+            balances: [{ request: { status: 'requested', request_id: interrupted.request_id } }],
+        });
+        expect((await review({ kind: 'decline', request_id: interrupted.request_id, not_sent: true })).status).toBe(200);
+        const signedRequest = artist(ask);
+        const responses = await Promise.all([submitRequest(signedRequest), submitRequest(signedRequest)]);
+        expect(responses.map(result => result.status).sort()).toEqual([200, 401]);
+        expect(await (await submitRequest(artist(list))).json()).toMatchObject({
+            creator, beneficiary_ref, balances: [{ payable: 287, request: { status: 'requested' } }],
+        });
         expect((await review(list, list, NOW, creator)).status).toBe(403);
         expect((await review(approve, list)).status).toBe(401);
         expect((await review({ ...approve, amount_minor: 286 }, approve)).status).toBe(401);
         expect((await review(approve, approve, NOW - 600000)).status).toBe(401);
-        expect(await (await review(list)).json()).toMatchObject({ accounts: [{ creator, payable: 287 }], history: [] });
+        s.env.CARD_PAYOUT_BENEFICIARIES = creator + '=' + '8'.repeat(32);
+        expect((await review(approve)).status).toBe(409);
+        expect(await (await review(list)).json()).toMatchObject({ accounts: [{ beneficiary_current: false }] });
+        s.env.CARD_PAYOUT_BENEFICIARIES = creator + '=' + beneficiary_ref;
+        expect(await (await review(list)).json()).toMatchObject({ accounts: [{ creator, payable: 287, beneficiary_current: true,
+            request: { request_id: ask.request_id, beneficiary_ref } }], history: [] });
         const approved = await review(approve);
         expect(approved.headers.get('cache-control')).toBe('no-store');
         expect(await approved.json()).toMatchObject({ outcome: 'applied', accounts: [{ approval: { amount_minor: 287 } }] });
-        const record = { ...approve, kind: 'record', receipt_ref: payment.receipt_ref, paid_at_ms: NOW } as const;
+        const record = { creator, currency: 'GBP', amount_minor: 287, confirmed: true, approval_id: ask.request_id,
+            kind: 'record', receipt_ref: payment.receipt_ref, paid_at_ms: NOW } as const;
         const prepare = s.db.prepare.bind(s.db);
         const stub = vi.spyOn(s.db, 'prepare').mockImplementation(sql => {
             if (sql.includes('GROUP BY creator_id ORDER BY creator_id')) throw new Error('refresh_unavailable');
@@ -504,6 +593,12 @@ describe('Cleeng adapter in the service', () => {
         expect(await (await review(record)).json()).toEqual({ outcome: 'applied', refreshRequired: true });
         stub.mockRestore();
         expect(await (await review(record)).json()).toMatchObject({ outcome: 'duplicate', history: [{ receipt_ref: 'receipt-1' }] });
+        const retry = await Promise.all([review({ ...record, receipt_ref: 'other-1' }), review({ ...record, receipt_ref: 'other-2' })]);
+        expect(retry.map(response => response.status)).toEqual([409, 409]);
+        expect(await s.db.prepare('SELECT COUNT(*) AS n FROM creator_card_payments').first()).toEqual({ n: 1 });
+        const final = await (await submitRequest(artist(list))).json();
+        expect(final).toMatchObject({ balances: [{ paid: 287, payable: 0, request: { status: 'paid' } }] });
+        expect(JSON.stringify(final)).not.toMatch(/receipt|approved_by|reviewer/);
         expect(await read()).toMatchObject({ balances: [{ pending: 0, payable: 0, paid: 287 }] });
         expect(s.wakes()).toBe(1);
         expect(await (await request('earnings', { ...scope, creator: 'b'.repeat(64) })).json()).toMatchObject({ items: [] });

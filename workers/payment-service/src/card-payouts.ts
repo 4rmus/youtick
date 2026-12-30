@@ -1,9 +1,10 @@
 import { cardCurrencies } from '../../../protocol/youtick-market-v2/card-earnings';
-import type { Approval, PayoutAccount, PayoutHistory, PayoutOverview } from '../../../protocol/youtick-market-v2/payout-review';
+import type { CreatorPayoutRow, PayoutAccount, PayoutHistory, PayoutOverview } from '../../../protocol/youtick-market-v2/payout-review';
 import { readCardEarnings, ticketAccruals } from './card-earnings';
 import { ACCOUNT_ID } from './env';
 
 const reference = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+const opaque = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
 
 function payment(body: Record<string, unknown>, timestamp: unknown, now: number) {
     const { creator, currency, amount_minor: amount } = body;
@@ -59,23 +60,84 @@ const availableBalance = `${ticketAccruals}, movements AS (
 const openApproval = `a.cancelled_at_ms IS NULL AND NOT EXISTS (
     SELECT 1 FROM creator_card_payments p WHERE p.approval_id=a.approval_id)`;
 
-// Only one outstanding instruction per creator and currency. Never count it as a completed payment.
+const noOpenApproval = `NOT EXISTS (SELECT 1 FROM creator_payout_approvals a WHERE a.provider=? AND a.creator_id=?
+    AND a.currency=? AND ${openApproval})`;
+const noPendingRequest = `NOT EXISTS (SELECT 1 FROM creator_payout_requests r
+    WHERE r.provider=? AND r.creator_id=? AND r.currency=? AND r.declined_at_ms IS NULL
+    AND NOT EXISTS (SELECT 1 FROM creator_payout_approvals a WHERE a.approval_id=r.request_id))`;
+
+// A request never changes a balance. Check the full settled amount and both queues in the same write.
+export async function requestPayout(db: D1Database, provider: string, body: Record<string, unknown>, now: number, beneficiary: string) {
+    const { creator, currency, amount } = payment(body, now, now);
+    const id = body.request_id;
+    if (!opaque(id) || !opaque(beneficiary) || Object.keys(body).length !== 4) throw new Error('invalid_request');
+    const result = await db.prepare(`${availableBalance}
+        INSERT OR IGNORE INTO creator_payout_requests
+            (request_id, provider, creator_id, currency, amount_minor, beneficiary_ref, requested_at_ms)
+        SELECT ?, ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM creator_payout_approvals WHERE approval_id=?)
+        AND ${noPendingRequest} AND ${noOpenApproval}
+        AND (SELECT COUNT(*) FROM tickets)<=10000 AND ? = (SELECT MIN(available) FROM balances WHERE at_ms>=?)`)
+        .bind(provider, creator, provider, currency, null, provider, creator, currency, now,
+            id, provider, creator, currency, amount, beneficiary, now, id,
+            provider, creator, currency, provider, creator, currency, amount, now).run();
+    if (result.meta.changes) return 'applied';
+    if (await db.prepare(`SELECT 1 FROM creator_payout_requests WHERE request_id=? AND provider=? AND creator_id=?
+        AND currency=? AND amount_minor=? AND beneficiary_ref=?`).bind(id, provider, creator, currency, amount, beneficiary).first()) {
+        return 'duplicate';
+    }
+    throw new Error('approval_mismatch');
+}
+
+export async function declinePayoutRequest(db: D1Database, provider: string, body: Record<string, unknown>, now: number, reviewer: string) {
+    const id = body.request_id;
+    if (!opaque(id) || body.not_sent !== true || Object.keys(body).length !== 2) throw new Error('invalid_request');
+    const result = await db.prepare(`UPDATE creator_payout_requests SET declined_at_ms=?, declined_by=?
+        WHERE request_id=? AND provider=? AND requested_at_ms<=? AND declined_at_ms IS NULL
+            AND NOT EXISTS (SELECT 1 FROM creator_payout_approvals WHERE approval_id=?)`)
+        .bind(now, reviewer, id, provider, now, id).run();
+    if (result.meta.changes) return 'applied';
+    if (await db.prepare(`SELECT 1 FROM creator_payout_requests WHERE request_id=? AND provider=? AND declined_by=?
+        AND declined_at_ms IS NOT NULL`).bind(id, provider, reviewer).first()) return 'duplicate';
+    throw new Error('approval_mismatch');
+}
+
+// Only this entry point accepts an artist request. The current beneficiary comes from the server.
+export async function approveRequestedPayout(db: D1Database, provider: string, body: Record<string, unknown>,
+    now: number, reviewer: string, beneficiary: string) {
+    if (!opaque(beneficiary) || !opaque(body.approval_id) || !opaque(body.beneficiary_ref)) throw new Error('invalid_request');
+    if (body.beneficiary_ref !== beneficiary) throw new Error('approval_mismatch');
+    return insertApproval(db, provider, body, now, reviewer, beneficiary);
+}
+
+// Preserve the legacy ledger helper without allowing it to consume a new request.
 export async function approvePayout(db: D1Database, provider: string, body: Record<string, unknown>, now: number, reviewer: string) {
+    return insertApproval(db, provider, body, now, reviewer, null);
+}
+
+async function insertApproval(db: D1Database, provider: string, body: Record<string, unknown>, now: number,
+    reviewer: string, beneficiary: string | null) {
     const { creator, currency, amount } = payment(body, now, now);
     const id = body.approval_id;
-    if (!reference(id) || body.confirmed !== true || Object.keys(body).length !== 5) throw new Error('invalid_request');
+    if (!reference(id) || body.confirmed !== true || Object.keys(body).length !== (beneficiary ? 6 : 5)) throw new Error('invalid_request');
+    const match = beneficiary
+        ? `EXISTS (SELECT 1 FROM creator_payout_requests WHERE request_id=? AND provider=? AND creator_id=?
+            AND currency=? AND amount_minor=? AND beneficiary_ref=? AND requested_at_ms<=? AND declined_at_ms IS NULL)`
+        : 'NOT EXISTS (SELECT 1 FROM creator_payout_requests WHERE request_id=?)';
+    const args = beneficiary ? [id, provider, creator, currency, amount, beneficiary, now] : [id];
     const result = await db.prepare(`${availableBalance}
         INSERT OR IGNORE INTO creator_payout_approvals
             (approval_id, provider, creator_id, currency, amount_minor, approved_by, approved_at_ms)
         SELECT ?, ?, ?, ?, ?, ?, ?
-        WHERE NOT EXISTS (SELECT 1 FROM creator_payout_approvals a WHERE a.provider=? AND a.creator_id=?
-            AND a.currency=? AND ${openApproval})
+        WHERE ${match} AND ${noOpenApproval} ${beneficiary ? '' : 'AND ' + noPendingRequest}
         AND (SELECT COUNT(*) FROM tickets)<=10000 AND ? <= (SELECT MIN(available) FROM balances WHERE at_ms>=?)`)
         .bind(provider, creator, provider, currency, null, provider, creator, currency, now,
-            id, provider, creator, currency, amount, reviewer, now, provider, creator, currency, amount, now).run();
+            id, provider, creator, currency, amount, reviewer, now, ...args,
+            provider, creator, currency, ...(beneficiary ? [] : [provider, creator, currency]), amount, now).run();
     if (result.meta.changes) return 'applied';
     if (await db.prepare(`SELECT 1 FROM creator_payout_approvals WHERE approval_id=? AND provider=? AND creator_id=?
-        AND currency=? AND amount_minor=? AND approved_by=?`).bind(id, provider, creator, currency, amount, reviewer).first()) return 'duplicate';
+        AND currency=? AND amount_minor=? AND approved_by=? AND ${match}`)
+        .bind(id, provider, creator, currency, amount, reviewer, ...args).first()) return 'duplicate';
     throw new Error('approval_mismatch');
 }
 
@@ -123,6 +185,41 @@ export async function recordPayout(db: D1Database, provider: string, body: Recor
     throw new Error('payout_mismatch');
 }
 
+type Instruction = Omit<NonNullable<CreatorPayoutRow['request']>, 'request_id'> & {
+    currency: string; request_id: string | null; beneficiary_ref: string | null; approval_id: string | null; approved_at_ms: number | null;
+};
+
+// Read a request and its decision together, even if a receipt arrives mid-refresh.
+// An older unclosed approval still blocks another transfer. It has no artist request ID.
+async function instructions(db: D1Database, provider: string, creator: string) {
+    return (await db.prepare(`SELECT a.currency, NULL AS request_id, a.amount_minor, a.approved_at_ms AS requested_at_ms,
+            NULL AS beneficiary_ref, a.approval_id, a.approved_at_ms, 'approved' AS status
+        FROM creator_payout_approvals a WHERE a.provider=? AND a.creator_id=? AND ${openApproval}
+            AND NOT EXISTS (SELECT 1 FROM creator_payout_requests r WHERE r.request_id=a.approval_id)
+        UNION ALL
+        SELECT r.currency, r.request_id, r.amount_minor, r.requested_at_ms, r.beneficiary_ref, a.approval_id, a.approved_at_ms,
+            CASE WHEN r.declined_at_ms IS NOT NULL THEN 'declined'
+                 WHEN p.approval_id IS NOT NULL THEN 'paid'
+                 WHEN a.cancelled_at_ms IS NOT NULL THEN 'cancelled'
+                 WHEN a.approval_id IS NOT NULL THEN 'approved' ELSE 'requested' END AS status
+        FROM creator_payout_requests r LEFT JOIN creator_payout_approvals a ON a.approval_id=r.request_id
+            LEFT JOIN creator_card_payments p ON p.approval_id=a.approval_id
+        WHERE r.sequence IN (SELECT MAX(sequence) FROM creator_payout_requests WHERE provider=? AND creator_id=? GROUP BY currency)
+        ORDER BY request_id`).bind(provider, creator, provider, creator).all<Instruction>()).results;
+}
+
+export async function creatorPayouts(db: D1Database, provider: string, creator: string, beneficiary: string | null): Promise<CreatorPayoutRow[]> {
+    if (typeof creator !== 'string' || !/^[a-f0-9]{64}$/.test(creator) || (beneficiary !== null && !opaque(beneficiary))) throw new Error('invalid_request');
+    const { balances } = await readCardEarnings(db, provider, creator);
+    const latest = await instructions(db, provider, creator);
+    return balances.map(row => {
+        const entry = latest.find(item => item.currency === row.currency);
+        if (!entry) return row;
+        const { request_id, amount_minor, requested_at_ms, status } = entry;
+        return { ...row, request: { ...(request_id ? { request_id } : {}), amount_minor, requested_at_ms, status } };
+    });
+}
+
 export async function payoutOverview(db: D1Database, provider: string, after: string, historyPage = 0): Promise<PayoutOverview> {
     if ((after && !ACCOUNT_ID.test(after)) || !Number.isSafeInteger(historyPage) || historyPage < 0 || historyPage > 1000000) {
         throw new Error('invalid_request');
@@ -139,9 +236,17 @@ export async function payoutOverview(db: D1Database, provider: string, after: st
             unavailable.push(creator);
             continue;
         }
-        const active = (await db.prepare(`SELECT approval_id, currency, amount_minor, approved_at_ms FROM creator_payout_approvals a
-            WHERE provider=? AND creator_id=? AND ${openApproval}`).bind(provider, creator).all<Approval & { currency: string }>()).results;
-        for (const row of balances) accounts.push({ creator, ...row, approval: active.find(item => item.currency === row.currency) });
+        const current = await instructions(db, provider, creator);
+        for (const row of balances) {
+            const account: PayoutAccount = { creator, ...row };
+            const entry = current.find(item => item.currency === row.currency);
+            if (entry && (entry.status === 'requested' || entry.status === 'approved')) {
+                const { request_id, amount_minor, requested_at_ms, beneficiary_ref, approval_id, approved_at_ms } = entry;
+                if (request_id && beneficiary_ref) account.request = { request_id, amount_minor, requested_at_ms, beneficiary_ref };
+                if (approval_id && approved_at_ms !== null) account.approval = { approval_id, amount_minor, approved_at_ms };
+            }
+            accounts.push(account);
+        }
     }
     const history = (await db.prepare(`SELECT p.creator_id AS creator, p.currency, p.amount_minor, p.approval_id, a.approved_at_ms,
             NULL AS cancelled_at_ms, p.receipt_ref, p.paid_at_ms, p.recorded_at_ms AS recorded FROM creator_card_payments p

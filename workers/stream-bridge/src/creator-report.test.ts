@@ -1,3 +1,7 @@
+import { KeyPair } from 'near-api-js';
+import { studioCreator, studioMessage } from '../../../protocol/youtick-market-v2/direct-studio';
+import { StreamControl } from './stream-control';
+import { createState } from './stream-test-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reportNonce } from '../../../protocol/youtick-market-v2/creator-report';
 import { creatorReport } from './creator-report';
@@ -27,10 +31,17 @@ async function setup(withCard = false) {
     const nonce = await reportNonce(bridge, market, creator, now, salt);
     const verify = vi.fn().mockResolvedValue({ sub: 'synthetic', nonce });
     const payments = vi.fn(async (_init: RequestInit) => new Response(null, { status: 503 }));
+    const authority = new Map<string, string>();
     const rpc = vi.fn(async (_url: string, init: RequestInit) => {
         if (String(_url) === 'https://pay-v2-testnet.youtick.net/internal/card-earnings') return payments(init);
         const { method, params } = JSON.parse(String(init.body));
         if (method === 'block') return Response.json({ result: { header: { hash: 'tip', height: 55, timestamp_nanosec: String(now * 1000000) } } });
+        if (params.method_name === 'resolve_studio_creator') {
+            expect(params.finality).toBe('final');
+            const { creator_public_key } = JSON.parse(atob(params.args_base64));
+            return Response.json({ result: { block_hash: 'tip', result: [...new TextEncoder().encode(
+                JSON.stringify(authority.get(creator_public_key) ?? null))] } });
+        }
         const data: Record<string, unknown> = { paused: false, mpc_address: 'v1.signer-prod.testnet', mpc_domain_id: 1, derived_public_key: 'ed25519:' + '1'.repeat(32) };
         return Response.json({ result: { block_hash: 'test', result: [...new TextEncoder().encode(JSON.stringify(data[params.method_name]))] } });
     });
@@ -39,10 +50,53 @@ async function setup(withCard = false) {
         method: 'POST', headers: { Origin: from, 'Content-Type': 'application/json' },
         body: JSON.stringify({ creator, salt, issued: now, id_token: 'simulated', ...changes }),
     }), env, verify);
-    return { call, verify, env, batch, rpc, payments };
+    return { call, verify, env, batch, rpc, payments, authority };
 }
 
 describe('private creator report', () => {
+    it('authenticates a direct Studio report once, without broker or MPC reads', async () => {
+        const { env, verify, rpc, batch, authority } = await setup();
+        env.DIRECT_LOGIN_ENABLED = 'true';
+        env.NEAR_AUTH_CLIENT_ID = undefined;
+        const control = new StreamControl(createState().state, env);
+        env.STREAM_CONTROL = { idFromName: () => 'owner', get: () => control } as unknown as DurableObjectNamespace;
+        const key = KeyPair.fromRandom('ed25519');
+        const publicKey = key.getPublicKey().toString();
+        const id = await studioCreator(publicKey);
+        const issued = Date.now();
+        const nonce = await reportNonce(bridge, market, id, issued, salt);
+        const message = studioMessage('testnet', market, 'report', id, nonce);
+        const signature = Buffer.from(key.sign(new TextEncoder().encode(message)).signature).toString('base64');
+        const read = (override = {}) => creatorReport(new Request(bridge + '/v2/creator-report', {
+            method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ creator: id, issued, salt, signature, creator_public_key: publicKey, ...override }),
+        }), env, verify);
+        expect((await read({ creator })).status).toBe(401);
+        expect((await read({ issued: issued + 1 })).status).toBe(401);
+        // A valid signature from a retired key must not authorize a read or consume the salt.
+        expect((await read()).status).toBe(401);
+        expect(batch).not.toHaveBeenCalled();
+        const replacement = KeyPair.fromRandom('ed25519');
+        const rotated = replacement.getPublicKey().toString();
+        authority.set(rotated, id);
+        const approval = { creator_public_key: rotated,
+            signature: Buffer.from(replacement.sign(new TextEncoder().encode(message)).signature).toString('base64') };
+        expect((await read(approval)).status).toBe(200);
+        expect((await read(approval)).status).toBe(401);
+        expect(verify).not.toHaveBeenCalled();
+        expect(batch).toHaveBeenCalledOnce();
+        const otherSalt = 'c'.repeat(32);
+        const other = studioMessage('testnet', market, 'report', id, await reportNonce(bridge, market, id, issued, otherSalt));
+        const result = await batch.mock.results[0].value;
+        batch.mockImplementationOnce(async () => { authority.clear(); return result; });
+        expect((await read({ creator_public_key: rotated, salt: otherSalt,
+            signature: Buffer.from(replacement.sign(new TextEncoder().encode(other)).signature).toString('base64') })).status).toBe(401);
+        expect(rpc.mock.calls.every(([, init]) => {
+            const call = JSON.parse(String(init.body));
+            return call.method === 'block' || call.params.method_name === 'resolve_studio_creator';
+        })).toBe(true);
+    });
+
     it('reconciles mixed screenings without exposing partial totals or unchecked evidence', async () => {
         const { call, payments, env, batch } = await setup(true);
         env.CARD_EARNINGS_TOKEN = 'r'.repeat(40);

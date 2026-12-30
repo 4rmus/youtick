@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
-import { expect as check, type Browser, type Page, type Route } from '@playwright/test';
+import { devices, expect as check, type Browser, type Page, type Route } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
 import { deriveRootKey, ticketKey } from '@/lib/ticket-keys/keys';
@@ -33,7 +33,7 @@ function ticketReply(route: Route, tickets: { ticket_id: string }[]) {
     return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(value))] } } });
 }
 
-async function buildScreens(privateLogin = false) {
+async function buildScreens(privateLogin = false, payouts = false) {
     const bundle = await build({
         entryPoints: ['__tests__/integration/screens.tsx'], bundle: true, write: false, jsx: 'automatic',
         alias: { util: createRequire(import.meta.url).resolve('next/dist/compiled/util') },
@@ -41,10 +41,13 @@ async function buildScreens(privateLogin = false) {
             global: 'globalThis', __dirname: '"/"', 'process.env': JSON.stringify({
                 NODE_ENV: 'production', NEXT_PUBLIC_NEAR_NETWORK: 'testnet', NEXT_PUBLIC_MARKET_CONTRACT_ID: 'market.testnet',
                 NEXT_PUBLIC_MARKET_V2_CONTRACT_ID: 'market.testnet', NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2: 'true',
-                NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID: ckdGates('testnet').current!.gateAccountId, NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID: 'test',
+                NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID: privateLogin ? undefined : ckdGates('testnet').current!.gateAccountId, NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID: 'test',
                 NEXT_PUBLIC_RELAYER_URL: origin, NEXT_PUBLIC_PAYMENT_SERVICE_URL: origin, NEXT_PUBLIC_MEDIA_BRIDGE_URL: origin,
                 NEXT_PUBLIC_V2_CARD_RAIL: 'sandbox', NEXT_PUBLIC_V2_MEDIA_PROFILE: 'stream', NEXT_PUBLIC_STREAM_CUSTOMER_CODE: 'fixture1',
                 NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED: 'true',
+                ...(payouts ? { NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2: undefined, NEXT_PUBLIC_CKD_GATE_ACCOUNT_ID: undefined,
+                    NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID: undefined, NEXT_PUBLIC_V2_DIRECT_LOGIN: 'true', NEXT_PUBLIC_V2_CARD_PAYOUTS: 'true',
+                    NEXT_PUBLIC_GOOGLE_CLIENT_ID: '123-review.apps.googleusercontent.com', NEXT_PUBLIC_V2_PRIVATE_KEY_FINGERPRINT: 'b'.repeat(64) } : {}),
                 ...(privateLogin ? { NEXT_PUBLIC_V2_PRIVATE_LOGIN: 'true', NEXT_PUBLIC_V2_CRYPTO_RAIL: 'off',
                     NEXT_PUBLIC_V2_PRIVATE_KEY_FINGERPRINT: '7'.repeat(64) } : {}),
             }),
@@ -63,11 +66,10 @@ async function buildScreens(privateLogin = false) {
                         ckdKey: new Uint8Array(32), gateAccountId, deviceSession: crypto.randomUUID().replaceAll('-', '').repeat(2)};
                 }` }));
             b.onLoad({ filter: /near-auth\/oidc\.ts$/ }, () => ({ contents: `
-                export async function loginWithNonce(popup, { issuer, clientId, nonce, prompt }) {
-                    if (!['/studio', '/admin/payouts', '/tickets'].includes(location.pathname)) throw new Error('Unexpected login');
-                    if (location.pathname === '/tickets' && !nonce.startsWith('yt-private-v1-')) throw new Error('Expected private login');
+                export async function loginWithNonce(popup, { issuer, clientId, nonce, prompt, maxAge }) {
+                    if (!['/studio', '/tickets', '/tickets/buy'].includes(location.pathname)) throw new Error('Unexpected login');
+                    if (location.pathname.startsWith('/tickets') && (prompt !== 'login' || maxAge !== 0 || !nonce.startsWith('yt-private-v1-'))) throw new Error('Expected private login');
                     document.documentElement.dataset.loginPrompt = prompt ?? '';
-                    if (location.pathname === '/admin/payouts' && prompt !== 'login') throw new Error('Missing interactive verification');
                     popup.close();
                     const claims = { iss: issuer, aud: clientId, sub: 'artist', nonce, exp: Math.floor(Date.now()/1000) + 300 };
                     return 'eyJhbGciOiJSUzI1NiJ9.' + btoa(JSON.stringify(claims)).split('=')[0] + '.simulated';
@@ -94,11 +96,11 @@ beforeEach(async () => {
     await newViewerPage();
 });
 
-async function newViewerPage() {
+async function newViewerPage(profile?: string) {
     const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
         gross_usdc_micro: '5000000', creator_id: 'artist.testnet', status: 'purchased', rail: 'crypto',
         device_epoch: 0, devices: [], purchased_at_ms: String(Date.now()) };
-    page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 780 }, serviceWorkers: 'block' });
+    page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 780 }, serviceWorkers: 'block', ...(profile ? devices[profile] : {}) });
     page.setDefaultTimeout(5000);
     page.on('pageerror', error => errors.push(error));
     await page.context().route('**/*', async route => {
@@ -441,6 +443,76 @@ it('recovers the browser key when another tab wins the first IndexedDB insert', 
     expect(await page.evaluate(() => document.documentElement.dataset.device)).toBe(first);
 });
 
+it.each(['Pixel 7', 'iPhone 13'])('recovers after clearing browser storage on a simulated %s in Chromium', async profile => {
+    const source = await buildScreens(true);
+    await page.close();
+    expect(devices[profile].isMobile).toBe(true);
+    await newViewerPage(profile);
+    // Mobile viewport, touch and user agent only. The provider UI and OS keychain are outside this test.
+    const cdp = await page.context().newCDPSession(page);
+    const ticket = { ticket_id: key.ticketId, ticket_public_key: key.publicKey, publication_id: 'lp-saved',
+        creator_id: 'artist.testnet', gross_usdc_micro: '0', status: 'watched', rail: 'card',
+        card: { currency: 'USD', gross_minor: '500' }, device_epoch: 0, purchased_at_ms: String(Date.now()),
+        devices: [] as { session_public_key: string; authorized_at_ms: string; expires_at_ms: string }[] };
+    const register = (session: string) => ticket.devices.push({ session_public_key: session,
+        authorized_at_ms: String(Date.now()), expires_at_ms: String(Date.now() + 864000000) });
+    let other = false;
+    await page.route('**/v1/private-login', route => route.fulfill({ json: {
+        ticket_key: (other ? '1' : '0').repeat(64), device_session: route.request().postDataJSON().device_key_hash,
+    } }));
+    await page.route('**/api/near-rpc', route => ticketReply(route, [ticket]));
+    await open('/tickets?card', source);
+    await check(button(/Sign in with Google/)).toBeVisible();
+    const first = await page.evaluate(() => document.documentElement.dataset.device!);
+    register(first);
+    await button(/Sign in with Google/).tap();
+    await check(button(/^Watch$/)).toBeVisible();
+    await page.goto('about:blank');
+    await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' });
+    await open('/tickets?card', source);
+    await check(button(/Sign in with Google/)).toBeVisible();
+    const next = await page.evaluate(() => document.documentElement.dataset.device!);
+    expect(next).not.toBe(first);
+    other = true;
+    await button(/Sign in with Google/).tap();
+    await check(page.getByText('You have no tickets yet.')).toBeVisible();
+    await check(button(/watch/i)).toHaveCount(0);
+    await button(/Sign out/).tap();
+    other = false;
+    await button(/Sign in with Google/).tap();
+    const link = button(/Link this device and watch/);
+    await check(link).toBeVisible();
+    expect(ticket.devices).toHaveLength(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.route('**/v1/devices', route => {
+        const args = route.request().postDataJSON();
+        if (args.ticket_id !== key.ticketId || args.session_public_key !== next || !args.device_session) return route.abort();
+        register(next);
+        return route.fulfill({ json: { state: 'submitted' } });
+    });
+    await link.tap();
+    await check(button(/^Play$/)).toBeVisible();
+    expect(ticket.devices).toHaveLength(2);
+    expect(requests).toEqual([]);
+}, 20000);
+
+it('opens only a managed card order after consent without a public login, wallet or viewer portal', async () => {
+    const source = await buildScreens(true);
+    await page.route('**/v1/private-login', route => route.fulfill({ json: {
+        ticket_key: '0'.repeat(64), device_session: route.request().postDataJSON().device_key_hash,
+    } }));
+    await open('/tickets/buy', source);
+    await button(/Sign in with Google/).click();
+    const pay = button(/Continue to card payment/);
+    await check(pay).toBeDisabled();
+    await check(page.getByText('USDC', { exact: true })).toHaveCount(0);
+    await page.getByRole('checkbox').check();
+    const [order] = await Promise.all([page.waitForRequest(origin + '/v1/card-orders'), pay.click()]);
+    expect(order.postDataJSON().ticket_public_key).toBe(key.publicKey);
+    await check(page.getByRole('alert')).toBeVisible();
+    expect(requests).toEqual(['/v1/card-orders']);
+});
+
 it.each([false, true])('removes a second browser and requires re-entry before linking again (private login %s)', async privateLogin => {
     const source = privateLogin ? await buildScreens(true) : script;
     const privateLogins: string[] = [];
@@ -480,7 +552,7 @@ it.each([false, true])('removes a second browser and requires re-entry before li
     await newViewerPage();
     const second = await signIn();
     expect(second).not.toEqual(first);
-    await check(button(/Watch on this device/)).toBeVisible();
+    await check(button(/Link this device and watch/)).toBeVisible();
     expect(new Set(privateLogins).size).toBe(privateLogin ? 2 : 0);
     expect(requests).toEqual([]);
     await page.route('**/v1/devices', route => {
@@ -490,7 +562,7 @@ it.each([false, true])('removes a second browser and requires re-entry before li
         return route.fulfill({ json: { state: 'submitted' } });
     });
     const previousReads = scannedOtherKeys;
-    await button(/Watch on this device/).click();
+    await button(/Link this device and watch/).click();
     await check(button(/^Play$/)).toBeVisible();
     expect(scannedOtherKeys).toBe(previousReads);
     expect(ticket.devices.map(d => d.session_public_key)).toEqual([first, second]);
@@ -517,14 +589,14 @@ it.each([false, true])('removes a second browser and requires re-entry before li
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
     await check(button(/Sign in with Google/)).toBeVisible();
     await check(page.getByRole('alert')).toContainText('Sign in again');
-    await check(button(/Watch on this device/)).toHaveCount(0);
+    await check(button(/Link this device and watch/)).toHaveCount(0);
     await check(button(/^Play$/)).toHaveCount(0);
     expect(ticket.devices).toHaveLength(1);
     expired = false;
     await button(/Sign in with Google/).click();
-    await check(button(/Watch on this device/)).toBeVisible();
+    await check(button(/Link this device and watch/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.dataset.loginPrompt)).toBe('login');
-    await button(/Watch on this device/).click();
+    await button(/Link this device and watch/).click();
     await check(button(/^Play$/)).toBeVisible();
     expect(ticket.devices).toHaveLength(2);
     await button(/Sign out/).click();
@@ -562,9 +634,9 @@ it('signs out instead of linking when the session was removed before the next st
     await open('/tickets?card');
     await button(/Sign in with Google/).click();
     await page.route('**/v1/devices', route => route.fulfill({ status: 401, json: { error: 'device_session_revoked' } }));
-    await button(/Watch on this device/).click();
+    await button(/Link this device and watch/).click();
     await check(button(/Sign in with Google/)).toBeVisible();
-    await check(button(/Watch on this device/)).toHaveCount(0);
+    await check(button(/Link this device and watch/)).toHaveCount(0);
     expect(requests).toEqual([]);
 });
 
@@ -795,7 +867,7 @@ it.each(['voided', 'refunded', 'unlinked'])('stops a playing video and clears it
     if (reason === 'unlinked') {
         library.unlink();
         await check(button(/Sign in with Google/)).toBeVisible({ timeout: 7000 });
-        await check(button(/Watch on this device/)).toHaveCount(0);
+        await check(button(/Link this device and watch/)).toHaveCount(0);
         expect(requests).not.toContain('/v1/devices');
     } else {
         library.cancel();
@@ -891,6 +963,30 @@ it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
         const tr = lang === 'tr';
         await page.setViewportSize({ width, height: 870 });
         await page.addInitScript(locale => Object.defineProperty(navigator, 'languages', { value: [locale] }), lang);
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('WebAuthn.enable');
+        await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+            protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true,
+        } });
+        await page.route('https://accounts.google.com/gsi/client', route => route.fulfill({
+            contentType: 'text/javascript', body: `
+                let options;
+                window.google = { accounts: { id: {
+                    initialize(input) { options = input },
+                    renderButton(node) {
+                        const {nonce, client_id, callback, auto_select} = options;
+                        if (auto_select || client_id !== '123-review.apps.googleusercontent.com') throw new Error('Invalid prompt');
+                        const button = document.createElement('button');
+                        button.innerText = 'Google';
+                        button.onclick = () => {
+                            const token = {iss:'https://accounts.google.com',aud:client_id,nonce,exp:Math.floor(Date.now()/1000)+60};
+                            callback({credential:'eyJhbGciOiJSUzI1NiJ9.'+btoa(JSON.stringify(token)).split('=')[0]+'.fixture'});
+                        };
+                        node.append(button);
+                    }
+                }}};
+            `,
+        }));
         const creator = 'a83b61f0'.repeat(8);
         const paid = { creator, currency: 'USD', amount_minor: 7500, approved_at_ms: Date.now() - 3900000,
             approval_id: 'f'.repeat(32), paid_at_ms: Date.now() - 3600000, receipt_ref: 'TEST-0001', cancelled_at_ms: null };
@@ -898,11 +994,30 @@ it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
         const account = { creator, currency: 'USD', pending: 2560, payable: 14850, paid: 7500, offset: 0, review: false };
         let approval: { approval_id: string; approved_at_ms: number; amount_minor: number } | undefined;
         const kinds: string[] = [];
+        const request = { request_id: 'b'.repeat(32), beneficiary_ref: '7'.repeat(32), amount_minor: 10025, requested_at_ms: Date.now() - 20000 };
+        const stale = { ...request, request_id: '9'.repeat(32), amount_minor: 100 };
+        let pending = true, rejected = false, counter = 0;
+        const scopes = new Map<string, string>();
         await page.route('**/v1/payout-review', route => {
-            const { action } = route.request().postDataJSON();
+            const { step, action, after, historyPage, challenge, verifier, id_token, credential, ...extra } = route.request().postDataJSON();
+            const scope = JSON.stringify({ action, after, historyPage });
+            if (step === 'challenge' && !challenge && !verifier && !id_token && !credential) {
+                const challenge = Buffer.alloc(32, ++counter).toString('base64url');
+                scopes.set(challenge, scope);
+                return route.fulfill({ json: { market: 'market.testnet', challenge, verifier: 'r'.repeat(43) } });
+            }
+            if (step !== 'verify' || scopes.get(challenge) !== scope || verifier !== 'r'.repeat(43)
+                || Object.keys(extra).length || !id_token || !credential?.response?.signature) return route.abort();
+            scopes.delete(challenge);
+            const token = JSON.parse(Buffer.from(id_token.split('.')[1], 'base64url').toString());
+            const client = JSON.parse(Buffer.from(credential.response.clientDataJSON, 'base64url').toString());
+            const auth = Buffer.from(credential.response.authenticatorData, 'base64url');
+            if (token.nonce !== challenge || client.challenge !== challenge || client.origin !== origin || client.type !== 'webauthn.get'
+                || !(auth[32] & 4) || Object.keys(credential.clientExtensionResults).length) return route.abort();
             kinds.push(action.kind);
             if (action.kind === 'approve') {
-                expect(action).toMatchObject({ creator, currency: 'USD', amount_minor: 10025, confirmed: true });
+                expect(action).toEqual({ kind: 'approve', creator, currency: 'USD', amount_minor: request.amount_minor,
+                    approval_id: request.request_id, beneficiary_ref: request.beneficiary_ref, confirmed: true });
                 approval = { approval_id: action.approval_id, approved_at_ms: Date.now() - 10000, amount_minor: action.amount_minor };
             } else if (action.kind === 'record') {
                 expect(action).toMatchObject({ creator, currency: 'USD', amount_minor: 10025, confirmed: true,
@@ -911,36 +1026,68 @@ it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
                 account.paid += action.amount_minor;
                 account.payable -= action.amount_minor;
                 approval = undefined;
+                pending = false;
+                // The receipt was booked before the connection dropped.
+                return route.abort();
+            } else if (action.kind === 'decline') {
+                expect(action).toEqual({ kind: 'decline', request_id: stale.request_id, not_sent: true });
+                rejected = true;
             } else if (action.kind === 'cancel') {
                 expect(action.not_sent).toBe(true);
                 return route.abort();
             }
-            return route.fulfill({ json: { accounts: [{ ...account, approval },
+            return route.fulfill({ json: { accounts: [{ ...account, approval, request: pending ? request : undefined, beneficiary_current: pending },
                 { ...account, creator: 'df462018'.repeat(8), currency: 'EUR', pending: 1260, payable: 8900,
                     approval: { approval_id: 'e'.repeat(32), approved_at_ms: paid.approved_at_ms, amount_minor: 8900 } },
+                { ...account, creator: 'ac33771e'.repeat(8), currency: 'TRY', request: rejected ? undefined : stale, beneficiary_current: false },
                 { ...account, creator: 'db9e1208'.repeat(8), currency: 'GBP', pending: 3320, payable: 0, offset: 840, review: true }],
                 history, unavailable: ['artist.testnet'], next: null, moreHistory: false, outcome: action.kind === 'list' ? undefined : 'applied' } });
         });
-        await open('/admin/payouts');
+        await open('/admin/payouts', await buildScreens(false, true));
+        await page.evaluate(async () => {
+            await navigator.credentials.create({ publicKey: {
+                rp: { name: 'Review' }, user: { name: 'fixture', displayName: 'Fixture', id: new Uint8Array(32) },
+                challenge: new Uint8Array(32), pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+                authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+            } });
+        });
+        const verify = async () => {
+            const before = kinds.length;
+            await button(/^Google$/).click();
+            const passkey = button(tr ? /Geçiş anahtarıyla doğrula/ : /Verify with passkey/);
+            await check(passkey).toBeVisible();
+            expect(kinds).toHaveLength(before);
+            await passkey.click();
+        };
         await check(page.getByText('TEST-0001')).toHaveCount(0);
         await button(tr ? /Yetkili girişi/ : /Verify access/).click();
+        await verify();
         await check(page.getByText('TEST-0001', { exact: true })).toBeVisible();
         await check(page.getByText('artist.testnet', { exact: true })).toBeVisible();
         await check(page.getByText(tr ? /Bakiye doğrulanamadı/ : /Balance unavailable/)).toBeVisible();
         await button(tr ? /Kilitle/ : /^Lock$/).click();
         await check(page.getByText('TEST-0001', { exact: true })).toHaveCount(0);
         await button(tr ? /Yetkili girişi/ : /Verify access/).click();
+        await verify();
         const first = page.getByRole('article').first();
-        await check(page.getByRole('article').last().getByRole('button')).toBeDisabled();
-        await first.getByRole('button', { name: tr ? /Ödemeyi incele/ : /Review payment/ }).click();
-        const amount = page.locator('#payout-amount');
-        await amount.fill('148.51');
+        await check(page.getByRole('article').last().getByRole('button', { name: tr ? /Ödemeyi incele/ : /Review payment/ })).toBeDisabled();
+        const suspended = page.getByRole('article').nth(2);
+        await check(suspended.getByRole('button', { name: tr ? /Ödemeyi incele/ : /Review payment/ })).toBeDisabled();
+        await suspended.getByRole('button', { name: tr ? /Talebi reddet/ : /Decline request/ }).click();
         await page.getByRole('checkbox').check();
+        await button(tr ? /Reddi doğrula/ : /Confirm decline/).click();
+        await verify();
+        await check(suspended).toContainText(tr ? 'Talep yok' : 'No request');
+        await first.getByRole('button', { name: tr ? /Ödemeyi incele/ : /Review payment/ }).click();
+        await check(first.getByText(creator, { exact: true })).toBeVisible();
+        await check(first.getByText(request.beneficiary_ref, { exact: true })).toBeVisible();
+        await check(first).toContainText(tr ? '100,25 USD' : '100.25 USD');
+        await check(first.locator('input:not([type=checkbox])')).toHaveCount(0);
         const approve = button(tr ? /Tutarı onayla/ : /Approve amount/);
         await check(approve).toBeDisabled();
-        await amount.fill(tr ? '100,25' : '100.25');
         await page.getByRole('checkbox').check();
         await approve.click();
+        await verify();
         await first.getByRole('button', { name: tr ? /Dekont ekle/ : /Add receipt/ }).click();
         await page.locator('#payout-reference').fill('TEST-0002');
         await page.locator('#payout-time').fill('2099-01-01T10:10:10');
@@ -952,6 +1099,10 @@ it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
         await check(save).toBeDisabled();
         await page.getByRole('checkbox').check();
         await save.click();
+        await verify();
+        await check(page.getByRole('alert')).toContainText(tr ? 'Sonuç doğrulanamadı' : 'Outcome unconfirmed');
+        await button(tr ? /Yetkili girişi/ : /Verify access/).click();
+        await verify();
         await check(page.getByText('TEST-0002', { exact: true })).toBeVisible();
         await check(first).toContainText(tr ? '48,25 USD' : '48.25 USD');
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -959,10 +1110,13 @@ it.each([[360, 'tr'], [1280, 'tr'], [360, 'en'], [1280, 'en']] as const)(
         await button(tr ? /Onayı iptal et/ : /Cancel approval/).click();
         await page.getByRole('checkbox').check();
         await button(tr ? /İptali doğrula/ : /Confirm cancellation/).click();
+        await verify();
         await check(page.getByRole('alert')).toContainText(tr ? 'Sonuç doğrulanamadı' : 'Outcome unconfirmed');
         await check(page.getByText('TEST-0002', { exact: true })).toHaveCount(0);
-        expect(kinds).toEqual(['list', 'list', 'approve', 'record', 'cancel']);
-    }, 15000);
+        expect(kinds).toEqual(['list', 'list', 'decline', 'approve', 'record', 'list', 'cancel']);
+        expect(scopes.size).toBe(0);
+        expect(requests).toEqual([]);
+    }, 25000);
 
 it.each([360, 1280])('pays for an upload by card at zero balance, then activates only the paid job at %i px', async width => {
     balance = '0';

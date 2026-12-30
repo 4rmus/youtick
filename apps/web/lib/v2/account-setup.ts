@@ -27,6 +27,7 @@ export async function prepareAccount(
     const close = () => { if (!popup.closed) popup.close(); };
     signal.addEventListener('abort', close, { once: true });
     try {
+        if (!config.auth.provider) throw new Error('account_setup_disabled');
         signal.throwIfAborted();
         const nonce = 'yt-' + purpose + '-' + crypto.randomUUID().replaceAll('-', '');
         const auth = { issuer: config.auth.provider.issuer, clientId: config.auth.clientId, nonce };

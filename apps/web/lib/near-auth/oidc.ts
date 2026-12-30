@@ -16,6 +16,8 @@ export interface OidcLoginInput {
     redirectUri: string;
     /** `login` forces the provider's sign-in screen; omit it to reuse an existing provider session. */
     prompt?: 'login';
+    /** Ask for signed auth_time on managed card login. */
+    maxAge?: 0;
 }
 
 export interface OidcEnvironment {
@@ -67,6 +69,7 @@ export async function authorizeUrl(
         code_challenge: challenge,
         code_challenge_method: 'S256',
         ...(input.prompt ? { prompt: input.prompt } : {}),
+        ...(input.maxAge === 0 ? { max_age: '0' } : {}),
         ...extra,
     };
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);

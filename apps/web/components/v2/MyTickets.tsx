@@ -20,10 +20,10 @@ import { LinkedDevices } from './LinkedDevices';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { RefundRequest } from './RefundRequest';
 import { ScreeningCover, screeningTitle } from './ScreeningCover';
+import { DirectLogin } from './DirectLogin';
+import { DirectWalletButton } from './DirectWalletButton';
 import { SignInPanel } from './SignInPanel';
 import { TicketPlayer } from './TicketPlayer';
-import { ViewerCards } from './ViewerCards';
-import { knownViewerCards, rememberViewerCard, reviewedViewer } from '@/lib/v2/viewer-portal';
 
 const STATUS_LABELS: Record<TicketStatus, string> = {
     purchased: 'Not watched yet',
@@ -50,7 +50,7 @@ function ticketPrice(ticket: MarketTicket, tr: boolean) {
     return displayPrice(`$${cents / 100n}.${String(cents % 100n).padStart(2, '0')}`, tr);
 }
 
-/** Shown instead of "Watch on this device" while device links are off (NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED). */
+/** Shown instead of "Link this device and watch" while device links are off (NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED). */
 export const UNLINKED_DEVICE_NOTICE = 'This device is not linked to this ticket. Watch on a device where you bought or watched it, '
     + 'or write to contact@youtick.net.';
 
@@ -97,7 +97,7 @@ export function TicketDeviceArea(props: {
 
 export function MyTickets() {
     const { session } = useNearAuthV2();
-    return <TicketLibrary key={session.status === 'signed_in' ? session.accountId : null} />;
+    return <TicketLibrary key={session.status === 'signed_in' ? JSON.stringify([session.accountId, session.wallet?.accountId, session.wallet?.publicKey]) : null} />;
 }
 
 function TicketLibrary() {
@@ -114,7 +114,6 @@ function TicketLibrary() {
     const [renewFailed, setRenewFailed] = useState<string | null>(null);
     const signedIn = session.status === 'signed_in';
     const deviceSession = signedIn && DEVICE_LINK_ENABLED ? session.deviceSession : undefined;
-    const viewer = deviceSession && reviewedViewer(config.auth.network, config.marketContractId);
 
     useEffect(() => {
         if (!signedIn) return;
@@ -276,6 +275,8 @@ function TicketLibrary() {
             <h1 className="page-heading">{title}</h1>
             <Button variant="ghost" className="min-h-11 gap-2 text-zinc-300" onClick={signOut}><LogOut className="size-4" aria-hidden="true" />{turkish ? 'Çıkış yap' : 'Sign out'}</Button>
         </div>
+        {session.direct?.linkToken && <DirectLogin link turkish={turkish} />}
+        {config.direct?.walletEnabled && <DirectWalletButton tr={turkish} />}
         {readLimited && <p role="status">{turkish ? 'Çok fazla sorgu yapıldı. Bilet kontrolü bir dakika içinde devam edecek.'
             : 'Too many requests. Your ticket check will resume in one minute.'}</p>}
         {tickets.isLoading && !readLimited && <p className="flex items-center gap-2 text-white/70" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{turkish ? 'Biletlerin aranıyor…' : 'Looking for your tickets…'}</p>}
@@ -283,11 +284,12 @@ function TicketLibrary() {
             <button className="min-h-11 underline" disabled={tickets.isFetching} onClick={() => void tickets.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</button>
         </p>}
         {deviceError && <p className="text-red-300" role="alert">{turkish ? 'Bu tarayıcıda gösterim başlatılamıyor. Başka bir tarayıcı dene.' : 'This browser cannot create a playback key, so tickets cannot be played here.'}</p>}
-        {viewer && device && deviceSession && <ViewerCards portal={viewer} device={device} deviceSession={deviceSession}
-            tr={turkish} known={knownViewerCards(session)} remember={id => rememberViewerCard(session, id)} />}
-        {!(viewer && deviceSession) && tickets.data?.tickets.length === 0 && !tickets.isError && pendingGates.length === 0 && <Card className="space-y-4 rounded-2xl p-8 text-center">
+        {tickets.data?.tickets.length === 0 && !tickets.isError && pendingGates.length === 0 && <Card className="space-y-4 rounded-2xl p-8 text-center">
             <Ticket className="mx-auto size-8 text-indigo-300" aria-hidden="true" />
             <p className="text-lg font-medium">{turkish ? 'Henüz biletin yok.' : 'You have no tickets yet.'}</p>
+            {config.privateLoginFingerprint && <p className="text-sm text-white/70">{turkish
+                ? 'Daha önce bilet aldıysan çıkış yapıp satın alırken kullandığın Google hesabıyla veya geçiş anahtarıyla tekrar gir.'
+                : 'Already bought a ticket? Sign out and use the same Google account or passkey you used at checkout.'}</p>}
             {(FEATURE_FLAGS.enableStream || FEATURE_FLAGS.enableDerivedReadModel) &&
                 <Button asChild className="min-h-11 rounded-full"><Link href="/discover">{turkish ? 'Gösterimleri keşfet' : 'Browse screenings'}</Link></Button>}
         </Card>}
@@ -367,7 +369,7 @@ function TicketLibrary() {
                         <p className="mt-2">{turkish ? 'Bilet kodu' : 'Ticket code'} · {watermarkCode(ticket.ticket_id)}</p>
                         <a className="inline-flex min-h-11 items-center underline underline-offset-4" href={`mailto:contact@youtick.net?subject=Ticket%20${watermarkCode(ticket.ticket_id)}`}>contact@youtick.net</a>
                     </details> : <RefundRequest binding={{ network: config.auth.network, contractId: config.marketContractId }}
-                        purchase={ticket} ticket={key} accountId={session.accountId} paymentServiceUrl={config.paymentServiceUrl}
+                        purchase={ticket} ticket={key} accountId={session.wallet?.accountId ?? session.accountId} paymentServiceUrl={config.paymentServiceUrl}
                         takenDown={takenDown} turkish={turkish} onChange={() => void tickets.refetch()} />)}
                 </div>
             </Card>;

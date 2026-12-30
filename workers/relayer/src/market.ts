@@ -391,7 +391,7 @@ export function ticketDevices(ticket: unknown): DeviceView[] {
  */
 export async function checkDeviceArgs(near: NearClient, input: {
     marketContractId: string; args: DeviceArgs; nowMs: number;
-}): Promise<{ listed: boolean; removed?: boolean; linkedAtMs?: number; renewal: boolean; evicts: string | null }> {
+}): Promise<{ listed: boolean; removed?: boolean; linkedAtMs?: number; renewal: boolean; renewalUntilMs?: number; evicts: string | null }> {
     const { args, nowMs } = input;
     const cert = args.certificate_sha256;
     if (!HEX64.test(args.ticket_id) || (cert !== undefined && (!HEX64.test(cert) || !SESSION_KEY.test(args.session_public_key)))
@@ -436,5 +436,5 @@ export async function checkDeviceArgs(near: NearClient, input: {
     const reserve = await retryFinalRead(() => near.view<{ reserve_runway_bytes?: unknown } | null>(input.marketContractId, 'get_storage_reserve_status', {}));
     if (typeof reserve?.reserve_runway_bytes !== 'string' || !DECIMAL.test(reserve.reserve_runway_bytes)) throw new Error('rpc_unavailable');
     if (BigInt(reserve.reserve_runway_bytes) < DEVICE_MIN_RUNWAY_BYTES) throw new Error('storage_unavailable');
-    return { listed: false, renewal: Boolean(own), evicts: null };
+    return { listed: false, renewal: Boolean(own), renewalUntilMs: own ? Number(own.expires_at_ms) : undefined, evicts: null };
 }

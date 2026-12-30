@@ -74,7 +74,7 @@ function LoadDetails(props: WorkProps) {
 function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial }: WorkProps & {
     endpoint: string; initial: PublishedScreening | null;
 }) {
-    const { config } = useNearAuthV2();
+    const { config, session } = useNearAuthV2();
     const client = useQueryClient();
     const approved = screeningInfo(item, config.marketContractId);
     const lang = tr ? 'tr' : 'en';
@@ -110,13 +110,14 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
     }
 
     async function publish() {
-        const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
-        if (!popup) return setError(tr ? 'Açılır pencereye izin verip tekrar dene.' : 'Allow popups and try again.');
+        const popup = config.direct ? null : window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
+        if (!config.direct && !popup) return setError(tr ? 'Açılır pencereye izin verip tekrar dene.' : 'Allow popups and try again.');
         setBusy(true);
         setError('');
         setFileError('');
         try {
-            const result = await publishDetails(config, endpoint, popup, copy, current?.revision ?? 0, cover.value, trailer?.url ?? '');
+            const result = await publishDetails(config, endpoint, popup, copy, current?.revision ?? 0, cover.value, trailer?.url ?? '',
+                session.status === 'signed_in' ? session.studio : undefined);
             setCurrent(result);
             client.setQueryData(['screeningDetails', endpoint], result);
             cover.set('keep');
@@ -131,7 +132,7 @@ function EditForm({ item, tr, busy, setBusy, dirty, setDirty, endpoint, initial 
                 : (code === 'near_auth_login_cancelled' || code === 'near_auth_access_denied') ? (tr ? 'Yayınlama iptal edildi.' : 'Publishing cancelled.')
                 : (tr ? 'Yayın doğrulanamadı. Gösterim sayfasını kontrol et.' : 'Could not confirm publication. Check the screening page.'));
         } finally {
-            if (!popup.closed) popup.close();
+            if (popup && !popup.closed) popup.close();
             setBusy(false);
         }
     }

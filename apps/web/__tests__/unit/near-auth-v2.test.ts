@@ -27,6 +27,14 @@ const claimsFor = (nonce: string, extra: Record<string, unknown> = {}) =>
     ({ iss: ISSUER, aud: CLIENT, sub: SUB, exp: NOW_S + 600, iat: NOW_S, nonce, ...extra });
 
 describe('NEAR Auth config', () => {
+    it('requests a signed authentication time only on interactive managed login', async () => {
+        const auth = { issuer: ISSUER, clientId: CLIENT, nonce: 'nonce', redirectUri: 'https://app.test' };
+        const url = new URL(await authorizeUrl({ ...auth, prompt: 'login', maxAge: 0 }, 'state', 'challenge'));
+        expect(url.searchParams.get('max_age')).toBe('0');
+        expect(url.searchParams.get('prompt')).toBe('login');
+        expect(new URL(await authorizeUrl(auth, 'state', 'challenge')).searchParams.has('max_age')).toBe(false);
+    });
+
     it('stays off unless the flag, a pinned provider and a client id are all present', () => {
         expect(nearAuthConfig({ clientId: CLIENT, network: 'testnet' })).toBeNull();
         expect(nearAuthConfig({ enabled: 'true', clientId: CLIENT, network: 'mainnet' })).toBeNull();

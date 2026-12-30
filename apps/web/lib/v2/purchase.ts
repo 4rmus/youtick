@@ -1,14 +1,14 @@
-// V2 crypto checkout through NEAR Auth (roadmap E7b/E7c). One approval on the NEAR Auth screen:
-// the user approves a delegate action (their account calling USDC `ft_transfer_call` to Market V2
-// with `buy_ticket_v2`); the relayer turns that approval into an MPC signature through fast-auth
-// and relays it. The ticket is confirmed only by `get_ticket` on chain.
+// The direct wallet and legacy delegated checkout share VAT, ticket/device binding and final confirmation.
+import { isStreamPublication } from '../../../../protocol/paid-media-v1/stream';
+import { base64Decode, base64Encode } from '../crypto/codec';
 import { PublicKey, actions, buildDelegateAction, encodeDelegateAction } from 'near-api-js';
 import { requestDelegateApproval, type OidcEnvironment, type PopupLike } from '../near-auth/oidc';
-import { deriveRootKey, ticketKey } from '../ticket-keys/keys';
+import { deriveRootKey, ticketKey, type TicketKey } from '../ticket-keys/keys';
 import { buildPurchaseTransferArgs, signatureExpiry, type VatAttestation } from '../ticket-keys/messages';
+import { testnetWalletAccount, walletCall, walletConfigured, type DirectWallet } from './direct-wallet';
 import type { V2Config } from './config';
 import type { DeviceKey } from './device-key';
-import { playableStatus, readTicket, type MarketTicket, type ViewContract } from './tickets';
+import { deviceIsListed, playableStatus, readTicket, type MarketTicket, type ViewContract } from './tickets';
 
 /** Must match workers/relayer/src/purchase.ts: the relayer rebuilds these exact bytes. */
 export const PURCHASE_GAS = 300_000_000_000_000n;
@@ -66,31 +66,117 @@ function errorCode(value: Record<string, unknown>, fallback: string): string {
     return typeof value.error === 'string' && /^[a-z_]{1,64}$/.test(value.error) ? value.error : fallback;
 }
 
-/**
- * Buys one ticket. `ticketIndex` must be unused: the caller reserves it (recovery scan `nextIndex`
- * plus any purchase it started in this session). A collision is refunded by the contract.
- */
-export async function buyTicket(input: {
+interface Checkout {
     config: V2Config;
     paymentServiceUrl: string;
     usdcContractId: string;
-    session: { accountId: string; publicKey: string; ckdKey: Uint8Array };
     publicationId: string;
     expectedPriceUsdc: string;
     ticketIndex: number;
     device: DeviceKey;
+    deps: CheckoutDeps;
+}
+
+async function purchaseArgs(input: Checkout, ticket: TicketKey): Promise<PurchaseArgs> {
+    const { config, deps } = input;
+    const vat = await postJson(deps.fetch ?? fetch, `${input.paymentServiceUrl}/v1/vat-attestations`, {
+        ticket_id: ticket.ticketId, publication_id: input.publicationId,
+    });
+    if (vat.status !== 200) throw new CheckoutError(errorCode(vat.value, 'vat_unavailable'));
+    const attestation = vat.value as unknown as VatAttestation & { gross_usdc_micro: string };
+    if (attestation.gross_usdc_micro !== input.expectedPriceUsdc) throw new CheckoutError('price_mismatch');
+    const transfer = buildPurchaseTransferArgs({
+        binding: { network: config.auth.network, contractId: config.marketContractId }, ticket, publicationId: input.publicationId,
+        grossUsdcMicro: attestation.gross_usdc_micro,
+        device: { sessionPublicKey: input.device.sessionPublicKey, certificateSha256: input.device.certificateSha256 },
+        expiresAtMs: signatureExpiry((deps.now ?? Date.now)()),
+        vat: { vat_usdc_micro: attestation.vat_usdc_micro, expires_at_ms: attestation.expires_at_ms, key_version: attestation.key_version, signature: attestation.signature },
+    });
+    if (config.direct) {
+        // Direct payments bypass the legacy relayer's preflight. Check the attestation against
+        // the key in final Market state before asking the wallet to send any USDC.
+        const { key_version, vat_usdc_micro, expires_at_ms, signature } = attestation;
+        const validity = Number(expires_at_ms) - (deps.now ?? Date.now)();
+        if (validity <= 60_000 || validity > 3_600_000) throw new CheckoutError('signature_expired');
+        const key = await deps.view<string | null>(config.marketContractId, 'get_vat_public_key', { key_version: Number(key_version) });
+        const message = ['youtick.market-v2.vat.v1', config.auth.network, config.marketContractId, ticket.ticketId,
+            input.publicationId, transfer.amount, vat_usdc_micro, expires_at_ms, key_version].join('\n');
+        if (!key?.startsWith('ed25519:') || typeof signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(signature)
+            || base64Encode(base64Decode(signature)) !== signature
+            || !PublicKey.fromString(key).verify(new TextEncoder().encode(message), base64Decode(signature))) {
+            throw new CheckoutError('price_mismatch');
+        }
+    }
+    return transfer;
+}
+
+async function confirmTicket(input: Checkout, ticket: TicketKey, creatorId?: string): Promise<MarketTicket> {
+    const { config, deps } = input;
+    const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+        const onChain = await readTicket(deps.view, config.marketContractId, ticket.ticketId).catch(() => null);
+        if (onChain) {
+            if (onChain.rail !== 'crypto' || onChain.ticket_public_key !== ticket.publicKey || onChain.publication_id !== input.publicationId
+                || onChain.gross_usdc_micro !== input.expectedPriceUsdc || !playableStatus(onChain.status)
+                || (creatorId && (onChain.creator_id !== creatorId
+                    || !deviceIsListed(onChain, input.device.sessionPublicKey, (deps.now ?? Date.now)())))) throw new CheckoutError('purchase_not_confirmed');
+            return onChain;
+        }
+        await sleep(2_000);
+    }
+    throw new CheckoutError('purchase_not_confirmed');
+}
+
+export async function hasCreatorWallet(config: V2Config, view: ViewContract, publicationId: string, creatorId?: string) {
+    if (!walletConfigured(config) || !creatorId || !/^[a-f0-9]{64}$/.test(creatorId)) return false;
+    const [direct, address] = await Promise.all([
+        view(config.marketContractId, 'is_direct_studio_job', { job_id: publicationId }),
+        view(config.marketContractId, 'get_creator_wallet', { creator_id: creatorId }),
+    ]);
+    return direct === true && testnetWalletAccount(address);
+}
+
+/** The wallet alone derives and pays for this ticket. Never resend after a wallet prompt. */
+export async function buyWalletTicket(input: Checkout & { wallet: DirectWallet; creatorId: string; signal?: AbortSignal }) {
+    const { config, wallet, deps, creatorId, publicationId } = input;
+    if (config.paymentServiceUrl !== input.paymentServiceUrl || !walletConfigured(config)) throw new CheckoutError('checkout_unavailable');
+    const ticket = ticketKey(deriveRootKey(wallet.ckdKey), input.ticketIndex);
+    const [item, payout, existing, governance] = await Promise.all([
+        deps.view<{ publication_id: string; creator_id: string; price_usdc: string; availability: string } | null>(
+            config.marketContractId, 'get_publication', { publication_id: publicationId }),
+        hasCreatorWallet(config, deps.view, publicationId, creatorId),
+        readTicket(deps.view, config.marketContractId, ticket.ticketId),
+        deps.view<{ new_purchases_paused: boolean }>(config.marketContractId, 'get_governance_state', {}),
+    ]);
+    if (!item || item.publication_id !== publicationId || item.availability !== 'ACTIVE' || item.creator_id !== creatorId
+        || !payout || !isStreamPublication(item) || governance?.new_purchases_paused !== false) throw new CheckoutError('publication_unavailable');
+    if (existing) throw new CheckoutError('ticket_exists');
+    if (item.price_usdc !== input.expectedPriceUsdc) throw new CheckoutError('price_mismatch');
+    input.signal?.throwIfAborted();
+    const args = await purchaseArgs(input, ticket);
+    try {
+        await walletCall(wallet, input.usdcContractId, 'ft_transfer_call', { ...args }, String(PURCHASE_GAS),
+            String(PURCHASE_DEPOSIT), input.ticketIndex, input.signal);
+    } catch (error) {
+        if (!(error instanceof Error && error.message === 'wallet_pending')) throw new CheckoutError('wallet_changed');
+        // The wallet may have broadcast successfully before disconnecting. Only read the original ticket.
+    }
+    return confirmTicket(input, ticket, creatorId);
+}
+
+/** Legacy checkout. The caller reserves an unused index. A collision is refunded by Market. */
+export async function buyTicket(input: Checkout & {
+    session: { accountId: string; publicKey: string; ckdKey: Uint8Array };
     popup: PopupLike;
     redirectUri: string;
-    deps: CheckoutDeps;
 }): Promise<MarketTicket> {
     const { config, session, deps } = input;
-    if (config.privateLoginFingerprint) {
+    if (config.direct || !config.auth.provider || config.privateLoginFingerprint) {
         if (!input.popup.closed) input.popup.close();
         throw new CheckoutError('checkout_unavailable');
     }
     const fetcher = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
     const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
-    const now = deps.now ?? (() => Date.now());
     const ticket = ticketKey(deriveRootKey(session.ckdKey), input.ticketIndex);
     const closePopup = () => { if (!input.popup.closed) input.popup.close(); };
 
@@ -99,19 +185,7 @@ export async function buyTicket(input: {
     let maxBlockHeight: bigint;
     let bytes: Uint8Array;
     try {
-        const vat = await postJson(fetcher, `${input.paymentServiceUrl}/v1/vat-attestations`, {
-            ticket_id: ticket.ticketId, publication_id: input.publicationId,
-        });
-        if (vat.status !== 200) throw new CheckoutError(errorCode(vat.value, 'vat_unavailable'));
-        const attestation = vat.value as unknown as VatAttestation & { gross_usdc_micro: string };
-        if (attestation.gross_usdc_micro !== input.expectedPriceUsdc) throw new CheckoutError('price_mismatch');
-        args = buildPurchaseTransferArgs({
-            binding: { network: config.auth.network, contractId: config.marketContractId }, ticket, publicationId: input.publicationId,
-            grossUsdcMicro: attestation.gross_usdc_micro,
-            device: { sessionPublicKey: input.device.sessionPublicKey, certificateSha256: input.device.certificateSha256 },
-            expiresAtMs: signatureExpiry(now()),
-            vat: { vat_usdc_micro: attestation.vat_usdc_micro, expires_at_ms: attestation.expires_at_ms, key_version: attestation.key_version, signature: attestation.signature },
-        });
+        args = await purchaseArgs(input, ticket);
         const key = await deps.accessKey(session.accountId, session.publicKey);
         nonce = key.nonce + 1n;
         maxBlockHeight = key.blockHeight + DELEGATE_TTL_BLOCKS;
@@ -146,15 +220,5 @@ export async function buyTicket(input: {
         await sleep(3_000);
         relayed = await relay(`${config.relayerUrl}/v1/purchases/status`, { purchase_id: purchaseId });
     }
-    // The relay landed; only the chain says whether the Market accepted or refunded the transfer.
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-        const onChain = await readTicket(deps.view, config.marketContractId, ticket.ticketId).catch(() => null);
-        if (onChain) {
-            if (onChain.rail !== 'crypto' || onChain.ticket_public_key !== ticket.publicKey || onChain.publication_id !== input.publicationId
-                || onChain.gross_usdc_micro !== input.expectedPriceUsdc || !playableStatus(onChain.status)) throw new CheckoutError('purchase_not_confirmed');
-            return onChain;
-        }
-        await sleep(2_000);
-    }
-    throw new CheckoutError('purchase_not_confirmed');
+    return confirmTicket(input, ticket);
 }

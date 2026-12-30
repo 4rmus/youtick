@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CreditCard, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { ViewerCheckout } from '../../lib/v2/viewer-client';
 import {
     CLEENG_WIDGET_SCRIPT, openCardOrder, refreshCardCheckout, waitForCardTicket,
     type CardCheckoutDeps, type CardCheckoutSession, type CardOrder, type CardRail,
@@ -82,8 +81,9 @@ export function CardCheckout(props: {
     onDone: (ticketId: string) => void;
     onFailure: (code: string) => void;
     onStep: (step: 'approval_started' | 'purchase_submitted') => void;
-} & ({ viewer: (signal: AbortSignal) => ViewerCheckout; checkOwnership: () => Promise<unknown>; ckdKey?: never; reserveIndex?: never }
-    | { viewer?: never; ckdKey: Uint8Array; reserveIndex: () => Promise<number> })) {
+    ckdKey: Uint8Array;
+    reserveIndex: () => Promise<number>;
+}) {
     const [phase, setPhase] = useState<'idle' | 'opening' | 'paying'>('idle');
     const [session, setSession] = useState<CardCheckoutSession | null>(null);
     const [order, setOrder] = useState<CardOrder | null>(null);
@@ -105,12 +105,10 @@ export function CardCheckout(props: {
         try {
             const controller = new AbortController();
             abort.current = controller;
-            const source = props.viewer ? { viewer: props.viewer(controller.signal) }
-                : { ckdKey: props.ckdKey, startIndex: await props.reserveIndex() };
-            if (props.viewer) await props.checkOwnership();
+            const startIndex = await props.reserveIndex();
             controller.signal.throwIfAborted();
             const opened = await openCardOrder({
-                config: props.config, paymentServiceUrl: props.paymentServiceUrl, rail: props.rail, ...source,
+                config: props.config, paymentServiceUrl: props.paymentServiceUrl, rail: props.rail, ckdKey: props.ckdKey, startIndex,
                 expectedPrice: props.priceLabel, publicationId: props.publicationId, device: props.device, deps: { ...props.deps, signal: controller.signal }, consentVersion,
             });
             checkoutOpened = true;

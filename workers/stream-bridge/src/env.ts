@@ -31,6 +31,7 @@ export interface Env {
     ALLOWED_ORIGINS?: string;
     NEAR_NETWORK?: string;
     NEAR_AUTH_CLIENT_ID?: string;
+    DIRECT_LOGIN_ENABLED?: string;
     NEAR_RPC_URL?: string;
     MARKET_CONTRACT_ID?: string;
     NEAR_OPERATOR_ACCOUNT_ID?: string;

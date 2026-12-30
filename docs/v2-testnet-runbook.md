@@ -623,12 +623,16 @@ for that deployment. Each run resolves the setting again and records `sandbox` o
 
 ### Stage 4.4 private viewer acceptance (261215)
 
-Keep `private_login` off by default. With the owner's approval, reserve the existing
-testnet relayer exclusively for the localhost rehearsal. Do not run a second signer
-for this account. The owner provisions and backs up a separate 32-byte random value
-as 64 lowercase hex digits in the protected `v2-testnet` secret `V2_PRIVATE_TICKET_KEY_V1`.
-Keep this value stable. Only the relayer receives it. See the
-[recovery limits](https://github.com/4rmus/youtick/blob/main/workers/relayer/README.md#safety).
+Keep `private_login` off by default. Reserve a dedicated testnet relayer for
+the localhost rehearsal. Never interrupt a legacy client or run a second signer
+for the same account. Before any release, confirm a separately authorized private
+`youtick-card-recovery-v2-testnet` Worker and an independently verified
+[restore drill](architecture/managed-card-recovery.md#custody-and-recovery-drill).
+Its protected provisioning is outside this workflow. Configure the same testnet
+Market, NEAR Auth client, localhost origin and public fingerprint on that Worker.
+The protected environment variable `V2_PRIVATE_TICKET_FINGERPRINT` holds only the
+public pin. Never give this job a root. Back up and verify any earlier V1 root
+before the relayer release overwrites its obsolete binding with a disabled marker.
 
 1. Verify the reviewed main CI artifacts and current Market and gate identities.
    Follow the closed Workers, closed Bridge and [fresh queue check](#closed-testnet-queue-check)
@@ -651,12 +655,12 @@ Keep this value stable. Only the relayer receives it. See the
    and reverses the creator share once. Reconcile uncertain outcomes before any retry.
    No real card, Studio upload approval or live payout belongs in this rehearsal.
 5. Stop on a mismatched identity or fingerprint. A closed Workers release disables
-   private login and overwrites its Worker binding with a disabled marker. Preserve the
-   original protected secret for later recovery. Old clients must not be used for the trial.
+   private login and omits the service binding. Preserve both root generations,
+   backups and the original object. Do not use old clients for the trial.
 
 ### Creator earnings and manual review on localhost
 
-The protected Workers workflow applies pending payment migrations through 0009 before deploying.
+The protected Workers workflow applies pending payment migrations through 0011 before deploying.
 Migration 0009 adds ticket refund evidence for new deliveries. Verify a new, payment-matched
 full refund without an operator report. Keep the original Stage 3 transactions closed.
 Reconcile legacy charges against provider records.
@@ -665,14 +669,17 @@ Use the same approved revision for both deployments. In the `v2-testnet` environ
 - `V2_CARD_EARNINGS_TOKEN` is a dedicated random secret (32–256 base64 or base64url
   characters). The Sandbox payment service and acceptance Bridge share this read-only
   permission. Never reuse an operator credential. Rotate it on both services together.
-- `V2_CARD_PAYOUT_REVIEWER_ID` is an environment variable holding the approved test
-  reviewer's 64-character lowercase hex account ID. Resolve open approvals before
-  rotating it. Only the Sandbox payment service gets this binding and the public
-  testnet client ID. Missing settings leave the corresponding features disabled.
+- `V2_CARD_PAYOUT_REVIEWER_ID` retains the stable 64-character audit ID for the
+  Sandbox payment service. It cannot authorize a review. The legacy workflow
+  leaves `CARD_PAYOUTS_ENABLED=false` and omits the old login client from this
+  service. The direct flow needs independent Google and passkey pins and verified
+  beneficiary versions. See [manual card payouts](architecture/direct-identity.md#manual-card-payouts).
+  Migrations 0010 and 0011 add payout requests, proof digests and counters.
+  They do not activate either route or alter previous payment records.
 
 Check the allowed localhost origin and a rejected origin on both report routes.
-An empty JSON POST to `/v1/payout-review` must return 401 when configured or 503
-when disabled. Verify a real reviewer login separately. Never enter a receipt
+With the legacy Sandbox workflow, an empty JSON POST to `/v1/payout-review`
+must return 503. Verify a real reviewer login separately only with approval. Never enter a receipt
 without evidence of the matching transfer. The local backup drill does not back up D1.
 
 ### Stage 3 acceptance on 2026-12-21

@@ -8,9 +8,11 @@ import { Button } from '@/components/ui/button';
 import { NEAR_NETWORK } from '@/lib/constants';
 import { formatUsdc, readCreatorBalance, type MediaPublication } from '@/lib/media-publication';
 import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorReport, type ScreeningStats } from '@/lib/v2/creator-dashboard';
+import { cardAmount } from '@/lib/v2/creator-payouts';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { useNearAuthV2 } from './NearAuthV2Provider';
+import { CreatorCardPayouts } from './CreatorCardPayouts';
 import { ScreeningActions } from './ScreeningActions';
 import { ScreeningCover } from './ScreeningCover';
 import { shortAccountId } from './SignInPanel';
@@ -21,7 +23,7 @@ type Props = {
 };
 
 export function CreatorDashboard({ creator, tr, select, back, report, setReport }: Props) {
-    const { config } = useNearAuthV2();
+    const { config, session } = useNearAuthV2();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const scope = [NEAR_NETWORK, config.marketContractId, creator];
@@ -32,7 +34,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
         retry: false, staleTime: 0, refetchOnWindowFocus: false,
     });
     const balance = useQuery({
-        queryKey: ['studioBalance', ...scope], queryFn: () => readCreatorBalance(creator),
+        queryKey: ['studioBalance', ...scope], enabled: !config.direct, queryFn: () => readCreatorBalance(creator),
         retry: false, staleTime: 0, refetchOnWindowFocus: false, gcTime: 0,
     });
     const works = list.data?.pages.flatMap(page => page.items) ?? [];
@@ -44,16 +46,16 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
     const date = (ms: number) => new Date(ms).toLocaleString(tr ? 'tr-TR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
     async function openReport() {
-        const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
-        if (!popup) {
+        const popup = config.direct ? null : window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
+        if (!config.direct && !popup) {
             setReport(null);
             return setError(tr ? 'Açılır pencereye izin verip tekrar dene.' : 'Allow popups and try again.');
         }
         setBusy(true);
         setError('');
         try {
-            const result = await loadCreatorReport(config, creator, popup);
-            void balance.refetch();
+            const result = await loadCreatorReport(config, creator, popup, session.status === 'signed_in' ? session.studio : undefined);
+            if (!config.direct) void balance.refetch();
             setReport(result);
             void list.refetch();
         } catch (reason) {
@@ -64,7 +66,7 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                     ? (tr ? 'Doğrulama iptal edildi.' : 'Verification cancelled.')
                     : (tr ? 'Rapor alınamadı. Tekrar deneyebilirsin.' : 'The report is unavailable. Try again.'));
         } finally {
-            if (!popup.closed) popup.close();
+            if (popup && !popup.closed) popup.close();
             setBusy(false);
         }
     }
@@ -108,8 +110,8 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                         <tr className="border-t border-white/10">
                             <th scope="row" className="py-3 text-left font-medium sm:text-sm">USDC</th>
                             <td>{usdc(total.pending)}</td>
-                            <td className="text-emerald-200">{balanceValue}</td>
-                            <td>{report.withdrawn === '0' ? '—' : usdc(report.withdrawn)}</td>
+                            <td className="text-emerald-200">{config.direct ? '—' : balanceValue}</td>
+                            <td>{config.direct || report.withdrawn === '0' ? '—' : usdc(report.withdrawn)}</td>
                         </tr>
                         {report.cardBalances?.map(row => <tr key={row.currency} className="border-t border-white/10">
                             <th scope="row" className="py-3 text-left font-medium sm:text-sm">{tr ? 'Kart' : 'Card'} · {row.currency}</th>
@@ -127,10 +129,11 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                             : (tr ? `${row.currency} kayıtları incelemede. Yalnızca doğrulanan tutarlar gösterilir.`
                                 : `${row.currency} records are under review. Only verified amounts are shown.`)}
                     </p>)}
-                    <p>{tr ? 'Kesinleşen USDC payın' : 'Settled USDC share'} <strong>{usdc(total.settled)}</strong>. {tr
-                        ? 'Ödenebilir tutar sözleşme bakiyen, ödenmiş tutar kayda geçen başarılı çekimlerindir.'
+                    <p>{tr ? 'Kesinleşen USDC payın' : 'Settled USDC share'} <strong>{usdc(total.settled)}</strong>. {config.direct
+                        ? (tr ? 'Cüzdan bakiyesi ve çekimler eser bazında gösterilmez.' : 'Wallet balances and withdrawals are account-wide.')
+                        : tr ? 'Ödenebilir tutar sözleşme bakiyen, ödenmiş tutar kayda geçen başarılı çekimlerindir.'
                         : 'Payable is your contract balance. Paid includes recorded successful withdrawals.'}
-                        {report.withdrawn === '0' && (tr ? ' Başarılı çekim kaydı yok.' : ' No successful withdrawals recorded.')}</p>
+                        {!config.direct && report.withdrawn === '0' && (tr ? ' Başarılı çekim kaydı yok.' : ' No successful withdrawals recorded.')}</p>
                     {total.cards > 0 && <p>{report.cardBalances?.length ? (tr
                         ? 'Kart payın, sağlayıcının YouTick’e ödemesi doğrulandığında ödenebilir. İade veya itiraz incelemesi süren paylar bekler.'
                         : 'Card shares become payable when the provider’s payment to YouTick is confirmed. Disputed shares remain on hold.')
@@ -147,11 +150,15 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
                         : `Sales include ${total.reversed} refunds or cancellations. A first playback approval can count even if the video never starts.`}</p>
                 </div>
                 <p className="text-xs leading-relaxed text-zinc-400">{tr ? 'Tüm eserlerin için kayda geçen işlemler. Gecikme veya eksik kayıt olabilir.' : 'Recorded activity across all your works. Records may be delayed or incomplete.'}</p>
-            </div> : <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4 text-sm">
+            </div> : !config.direct && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-4 text-sm">
                 <span className="text-zinc-300">{tr ? 'Sözleşme bakiyesi' : 'Contract balance'}</span>
                 <strong className="[overflow-wrap:anywhere]">{balanceValue}</strong>
             </div>}
         </section>
+        {config.direct?.cardPayoutsEnabled && config.paymentServiceUrl && session.status === 'signed_in' && session.direct
+            && session.accountId === creator && session.studio?.creatorId === creator && session.publicKey === session.studio.publicKey
+            && <CreatorCardPayouts key={[session.direct.loginId, creator, session.publicKey].join(':')}
+                config={config} studio={session.studio} tr={tr} />}
         <section className="space-y-3">
             <div className="flex items-center justify-between gap-2">
                 <h2 className="text-2xl font-semibold tracking-tight">{tr ? 'Eserlerim' : 'My screenings'}</h2>
@@ -200,11 +207,6 @@ export function CreatorDashboard({ creator, tr, select, back, report, setReport 
 function displayUsdc(value: string, tr: boolean) {
     const amount = formatUsdc(value);
     return (tr ? amount.replace('.', ',') : amount) + ' USDC';
-}
-
-function cardAmount(value: number, currency: string, tr: boolean) {
-    const cents = String(value).padStart(3, '0');
-    return cents.slice(0, -2) + (tr ? ',' : '.') + cents.slice(-2) + ' ' + currency;
 }
 
 function AmountRows({ rows, share, title }: { rows: string[][]; share: string; title: string }) {

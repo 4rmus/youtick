@@ -7,7 +7,7 @@
 //   check <release-dir> <sha> <mode> [card]                prepare job, dry run
 //   deploy <sha> <release-dir> <receipt> <mode> [card]     deploy job, environment v2-testnet
 // The Worker bytes come from `wrangler deploy --dry-run --outdir` in the prepare job; this script never bundles.
-import { createHash, createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -183,7 +183,7 @@ function fail(message) {
  * domain alone), and NEAR_RPC_URL removed from [vars] because it is uploaded as a secret. Every remaining
  * placeholder must be overridden by the release vars.
  */
-export function sanitizeWranglerConfig(source, component, { d1Id } = {}) {
+export function sanitizeWranglerConfig(source, component, { d1Id, privateLogin = false } = {}) {
     const spec = COMPONENTS[component] ?? fail('component_unknown');
     const lines = source.split('\n');
     let section = '';
@@ -202,6 +202,7 @@ export function sanitizeWranglerConfig(source, component, { d1Id } = {}) {
         if (!section && /^(workers_dev|preview_urls)\s*=\s*false\s*$/.test(line)) continue;
         if (!section && spec.workersDev && /^workers_dev\s*=\s*true\s*$/.test(line)) continue;
         if (!section && /^(workers_dev|preview_urls|routes|route)\s*=/.test(line)) fail('config_routing_unexpected');
+        if (section === 'services') fail('config_binding_unexpected');
         if (section === 'd1_databases') {
             // Each V2 component has its own database; the repository config names a V1 or placeholder one.
             if (!spec.d1) fail('config_binding_unexpected');
@@ -218,12 +219,15 @@ export function sanitizeWranglerConfig(source, component, { d1Id } = {}) {
             const entry = /^([A-Z0-9_]+)\s*=\s*"(.*)"\s*$/.exec(line);
             if (entry?.[1] === 'NEAR_RPC_URL') continue;
             if (entry && /<[^>]*>/.test(entry[2]) && !Object.hasOwn(spec.vars, entry[1])) fail(`config_placeholder_${entry[1]}`);
-            if (entry && (spec.secrets.includes(entry[1]))) fail(`config_secret_in_vars_${entry[1]}`);
+            if (entry && (spec.secrets.includes(entry[1]) || /^PRIVATE_TICKET_KEY_V/.test(entry[1]))) fail(`config_secret_in_vars_${entry[1]}`);
         }
         out.push(line);
     }
     if (!mainSeen) fail('config_main_missing');
     if (spec.d1 && !d1Seen) fail('config_d1_missing');
+    if (component === 'relayer' && privateLogin) {
+        out.push('[[services]]', 'binding = "PRIVATE_TICKET_RECOVERY"', 'service = "youtick-card-recovery-v2-testnet"', '');
+    }
     return out.join('\n');
 }
 
@@ -254,12 +258,15 @@ export function releaseVars(component, mode, card = 'off', privateLogin = false)
     if (component === 'relayer') uploadProfileHashAllowlist(spec.vars.UPLOAD_PROFILE_HASH_ALLOWLIST);
     const flags = Object.fromEntries(spec.flags.map((flag) => [flag, mode === 'closed' ? 'false' : 'true']));
     if (mode === 'preview' && component !== 'read-model') flags.ALLOWED_ORIGINS = PREVIEW_ORIGINS;
-    if (component === 'relayer' && privateLogin) flags.PRIVATE_LOGIN_ENABLED = 'true';
+    if (component === 'relayer' && privateLogin) {
+        flags.PRIVATE_LOGIN_ENABLED = 'true';
+        flags.CKD_GATE_ACCOUNT_IDS = '';
+    }
     if (component !== 'payment-service') return { ...spec.vars, ...flags };
     // The card path is its own switch: an acceptance release without it keeps every card route at 503.
     const cardVars = cardPath(mode, card) === 'sandbox'
         ? { CARD_PATH_ENABLED: 'true', PAYMENT_OPERATOR_ID: PAYMENT_OPERATOR, CLEENG_ENVIRONMENT: 'sandbox',
-            CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID, NEAR_AUTH_CLIENT_ID: COMPONENTS.relayer.vars.NEAR_AUTH_CLIENT_ID }
+            CLEENG_PUBLISHER_ID: CLEENG_SANDBOX_PUBLISHER_ID, CARD_PAYOUTS_ENABLED: 'false' }
         : { CARD_PATH_ENABLED: 'false' };
     return { ...spec.vars, ...flags, ...cardVars };
 }
@@ -340,11 +347,15 @@ export function validateRpcUrl(value) {
  * every release deploys the read model.
  */
 export function releaseSecrets(env, card = 'off', privateLogin = false) {
-    const ticketKey = privateLogin ? env.PRIVATE_TICKET_KEY_V1 : 'disabled';
-    if (privateLogin && (card !== 'sandbox' || !/^[a-f0-9]{64}$/.test(ticketKey ?? '') || /^0+$/.test(ticketKey)
+    // The deployment job never receives the managed root. A disabled marker clears its legacy binding.
+    const pin = env.PRIVATE_TICKET_FINGERPRINT;
+    if (env.PRIVATE_TICKET_KEY_V1 || env.PRIVATE_TICKET_KEY_V2 || (privateLogin && (card !== 'sandbox'
+        || !/^[a-f0-9]{64}$/.test(pin ?? '') || /^0+$/.test(pin)
         || [env.RELAYER_ADMIN_TOKEN, env.REFUND_ADMIN_TOKEN, env.CARD_REFERENCE_SECRET, env.CARD_EARNINGS_TOKEN,
             env.CLEENG_PUBLISHER_TOKEN, env.CARD_PAYOUT_REVIEWER_ID, env.CLOUDFLARE_API_TOKEN,
-            env.MEDIA_CLOUDFLARE_API_TOKEN].includes(ticketKey))) fail('private_ticket_key_invalid');
+            env.MEDIA_CLOUDFLARE_API_TOKEN].includes(pin)))) {
+        fail('private_ticket_key_invalid');
+    }
     if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID ?? '') || !env.CLOUDFLARE_API_TOKEN?.trim()) fail('cloudflare_credentials_invalid');
     if (env.CLOUDFLARE_ACCOUNT_ID === mediaAccountId()) fail('cloudflare_default_account_is_media');
     if (!/^[A-Za-z0-9_-]{32,256}$/.test(env.RELAYER_ADMIN_TOKEN ?? '')) fail('relayer_admin_token_invalid');
@@ -377,7 +388,7 @@ export function releaseSecrets(env, card = 'off', privateLogin = false) {
         rpc,
         relayerPublicKey, vatPublicKey, cardOperatorPublicKeys,
         relayer: { NEAR_RPC_URL: rpc, RELAYER_PRIVATE_KEY: env.RELAYER_PRIVATE_KEY, RELAYER_ADMIN_TOKEN: env.RELAYER_ADMIN_TOKEN,
-            PRIVATE_TICKET_KEY_V1: ticketKey },
+            PRIVATE_TICKET_KEY_V1: 'disabled', ...(privateLogin ? { PRIVATE_TICKET_FINGERPRINT: pin } : {}) },
         'payment-service': payment,
         'read-model': { READ_MODEL_NEAR_RPC_URL: rpc },
     };
@@ -566,7 +577,8 @@ export async function smoke(component, mode, fetchImpl, card = 'off', reviewer =
             const review = await request(fetchImpl, `https://${host}/v1/payout-review`, {
                 method: 'POST', headers: { Origin: ACCEPTANCE_ORIGIN, 'Content-Type': 'application/json' }, body: '{}',
             });
-            if (review.status !== 401 || review.body?.error !== 'review_unavailable') fail(`payment-service_smoke_review_${review.status}`);
+            // The legacy release cannot activate manual review with only an audit ID.
+            if (review.status !== 503 || review.body?.error !== 'review_unavailable') fail(`payment-service_smoke_review_${review.status}`);
             result.payout_review_status = review.status;
         }
     }
@@ -613,8 +625,7 @@ export async function deployRelease({
     const credentials = { default: secrets.cloudflare, media: mediaCredentials(secrets) };
     await preflight(secrets, fetchImpl);
     const receipt = { schema: 'youtick.v2-testnet-workers-receipt.v1', sha, mode, card, private_login: privateLogin, status: 'IN_PROGRESS', workers: [] };
-    if (privateLogin) receipt.private_key_fingerprint = createHash('sha256')
-        .update(Buffer.from(secrets.relayer.PRIVATE_TICKET_KEY_V1, 'hex')).digest('hex');
+    if (privateLogin) receipt.private_key_fingerprint = env.PRIVATE_TICKET_FINGERPRINT;
     const save = () => writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
     const tempRoot = await mkdtemp(join(tmpdir(), 'youtick-v2-testnet-release-'));
     // One runner per Cloudflare account, each with its own output directory, created when first needed.
@@ -679,7 +690,7 @@ async function main(argv) {
         const source = await readFile(join(spec.dir, 'wrangler.toml'), 'utf8');
         const options = spec.d1 ? { d1Id: process.env[spec.d1.idEnv] } : {};
         if (spec.d1 && process.env.PAYMENTS_D1_ID && process.env.PAYMENTS_D1_ID === process.env.READ_MODEL_D1_ID) fail('d1_ids_must_differ');
-        await writeFile(join(outdir, 'wrangler.toml'), sanitizeWranglerConfig(source, component, options), { flag: 'wx', mode: 0o644 });
+        await writeFile(join(outdir, 'wrangler.toml'), sanitizeWranglerConfig(source, component, { ...options, privateLogin }), { flag: 'wx', mode: 0o644 });
         return;
     }
     if (command === 'check' && (args.length === 3 || args.length === 4)) {

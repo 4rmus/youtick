@@ -1,5 +1,6 @@
 // Ordinary login only requests a ticket key. An invite additionally needs an account
 // registered with USDC before credit can be sent. Never retain a login token for later setup.
+import { privateTicketKeys } from '../../../../protocol/youtick-market-v2/private-login';
 import type { CkdRequestSubmitter } from '../near-auth/ckd-sign-in';
 import type { CkdGateResult } from '../ticket-keys/ckd';
 
@@ -88,11 +89,12 @@ export function createRelayerClient(options: RelayerClientOptions) {
     }) {
         const { status, value } = await post('/v1/private-login', body);
         const session = value.device_session;
-        if (status !== 200 || typeof value.ticket_key !== 'string' || !/^[a-f0-9]{64}$/.test(value.ticket_key)
+        const keys = privateTicketKeys(value);
+        if (status !== 200 || !keys
             || (body.device_key_hash ? typeof session !== 'string' || !/^[a-f0-9]{64}$/.test(session) : session !== undefined)) {
             throw new RelayerError('relayer_failed', status);
         }
-        return { key: value.ticket_key, deviceSession: typeof session === 'string' ? session : undefined };
+        return { key: keys.ticket_key ?? keys.ticket_key_v2, previous: keys.ticket_key_v1, deviceSession: typeof session === 'string' ? session : undefined };
     }
 
     return { ensureAccount, redeemInvite, requestCkd, privateLogin };

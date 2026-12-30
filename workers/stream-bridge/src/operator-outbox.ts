@@ -22,6 +22,7 @@ import {
     ACCOUNT_ID_PATTERN,
     JOB_ID_PATTERN,
     SHA256_PATTERN,
+    SESSION_KEY_PATTERN,
     IDEMPOTENCY_PATTERN,
     PROVIDER_ID_PATTERN,
     OUTBOX_METHODS,
@@ -177,6 +178,14 @@ export function sameOutbox(left: OutboxRecord, right: OutboxRecord): boolean {
         && left.payloadSha256 === right.payloadSha256;
 }
 
+// Rotating the upload authorization must never overwrite or rebroadcast an uncertain
+// transaction for the previous key. Other payload changes still conflict for this approval.
+async function finalizeId(submission: FinalizePublication): Promise<string> {
+    const { job_id, generation, studio_upload_key_hash } = submission;
+    if (!studio_upload_key_hash) return `${job_id}:${generation}:finalize`;
+    return 'studio:' + await sha256Hex(JSON.stringify([job_id, generation, studio_upload_key_hash])) + ':finalize';
+}
+
 export async function forwardFinalize(env: Env, submission: FinalizePublication): Promise<Response> {
     if (!env.STREAM_CONTROL || !validOperatorConfig(env)) throw new Error('runtime_not_configured');
     const signer = operatorSigners(env)[0];
@@ -190,7 +199,7 @@ export async function forwardFinalize(env: Env, submission: FinalizePublication)
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            idempotencyKey: `${submission.job_id}:${submission.generation}:finalize`,
+            idempotencyKey: await finalizeId(submission),
             payloadSha256,
             submission,
         }),
@@ -544,12 +553,15 @@ export async function parseSuspendSalesInput(value: JsonObject): Promise<Suspend
 export async function parseFinalizeInput(value: JsonObject, env: Env): Promise<FinalizeInput> {
     requireExactKeys(value, ['idempotencyKey', 'payloadSha256', 'submission'], 'invalid_finalize_request');
     const submission = requireObject(value.submission, 'invalid_finalize_request');
+    const direct = env.DIRECT_LOGIN_ENABLED === 'true' && env.NEAR_NETWORK === 'testnet';
     requireExactKeys(submission, [
+        ...(direct ? ['studio_upload_key_hash'] : []),
         'job_id', 'generation', 'creator_id', 'expected_source_bytes', 'profile_id',
         'profile_config_sha256', 'asset_id_hash', 'playback_id', 'project_id_hash',
         'verified_source_bytes', 'provider_source_fingerprint', 'ready_at_ms', 'availability',
     ], 'invalid_finalize_request');
-    if (typeof submission.job_id !== 'string'
+    if ((direct && (typeof submission.studio_upload_key_hash !== 'string' || !SHA256_PATTERN.test(submission.studio_upload_key_hash)))
+        || typeof submission.job_id !== 'string'
         || !JOB_ID_PATTERN.test(submission.job_id)
         || !Number.isSafeInteger(submission.generation)
         || (submission.generation as number) < 1
@@ -576,7 +588,7 @@ export async function parseFinalizeInput(value: JsonObject, env: Env): Promise<F
         throw new Error('invalid_finalize_request');
     }
     const typed = submission as FinalizePublication;
-    if (value.idempotencyKey !== `${typed.job_id}:${typed.generation}:finalize`
+    if (value.idempotencyKey !== await finalizeId(typed)
         || typeof value.payloadSha256 !== 'string'
         || value.payloadSha256 !== await sha256Hex(canonicalJson({ submission: typed }))) {
         throw new Error('invalid_finalize_request');
@@ -598,13 +610,14 @@ export async function processFinalizeOutbox(
         throw new Error('operator_unauthorized');
     }
     let published = false;
-    if (env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+    const direct = env.DIRECT_LOGIN_ENABLED === 'true' && env.NEAR_NETWORK === 'testnet';
+    if (env.MEDIA_PUBLICATION_RECOVERY_SHA256 || direct) {
         const { submission } = input;
-        if (env.VIDEO_ENVIRONMENT !== 'v2-testnet' || env.NEAR_NETWORK !== 'testnet'
+        if (env.MEDIA_PUBLICATION_RECOVERY_SHA256 && (env.VIDEO_ENVIRONMENT !== 'v2-testnet' || env.NEAR_NETWORK !== 'testnet'
             || env.MARKET_CONTRACT_ID !== 'v2-market-261215.youtick-dev-v3.testnet'
             || env.MEDIA_BRIDGE_ENABLED !== 'false' || env.MEDIA_NEW_UPLOADS_ENABLED !== 'false'
             || env.MEDIA_PROVIDER_MUTATIONS_ENABLED !== 'false' || env.MEDIA_PLAYBACK_ISSUANCE_ENABLED !== 'false'
-            || await sha256Hex(submission.job_id) !== env.MEDIA_PUBLICATION_RECOVERY_SHA256) {
+            || await sha256Hex(submission.job_id) !== env.MEDIA_PUBLICATION_RECOVERY_SHA256)) {
             throw new Error('operator_unauthorized');
         }
         const { job } = await readFinalMediaJob(env, submission.job_id);
@@ -613,6 +626,11 @@ export async function processFinalizeOutbox(
             || job.profile_id !== submission.profile_id || job.profile_config_sha256 !== submission.profile_config_sha256
             || (job.status !== 'Authorized' && job.status !== 'Published')) throw new Error('on_chain_job_mismatch');
         published = job.status === 'Published';
+        if (direct && !published && (typeof job.upload_public_key !== 'string' || !SESSION_KEY_PATTERN.test(job.upload_public_key)
+            || typeof job.upload_key_expires_at_ms !== 'string' || !/^[1-9][0-9]{0,15}$/.test(job.upload_key_expires_at_ms)
+            || await sha256Hex(job.upload_public_key + '\n' + job.upload_key_expires_at_ms) !== submission.studio_upload_key_hash)) {
+            throw new Error('on_chain_job_mismatch');
+        }
     }
     const result = await processOperatorOutbox(
         state,

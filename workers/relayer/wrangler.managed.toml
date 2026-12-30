@@ -1,0 +1,37 @@
+# Private Worker. No routes, signing bindings, public endpoints or payload capture.
+name = "youtick-card-recovery-v2-testnet"
+main = "src/managed-recovery.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["handle_cross_request_promise_resolution"]
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+PRIVATE_LOGIN_ENABLED = "false"
+NEAR_NETWORK = "testnet"
+MARKET_V2_CONTRACT_ID = ""
+NEAR_AUTH_CLIENT_ID = ""
+ALLOWED_ORIGINS = ""
+PRIVATE_TICKET_FINGERPRINT = ""
+# PRIVATE_TICKET_KEY_V1 and optional PRIVATE_TICKET_KEY_V2 are secrets, never build variables.
+
+# Direct Google/passkey and the legacy private broker profile are mutually exclusive.
+DIRECT_LOGIN_ENABLED = "false"
+GOOGLE_CLIENT_ID = ""
+PASSKEY_RP_ID = ""
+
+# Dedicated Studio approval root, independent of card roots. No NEAR account or transaction signer.
+GOOGLE_STUDIO_RECOVERY_ENABLED = "false"
+GOOGLE_STUDIO_RECOVERY_FINGERPRINT = ""
+# GOOGLE_STUDIO_RECOVERY_KEY_V1 is a separate secret, never a build variable.
+
+[[durable_objects.bindings]]
+name = "DIRECT_IDENTITY"
+class_name = "DirectIdentity"
+
+[[migrations]]
+tag = "direct-identity-v1"
+new_sqlite_classes = ["DirectIdentity"]

@@ -1,5 +1,19 @@
 # youtick relayer
 
+The new [direct profile](../../docs/architecture/direct-identity.md) has only local evidence.
+It disables the broker, account and funding routes and uses a restricted Market gas key.
+The release history and full-access configuration below apply to the older profile.
+
+Optional [Google Studio recovery](../../docs/architecture/direct-identity.md#managed-google-option)
+reuses the private identity binding and existing Google client. The public
+relayer verifies the active device session and creator for both
+`/v1/identity/challenge` with `method: "studio-google"` and
+`/v1/identity/finish` with `studio_google: true`. The private Worker alone
+uses the separate Studio root. The response grants one scoped signature.
+Sponsor `/v1/studio/enroll-google` or `/v1/studio/recover` only with both
+signatures. Never put recovery roots on the relayer or forward a credential
+to Market. Keep the feature off until a separate restore drill succeeds.
+
 Status: `DEPLOYED_ON_V2_TESTNET / NOT_ON_MAINNET`. Deployed only through `.github/workflows/deploy-v2-testnet.yml`; the workflow first ran with `PASS` on 2026-10-11, and upload fee and purchase relays were accepted on 2026-10-13 (PROVIDER, testnet; `docs/v2-testnet-runbook.md`, "E5b acceptance"). These are dated records, not a statement about what is running now. The tests in this directory are LOCAL_TEST only. Device linking (`/v1/devices`) has no testnet acceptance record. Roadmap gate E5c, decision D7.
 
 A Cloudflare Worker with its own NEAR account and key, separate from the Livepeer Bridge. It pays
@@ -28,17 +42,21 @@ nothing is signed unless `RELAYER_MUTATIONS_ENABLED=true`.
 
 ## Safety
 
-- **Private mode.** Disabled by default. Only on a dedicated testnet instance, use a
-  random, independently backed-up 32-byte Worker secret `PRIVATE_TICKET_KEY_V1` (64
-  lowercase hex digits). Pin SHA-256 of the decoded bytes in the browser. The object
-  also pins the first fingerprint for the market. Keep the object ID, issuer,
-  network, market and secret stable. Changing the secret breaks recovery and requires
-  a separately reviewed migration. Never place the secret in public build variables.
-  A compromised Worker could reproduce every private ticket key. Restrict access to
-  its deployment and disable payload capture. Do not use this testnet design on mainnet.
-  `PRIVATE_LOGIN_ENABLED=true` requires mutations enabled, disables the public CKD
-  endpoint and accepts unscoped provisioning only for a credit nonce. Do not share
-  this instance with older clients. Logins never auto-fund viewers.
+- **Managed card mode.** Off by default. See the [custody and recovery drill](../../docs/architecture/managed-card-recovery.md).
+  Bind only the dedicated testnet relayer to the private service in
+  `wrangler.managed.toml`. Keep `PRIVATE_TICKET_KEY_V1` and optional
+  `PRIVATE_TICKET_KEY_V2` on that service alone. Pin the same public
+  `PRIVATE_TICKET_FINGERPRINT` on both Workers and the browser. The service
+  checks the signed authentication time and derives the per-viewer inputs.
+  The relayer consumes the nonce before forwarding the result. It sees the
+  viewer's material in transit. The original object pins the first root and
+  any subsequent two-root rotation. Maintain separate deployment permissions,
+  off-site encrypted backups and wrapping key custody. Never replace a root
+  in place. A compromised service can reproduce card keys. Managed mode
+  requires mutations enabled, blocks public CKD and new USDC purchases and
+  requires a credit nonce for unscoped setup. Keep legacy clients separate.
+  A new device link must be authorized within five minutes of authentication.
+  Active devices renew without an additional approval while still linked.
 - **Rollout.** Deploy the relayer before the web client. Ordinary sign-in and ticket recovery skip
   `/v1/accounts`. Invite sign-in retains the original request before CKD for USDC credit.
   Older clients can still request both operations. The relayer rejects setup with a CKD token

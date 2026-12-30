@@ -20,7 +20,7 @@ export async function privateSignIn(input: {
     try {
         signal.throwIfAborted();
         const fingerprint = config.privateLoginFingerprint;
-        if (!fingerprint || config.gateAccountId !== 'private:v1' || config.auth.network !== 'testnet') {
+        if (!config.auth.provider || !fingerprint || config.gateAccountId !== 'private:v1' || config.auth.network !== 'testnet') {
             throw new Error('private_login_unavailable');
         }
         const device = await input.deviceKeyHash?.();
@@ -29,7 +29,7 @@ export async function privateSignIn(input: {
             origin: redirectUri, fingerprint, verifier, device, invite: !!inviteCode });
         const auth = { issuer: config.auth.provider.issuer, clientId: config.auth.clientId, nonce };
         signal.throwIfAborted();
-        const token = await loginWithNonce(popup, { ...auth, redirectUri, prompt: input.prompt });
+        const token = await loginWithNonce(popup, { ...auth, redirectUri, prompt: 'login', maxAge: 0 });
         signal.throwIfAborted();
         const claims = checkIdToken(token, { ...auth, nowS: Math.floor(Date.now() / 1000) });
         const login = await client.privateLogin({ id_token: token, verifier, fingerprint, device_key_hash: device, invite: !!inviteCode });
@@ -38,7 +38,10 @@ export async function privateSignIn(input: {
         if (input.expectedKey && !input.expectedKey.every((byte, index) => byte === ckdKey[index])) {
             throw new Error('account_changed');
         }
-        const result = { ckdKey, gateAccountId: config.gateAccountId, deviceSession: login.deviceSession };
+        const gateAccountId = login.previous ? 'private:v2' : 'private:v1';
+        const gateKeys = [{ ckdKey, gateAccountId }];
+        if (login.previous) gateKeys.push({ ckdKey: hexDecode(login.previous), gateAccountId: 'private:v1' });
+        const result = { ckdKey, gateAccountId, gateKeys, deviceSession: login.deviceSession };
         // A viewer has only a temporary UI cache key. Do not send their subject to the MPC RPC.
         if (!input.creator && !inviteCode) {
             return { ...result, viewerOnly: true, accountId: 'viewer:' + crypto.randomUUID(), publicKey: '' };

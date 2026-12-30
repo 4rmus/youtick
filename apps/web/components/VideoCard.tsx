@@ -22,7 +22,10 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
     const config = v2Config();
     const href = publicationHref(publication.publication_id);
     if (!config || !href) return null;
-    const { price, cryptoRail } = ticketOffer(publication, languages, config.paymentServiceUrl);
+    const offer = ticketOffer(publication, languages, config.paymentServiceUrl);
+    // Direct screenings show the card subtotal until checkout verifies the payout wallet on chain.
+    const cryptoRail = !config.direct && offer.cryptoRail;
+    const price = config.direct && offer.price ? offer.cardPrice : offer.price;
     const tr = /^tr(?:-|$)/i.test(languages?.[0] ?? '');
     const info = screeningInfo(publication, NEAR_CONFIG.marketContractId);
     const artist = artistName ?? info?.artist.name ?? (/^[a-f0-9]{64}$/.test(publication.creator_id) ? null : publication.creator_id);

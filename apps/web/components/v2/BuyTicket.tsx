@@ -15,24 +15,25 @@ import { RECOVERY_GAP } from '@/lib/ticket-keys/recovery';
 import { MAX_KEY_ATTEMPTS } from '@/lib/v2/card-checkout';
 import { CARD_RAIL, displayPrice, ticketOffer } from '@/lib/v2/ticket-offer';
 import { loadDeviceKey, type DeviceKey } from '@/lib/v2/device-key';
-import { fundingAvailable } from '@/lib/v2/funding';
+import { cryptoRailEnabled, fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
 import { readAccessKey } from '@/lib/v2/near-reads';
-import { buyTicket, CheckoutError } from '@/lib/v2/purchase';
+import { buyTicket, buyWalletTicket, hasCreatorWallet, CheckoutError } from '@/lib/v2/purchase';
 import { checkoutTickets, ticketScanView } from '@/lib/v2/tickets';
 import type { Screening } from '@/lib/v2/screening-guide';
 import { DEVICE_LINK_ENABLED } from '@/lib/v2/devices';
-import { reviewedViewer, rememberViewerCard } from '@/lib/v2/viewer-portal';
 import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
 import { INSTANT_ACCESS_CONSENT_VERSION, INSTANT_ACCESS_CONSENT_VERSION_TR } from './instant-access-consent';
 import { FundBalance } from './FundBalance';
 import { useNearAuthV2 } from './NearAuthV2Provider';
+import { DirectWalletButton } from './DirectWalletButton';
 import { AccountSetup } from './AccountSetup';
 import { ScreeningPage } from './ScreeningPage';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
 const ERRORS: Record<string, string> = {
+    wallet_changed: 'Reconnect the same NEAR wallet and review the amount before paying.',
     publication_not_available: 'This screening is not on sale right now.',
     price_below_minimum: 'This screening cannot be sold at its current price.',
     insufficient_balance: 'Your youtick balance is too low for this ticket.',
@@ -64,6 +65,7 @@ const ERRORS: Record<string, string> = {
 };
 
 const ERRORS_TR: Record<string, string> = {
+    wallet_changed: 'Aynı NEAR cüzdanını tekrar bağla ve ödemeden önce tutarı kontrol et.',
     publication_not_available: 'Bu gösterimin satışı kapalı.',
     publication_unavailable: 'Bu gösterimin satışı kapalı.',
     price_below_minimum: 'Bu gösterim mevcut fiyatla satılamıyor.',
@@ -125,7 +127,7 @@ function Checkout({ publicationId, track }: {
     const [error, setError] = useState('');
     // Unticked by default; every purchase button stays disabled until the buyer ticks it.
     const [accepted, setAccepted] = useState<string | null>(null);
-    const [preferCard, setPreferCard] = useState(false);
+    const [preferCard, setPreferCard] = useState(!!config.direct);
     const reserved = useRef(new Set<number>());
     const { languages, turkish } = useBrowserLanguages();
     const valid = Boolean(publicationId && /^[A-Za-z0-9._:-]{1,128}$/.test(publicationId));
@@ -146,31 +148,50 @@ function Checkout({ publicationId, track }: {
     const checkTickets = signedIn && valid && publication.data?.publication_id === publicationId
         && publication.data.availability !== 'TAKEDOWN' && state !== 'pending' && state !== 'done';
     // A cancelled refetch may resolve with the previous result. Never pay from that result.
+    const walletIntent = useRef<AbortController | null>(null);
     const purchaseCheck = useRef<{ popup?: Window } | null>(null);
     const cancelCheck = useCallback(() => {
+        walletIntent.current?.abort();
         purchaseCheck.current?.popup?.close();
         purchaseCheck.current = null;
     }, []);
     const [readLimited, setReadLimited] = useState(false);
     const limitNotice = turkish ? 'Çok fazla sorgu yapıldı. Bilet kontrolü bir dakika içinde devam edecek.'
         : 'Too many requests. Your ticket check will resume in one minute.';
+    const offer = ticketOffer(publication.data, languages, config.paymentServiceUrl);
+    const { cardPrice } = offer;
+    const wallet = signedIn ? session.wallet : undefined;
+    const walletAllowed = !!config.direct?.walletEnabled && !!languages && cryptoRailEnabled(languages);
+    const payout = useQuery({
+        queryKey: ['v2CreatorWallet', config.marketContractId, publicationId, publication.data?.creator_id],
+        enabled: walletAllowed && !!publication.data?.creator_id && valid,
+        queryFn: () => hasCreatorWallet(config, view, publicationId!, publication.data?.creator_id),
+        retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
+    });
+    const cryptoRail = config.direct ? walletAllowed && payout.data === true && !payout.isError : offer.cryptoRail;
+    const byCard = !cryptoRail || (Boolean(cardPrice) && preferCard);
+    const priceLabel = config.direct && !cryptoRail ? (offer.price && cardPrice) : offer.price;
+    // Scan the entire signed-in library for existing purchases, reserving only the selected rail's index.
+    const keys = signedIn ? session.gateKeys : [];
+    const purchaseKeys = config.direct && !byCard && wallet
+        ? [{ gateAccountId: 'wallet:' + wallet.accountId + ':' + wallet.publicKey, ckdKey: wallet.ckdKey },
+            ...keys.filter(key => !key.gateAccountId.startsWith('wallet:'))] : keys;
     const ownership = useQuery({
         queryKey: ['v2CheckoutTickets', config.marketContractId, publicationId, signedIn ? session.accountId : null,
-            signedIn ? session.gateKeys.map(key => key.gateAccountId) : []],
+            purchaseKeys.map(key => key.gateAccountId)],
         queryFn: ({ signal }) => checkoutTickets(ticketScanView(view, signal, limited => {
             if (limited) cancelCheck();
             setReadLimited(limited);
-        }), config.marketContractId, signedIn ? session.gateKeys : [], publicationId!),
+        }), config.marketContractId, purchaseKeys, publicationId!),
         enabled: checkTickets, gcTime: 0, staleTime: 0, retry: false,
         // A background scan would unmount an in-progress balance top-up. Recheck on purchase instead.
         refetchOnWindowFocus: false, refetchOnReconnect: false,
     });
-    const { cryptoRail, cardPrice, price: priceLabel } = ticketOffer(publication.data, languages, config.paymentServiceUrl);
-    const byCard = !cryptoRail || (Boolean(cardPrice) && preferCard);
+    const payer = config.direct ? wallet?.accountId : signedIn ? session.accountId : undefined;
     const balance = useQuery({
-        queryKey: ['v2UsdcBalance', signedIn ? session.accountId : null],
-        queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: (session as { accountId: string }).accountId }),
-        enabled: signedIn && !byCard,
+        queryKey: ['v2UsdcBalance', payer],
+        queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: payer }),
+        enabled: signedIn && !!payer && !byCard,
     });
     // A failed refresh can leave a stale amount in the query cache.
     const balanceValue = balance.isError ? undefined : balance.data;
@@ -178,7 +199,7 @@ function Checkout({ publicationId, track }: {
     const refreshBalance = useCallback(() => { void refetchBalance(); }, [refetchBalance]);
 
     const consentVersion = turkish ? INSTANT_ACCESS_CONSENT_VERSION_TR : INSTANT_ACCESS_CONSENT_VERSION;
-    const scope = JSON.stringify([publicationId, publication.data?.generation, publication.data?.price_usdc, byCard, consentVersion]);
+    const scope = JSON.stringify([publicationId, publication.data?.generation, publication.data?.price_usdc, byCard, consentVersion, payer, wallet?.publicKey]);
     const consented = accepted === scope;
     useEffect(() => cancelCheck, [cancelCheck, session, scope]);
     // A manual retry scans at least 20 keys. Leave room for the proxy's next read window.
@@ -205,7 +226,7 @@ function Checkout({ publicationId, track }: {
         actions={<Button asChild><Link href="/tickets">{turkish ? 'Biletlerim' : 'My tickets'}</Link></Button>}
     />;
     if (!valid) return missing;
-    if (languages === null || publication.isLoading) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
+    if (languages === null || publication.isLoading || (!cardPrice && payout.isLoading)) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
     if (publication.isError) {
         return <ScreenState title={turkish ? 'Gösterim yüklenemedi' : 'We couldn’t load this screening'} actions={
             <Button className="min-h-11" disabled={publication.isFetching} onClick={() => void publication.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</Button>
@@ -281,6 +302,7 @@ function Checkout({ publicationId, track }: {
         </div>
         <p className="text-sm text-zinc-300">{byCard
             ? (turkish ? 'Ödemeyi onaylamadan önce vergiler dahil toplam tutarı kart formunda kontrol et.' : 'Check the total, including any tax, on the card form before you confirm payment.')
+            : config.direct ? (turkish ? 'KDV dahil · NEAR cüzdanından ödenir.' : 'VAT included · Paid from your NEAR wallet.')
             : (turkish ? 'KDV dahil · youtick bakiyenden ödenir.' : 'VAT included · Paid from your youtick balance.')}</p>
     </div>;
     const cancellation = turkish
@@ -303,8 +325,7 @@ function Checkout({ publicationId, track }: {
     const enough = remainder !== null && remainder >= 0n;
 
     /** Keep ticket indices reserved until we know no order was created. */
-    const viewer = reviewedViewer(config.auth.network, config.marketContractId);
-    const viewerBlocked = viewer && (!DEVICE_LINK_ENABLED || !session.deviceSession);
+    const recoveryUnavailable = config.privateLoginFingerprint && (!DEVICE_LINK_ENABLED || !session.deviceSession);
     async function checkOwnership(popup?: Window) {
         if (!signedIn) throw new Error('checkout_failed');
         // Recheck before either payment rail in case a ticket appeared since opening the page.
@@ -320,6 +341,7 @@ function Checkout({ publicationId, track }: {
 
     async function reserveIndex(popup?: Window): Promise<number> {
         const scan = await checkOwnership(popup);
+        if (config.direct && !byCard) return scan.nextIndex;
         let index = scan.nextIndex;
         while (reserved.current.has(index)) index += 1;
         // A card order may skip a few keys an unpaid order holds; keep them out of later purchases.
@@ -332,8 +354,8 @@ function Checkout({ publicationId, track }: {
     async function buy() {
         if (!signedIn || !device || !item || !consented || byCard || busy || !enough) return;
         // Opened in the click handler so the browser does not block the approval window.
-        const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
-        if (!popup) {
+        const popup = config.direct ? null : window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
+        if (!config.direct && !popup) {
             track('purchase_failed', 'popup_blocked');
             setState('error');
             setError('popup_blocked');
@@ -343,20 +365,30 @@ function Checkout({ publicationId, track }: {
         setError('');
         track('approval_started');
         try {
-            const index = await reserveIndex(popup);
-            await buyTicket({
+            if (config.direct && (!wallet || !item.creator_id || !session.deviceSession)) throw new CheckoutError('wallet_changed');
+            const index = await reserveIndex(popup ?? undefined);
+            const input = {
                 config, paymentServiceUrl: config.paymentServiceUrl!, usdcContractId: NEAR_CONFIG.usdcContractId,
-                session: { accountId: session.accountId, publicKey: session.publicKey, ckdKey: session.ckdKey },
-                publicationId: item.publication_id, expectedPriceUsdc: item.price_usdc, ticketIndex: index, device, popup, redirectUri: window.location.origin,
+                publicationId: item.publication_id, expectedPriceUsdc: item.price_usdc, ticketIndex: index, device,
                 deps: { view, accessKey: readAccessKey },
-            });
+            };
+            if (config.direct) {
+                const controller = new AbortController();
+                walletIntent.current = controller;
+                await buyWalletTicket({ ...input, wallet: wallet!, creatorId: item.creator_id!, signal: controller.signal });
+            } else {
+                await buyTicket({ ...input, popup: popup!, redirectUri: window.location.origin,
+                    session: { accountId: session.accountId, publicKey: session.publicKey, ckdKey: session.ckdKey } });
+            }
             track('ticket_confirmed');
             setPaidBy('crypto');
             setState('done');
             void balance.refetch();
         } catch (failure) {
-            if (!popup.closed) popup.close();
+            if (popup && !popup.closed) popup.close();
             failed(failure instanceof CheckoutError || failure instanceof Error ? failure.message : '', 'crypto');
+        } finally {
+            walletIntent.current = null;
         }
     }
 
@@ -379,7 +411,7 @@ function Checkout({ publicationId, track }: {
         </ScreeningPage>;
     }
 
-    const usdcButton = <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented} onClick={() => void buy()}>
+    const usdcButton = <Button className="min-h-12 w-full gap-2 whitespace-normal rounded-full" disabled={state === 'buying' || !enough || !device || !consented || (!!config.direct && (!wallet || !session.deviceSession))} onClick={() => void buy()}>
         {state === 'buying' && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
         {state === 'buying' ? (turkish ? 'Ödeme doğrulanıyor…' : 'Confirming payment…')
             : turkish ? `Satın al · ${displayPrice(priceLabel!, true)}` : `Buy for ${priceLabel}`}
@@ -400,24 +432,27 @@ function Checkout({ publicationId, track }: {
             </div>
         </fieldset>}
         {price}
-        {!byCard && (balance.isError ? <p role="alert" className="text-sm text-amber-200">{turkish ? 'Bakiye alınamadı.' : 'Balance unavailable.'}{' '}
+        {!byCard && config.direct && <DirectWalletButton tr={turkish} disabled={busy} />}
+        {!byCard && payer && (balance.isError ? <p role="alert" className="text-sm text-amber-200">{turkish ? 'Bakiye alınamadı.' : 'Balance unavailable.'}{' '}
             <button className="min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>{turkish ? 'Tekrar dene' : 'Try again'}</button>
         </p> : <p className="text-sm text-zinc-300">{turkish ? 'Bakiyen' : 'Your balance'} · {balanceValue === undefined ? '…' : `${displayPrice(formatUsdc(balanceValue), turkish)} USDC`}
             {enough && <span className="block text-zinc-400">{turkish ? 'Ödeme sonrası' : 'After payment'} · {displayPrice(formatUsdc(String(remainder)), turkish)} USDC</span>}</p>)}
-        {!byCard && !enough && balanceValue !== undefined && (fundingAvailable()
+        {!byCard && !enough && balanceValue !== undefined && (!config.direct && fundingAvailable()
             ? <AccountSetup purpose="usdc" tr={turkish}>
                 <FundBalance accountId={session.accountId} publicationId={item.publication_id} balanceCoversPrice={enough} refreshBalance={refreshBalance} onStep={track} />
             </AccountSetup>
             : <div className="text-sm text-amber-200">
                 {turkish ? 'Bakiyen bu bilet için yetersiz.' : 'Your balance is too low for this ticket.'}
-                {config.auth.network === 'testnet' && <AccountSetup purpose="usdc" tr={turkish}>
+                {config.direct ? <button type="button" className="block min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>
+                    {turkish ? 'Bakiyeyi yenile' : 'Refresh balance'}
+                </button> : config.auth.network === 'testnet' && <AccountSetup purpose="usdc" tr={turkish}>
                     {' '}{turkish ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.
                     <button type="button" className="block min-h-11 underline" disabled={balance.isFetching} onClick={refreshBalance}>
                         {turkish ? 'Bakiyeyi yenile' : 'Refresh balance'}
                     </button>
                 </AccountSetup>}
             </div>)}
-        {!cardBusy && <>
+        {!cardBusy && (byCard || !config.direct || wallet) && <>
             <p className="text-sm leading-relaxed text-zinc-300">
                 {cancellation}{' '}
                 {byCard ? (turkish ? 'Kart iadesi istemek için Biletlerim’deki bilet kodunla destek ekibine yaz.' : 'To request a card refund, email support with the ticket code in My tickets.')
@@ -428,21 +463,21 @@ function Checkout({ publicationId, track }: {
         </>}
         {busy && readLimited && <p role="status">{limitNotice}</p>}
         {byCard && CARD_RAIL && cardPrice ? <CardCheckout config={config} tr={turkish} paymentServiceUrl={config.paymentServiceUrl!}
-            rail={CARD_RAIL} {...(viewer ? { viewer: viewer.checkout, checkOwnership: () => checkOwnership() }
-                : { ckdKey: session.ckdKey, reserveIndex })} device={device} publicationId={item.publication_id}
-            priceLabel={cardPrice} consentVersion={consented && !waitingToRetry && !viewerBlocked ? consentVersion : null}
+            rail={CARD_RAIL} ckdKey={session.ckdKey} reserveIndex={reserveIndex} device={device} publicationId={item.publication_id}
+            priceLabel={cardPrice} consentVersion={consented && !waitingToRetry && !recoveryUnavailable ? consentVersion : null}
             deps={{ view, releaseUnusedIndex: index => reserved.current.delete(index) }}
             onBusyChange={setCardBusy}
             onStep={(step) => { setState('idle'); track(step, undefined, 'card'); }}
-            onDone={id => {
-                if (viewer) rememberViewerCard(session, id);
+            onDone={() => {
                 track('ticket_confirmed', undefined, 'card');
                 setPaidBy('card');
                 setState('done');
             }}
             onFailure={code => failed(code, 'card')} />
-            : enough ? <AccountSetup purpose="usdc" tr={turkish}>{usdcButton}</AccountSetup> : usdcButton}
-        {byCard && viewerBlocked && <p role="alert">{turkish ? 'Kartla devam etmek için yeniden giriş yap.' : 'Sign in again to continue with card payment.'}</p>}
+            : enough && !config.direct ? <AccountSetup purpose="usdc" tr={turkish}>{usdcButton}</AccountSetup> : usdcButton}
+        {byCard && recoveryUnavailable && <p role="alert">{DEVICE_LINK_ENABLED
+            ? (turkish ? 'Kartla devam etmek için yeniden giriş yap.' : 'Sign in again to continue with card payment.')
+            : (turkish ? 'Kartla ödeme şu anda kullanılamıyor.' : 'Card payment is currently unavailable.')}</p>}
         {byCard && waitingToRetry && <p className="text-sm text-red-300" role="alert">{message.card_check_unavailable}</p>}
         {state === 'error' && <p className="text-sm text-red-300" role="alert">{Object.hasOwn(message, error) ? message[error]
             : (turkish ? 'Ödeme başlatılamadı. Biletlerim’i kontrol et.' : 'Could not start checkout. Check My tickets.')}</p>}
