@@ -67,6 +67,10 @@ test('only Market V2 and ckd-gate are built and attested for deployment', async 
     assert.match(ci, /for contract in market-v2 ckd-gate;/);
     assert.match(ci, /Attest exact V2 runtime provenance/);
     assert.match(ci, /v2-runtime-candidate-/);
+    // Routing changes to the relevant jobs does not itself build a gate artifact.
+    const viewerSteps = workflowSteps(ci).filter(step => /viewer-gate/.test(step.text.replace('contracts/viewer-gate/*)', '')));
+    assert.equal(viewerSteps.length, 4);
+    for (const step of viewerSteps) assert.match(step.text, /if: vars\.VIEWER_GATE_EXPERIMENT == 'true'/);
     assert.match(ci.slice(ci.indexOf('  ci-gate:')), /- v2-runtime-artifact/);
     assert.doesNotMatch(ci, /contracts\/(nft-ticket|access-control)|market-runtime-artifact/);
     for (const name of ['deploy-public-testnet', 'bootstrap-public-testnet', 'public-testnet-market-code-update', 'preview-market-code-update',
@@ -99,6 +103,8 @@ printf '%s %s %s %s %s' "$web" "$bridge" "$contracts" "$protocol" "$docs"`;
         ['scripts/agent-guidance.test.mjs', 'false false false false false'],
         ['scripts/check-v2-testnet-queues.mjs', 'false false false false false'],
         ['scripts/check-v2-testnet-queues.test.mjs', 'false false false false false'],
+        ['scripts/check-direct-testnet.mjs', 'false false false false false'],
+        ['scripts/check-direct-testnet.test.mjs', 'false false false false false'],
         ['scripts/ci-security.test.mjs', 'false false false false false'],
         ['scripts/check-v2-testnet-queues-extra.mjs', 'true true true true true'],
         ['.github/workflows/check-v2-testnet-queues.yml', 'true true true true true'],
@@ -163,7 +169,7 @@ test('CI Gate requires parallel tooling tests and waits for the reusable CodeQL 
     assert.match(ciGate, /\n      - tooling\n/);
     assert.doesNotMatch(tooling, /\n    needs:/);
     assert.match(tooling, /if: github\.event_name != 'pull_request' \|\| !github\.event\.pull_request\.draft/);
-    for (const name of ['agent-guidance', 'check-v2-testnet-queues', 'ci-security', 'apply-market-read-model-d1',
+    for (const name of ['agent-guidance', 'check-v2-testnet-queues', 'check-direct-testnet', 'ci-security', 'apply-market-read-model-d1',
         'fastnear-dev', 'fetch-neardata-market-block', 'rebuild-market-read-model', 'market-read-api']) {
         assert.ok(tooling.includes(`scripts/${name}.test.mjs`), name);
     }
@@ -422,8 +428,9 @@ test('testnet card checkout defaults to Sandbox only for acceptance and respects
     assert.match(workflow, /if: inputs\.private_login\n +env:[\s\S]*?git\/ref\/heads\/main/);
     assert.match(workflow, /private_login:\n +description: .+\n +type: boolean\n +default: false/);
     assert.match(workflow, /\.private_login == \$private/);
-    assert.match(workflow, /HAS_TICKET_KEY: .+secrets\.V2_PRIVATE_TICKET_KEY_V1 != ''/);
-    assert.equal(workflowSteps(workflow).filter(step => step.text.includes('&& secrets.V2_PRIVATE_TICKET_KEY_V1')).length, 1);
+    assert.doesNotMatch(workflow, /PRIVATE_TICKET_KEY_V1/);
+    assert.match(workflow, /TICKET_PIN: .+vars\.V2_PRIVATE_TICKET_FINGERPRINT/);
+    assert.match(workflow, /PRIVATE_TICKET_FINGERPRINT: .+inputs\.private_login && vars\.V2_PRIVATE_TICKET_FINGERPRINT/);
     assert.equal(resolve('acceptance'), 'sandbox');
     assert.equal(resolve('acceptance', 'sandbox'), 'sandbox');
     assert.equal(resolve('acceptance', 'off'), 'off');

@@ -1,11 +1,12 @@
 import { CloudflareStreamProvider } from './cloudflare-stream-provider';
 import { commitUploadJobArchive, type UploadJobArchive } from './upload-job-archive';
 import type { Env } from './env';
-import type { JobRecord } from './types';
+import type { JobRecord, StudioIntent } from './types';
 import {
     CONTROL_MAX_FUTURE_MS,
     LIFECYCLE_DELETE_BATCH,
     JOB_KEY,
+    STUDIO_INTENT_KEY,
     RECONCILE_BACKOFF_MS,
 } from './constants';
 import { formatLog, canonicalJson, sha256Hex, safeErrorCode, json } from './helpers';
@@ -20,6 +21,7 @@ import { streamProvider, mediaProvider, jobProviderKind } from './provider-regis
 import { ensureReconcileScheduled, scheduleReconcile, scheduleAlarmNoLaterThan } from './alarm-schedule';
 import { signalStreamAdmission, closeAdmissionAfterAmbiguousDelete, updateAdmission } from './admission';
 import { forwardFinalize } from './operator-outbox';
+import { finalPublicationMatches } from './near-rpc';
 import { persistUploadVerificationResult } from './reconcile';
 import { logJobStateTransition, transitionJob } from './job-state';
 
@@ -252,8 +254,23 @@ export async function advanceFinalization(
     if (!operatorJobAllowed(env, job.jobId, job.creator) || job.generation !== 1) {
         return json({ accepted: true, ignored: true }, 202);
     }
-    const response = await forwardFinalize(env, job.publication!);
+    const direct = env.DIRECT_LOGIN_ENABLED === 'true' && env.NEAR_NETWORK === 'testnet';
+    const intent = direct ? await state.storage.get<StudioIntent>(STUDIO_INTENT_KEY) : undefined;
+    let response: Response;
+    if (direct && !intent) {
+        // A pre-upgrade transaction may already have landed. Only confirm its exact final effect.
+        const confirmed = await finalPublicationMatches(env, job.publication!).catch(() => null);
+        if (confirmed === false) return json({ accepted: true, awaiting_intent: true }, 202);
+        response = confirmed ? json({ accepted: true, finalized: true }) : json({ error: 'near_finalize_pending' }, 503);
+    } else {
+        response = await forwardFinalize(env, intent
+            ? { ...job.publication!, studio_upload_key_hash: intent.digest }
+            : job.publication!);
+    }
     if (!response.ok) {
+        if (direct && response.status === 409 && (await response.clone().json<{ error?: string }>()).error === 'on_chain_job_mismatch') {
+            return json({ accepted: true, awaiting_intent: true }, 202);
+        }
         const attempts = Math.min(
             (job.finalizeRetry?.attempts || 0) + 1,
             RECONCILE_BACKOFF_MS.length,

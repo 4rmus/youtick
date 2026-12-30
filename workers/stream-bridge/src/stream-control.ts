@@ -20,11 +20,12 @@ import {
 } from './provider-webhook';
 import { expirePaymentRateLimit, paymentRateLimit } from './payments';
 import type { Env } from './env';
-import type { JobRecord, ReconcileRecord, OutboxRecord, AdmissionRecord, AdmissionLease } from './types';
+import type { JobRecord, StudioIntent, ReconcileRecord, OutboxRecord, AdmissionRecord, AdmissionLease } from './types';
 import {
     MAX_CONTROL_BODY_BYTES,
     STREAM_DEFAULT_STUCK_TIMEOUT_MS,
     JOB_KEY,
+    STUDIO_INTENT_KEY,
     RECONCILE_KEY,
     RECONCILE_HEALTHY_INTERVAL_MS,
     ADMISSION_KEY,
@@ -220,6 +221,19 @@ export class StreamControl {
             if (request.method === 'POST' && url.pathname === '/v1/upload-cancellations') {
                 return await this.enqueueOperator(() => this.cancelUpload(request));
             }
+            if (request.method === 'POST' && url.pathname === '/internal/report-nonce' && this.env.DIRECT_LOGIN_ENABLED === 'true') {
+                const { salt, expiresAtMs } = await request.json<{ salt: string; expiresAtMs: number }>();
+                if (!/^[a-f0-9]{32}$/.test(salt) || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now()
+                    || expiresAtMs > Date.now() + 360_000) return json({ error: 'invalid_request' }, 400);
+                const accepted = await this.state.storage.transaction(async tx => {
+                    if (await tx.get('nonce:' + salt)) return false;
+                    await tx.put('nonce:' + salt, { expiresAtMs });
+                    return true;
+                });
+                if (!accepted) return json({ error: 'report_replayed' }, 401);
+                await scheduleAlarmNoLaterThan(this.state, expiresAtMs);
+                return json({ accepted: true });
+            }
             if (request.method === 'POST' && url.pathname === '/internal/outbox') {
                 return await this.enqueueOutbox(request);
             }
@@ -317,27 +331,31 @@ export class StreamControl {
         // Only a signature by the job's registered upload key may consume the creator's bucket.
         await enforceAccountRateLimit(this.env, '/v1/upload-intents', input.envelope.account_id);
         const candidate = jobRecord(input);
+        // Pin the key and its exact authorization from this verified intent only. Webhooks,
+        // heartbeats and provider status must never adopt a replacement key automatically.
+        const studio = this.env.DIRECT_LOGIN_ENABLED === 'true' && this.env.NEAR_NETWORK === 'testnet'
+            ? { digest: await sha256Hex(input.envelope.session_public_key + '\n' + chainJob.upload_key_expires_at_ms),
+                expiresAtMs: Number(chainJob.upload_key_expires_at_ms) } : undefined;
         const result = await this.state.storage.transaction(async (transaction) => {
             const nonceKey = `nonce:${input.envelope.device_nonce}`;
             if (await transaction.get(nonceKey)) throw new Error('device_nonce_replayed');
             const existing = await transaction.get<JobRecord>(JOB_KEY);
-            await assertDurableObjectRecordCapacity(
-                transaction,
-                existing
-                    ? [nonceKey, RECONCILE_KEY]
-                    : [nonceKey, JOB_KEY, RECONCILE_KEY],
-                'upload_job',
-            );
-            if (existing) {
-                if (!sameJob(existing, candidate)) throw new Error('reservation_conflict');
-                await transaction.put(nonceKey, { expiresAtMs: Number(input.envelope.expires_at_ms) });
-                return { record: existing, created: false };
-            }
-            if (input.body.recovery) throw new Error('provider_recovery_not_ready');
-            if (this.env.MEDIA_NEW_UPLOADS_ENABLED !== 'true') {
-                throw new Error('admission_closed');
+            const keys = [nonceKey, JOB_KEY, RECONCILE_KEY];
+            if (studio) keys.push(STUDIO_INTENT_KEY);
+            await assertDurableObjectRecordCapacity(transaction, keys, 'upload_job');
+            if (existing && !sameJob(existing, candidate)) throw new Error('reservation_conflict');
+            if (!existing && input.body.recovery) throw new Error('provider_recovery_not_ready');
+            if (!existing && this.env.MEDIA_NEW_UPLOADS_ENABLED !== 'true') throw new Error('admission_closed');
+            if (studio) {
+                const previous = await transaction.get<StudioIntent>(STUDIO_INTENT_KEY);
+                if (previous && (previous.expiresAtMs > studio.expiresAtMs
+                    || (previous.expiresAtMs === studio.expiresAtMs && previous.digest !== studio.digest))) {
+                    throw new Error('on_chain_job_mismatch');
+                }
+                await transaction.put(STUDIO_INTENT_KEY, studio);
             }
             await transaction.put(nonceKey, { expiresAtMs: Number(input.envelope.expires_at_ms) });
+            if (existing) return { record: existing, created: false };
             await transaction.put(JOB_KEY, candidate);
             return { record: candidate, created: true };
         });
@@ -345,6 +363,9 @@ export class StreamControl {
         if (result.created) logJobStateTransition(null, candidate.state);
 
         let record = result.record;
+        if (studio && record.publication && ['READY_VERIFIED', 'FINALIZE_QUEUED', 'FINALIZE_RETRY'].includes(record.state)) {
+            await scheduleReconcile(this.state, Date.now());
+        }
         if (input.body.recovery === 'reconcile') {
             await this.pollStreamUpload(record);
             record = await this.state.storage.get<JobRecord>(JOB_KEY) || record;

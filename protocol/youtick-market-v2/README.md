@@ -27,15 +27,17 @@ own tests.
 - Canonical messages: fields joined by `\n`, with no trailing newline.
   - Every field is a non-empty string without `\r` or `\n`.
   - Each action has a fixed field count.
-  - A message with an empty field or a line break is rejected.
+  - Reject line breaks in fields. Initial card activation and stale Studio reauthorization use an empty previous-key field.
 
 ## Ticket keys
 
 A ticket is bound to a per-purchase key, not to an account. Keys are never stored; every
 device re-derives them.
 
-1. `ckd_key`: the 32-byte key the client obtains from NEAR MPC Confidential Key Derivation
-   through `ckd-gate`. This step is outside this protocol (V2 roadmap gates E4–E5).
+1. `ckd_key` is the historical name of the 32-byte input. A direct session uses
+   the managed HMAC result for cards, or a local wallet signature-derived input
+   for USDC. These are separate key spaces. Legacy clients still use their
+   original CKD gate or managed broker profile. Never try another source on failure.
 2. `root = HKDF-SHA256(ikm = ckd_key, salt = "youtick.market-v2.root.v1", info = "youtick.market-v2.ticket-root", 32)`.
 3. `seed_n = HKDF-SHA256(ikm = root, salt = empty, info = "youtick.market-v2.ticket.v1" ‖ u32_be(n), 32)`.
    This is the Ed25519 private-key seed. `n` starts at 0 and increases by one per purchase.
@@ -52,6 +54,84 @@ device re-derives them.
      RPC provider, so keep it out of transactions, logs and persistent caches.
    - This depends on the contract never deleting a ticket (see the contract rules).
    - A purchase that collides on `n` is refunded by the contract and retried with `n + 1`.
+
+## Direct Studio approvals
+
+Testnet only. Canonical Ed25519 public keys and standard base64 signatures.
+Use UTF-8, one field per line with no trailing newline. Every message begins
+with `youtick.studio.v1`, network, Market account, action and creator ID.
+The creator ID is lowercase hex SHA-256 of the UTF-8 concatenation of
+`youtick.studio.v1|` and the **original** canonical creator public key. Use a distinct
+non-extractable Studio key. The remaining fields in order are:
+
+| Action | Remaining lines |
+| --- | --- |
+| `register` | SHA-256 hex of the current device session text |
+| `enroll_studio_recovery` | Current creator public key, recovery public key, expiry in ms within five minutes. Both keys sign the same bytes |
+| `enroll_google_studio` | Same field order and two signatures, with this distinct action line to select managed recovery and restrict future payout binding |
+| `recover_studio` | Current epoch as decimal, current creator public key, replacement public key, expiry in ms within five minutes. The enrolled recovery key and replacement key sign |
+| `screening` | Existing screening nonce covering origin, revision, content, trailer and cover |
+| `report` | Existing report nonce covering Bridge, Market, creator, timestamp and salt |
+| `card_payout` | Current Studio public key, payment service origin, Web origin, issue time in ms, 32-hex nonce, then `list` or `request`. For a request append currency, integer minor units, request ID and the verified beneficiary version, each on a separate line |
+| `activate_card_upload` | Job ID, payment reference HMAC (literal `USDC` for a direct wallet job), previous upload public key (empty for initial card approval or stale job epoch), new upload public key, strictly increasing expiry in ms within 24 hours |
+| `bind_creator_wallet` | Wallet account, expiry in ms within five minutes. The wallet directly calls Market with exactly one yoctoNEAR |
+| `create_studio_job` | Paying wallet, job ID, SHA-256 hex of title bytes, price in micro-USDC, expected bytes, profile ID, profile hash, upload public key, key expiry in ms, exact upload fee in micro-USDC |
+
+The payment Worker consumes `card_payout` off chain. It requires the active
+Studio key from final Market state, a single-use nonce and a signature less
+than two minutes old. This action can neither change a bank account nor
+approve a transfer. Reviewer checks have a separate challenge and two factors.
+
+`create_studio_job` is a Circle USDC transfer message with the existing paid
+job fields, its own action, `creator_public_key` and `creator_signature`.
+The sender must match the immutable bound wallet. No sponsor fields. The
+direct flag and the job marker remain separate. Wallet bindings and the
+one-way admin switch emit `creator_wallet_bound` and `direct_studio_enabled`
+on the 1.0.0 envelope. Keep ticket attribution to the Studio creator even
+when the credited settlement account is the bound wallet.
+
+### Studio recovery and publication authority
+
+Always resolve the current signer using final `resolve_studio_creator`.
+A null result excludes a retired or recovery-only signer. Never derive
+the creator ID from a replacement key. An unavailable view cannot authorize
+an operation. Before enrollment `get_studio_authority` returns null.
+After enrollment it returns `{creator_public_key,recovery_public_key,epoch}`.
+Only epoch changes from 0 through 32 are supported on testnet. Enrollment
+and rotation emit `studio_recovery_enrolled` and `studio_key_rotated`
+on the 1.0.0 envelope, with the stable account ID and numeric epoch.
+
+Read `is_google_studio_recovery({creator_id})` for the immutable policy on
+an enrolled creator. Existing passkey authorities have no marker and return
+false. A managed creator can approve a first wallet binding only at epoch 0.
+Neither enrollment changes a bound wallet. Preserve both the marker and the
+epoch checks across upgrades. The contract verifies the two signatures and
+the policy selected by the signed action. It does not authenticate Google.
+
+The private Worker's Google recovery seed is HMAC-SHA256 under an
+independent 32-byte key over the UTF-8 JSON serialization of
+`["youtick.google.studio.v1","testnet",market,accountId,creatorId]`.
+The account ID is the opaque identity registry value. Keep this input,
+Google credentials and the seed off chain. For a move use the existing
+`recover_studio` message and the enrolled recovery public key.
+
+The PRF input is the SHA-256 of the UTF-8 JSON serialization of
+`["youtick.studio.prf.v1",origin,network,market,userId,creatorId]`.
+The 32-byte Ed25519 recovery seed uses HKDF-SHA256 with PRF output as
+input, the PRF input digest as salt and UTF-8
+`youtick.studio.recovery.ed25519.v1` as info. These inputs and the
+result are local. The credential identifier and PRF output are never
+included in Studio transactions.
+
+A direct job activation records its creator epoch. When it changes, an
+unpublished job view clears the prior upload public key and retains the
+expiry as a lower bound for the next approval. The Bridge pins
+`studio_upload_key_hash = SHA256hex(UTF8(upload_public_key + "\n" + upload_key_expires_at_ms))`
+only from an authenticated upload intent. The optional field in
+`PublicationSubmission` is mandatory for initial direct publication.
+Market rechecks it and the current job epoch at execution. The signed
+asset metadata and source fingerprint must still match. Published
+replays and non-direct submissions retain their existing semantics.
 
 ## Ticket-key signatures
 

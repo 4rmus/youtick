@@ -26,6 +26,7 @@ function Contact() {
 }
 
 export default function PrivacyPage() {
+    const direct = process.env.NEXT_PUBLIC_V2_DIRECT_LOGIN === 'true';
     return (
         <PageShell className="max-w-3xl space-y-8 text-zinc-300">
             <header className="space-y-4">
@@ -46,15 +47,22 @@ export default function PrivacyPage() {
             </Section>
 
             <Section id="sign-in" title="3. Signing in">
-                <p>You sign in with your Google account or a passkey through the NEAR Auth sign-in service. We receive a sign-in token that contains an identifier for your account at the sign-in provider (for a Google sign-in, your Google account identifier), a session identifier and the time. The token does not contain your name or email address.</p>
-                {process.env.NEXT_PUBLIC_V2_PRIVATE_LOGIN === 'true' ? <>
-                    <p><strong className="text-white">Your sign-in token is not published on NEAR.</strong> Our service verifies it and can regenerate the keys used to access your tickets. We keep a one-time request marker to prevent reuse. Your browser holds your ticket keys in memory until you sign out or reload.</p>
-                    <p>When you enter Studio or claim credit, we also send your provider identifier to a NEAR network service to look up your publishing account. This lookup does not create a public blockchain entry. Approving an upload is a separate action.</p>
+                {direct ? <>
+                    <p>Sign in with Google or a passkey. Google may send us profile details in a signed response. We verify the response and keep a hash of your Google identifier linked to a random YouTick account ID. We do not match accounts by email.</p>
+                    <p>For a passkey we keep its public key, a hash of the credential ID and a verification counter. Your device handles your PIN or biometrics. After signing in with Google, you can add a passkey to the same YouTick account in My tickets.</p>
+                    <p>Our service can regenerate your card ticket keys. We use one-time sign-in requests and record session information to recognize a removed device. Sign-in credentials stay off the blockchain.</p>
+                    {process.env.NEXT_PUBLIC_V2_CRYPTO_RAIL === 'on' && <p>For an optional USDC purchase, your wallet signs a message that unlocks your tickets locally. You need the same wallet key to recover them. Wallet transactions, including the paying address, are public on NEAR.</p>}
                 </> : <>
-                    <p>We derive a NEAR account identifier when you sign in.</p>
-                    <p><strong className="text-white">Each sign-in is recorded on the NEAR blockchain.</strong> To create the keys that protect your tickets, every sign-in sends your sign-in token to a public NEAR contract. Anyone can read that record. It shows the sign-in provider&apos;s identifier for your account, the session identifier and the time, and it links them to your youtick account on NEAR. Records on a public blockchain cannot be changed or deleted.</p>
+                    <p>You sign in with your Google account or a passkey through the NEAR Auth sign-in service. We receive a sign-in token that contains an identifier for your account at the sign-in provider (for a Google sign-in, your Google account identifier), a session identifier and the time. The token does not contain your name or email address.</p>
+                    {process.env.NEXT_PUBLIC_V2_PRIVATE_LOGIN === 'true' ? <>
+                        <p><strong className="text-white">Your sign-in token is not published on NEAR.</strong> Our service verifies it and can regenerate the keys used to access your tickets. We keep a one-time request marker to prevent reuse. Your browser holds your ticket keys in memory until you sign out or reload.</p>
+                        <p>When you enter Studio or claim credit, we also send your provider identifier to a NEAR network service to look up your publishing account. This lookup does not create a public blockchain entry. Approving an upload is a separate action.</p>
+                    </> : <>
+                        <p>We derive a NEAR account identifier when you sign in.</p>
+                        <p><strong className="text-white">Each sign-in is recorded on the NEAR blockchain.</strong> To create the keys that protect your tickets, every sign-in sends your sign-in token to a public NEAR contract. Anyone can read that record. It shows the sign-in provider&apos;s identifier for your account, the session identifier and the time, and it links them to your youtick account on NEAR. Records on a public blockchain cannot be changed or deleted.</p>
+                    </>}
+                    <p>Signing in to buy or watch a ticket paid for by card does not require us to fund your account. For other features, such as uploading a work or receiving credit, we may fund the account, register it to receive payments and store a link between it and a hash of your sign-in identity. If you need to confirm your account for setup, we send that separate token to our service without posting it to the blockchain.</p>
                 </>}
-                <p>Signing in to buy or watch a ticket paid for by card does not require us to fund your account. For other features, such as uploading a work or receiving credit, we may fund the account, register it to receive payments and store a link between it and a hash of your sign-in identity. If you need to confirm your account for setup, we send that separate token to our service without posting it to the blockchain.</p>
                 <p>Reloading the page signs you out of youtick. The sign-in service and Google may keep their own sign-in session in your browser until you sign out there.</p>
             </Section>
 
@@ -71,10 +79,17 @@ export default function PrivacyPage() {
             </Section>
 
             <Section id="creators" title="6. Releasing your work">
-                <p>When you upload, your browser keeps the upload details (file name, size, a fingerprint of the file, title and price) until the upload finishes or you close the tab. To resume a paid upload after closing the tab, the browser keeps the job identifier and file fingerprint for your account on this site until you finish or discard the upload, or clear site data. Each upload approval records an approval token with the same sign-in identifier as in section 3 on the NEAR blockchain. The video goes directly from your browser to Cloudflare Stream for processing, storage and delivery. Our servers do not receive the video itself. Our upload service keeps a record of each upload job, and the publication (your NEAR account, the title, the price and the times) is recorded on the NEAR blockchain, where it is public. A first-frame cover image of a published video can be shown publicly. Keep the permissions needed to publish people&apos;s images, voices and other content.</p>
+                <p>When you upload, your browser keeps the upload details (file name, size, a fingerprint of the file, title and price) until the upload finishes or you close the tab. To resume a paid upload after closing the tab, the browser keeps the job identifier and file fingerprint for your account on this site until you finish or discard the upload, or clear site data. {direct
+                    ? 'Your Studio signing key stays in this browser. Clearing site data can prevent access to Studio. The creator identifier, public key and upload approval are recorded on NEAR. A payout wallet you choose is also public.'
+                    : 'Each upload approval records an approval token with the same sign-in identifier as in section 3 on the NEAR blockchain.'} The video goes directly from your browser to Cloudflare Stream for processing, storage and delivery. Our servers do not receive the video itself. Our upload service keeps a record of each upload job, and the publication ({direct ? 'your Studio identifier' : 'your NEAR account'}, the title, the price and the times) is recorded on the NEAR blockchain, where it is public. A first-frame cover image of a published video can be shown publicly. Keep the permissions needed to publish people&apos;s images, voices and other content.</p>
+                {direct && process.env.NEXT_PUBLIC_V2_STUDIO_RECOVERY === 'true' && <>
+                    <p>After your first paid upload, you can set up Studio recovery. If you choose passkey recovery, a compatible passkey can authorize a replacement browser key. Its recovery secret stays on your device. Public recovery and replacement keys, signatures and the history of changes are recorded on NEAR. Moving Studio ends publishing access for the old key and keeps the existing payout address.</p>
+                    {process.env.NEXT_PUBLIC_V2_GOOGLE_STUDIO_RECOVERY === 'true' && <p>If you choose Google Studio recovery, youtick can authorize a new publishing key using a separate secret we manage. We ask you to verify the same Google account and confirm the new browser. Your choice of recovery method is permanent and public on NEAR. Your Google identifier, email and sign-in token stay off the blockchain. You cannot link a first payout wallet after recovery.</p>}
+                </>}
                 <p>If you publish screening details in Studio, we store and display your artist name, biography, synopsis, cover and trailer link. Anyone can see the link, including links to unlisted trailers. The video stays with the host you chose.</p>
-                <p>When you open or refresh the ticket report, our service checks a fresh sign-in token against your publishing account. The report shows aggregate counts and creator shares for your works. It stays in memory while you use the dashboard and editor.</p>
+                <p>When you open or refresh the ticket report, our service checks {direct ? 'a signature from your Studio key' : 'a fresh sign-in token against your publishing account'}. The report shows aggregate counts and creator shares for your works. It stays in memory while you use the dashboard and editor.</p>
                 <p>Payments to creators and the details they need are handled under our agreement with each creator.</p>
+                {direct && process.env.NEXT_PUBLIC_V2_CARD_PAYOUTS === 'true' && <p>When you request a payout for card sales, we verify your Studio signature. We record your creator ID, the amount and currency, the request time, a reference to the verified beneficiary, the review decision and a receipt reference for completed payments. Bank details are verified separately. This form cannot change your bank account. Payout requests and receipts stay off the blockchain.</p>}
             </Section>
 
             <Section id="creator-applications" title="7. Creator applications">
@@ -100,7 +115,7 @@ export default function PrivacyPage() {
             <Section id="browser-storage" title="11. What is kept in your browser">
                 <ul className="list-disc space-y-2 pl-5">
                     <li>IndexedDB keeps the playback key of this browser until you clear the site&apos;s data. Clearing it means the browser needs a new key before you can watch again.</li>
-                    <li>While a creator uploads, browser storage keeps the upload key and the upload details until the upload finishes or the tab is closed; if an upload does not finish, localStorage keeps the creator&apos;s NEAR account and the upload&apos;s identifier until the site&apos;s data is cleared.</li>
+                    <li>While a creator uploads, browser storage keeps the upload key and the upload details until the upload finishes or the tab is closed; if an upload does not finish, localStorage keeps the creator&apos;s {direct ? 'Studio identifier' : 'NEAR account'} and the upload&apos;s identifier until the site&apos;s data is cleared.</li>
                     <li>Your signed-in session, ticket keys and playback tokens are kept in memory only.</li>
                     <li>The sign-in service and Google, the card payment provider&apos;s payment form and Turnstile may keep their own records in your browser.</li>
                 </ul>
@@ -110,7 +125,8 @@ export default function PrivacyPage() {
                 <ul className="list-disc space-y-2 pl-5">
                     <li>Cloudflare: hosting, storage of our service records, rate limiting, email delivery, Turnstile and service logs.</li>
                     <li>Google Workspace: youtick&apos;s inbox.</li>
-                    <li>The NEAR Auth sign-in service and Google: sign-in.</li>
+                    {direct ? <li>Google provides Google sign-in. Your device or passkey manager handles passkeys.</li>
+                        : <li>The NEAR Auth sign-in service and Google: sign-in.</li>}
                     <li>The NEAR network and NEAR RPC providers: blockchain records and requests. Blockchain records are copied to computers worldwide.</li>
                     <li>Cloudflare Stream handles video processing, storage and delivery.</li>
                     <li>Our card payment provider: card payments, as described in section 4.</li>

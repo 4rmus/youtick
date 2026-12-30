@@ -9,10 +9,14 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { wrapSqlite } from './test-support/sqlite-d1.mjs';
 import { applyCardEvent } from './card-events';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
-import { approvePayout, cancelApproval, payoutOverview, recordPayout, recordSettlement } from './card-payouts';
+import {
+    approvePayout, approveRequestedPayout, cancelApproval, creatorPayouts, payoutOverview,
+    recordPayout, recordSettlement, requestPayout,
+} from './card-payouts';
 
 const cli = fileURLToPath(new URL('../scripts/payment-backup.mjs', import.meta.url));
-const tables = ['refund_requests', 'card_orders', 'card_events', 'card_ledger', 'card_settlements', 'creator_card_payments', 'creator_payout_approvals'];
+const tables = ['refund_requests', 'card_orders', 'card_events', 'card_ledger', 'card_settlements', 'creator_card_payments',
+    'creator_payout_approvals', 'creator_payout_requests', 'payout_proofs', 'payout_passkey_counters'];
 const creator = 'a'.repeat(64);
 const now = 1791000000000;
 const reviewer = 'd'.repeat(64);
@@ -104,6 +108,8 @@ it('recovers the committed snapshot, balances, constraints and replay protection
             .run(digit.repeat(32), digit.repeat(64), now, status, now - 10, now,
                 status === 'declined' ? 'private-note' : null, status === 'refunded' ? 'private-hash' : null);
     }
+    db.prepare('INSERT INTO payout_proofs(digest,expires_at_ms) VALUES (?,?)').run('3'.repeat(64), now - 1);
+    db.prepare('INSERT INTO payout_passkey_counters(digest,counter) VALUES (?,?)').run('4'.repeat(64), 42);
     const before = await readCardEarnings(d1, 'cleeng', creator);
     expect(before.balances).toEqual([
         { currency: 'EUR', pending: 0, payable: 0, paid: 150, offset: 150, review: true },
@@ -115,8 +121,9 @@ it('recovers the committed snapshot, balances, constraints and replay protection
     db.exec("BEGIN; UPDATE card_orders SET pending_tx_hash='uncommitted'");
     const saved = run('backup', source, archive);
     expect(saved.status, saved.stderr).toBe(0);
-    expect(JSON.parse(saved.stdout)).toMatchObject({ schemaThrough: '0009_ticket_refund_evidence.sql', counts: {
+    expect(JSON.parse(saved.stdout)).toMatchObject({ schemaThrough: '0011_payout_proofs.sql', counts: {
         refund_requests: 3, card_orders: 6, card_events: 9, card_ledger: 8, card_settlements: 2, creator_card_payments: 2, creator_payout_approvals: 3,
+        creator_payout_requests: 0, payout_proofs: 1, payout_passkey_counters: 1,
     } });
     db.exec("ROLLBACK; UPDATE creator_card_payments SET amount_minor=99");
     expect(statSync(archive).mode & 0o777).toBe(0o600);
@@ -248,12 +255,27 @@ it('opens the restored file in isolated local D1 and preserves subsequent receip
     await recordSettlement(wrapSqlite(db), 'cleeng', settlement, now);
     const pending = 'awaiting-transfer';
     await approve(wrapSqlite(db), 'USD', pending);
+    const euro = await sale(2, 'EUR');
+    await recordSettlement(wrapSqlite(db), 'cleeng', euro.settlement, now);
+    const beneficiary = '5'.repeat(32);
+    const request = { creator, currency: 'EUR', amount_minor: 450, request_id: '7'.repeat(32) };
+    const approval = { creator, currency: 'EUR', amount_minor: 450, approval_id: request.request_id, confirmed: true };
+    const receipt = { ...approval, paid_at_ms: now + 1, receipt_ref: 'private-receipt-eur' };
+    await requestPayout(wrapSqlite(db), 'cleeng', request, now, beneficiary);
     expect(run('backup', source, archive).status).toBe(0);
     expect(run('restore', archive, database).status).toBe(0);
     await withLocalD1(home, async d1 => {
         expect(await payoutOverview(d1, 'cleeng', '')).toMatchObject({
-            accounts: [{ payable: 450, paid: 0, approval: { approval_id: pending, amount_minor: 150 } }], history: [],
+            accounts: [
+                { currency: 'EUR', payable: 450, request: { request_id: request.request_id, beneficiary_ref: beneficiary } },
+                { currency: 'USD', payable: 450, paid: 0, approval: { approval_id: pending, amount_minor: 150 } },
+            ], history: [],
         });
+        expect(await requestPayout(d1, 'cleeng', request, now, beneficiary)).toBe('duplicate');
+        const proof = { ...approval, beneficiary_ref: beneficiary };
+        await expect(approveRequestedPayout(d1, 'cleeng', proof, now, reviewer, '6'.repeat(32))).rejects.toThrow('approval_mismatch');
+        expect(await approveRequestedPayout(d1, 'cleeng', proof, now, reviewer, beneficiary)).toBe('applied');
+        expect(await recordPayout(d1, 'cleeng', receipt, now + 1, reviewer)).toBe('applied');
         await expect(approve(d1)).rejects.toThrow('approval_mismatch');
         expect(await cancelApproval(d1, 'cleeng', { approval_id: pending, not_sent: true }, now, reviewer)).toBe('applied');
         expect(await approve(d1)).toBe('applied');
@@ -265,10 +287,18 @@ it('opens the restored file in isolated local D1 and preserves subsequent receip
     const copy = new DatabaseSync(restored);
     try {
         expect(await recordPayout(wrapSqlite(copy), 'cleeng', payment, now, reviewer)).toBe('duplicate');
+        expect(await recordPayout(wrapSqlite(copy), 'cleeng', receipt, now + 1, reviewer)).toBe('duplicate');
+        expect((await creatorPayouts(wrapSqlite(copy), 'cleeng', creator, null))[0]).toMatchObject({
+            currency: 'EUR', payable: 0, paid: 450, request: { request_id: request.request_id, status: 'paid' },
+        });
         const overview = await payoutOverview(wrapSqlite(copy), 'cleeng', '');
-        expect(overview.accounts).toMatchObject([{ payable: 300, paid: 150 }]);
-        expect(overview.accounts[0].approval).toBeUndefined();
+        expect(overview.accounts).toMatchObject([{ currency: 'EUR', payable: 0, paid: 450 }, { currency: 'USD', payable: 300, paid: 150 }]);
+        for (const account of overview.accounts) {
+            expect(account.approval).toBeUndefined();
+            expect(account.request).toBeUndefined();
+        }
         expect(overview.history).toMatchObject([
+            { approval_id: request.request_id, paid_at_ms: now + 1, receipt_ref: receipt.receipt_ref },
             { approval_id: pending, cancelled_at_ms: now, receipt_ref: null },
             { approval_id: payment.approval_id, paid_at_ms: now, receipt_ref: payment.receipt_ref },
         ]);

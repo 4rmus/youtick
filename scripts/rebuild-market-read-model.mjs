@@ -74,6 +74,10 @@ const MARKET_V2_CATALOG = new Set([
 ]);
 const MARKET_V2_V1_ENVELOPE_EVENTS = new Set([
     'vat_key_revoked',
+    'direct_studio_enabled',
+    'creator_wallet_bound',
+    'studio_recovery_enrolled',
+    'studio_key_rotated',
 ]);
 const TICKET_STATUS_EVENTS = {
     ticket_watched: 'watched',

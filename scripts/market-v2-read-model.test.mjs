@@ -115,6 +115,23 @@ test('V2 envelopes only carry V2 events, and V1 envelopes only V1 events', () =>
     assert.equal(block.events[0].event.event, 'vat_key_revoked');
 });
 
+test('direct Studio audit events survive replay without changing ticket balances', () => {
+    for (const name of ['direct_studio_enabled', 'creator_wallet_bound', 'studio_recovery_enrolled', 'studio_key_rotated']) {
+        const actor = name === 'creator_wallet_bound' ? 'artist.testnet' : 'admin.testnet';
+        const fields = name === 'creator_wallet_bound' ? { account_id: 'a'.repeat(64), wallet_id: actor }
+            : name === 'direct_studio_enabled' ? { actor_id: actor } : { account_id: 'a'.repeat(64), epoch: name === 'studio_key_rotated' ? 1 : 0 };
+        const event = { standard: 'youtick_market', version: '1.0.0', event: name,
+            data: [{ ...fields, contract_id: CONTRACT_ID, predecessor_account_id: actor, block_height: '503',
+                block_timestamp_ms: String(TIMESTAMP_MS + 503), idempotency_key: 'studio:' + name }] };
+        const block = parseNeardataMarketBlock(neardataBlock(503, [event], actor),
+            { network: 'testnet', contractId: CONTRACT_ID, blockHeight: 503 });
+        const result = rebuildMarketReadModel([...block.events, ...block.events]);
+        assert.equal(result.governance_audit.length, 1);
+        assert.equal(result.governance_audit[0].event_name, name);
+        assert.equal(result.market_v2_tickets, undefined);
+    }
+});
+
 test('a watch keeps a crypto ticket in escrow; only the earlier testnet code settled on watch', () => {
     const purchase = parsed(590, [vectors.events.ticket_purchased]).events;
     const current = rebuildMarketReadModel([...purchase, ...parsed(591, [vectors.events.ticket_watched]).events])

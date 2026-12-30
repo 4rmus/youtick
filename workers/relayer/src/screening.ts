@@ -1,3 +1,5 @@
+import { baseDecode, baseEncode } from 'near-api-js';
+import { studioMessage, studioProof } from '../../../protocol/youtick-market-v2/direct-studio';
 import { parseTrailer } from '../../../protocol/youtick-market-v2/trailer';
 import { maxCoverBytes, screeningNonce, screeningScope, validCopy, type PublishedScreening } from '../../../protocol/youtick-market-v2/screening';
 import type { Env, RelayerConfig } from './env';
@@ -25,6 +27,7 @@ export async function handleScreening(request: Request, env: Env, config: Relaye
     const store = env.SCREENINGS.get(env.SCREENINGS.idFromName(JSON.stringify(scope)));
     const read = request.method === 'GET';
     let form: FormData | undefined;
+    let studioKey: string | undefined;
     if (!read) {
         if (request.method !== 'POST') return failure(405);
         if (!config.mutationsEnabled) return failure(503);
@@ -42,9 +45,20 @@ export async function handleScreening(request: Request, env: Env, config: Relaye
         } catch {
             return failure(400);
         }
-        const identity = await verify(form.get('id_token'));
-        if (identity.nonce !== await screeningNonce(url, form)) return failure(401);
-        if (await fastAuthAccount(near, config.provider, identity.sub) !== creator) return failure(403);
+        const nonce = await screeningNonce(url, form);
+        if (!config.provider) {
+            const message = studioMessage(config.network, market, 'screening', creator, nonce);
+            const key = form.get('creator_public_key');
+            if (typeof key !== 'string' || form.has('id_token') || !await studioProof({ publicKey: key,
+                signature: form.get('signature'), creator, message, encode: baseEncode, decode: baseDecode,
+                resolve: publicKey => near.view<string | null>(market, 'resolve_studio_creator', { creator_public_key: publicKey }),
+            })) return failure(401);
+            studioKey = key;
+        } else {
+            const identity = await verify(form.get('id_token'));
+            if (identity.nonce !== nonce) return failure(401);
+            if (await fastAuthAccount(near, config.provider, identity.sub) !== creator) return failure(403);
+        }
         const clean = new FormData();
         clean.set('copy', String(form.get('copy')));
         clean.set('revision', String(form.get('revision')));
@@ -64,6 +78,10 @@ export async function handleScreening(request: Request, env: Env, config: Relaye
     if (!item || item.publication_id !== publication || item.creator_id !== creator || item.generation !== Number(generation)
         || !['ACTIVE', 'SALES_SUSPENDED'].includes(item.availability)) return failure(404);
     if (meta) return meta;
+    // The artist can move Studio during the publication read.
+    if (studioKey && await near.view(market, 'resolve_studio_creator', { creator_public_key: studioKey }) !== creator) {
+        return failure(401);
+    }
     return store.fetch(new Request(url, { method: request.method, body: form }));
 }
 

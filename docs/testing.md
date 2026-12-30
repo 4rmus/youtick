@@ -67,7 +67,144 @@ twelve seconds. An active player checks every four seconds. Check the user-visib
 cancellation separately from denial of a fresh playback request. Verify the actual
 video advances, since a watch record alone cannot demonstrate delivery.
 
+### Studio recovery after site data loss
+
+Use the [direct recovery profile](architecture/direct-identity.md#studio-key-recovery)
+only with local fixtures. The virtual authenticator tests require Chromium
+with CTAP 2.1 PRF support. From the repository root:
+
+```bash
+npm --prefix apps/web test -- --run __tests__/integration/direct-studio.test.ts __tests__/integration/studio-passkey.test.ts __tests__/integration/google-studio.test.ts __tests__/unit/direct-studio.test.ts __tests__/unit/studio-recovery.test.ts __tests__/unit/studio-passkey.test.ts
+npm --prefix workers/relayer test -- --run src/direct-runtime.test.mjs src/google-studio.test.mjs src/relayer.test.ts
+node --test workers/relayer/scripts/managed-backup.test.mjs
+npm --prefix workers/stream-bridge test -- --run src/creator-report.test.ts src/cloudflare-stream-lifecycle.test.ts src/finalize.test.ts
+(cd contracts/market-v2 && cargo +1.97.1 test --locked --offline --test market_v2 studio_recovery)
+node --test scripts/market-event-catalog.test.mjs scripts/market-v2-read-model.test.mjs
+```
+
+The browser fixture uses a real disposable virtual passkey, IndexedDB,
+signature verification and a simulated relayer and final Market. Clear
+the site, leave the authenticator available, approve recovery and discard
+the submission response. Check that the same creator opens with a new
+key even after another reload. Fail on a second submission or a posted
+PRF result. The separate Worker tests exercise one-use WebAuthn and
+authorization failures. Repeat with physical synced passkeys before
+drawing any conclusion about cross-device support.
+
+The Google fixtures use no WebAuthn. In Turkish and English, confirm a
+new browser with a fresh simulated Google response after clearing site
+data. Reject a mismatched account or target key. Drop the submission
+response and verify one move, the same creator and no new payout binding.
+In workerd use both SQLite objects, a local issuer and intercepted RPC.
+Exercise two same-account sessions, concurrent finishes, a different
+subject sharing an email, a retired publisher and a replayed move.
+Decode sponsored calls and verify both signatures and the exact fields.
+Restore a synthetic Studio backup and compare the enrolled public key
+after changing the wrapping key. These checks do not establish real Google
+popup behavior, physical mobile or installed PWA support, recovery from
+a provider outage, production capacity or mainnet readiness.
+
+### Direct sign-in and Studio
+
+The [direct profile](architecture/direct-identity.md) is local-only and
+defaults to off. Run from the repository root with Node 24 and the locked
+dependencies. Use synthetic data. The browser tests intercept provider and
+RPC calls. The Worker suite exercises signed synthetic Google and WebAuthn
+responses, SQLite object restart, passkey linking and revoked sessions.
+
+```bash
+npm --prefix apps/web test -- --run --maxWorkers=3
+npm --prefix workers/relayer test -- --run
+npm --prefix workers/stream-bridge test -- --run
+npm --prefix workers/payment-service test -- --run --no-file-parallelism
+node --test scripts/market-event-catalog.test.mjs scripts/market-v2-read-model.test.mjs
+(cd contracts/market-v2 && cargo +1.97.1 test --locked --offline --lib --test market_v2)
+(cd workers/stream-bridge && V2_LOAD_DIRECT_LOGIN=true V2_LOAD_USERS=10000 ./node_modules/.bin/vitest run --config load/managed.config.mjs)
+```
+
+Require success and three `complete` records with `identity: direct-google`
+in the same run. Setup pre-enrolls synthetic paid accounts. The common
+start includes challenge creation, synthetic Google token generation,
+JWKS verification, registry reads, session issuance and the playback
+steps described in [managed playback](#managed-login-and-playback).
+One local run with the limited signing-key fixture, p95 seconds from start:
+
+| Recovering | Login | Ready to HLS | Recovered to HLS | Rejected before link | Links |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1% | 13.75 | 20.54 | 20.87 | 100 | 100 |
+| 5% | 14.74 | 21.88 | 22.44 | 500 | 500 |
+| 10% | 16.02 | 22.75 | 24.02 | 1,000 | 1,000 |
+
+Each burst returned 10,000 active sessions and 10,000 checked synthetic
+playlists. One JWKS read per burst. No refresh on replay.
+
+A repeat after the managed Studio changes also completed all three
+bursts. This measures viewer recovery only. It does not simulate moving
+10,000 artist accounts. The fixture performs no Studio approval.
+
+| Recovering | Login p95 (s) | Ready to HLS p95 (s) | Recovered to HLS p95 (s) | Rejected before link | Links |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1% | 13.81 | 20.22 | 20.52 | 100 | 100 |
+| 5% | 14.79 | 21.52 | 22.03 | 500 | 500 |
+| 10% | 16.14 | 22.94 | 24.30 | 1,000 | 1,000 |
+
+The 10% trial
+uses all 1,000 device slots in the configured daily fixture. This benchmark
+uses the real identity class with in-memory Node SQLite and simulated DO
+transport, alarms, gas and chain finality. It excludes live OAuth, WebAuthn
+load, production quotas, Stream media transfer, wallet approvals and fees.
+It cannot determine production capacity or bills. Login time includes the
+synthetic issuer signing on the same host as the app. The broker and proof
+benchmarks have different work inside their measurement intervals.
+
+### Public checks before a direct testnet trial
+
+Run `node scripts/check-direct-testnet.mjs` from the repository root. It uses
+the fixed V2 testnet targets, public final-state RPC queries, health reads and
+browser preflights. Run `node --test scripts/check-direct-testnet.test.mjs`
+for offline fixtures. No sign-in, transaction, private API, remote database
+access or service configuration is required.
+
+The public check exits nonzero on a blocker or an unavailable dependency.
+A missing Market method requires compatible code. A false enablement flag
+means the method exists and direct Studio is disabled. The relayer scope
+check identifies a candidate limited key on chain. It cannot determine which
+key a Worker uses. A CORS result cannot establish support for an application
+request. Older relayers can answer OPTIONS for unknown routes. Verify the
+negative CKD control and the deployed revisions as well.
+
+An empty blocker list only clears this public check. Record the approved
+commit, attested Market code hash, active Worker versions and exact testnet
+target separately. Preserve earlier deployments, identities, payments and
+open orders. Never activate the one-way switch on a shared legacy Market
+as part of a test. The legacy release jobs cannot provision the direct profile.
+
+For a separately authorized direct testnet trial, use an isolated Market,
+matching Worker bindings, a test origin and sandbox payments. Record pass,
+failure or untested for each step without personal data or credentials.
+
+1. Sign in with Google and activate a card-paid test upload. Verify a single
+   order and job, final publication, Stream readiness and the stable creator.
+   Enroll recovery from that browser. Check the enrolled policy in final state.
+2. Open a second disposable browser profile. Leave the original intact.
+   Confirm a different account cannot access Studio. Move Studio with fresh
+   Google consent and check that the retired key is refused. Upload another
+   test file as the same artist. Never repeat a charge on an uncertain reply.
+3. Buy a sandbox ticket as a separate viewer. Check ownership and the first
+   watch, then verify video advancement. On a new browser, verify denial before
+   device approval, restore the ticket and remove the old device. Check session
+   termination, denial of fresh tokens and expiry of previously issued tokens.
+   Exercise an eligible refund or cancellation on a separate test order.
+4. Confirm earnings against actual sandbox settlement evidence. If none exists,
+   leave the share pending. Keep synthetic statement and receipt tests local.
+   Verify a request, dual-factor review and cancellation of an unsent instruction
+   only under explicit approval. Never send real money or fabricate a receipt.
+5. Confirm wallet rights did not change. Treat wallet signatures, physical
+   mobile browsers and installed PWAs as distinct acceptance checks.
+
 ### Local run against the V2 testnet
+
+The following procedure uses the earlier NEAR Auth deployment only.
 
 The V2 pages (`/tickets`, `/invite`, `/studio`) need the V2 Workers and Market V2 compiled in,
 and the shared NEAR Auth testnet client only allows `http://localhost:3000`.
@@ -250,6 +387,63 @@ single-process measurements. Browser CPU work would normally be distributed.
 External latency, chain capacity, production limits, shared IPs, real Google consent,
 bank checkout, USDC and continual playback are outside this LOCAL_TEST. For comparisons,
 keep the same Node version, host, viewer count and stage definitions.
+
+### Managed login and playback
+
+Run the managed test in an isolated local checkout with the same installed
+packages as the [V2 local load test](#v2-local-load-test). No proving lab,
+containers, provider credentials, external endpoints or chain are used.
+
+```bash
+node --test workers/relayer/scripts/managed-backup.test.mjs
+npm --prefix workers/relayer test -- --run src/managed-runtime.test.mjs src/relayer.test.ts src/jwt.test.ts
+cd workers/stream-bridge
+V2_LOAD_USERS=10000 ./node_modules/.bin/vitest run --config load/managed.config.mjs
+```
+
+Require exit zero and one checked `complete` record per ratio from one run.
+Use 200 for a small rehearsal. Each ratio starts 10,000 private logins together.
+Google and passkey subject formats are split evenly across the 10,000.
+Setup creates signed synthetic broker tokens and independently computed V1 card
+fixtures before the clock starts. Every login checks RS256, device binding and
+replay state. Each ready viewer knows index zero and checks the matching ticket.
+Only the recovery cohort scans the library, proves playback denial, links a
+new device using the browser, relayer checks and simulated Market, then watches.
+Each viewer reaches a verified synthetic HLS playlist after first watch.
+Session checks and a rejected repeat login follow outside the timed burst.
+
+#### Local managed reference, 2026-12-29
+
+Node 24.19.0, single host, four simulated Bridge signers. Times are p95
+seconds from the common start. The right-hand column gives earlier
+[ZK observations](#local-reference-run-2026-12-28) for context.
+
+| Recovery share | Count | Login | Ready to HLS | Recovered to HLS | Earlier ZK recovery to HLS |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1% | 100 | 8.43 | 14.81 | 15.11 | 401.35 |
+| 5% | 500 | 9.39 | 16.13 | 16.62 | 2199.63 |
+| 10% | 1,000 | 10.93 | 17.77 | 19.03 | 3684.27 |
+
+All three bursts completed with 10,000 first-watch sends each, one cold JWKS
+read per verifier, no refresh for the replay and exactly one pre-link denial
+and successful device addition per recovery. The 10% burst consumes the
+entire 1,000 daily device allowance in the acceptance configuration. The
+simulator starts each trial with empty counters, bypasses edge IP limits
+and uses an in-memory object, simulated RPC finality and synthetic Stream.
+UI, provider interactions, real WebAuthn, video bytes and a full library scan
+for each ready viewer are outside the measurement. The separate workerd
+test uses a real local service binding and SQLite-backed Durable Object.
+
+The historical workload queued recoveries behind two local provers and
+started ready devices without this login burst. It is not a controlled
+speedup ratio. Managed recovery avoids 100, 500 or 1,000 recovery proofs,
+their queue, isolated Salt and recovery MPC operations in these trials.
+It still pays for Worker CPU, service calls, object persistence, RPC, device
+transactions, first watches and Stream. No provider invoice was measured.
+The operational tradeoff is root custody and the ability to reproduce card
+keys. The proof design instead depends on proof infrastructure, issuer
+observers, Salt availability and gate governance. Neither establishes
+production security or capacity.
 
 ### Mixed playback and recovery
 
@@ -471,6 +665,21 @@ These cover mixed screening balances, report conflicts and interrupted imports, 
 approval and receipt history, and offsets after a refund. The Bridge checks the verified subset
 in `creator-report.test.ts`. The Web browser journeys exercise Studio and reviewer screens with
 synthetic responses in both languages.
+
+For [manual card payouts](architecture/direct-identity.md#manual-card-payouts), run from the repository root:
+
+```bash
+npm --prefix workers/payment-service test -- --run --no-file-parallelism src/reviewer-auth.test.mjs src/cleeng.test.ts src/card-payouts.test.ts src/payment-backup.test.mjs
+npm --prefix apps/web test -- --run __tests__/unit/creator-payouts.test.ts __tests__/unit/payout-review.test.ts __tests__/integration/creator-payouts.test.ts __tests__/integration/journeys.test.ts
+```
+
+The payment tests use local issuer keys, ES256 assertions, in-memory SQLite and
+workerd with D1. Require one accepted finish per challenge, both factors, the
+original action and a valid creator signature at final Market state. Simulate
+a slow Market response, a changed beneficiary, a reversal, concurrent requests
+and a missing receipt response. A repeat receipt must leave a single debit.
+The browser fixtures use mocked endpoints and a virtual authenticator. They
+do not exercise real Google, banking or physical passkey devices.
 
 For an isolated recovery drill, run `npm test -- --run src/payment-backup.test.mjs` in
 `workers/payment-service`. It is also part of the payment service suite. The test uses

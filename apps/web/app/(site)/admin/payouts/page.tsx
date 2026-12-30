@@ -7,6 +7,6 @@ export const metadata = { title: 'Creator payments', robots: { index: false, fol
 
 export default function PayoutsPage() {
     const config = v2Config();
-    if (!config?.paymentServiceUrl || config.auth.network !== 'testnet' || !config.marketContractId.endsWith('.testnet')) notFound();
+    if (!config?.direct?.cardPayoutsEnabled || !config.paymentServiceUrl || config.auth.network !== 'testnet' || !config.marketContractId.endsWith('.testnet')) notFound();
     return <PageShell><PayoutReview /></PageShell>;
 }

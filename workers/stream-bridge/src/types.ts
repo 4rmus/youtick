@@ -176,7 +176,9 @@ export type OutboxRecord = OutboxInput & {
     state: 'PENDING' | 'CONFIRMED';
     createdAtMs: number;
 };
+export type StudioIntent = { digest: string; expiresAtMs: number };
 export type FinalizePublication = {
+    studio_upload_key_hash?: string;
     job_id: string;
     generation: number;
     creator_id: string;

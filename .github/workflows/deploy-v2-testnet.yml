@@ -221,9 +221,9 @@ jobs:
         if: inputs.private_login
         env:
           GH_TOKEN: ${{ github.token }}
-          HAS_TICKET_KEY: ${{ secrets.V2_PRIVATE_TICKET_KEY_V1 != '' }}
+          TICKET_PIN: ${{ vars.V2_PRIVATE_TICKET_FINGERPRINT }}
         run: |
-          test "$HAS_TICKET_KEY" = true
+          [[ "$TICKET_PIN" =~ ^[a-f0-9]{64}$ && "$TICKET_PIN" != "$(printf '%064d' 0)" ]]
           test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Fingerprint unrelated root origin
         run: node scripts/release-smoke.mjs fingerprint https://youtick.net > "$RUNNER_TEMP/root-before.json"
@@ -252,7 +252,7 @@ jobs:
           NEAR_RPC_URL: ${{ secrets.V2_NEAR_RPC_URL }}
           RELAYER_PRIVATE_KEY: ${{ secrets.V2_RELAYER_PRIVATE_KEY }}
           RELAYER_ADMIN_TOKEN: ${{ secrets.V2_RELAYER_ADMIN_TOKEN }}
-          PRIVATE_TICKET_KEY_V1: ${{ inputs.private_login && secrets.V2_PRIVATE_TICKET_KEY_V1 || '' }}
+          PRIVATE_TICKET_FINGERPRINT: ${{ inputs.private_login && vars.V2_PRIVATE_TICKET_FINGERPRINT || '' }}
           VAT_SIGNER_PRIVATE_KEY: ${{ secrets.V2_VAT_SIGNER_PRIVATE_KEY }}
           REFUND_ADMIN_TOKEN: ${{ secrets.V2_REFUND_ADMIN_TOKEN }}
           # Card path only (E8.3); the release refuses missing or malformed ones when card_path is sandbox.

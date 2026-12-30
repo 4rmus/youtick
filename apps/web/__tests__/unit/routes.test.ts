@@ -24,13 +24,17 @@ describe('Stream-only routes', () => {
         ])).resolves.toEqual([false, false, false, false, false, false]);
     });
 
-    it('retires wallet routes and dependencies even when old environment settings remain', async () => {
+    it('keeps V1 routes retired and loads the optional direct wallet only on demand', async () => {
         for (const route of ['watch', 'upload', 'profile']) {
             expect(await exists(`app/(site)/${route}/page.tsx`)).toBe(false);
         }
         const { dependencies } = JSON.parse(await readFile('package.json', 'utf8'));
         expect(dependencies).not.toHaveProperty('@livepeer/react');
-        expect(dependencies).not.toHaveProperty('@hot-labs/near-connect');
+        expect(dependencies['@hot-labs/near-connect']).toMatch(/^\d+\.\d+\.\d+$/);
+        const source = await readFile('lib/v2/direct-wallet.ts', 'utf8');
+        expect(source).toContain("await import('@hot-labs/near-connect')");
+        expect(source).toContain('autoConnect: false');
+        expect(source).toContain('manifest: { wallets: []');
     });
 
     it('keeps public discovery open when V2 pages are unavailable', () => {

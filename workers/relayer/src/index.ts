@@ -6,9 +6,8 @@
 // - relays NEAR Auth upload fee payments and upload-key replacements for invited creators (roadmap E5b),
 // - submits ticket-signed device links, renewals and removals with no
 //   NEAR transaction of their own (decision O12).
-// CKD responses are encrypted to the browser. In opt-in private login mode this
-// Worker is trusted with managed ticket recovery, but never with NEAR account keys.
-import { privateNonce } from '../../../protocol/youtick-market-v2/private-login';
+// The managed login route forwards the per-viewer response only after atomic nonce consumption.
+import { privateTicketKeys } from '../../../protocol/youtick-market-v2/private-login';
 import { relayerConfig, relayerControlId, type Env, type RelayerConfig } from './env';
 import { ckdGateNonce, createJwtVerifier, identityHash, type VerifiedIdentity, type VerifyOptions } from './jwt';
 import { createNearClient, fastAuthAccount, fastAuthKey, type NearClient } from './near';
@@ -48,6 +47,7 @@ export interface RelayerDeps {
 let cachedVerifier: { key: string; verify: ReturnType<typeof createJwtVerifier> } | null = null;
 
 function verifierFor(config: RelayerConfig, context?: ExecutionContext) {
+    if (!config.provider) return async () => { throw new Error('invalid_token'); };
     const key = `${config.provider.issuer}|${config.clientId}`;
     if (cachedVerifier?.key !== key) {
         cachedVerifier = { key, verify: createJwtVerifier({ issuer: config.provider.issuer, clientId: config.clientId }) };
@@ -107,11 +107,106 @@ async function forward(env: Env, path: string, body: Record<string, unknown>, he
     return json(await response.json(), response.status, headers);
 }
 
+async function directLogin(env: Env, config: RelayerConfig, path: string, body: Record<string, unknown>,
+    origin: string, cors: Record<string, string>): Promise<Response> {
+    if (!config.mutationsEnabled || config.provider || !env.PRIVATE_TICKET_RECOVERY) {
+        return json({ error: 'identity_unavailable' }, 503, cors);
+    }
+    const { device_session, studio_google, ...input } = body;
+    const challenge = path === '/v1/identity/challenge';
+    const googleStudio = (challenge && input.method === 'studio-google')
+        || (path === '/v1/identity/finish' && studio_google === true);
+    if (studio_google !== undefined && (studio_google !== true || path !== '/v1/identity/finish')) {
+        return json({ error: 'invalid_request' }, 400, cors);
+    }
+    if (googleStudio && !config.googleStudioRecovery) return json({ error: 'route_disabled' }, 503, cors);
+    if (googleStudio && !device_session) return json({ error: 'device_session_revoked' }, 401, cors);
+    if (googleStudio && challenge && (typeof input.device_key_hash !== 'string' || !/^[0-9a-f]{64}$/.test(input.device_key_hash))) {
+        return json({ error: 'invalid_request' }, 400, cors);
+    }
+    if (input.method === 'studio' && !config.studioRecovery) return json({ error: 'route_disabled' }, 503, cors);
+    const pin = env.PRIVATE_TICKET_FINGERPRINT!;
+    const headers: Record<string, string> = {
+        Origin: origin, 'Content-Type': 'application/json', 'X-Market': config.marketContractId,
+        'X-Client': config.clientId, 'X-Fingerprint': pin,
+    };
+    if (device_session !== undefined || path === '/v1/identity/logout') {
+        if (typeof device_session !== 'string' || !/^[0-9a-f]{64}$/.test(device_session)) {
+            return json({ error: 'device_session_revoked' }, 401, cors);
+        }
+        const sessionHash = await sha256Hex(device_session);
+        if (path === '/v1/identity/logout') return forward(env, '/direct/logout', { sessionHash }, cors);
+        // Forward only server-verified, session-bound claims to the private identity service.
+        const session = googleStudio
+            ? await forward(env, '/direct/google-session', { sessionHash, device: challenge ? input.device_key_hash : undefined }, {})
+            : await forward(env, '/direct/session', { sessionHash }, {});
+        if (!session.ok) return json({ error: 'device_session_revoked' }, 401, cors);
+        const { account, creator } = await session.json<{ account: string; creator?: string }>();
+        if (googleStudio) {
+            if (!creator || !/^[a-f0-9]{64}$/.test(creator)) return json({ error: 'invalid_token' }, 401, cors);
+            headers['X-Studio-Creator'] = creator;
+        }
+        headers['X-Session-Hash'] = sessionHash;
+        headers['X-Session-Account'] = account;
+    }
+    const response = await env.PRIVATE_TICKET_RECOVERY.fetch(new Request('https://recovery' + path, {
+        method: 'POST', headers, body: JSON.stringify(input),
+    })).catch(() => null);
+    if (!response?.ok) {
+        const status = response && [400, 401, 403, 413, 429].includes(response.status) ? response.status : 503;
+        return json({ error: status === 503 ? 'identity_unavailable' : 'invalid_token' }, status, cors);
+    }
+    const grant = await response.json<Record<string, unknown>>();
+    const scope = { market: config.marketContractId, fingerprint: pin };
+    if (googleStudio) {
+        if (challenge && response.status === 200) return json({ ...scope, challenge: grant.challenge, verifier: grant.verifier }, 200, cors);
+        if (challenge || response.status !== 200 || grant.studio_google_verified !== true
+            || grant.accountId !== headers['X-Session-Account'] || grant.creator_id !== headers['X-Studio-Creator']
+            || typeof grant.recovery_public_key !== 'string' || typeof grant.signature !== 'string') {
+            return json({ error: 'invalid_token' }, 401, cors);
+        }
+        // Never turn a Studio approval into a viewer login, a card key or a linking capability.
+        return json({ ...scope, studio_google_verified: true, account_id: grant.accountId, creator_id: grant.creator_id,
+            recovery_public_key: grant.recovery_public_key, signature: grant.signature }, 200, cors);
+    }
+    if (path.endsWith('/challenge') || response.status === 202) {
+        return json({ ...scope, challenge: grant.challenge, verifier: grant.verifier, options: grant.options }, response.status, cors);
+    }
+    if (grant.studio_verified === true) {
+        if (!config.studioRecovery || device_session !== undefined
+            || typeof grant.accountId !== 'string' || !/^[0-9a-f]{64}$/.test(grant.accountId)) {
+            return json({ error: 'identity_unavailable' }, 503, cors);
+        }
+        return json({ ...scope, studio_verified: true, account_id: grant.accountId }, 200, cors);
+    }
+    const keys = privateTicketKeys(grant);
+    if (!keys || response.status !== 200 || (keys.ticket_key !== undefined) !== (grant.firstPin === pin)
+        || typeof grant.accountId !== 'string' || !/^[a-f0-9]{64}$/.test(grant.accountId)
+        || (device_session && headers['X-Session-Account'] !== grant.accountId)) {
+        return json({ error: 'identity_unavailable' }, 503, cors);
+    }
+    const accepted = await forward(env, '/private-login', {
+        fingerprint: pin, firstPin: grant.firstPin, device: grant.device, identityHash: grant.identityHash,
+        nonceHash: grant.nonceHash, issuedAtMs: grant.issuedAtMs, account: grant.accountId,
+        replaceSessionHash: headers['X-Session-Hash'],
+    }, cors);
+    if (accepted.status !== 200) return accepted;
+    const result = await accepted.json<{ device_session: string }>();
+    return json({ ...scope, ...keys, device_session: result.device_session, account_id: grant.accountId, link_token: grant.link_token }, 200, cors);
+}
+
 export async function handle(request: Request, env: Env, deps: RelayerDeps = {}): Promise<Response> {
     const url = new URL(request.url);
     const config = relayerConfig(env);
     if (!config || !env.RELAYER_CONTROL) return json({ error: 'relayer_disabled' }, 503);
 
+    // Direct testnet clients cannot request account funding, invites, CKD, or delegated financial signatures.
+    if (!config.provider && !['/v1/identity/challenge', '/v1/identity/finish', '/v1/identity/logout',
+        '/v1/studio/register', '/v1/studio/activate',
+        ...(config.googleStudioRecovery ? ['/v1/studio/enroll-google'] : []),
+        ...(config.studioRecovery ? ['/v1/studio/status', '/v1/studio/enroll', '/v1/studio/recover'] : []),
+        '/v1/screening', '/v1/devices', '/v1/devices/status',
+        '/v1/devices/session', '/v1/devices/revoke'].includes(url.pathname)) return json({ error: 'route_disabled' }, 503);
     if (url.pathname.startsWith('/internal/')) {
         if (!await adminAuthorized(request, config, env)) return json({ error: 'unauthorized' }, 401);
         if (request.method === 'POST' && url.pathname === '/internal/invites') {
@@ -189,9 +284,11 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
      */
     async function approvedDelegate(accessToken: unknown, fields: { nonce: string; max_block_height: string },
         build: (key: { accountId: string; publicKey: string }) => { bytes: Uint8Array }) {
-        const identity = await verify(accessToken, { audience: config!.provider.signingAudience });
+        const provider = config?.provider;
+        if (!provider) throw new Error('invalid_token');
+        const identity = await verify(accessToken, { audience: provider.signingAudience });
         if (!identity.fatxn) throw new Error('invalid_token');
-        const key = await fastAuthKey(near, config!.provider, identity.sub);
+        const key = await fastAuthKey(near, provider, identity.sub);
         const { bytes } = build(key);
         // The user approved exactly these bytes, or nothing is signed.
         if (!sameBytes(bytes, identity.fatxn)) throw new Error('approval_mismatch');
@@ -216,32 +313,48 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
     }
 
     try {
+        if (!config.provider && url.pathname.startsWith('/v1/identity/')) {
+            return await directLogin(env, config, url.pathname, body, origin, cors);
+        }
+        if (!config.provider && url.pathname.startsWith('/v1/studio/')) {
+            if (!config.mutationsEnabled) return json({ error: 'mutations_disabled' }, 503, cors);
+            const { device_session, ...fields } = body;
+            if (typeof device_session !== 'string' || !/^[0-9a-f]{64}$/.test(device_session)) throw new Error('invalid_token');
+            const sessionHash = await sha256Hex(device_session);
+            // Check the session inside the object before any authority lookup. Never forward the bearer.
+            const action = url.pathname.slice('/v1/studio/'.length);
+            return forward(env, '/direct/' + action, { fields, sessionHash }, cors);
+        }
         if (url.pathname === '/v1/private-login') {
             if (env.PRIVATE_LOGIN_ENABLED !== 'true' || !config.mutationsEnabled || config.network !== 'testnet') {
                 return json({ error: 'private_login_unavailable' }, 503, cors);
             }
-            const { verifier, fingerprint, invite, device_key_hash: device } = body;
-            const fields = ['id_token', 'verifier', 'fingerprint', 'invite'];
-            if (device !== undefined) fields.push('device_key_hash');
-            if (!exactKeys(body, fields) || typeof verifier !== 'string' || !/^[a-f0-9]{64}$/.test(verifier)
-                || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) || typeof invite !== 'boolean'
-                || (device !== undefined && (!config.devices || typeof device !== 'string' || !/^[a-f0-9]{64}$/.test(device)))) {
-                return json({ error: 'invalid_request' }, 400, cors);
+            const recovery = env.PRIVATE_TICKET_RECOVERY;
+            const pin = env.PRIVATE_TICKET_FINGERPRINT;
+            if (!recovery || !pin || !/^[a-f0-9]{64}$/.test(pin)) return json({ error: 'private_login_unavailable' }, 503, cors);
+            const { fingerprint, device_key_hash: device } = body;
+            if (device !== undefined && !config.devices) return json({ error: 'invalid_request' }, 400, cors);
+            // No cookies, requester-controlled destination or authorization headers cross this binding.
+            const result = await recovery.fetch(new Request('https://recovery/private-login', {
+                method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json',
+                    'X-Fingerprint': pin, 'X-Market': config.marketContractId, 'X-Client': config.clientId }, body: JSON.stringify(body),
+            })).catch(() => null);
+            if (result?.status === 400) return json({ error: 'invalid_request' }, 400, cors);
+            if (result?.status === 401) return json({ error: 'invalid_token' }, 401, cors);
+            const grant = result?.status === 200 ? await result.json<Record<string, unknown>>().catch(() => null) : null;
+            const keys = grant && privateTicketKeys(grant);
+            if (!grant || !keys || fingerprint !== pin || (keys.ticket_key !== undefined) !== (grant.firstPin === pin)) {
+                return json({ error: 'private_login_unavailable' }, 503, cors);
             }
-            const identity = await verify(body.id_token);
-            const nonce = await privateNonce({ network: config.network, market: config.marketContractId, origin,
-                fingerprint, verifier, device, invite });
-            const nowS = Math.floor((deps.now ?? Date.now)() / 1000);
-            if (identity.nonce !== nonce || identity.fatxn || !identity.iat || !Number.isSafeInteger(identity.iat)
-                || identity.iat > nowS + 5 || identity.iat <= nowS - 300 || identity.iat >= identity.exp) {
-                return json({ error: 'invalid_token' }, 401, cors);
-            }
-            return await forward(env, '/private-login', {
-                identityHash: await identityHash(identity), fingerprint, device,
-                nonceHash: await sha256Hex(nonce), issuedAtMs: identity.iat * 1000,
+            // Keep the root, derived key, verifier and raw identity out of the Durable Object.
+            const accepted = await forward(env, '/private-login', {
+                fingerprint, firstPin: grant.firstPin, device, identityHash: grant.identityHash, nonceHash: grant.nonceHash, issuedAtMs: grant.issuedAtMs,
             }, cors);
+            if (accepted.status !== 200) return accepted;
+            const { device_session } = await accepted.json<{ device_session?: string }>();
+            return json({ ...keys, device_session }, 200, cors);
         }
-        if (url.pathname === '/v1/accounts') {
+        if (config.provider && url.pathname === '/v1/accounts') {
             // Invites still provision before the CKD request. Interactive setup uses its own
             // off-chain login, bound to the purpose and checked against the signed-in account.
             const purpose = body.purpose;
@@ -384,7 +497,7 @@ export async function handle(request: Request, env: Env, deps: RelayerDeps = {})
             }
             return forward(env, '/device/status', { deviceRequestId: body.device_request_id }, cors);
         }
-        if (url.pathname === '/v1/invites/redeem') {
+        if (config.provider && url.pathname === '/v1/invites/redeem') {
             if (!exactKeys(body, ['id_token', 'code']) || typeof body.code !== 'string' || !/^yt_[A-Za-z0-9_-]{24}$/.test(body.code)) {
                 return json({ error: 'invalid_request' }, 400, cors);
             }

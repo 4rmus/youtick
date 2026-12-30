@@ -144,6 +144,24 @@ mind. youtick decides, so the creator share stays in escrow until the refund win
 - **Limit.** A platform revocation stops one device. The ticket-key holder can sign a new device.
   Blocking a leaking ticket entirely is a Bridge policy, not a contract rule.
 
+## Direct Studio (fresh testnet only)
+
+See [direct sign-in and settlement](../../docs/architecture/direct-identity.md).
+The paused, non-beta admin switch is one-way. New card jobs require a Studio
+signature to install or replace the upload key. Only a bound wallet can pay
+a subsequent `create_studio_job` fee in Circle USDC. New jobs use distinct
+raw storage markers. Legacy jobs and settled balances keep their authority.
+No account migration or deployment is implicit.
+
+After paid activation, a creator may enroll a single recovery signer.
+The original and recovery signers must approve the same
+[policy and keys](../../protocol/youtick-market-v2/README.md#studio-recovery-and-publication-authority).
+The separate `enroll_google_studio` action stores an immutable mode marker.
+After a managed move, the replacement key cannot bind a first payee.
+Preserve the marker on upgrades. A build that ignores it is unsafe for rollback.
+Google identity checks happen off chain. Market enforces the two signatures,
+expiry, current key and epoch, and never takes a Google credential.
+
 ## Card tickets (gate E3d)
 
 - **Payment operator.** `payment_operator_id` is set at init and must differ from the Bridge,

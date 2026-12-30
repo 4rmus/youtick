@@ -1050,13 +1050,18 @@ fn finalize(
     playback_id: &str,
 ) -> youtick_market_v2::Publication {
     testing_env!(context("bridge.testnet").build());
-    contract.finalize_publication(submission(
-        job_id,
-        generation,
-        creator,
-        asset_hash,
-        playback_id,
-    ))
+    let mut request = submission(job_id, generation, creator, asset_hash, playback_id);
+    if contract.is_direct_studio_job(job_id.into()) {
+        let job = contract.get_media_job(job_id.into()).unwrap();
+        request.studio_upload_key_hash = Some(sha256_hex(
+            format!(
+                "{}\n{}",
+                job.upload_public_key, job.upload_key_expires_at_ms.0
+            )
+            .as_bytes(),
+        ));
+    }
+    contract.finalize_publication(request)
 }
 
 fn submission(
@@ -1068,6 +1073,7 @@ fn submission(
 ) -> PublicationSubmission {
     PublicationSubmission {
         job_id: job_id.to_string(),
+        studio_upload_key_hash: None,
         generation,
         creator_id: account(creator),
         expected_source_bytes: U128(1_000_000),
@@ -4826,3 +4832,6 @@ fn card_upload_keeps_catalog_keys_bounded_and_protects_published_content() {
     must_fail(|| market.void_card_upload(id.clone(), reference, "chargeback".into()));
     assert!(market.get_publication(id).is_some());
 }
+
+#[path = "support/direct_studio.rs"]
+mod direct_studio;

@@ -7,6 +7,10 @@ Creators manage uploads in `/studio` and viewers watch purchases in `/tickets`.
 See [testing](../../docs/testing.md) for local commands and
 [configuration](../../docs/getting-started/configuration.md) for build variables.
 
+The [direct profile](../../docs/architecture/direct-identity.md) uses Google Identity Services
+and WebAuthn, a separate Studio key and optional injected NEAR wallet. It is disabled
+by default. The settings below are for the earlier profiles only.
+
 V2 NEAR Auth sign-in (`lib/near-auth/`) stays off unless `NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2=true`
 and `NEXT_PUBLIC_NEAR_AUTH_CLIENT_ID` is set; only testnet has a pinned provider. The only
 trusted `ckd-gate` is the V2 testnet gate `v2-ckd-gate-261215.youtick-dev-v3.testnet`, pinned in

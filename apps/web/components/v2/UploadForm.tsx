@@ -43,14 +43,18 @@ import { studioEnabled } from '@/lib/v2/config';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import {
     authorizeV2PaidJob, awaitV2Publication, bridgeStatusProbe, checkStudioUpload, clearStudioUpload, MIN_TICKET_PRICE_USDC, prepareV2UploadResume, STREAM_PROCESSING_WAIT_MS, PROFILE_ID,
-    requireStreamConfigured, MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, type ProcessingProbe,
+    requireDirectStudio, requireStreamConfigured, MAX_TITLE_BYTES, TERMINAL_UPLOAD_STATES, terminalUploadErrorCode, UploadError, validUploadTitle, type ProcessingProbe,
 } from '@/lib/v2/upload';
 import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { ScreeningEditor, useStudioWork } from './ScreeningEditor';
-import { useNearAuthV2 } from './NearAuthV2Provider';
+import { useNearAuthV2, type V2Session } from './NearAuthV2Provider';
+import { DirectStudioPayout } from './DirectStudioPayout';
+import { cryptoRailEnabled } from '@/lib/v2/funding';
+import { walletConfigured } from '@/lib/v2/direct-wallet';
 import { AccountSetup } from './AccountSetup';
+import { StudioRecovery } from './StudioRecovery';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
 const FORMATS = MEDIA_SOURCE_ACCEPT.replaceAll('.', '').toUpperCase().replace('WEBM', 'WebM').split(',').join(', ');
@@ -74,6 +78,8 @@ function fileSize(bytes: number, tr: boolean): string {
 }
 
 const ERRORS = {
+    studio_unavailable: 'Studio access is unavailable. Check your sign-in before continuing.',
+    invalid_card_price: `Enter at least ${MIN_PRICE} USD, using at most two decimal places.`,
     card_upload_unavailable: 'Card checkout is unavailable. Check this upload again before paying.',
     card_upload_closed: 'This card order has been cancelled or reversed. No upload was started.',
     empty_file: 'This file is empty. Choose a video with content.',
@@ -116,6 +122,8 @@ const ERRORS = {
 };
 
 const ERRORS_TR: Record<keyof typeof ERRORS, string> = {
+    studio_unavailable: 'Stüdyoya şu anda erişilemiyor. Devam etmeden önce oturumunu kontrol et.',
+    invalid_card_price: `En az ${MIN_PRICE} USD gir. Virgülden sonra en fazla iki basamak kullan.`,
     card_upload_unavailable: 'Kartla ödeme şu anda kullanılamıyor. Ödeme yapmadan önce yüklemenin durumunu kontrol et.',
     card_upload_closed: 'Kart siparişi iptal edildi veya ödeme geri alındı.',
     empty_file: 'Bu dosya boş. Başka bir video seç.',
@@ -211,7 +219,8 @@ export function UploadForm() {
         return <ScreenState icon={<Clapperboard className="h-7 w-7" />} title={tr ? 'Yüklemeler kapalı' : 'Uploads are not open here'}
             description={tr ? 'Bu ortamda video yükleme özelliği kullanılamıyor.' : 'This environment is not configured for V2 uploads.'} />;
     }
-    if (session.status !== 'signed_in' || session.viewerOnly) {
+    if (session.status === 'signed_in' && session.studioRecovery) return <StudioRecovery key={session.direct?.loginId} tr={tr} />;
+    if (session.status !== 'signed_in' || session.viewerOnly || (config.direct && (!session.studio || !session.deviceSession))) {
         return <Card lang={tr ? 'tr' : 'en'} className="mx-auto grid max-w-4xl overflow-hidden rounded-2xl md:grid-cols-2">
             <Image src={artistPhoto} alt="" className="aspect-video w-full object-cover object-left md:h-full" />
             <div className="min-w-0 space-y-5 self-center p-5 sm:p-9 md:py-14">
@@ -220,6 +229,15 @@ export function UploadForm() {
                 <p className="leading-relaxed text-zinc-300">{tr
                     ? 'Videonu seç ve bilet fiyatını belirle. Yükleme ücretini onaylamadan önce göreceksin.'
                     : 'Choose a video and set your ticket price. You’ll see the upload fee before you approve it.'}</p>
+                {config.direct?.googleRecoveryEnabled ? <p className="text-sm text-zinc-300">{tr
+                    ? 'Google ile giriş yaparsan ilk ücretli yüklemen etkinleştiğinde aynı hesapla Stüdyo kurtarmayı açabilirsin. Kurulum tamamlanana kadar bu tarayıcının site verilerini silme.'
+                    : 'If you sign in with Google, you can set up Studio recovery with the same account once your first paid upload is active. Keep this browser’s site data until setup is complete.'}</p>
+                    : config.direct?.recoveryEnabled ? <p className="text-sm text-zinc-300">{tr
+                    ? 'İlk yüklemeden sonra geçiş anahtarınla kurtarmayı aç. O zamana kadar bu tarayıcının site verilerini koru.'
+                    : 'Set up passkey recovery after your first upload. Keep this browser’s site data until then.'}</p>
+                    : config.direct && <p className="text-sm text-zinc-300">{tr
+                    ? 'İlk girişte Stüdyo anahtarın bu tarayıcıda oluşturulur. Site verilerini silersen Stüdyona erişemezsin.'
+                    : 'Your first sign-in creates a Studio key in this browser. Clearing site data will lock you out of Studio.'}</p>}
                 <div className="[&_button]:min-h-12 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-full"><SignInPanel creator turkish={tr}
                     label={session.status === 'signed_in' ? (tr ? 'Stüdyo için hesabını doğrula' : 'Confirm your account for Studio') : undefined} /></div>
                 <p className="text-sm text-zinc-400">{tr ? 'Yükleme iznin yok mu?' : 'Need creator access?'}{' '}
@@ -227,7 +245,7 @@ export function UploadForm() {
             </div>
         </Card>;
     }
-    return <ScreeningUpload key={session.accountId} session={session} />;
+    return <ScreeningUpload key={session.accountId + session.publicKey} session={session} />;
 }
 
 export function PublishedUpload({ id, title, tr, edit }: { id: string; title: string; tr: boolean; edit: () => void }) {
@@ -253,9 +271,14 @@ export function PublishedUpload({ id, title, tr, edit }: { id: string; title: st
     </ScreenState>;
 }
 
-function ScreeningUpload({ session }: { session: { accountId: string; publicKey: string } }) {
+function ScreeningUpload({ session }: { session: Extract<V2Session, { status: 'signed_in' }> }) {
     const { config, view } = useNearAuthV2();
-    const { turkish: tr } = useBrowserLanguages();
+    const { turkish: tr, languages } = useBrowserLanguages();
+    const direct = !!config.direct;
+    const currency = direct ? 'USD' : 'USDC';
+    const eligible = !!languages && cryptoRailEnabled(languages) && walletConfigured(config);
+    const protection = config.direct?.recoveryEnabled ? <StudioRecovery key={session.direct?.loginId} tr={tr} /> : null;
+    const payouts = eligible ? <DirectStudioPayout tr={tr} /> : null;
     const [editing, setEditing] = useState(false);
     const [file, setFile] = useState<File | null>(null);
     const [title, setTitle] = useState('');
@@ -266,7 +289,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const [jobId, setJobId] = useState<string | null>(null);
     const [recovery, setRecovery] = useState<'new' | 'pending' | 'activate' | 'paid' | 'processing'>('new');
     const rail = config.paymentServiceUrl ? CARD_RAIL : null;
-    const [byCard, setByCard] = useState(!!rail);
+    const [preferCard, setByCard] = useState(direct || !!rail);
     const [card, setCard] = useState<CardUpload | null>(null);
     const resumable = recovery === 'activate' || recovery === 'paid' || recovery === 'processing';
     const pending = recovery === 'pending';
@@ -275,21 +298,31 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     const operation = useRef<AbortController | null>(null);
     useEffect(() => () => operation.current?.abort(), []);
 
+    const recipient = useQuery({
+        queryKey: ['studioWallet', config.marketContractId, session.accountId, session.wallet?.accountId],
+        enabled: eligible && !!session.wallet,
+        queryFn: () => view<string | null>(config.marketContractId, 'get_creator_wallet', { creator_id: session.accountId }),
+        retry: false, gcTime: 0,
+    });
+    const walletFee = !!(eligible && session.wallet && !recipient.isError && recipient.data === session.wallet.accountId);
+    const byCard = preferCard || (direct && !walletFee && recovery === 'new');
+    const payer = direct ? session.wallet?.accountId : session.accountId;
     const balance = useQuery({
-        queryKey: ['v2UsdcBalance', session.accountId],
-        enabled: !byCard,
-        queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: session.accountId }),
+        queryKey: ['v2UsdcBalance', payer],
+        enabled: !byCard && (!direct || walletFee) && recovery === 'new',
+        queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: payer }),
     });
     const source = file && validateMediaSourceFile(file);
     const fee = file && source?.ok ? mediaUploadFeeUsdc(file.size) : null;
     const availableBalance = balance.isError ? undefined : balance.data;
     const enough = fee !== null && availableBalance !== undefined && BigInt(availableBalance) >= BigInt(fee);
     const usdc = (micro: string) => tr ? formatUsdc(micro).replace('.', ',') : formatUsdc(micro);
-    const priceUsdc = studioPrice(price);
+    const priceValue = studioPrice(price);
+    const priceUsdc = direct && priceValue && !cardPriceLabel(priceValue) ? null : priceValue;
     const titleBytes = new TextEncoder().encode(title.trim()).length;
     const titleValid = validUploadTitle(title);
     const cardPrice = byCard && fee && cardPriceLabel(fee);
-    const ready = recovery === 'new' && (byCard ? !!cardPrice : enough) && titleValid && priceUsdc !== null;
+    const ready = recovery === 'new' && (byCard ? !!rail && !!cardPrice : enough) && titleValid && priceUsdc !== null;
 
     const fail = useCallback((reason: unknown, feePaid = false) => {
         setStep('error');
@@ -471,6 +504,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 throw new UploadError('media_pending_upload_exists');
             }
             if (!cancel) {
+                if (direct) await requireDirectStudio(config, session, view);
                 await preflightMediaUpload({ accountId, jobId: id, generation: 1, expectedSourceBytes: file.size });
                 await requireStreamConfigured(fetch, config.bridgeUrl);
             }
@@ -500,10 +534,10 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
     }
 
     async function start() {
-        if (!file || !source?.ok || !ready || !priceUsdc || operation.current) return;
+        if (byCard || (direct && !walletFee) || !file || !source?.ok || !ready || !priceUsdc || operation.current) return;
         // Opened in the click handler so the browser does not block the approval window.
-        const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
-        if (!popup) return fail(new UploadError('popup_blocked'));
+        const popup = direct ? null : window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
+        if (!direct && !popup) return fail(new UploadError('popup_blocked'));
         const controller = new AbortController();
         operation.current = controller;
         setError('');
@@ -531,12 +565,14 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             await preflightMediaUpload({ accountId, jobId: activeJobId, generation: 1, expectedSourceBytes: file.size });
             setStep('paying');
             const paid = await authorizeV2PaidJob({
-                config, usdcContractId: NEAR_CONFIG.usdcContractId, session: { accountId, publicKey: session.publicKey },
+                config, usdcContractId: NEAR_CONFIG.usdcContractId, session: { accountId, publicKey: session.publicKey,
+                    deviceSession: session.deviceSession, studio: session.studio, wallet: session.wallet },
                 jobId: activeJobId, title, priceUsdc, expectedSourceBytes: file.size, popup, redirectUri: window.location.origin,
                 deps: {
                     view, accessKey: readAccessKey,
                     beforeFeeRelay: () => {
                         controller.signal.throwIfAborted();
+                        if (direct && !cryptoRailEnabled(navigator.languages)) throw new UploadError('approval_rejected');
                         setUploadDraftFlag(accountId, activeJobId, 'paymentAttempted', true);
                         submittedJob = activeJobId;
                         setStep('confirming');
@@ -557,7 +593,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
             await transfer(accountId, activeJobId, intent, controller, STREAM_PROCESSING_WAIT_MS,
                 await probeFor(accountId, activeJobId, paid.profileConfigSha256));
         } catch (reason) {
-            if (!popup.closed) popup.close();
+            if (popup && !popup.closed) popup.close();
             if (controller.signal.aborted) return;
             const code = reason instanceof Error ? reason.message : '';
             if (!feePaid && submittedJob && FEE_REFUSALS.has(code)) {
@@ -610,15 +646,16 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
 
     async function resume() {
         if (!file || !jobId || !resumable || operation.current) return;
-        const popup = window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
-        if (!popup) return fail(new UploadError('popup_blocked'));
+        const popup = direct ? null : window.open('about:blank', 'youtick-near-auth', 'width=480,height=720');
+        if (!direct && !popup) return fail(new UploadError('popup_blocked'));
         const controller = new AbortController();
         operation.current = controller;
         setError('');
         setStep('resuming');
         try {
             const result = await prepareV2UploadResume({
-                config, session: { accountId: session.accountId, publicKey: session.publicKey }, jobId, file, popup,
+                config, session: { accountId: session.accountId, publicKey: session.publicKey, studio: session.studio, deviceSession: session.deviceSession },
+                jobId, file, popup,
                 redirectUri: window.location.origin, deps: { view, accessKey: readAccessKey }, signal: controller.signal,
             });
             // The resume path does not surface the job's hash, so the wait follows this build's profile;
@@ -640,7 +677,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 await transfer(session.accountId, jobId, result, controller, waitMs, probe);
             }
         } catch (reason) {
-            if (!popup.closed) popup.close();
+            if (popup && !popup.closed) popup.close();
             // A resumed upload was paid for.
             if (controller.signal.aborted) return;
             if (reason instanceof UploadError && reason.message === 'card_upload_closed') return closeOrder(jobId);
@@ -655,7 +692,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
 
     if (editing) return <ScreeningEditor creator={session.accountId} tr={tr} initialId={step === 'published' ? jobId : null} back={() => setEditing(false)} />;
     if (step === 'published' && jobId) {
-        return <PublishedUpload id={jobId} title={title.trim()} tr={tr} edit={() => setEditing(true)} />;
+        return <><PublishedUpload id={jobId} title={title.trim()} tr={tr} edit={() => setEditing(true)} />{protection}{payouts}</>;
     }
 
     const busy = step !== 'idle' && step !== 'error';
@@ -710,15 +747,16 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                     <div className="relative">
                         <input id="studio-price" className={`${field} pr-20`} disabled={locked} required inputMode="decimal" value={tr ? price.replace('.', ',') : price}
                             aria-invalid={!priceUsdc} aria-describedby="studio-price-hint" onChange={(event) => { setPrice(tr ? event.target.value.replace(',', '.') : event.target.value); setError(''); }} />
-                        <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-zinc-300">USDC</span>
+                        <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-zinc-300">{currency}</span>
                     </div>
-                    <p id="studio-price-hint" className="mt-2 text-sm text-zinc-400">{tr ? `Bilet başına KDV dahil en az ${MIN_PRICE} USDC.` : `Minimum ${MIN_PRICE} USDC per ticket, VAT included.`}</p>
-                    {!priceUsdc && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS).invalid_ticket_price}</p>}
+                    <p id="studio-price-hint" className="mt-2 text-sm text-zinc-400">{tr ? `Bilet başına KDV dahil en az ${MIN_PRICE} ${currency}.` : `Minimum ${MIN_PRICE} ${currency} per ticket, VAT included.`}</p>
+                    {!priceUsdc && <p role="alert" className="mt-2 text-sm text-red-300">{(tr ? ERRORS_TR : ERRORS)[direct ? 'invalid_card_price' : 'invalid_ticket_price']}</p>}
                 </div>
             </div>
             <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:space-y-5 sm:p-7">
                 <h2 className="hidden text-xl font-semibold tracking-tight sm:block">{tr ? 'Yükleme özeti' : 'Upload summary'}</h2>
-                {rail && !locked && <fieldset className="flex gap-5">
+                {direct && !rail && byCard && <p role="alert">{(tr ? ERRORS_TR : ERRORS).card_upload_unavailable}</p>}
+                {rail && (!direct || walletFee) && !locked && <fieldset className="flex gap-5">
                     <legend className="mb-1 text-sm text-zinc-300">{tr ? 'Yükleme ücretini nasıl ödeyeceksin?' : 'Pay the upload fee with'}</legend>
                     {([true, false] as const).map(choice => <label key={String(choice)} className="flex min-h-11 cursor-pointer items-center gap-2">
                         <input type="radio" name="upload-method" checked={byCard === choice} onChange={() => { setByCard(choice); setError(''); }} />
@@ -727,7 +765,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 </fieldset>}
                 <dl className="space-y-2 text-sm text-zinc-300 sm:space-y-4">
                     <div className="flex flex-wrap justify-between gap-2">
-                        <dt>{tr ? 'Bilet fiyatı' : 'Ticket price'}</dt><dd className="font-medium text-white">{priceUsdc ? `${usdc(priceUsdc)} USDC` : '—'}</dd>
+                        <dt>{tr ? 'Bilet fiyatı' : 'Ticket price'}</dt><dd className="font-medium text-white">{priceUsdc ? `${usdc(priceUsdc)} ${currency}` : '—'}</dd>
                     </div>
                     {!byCard && <div className="flex flex-wrap justify-between gap-2">
                         <dt>{tr ? 'Bakiyen' : 'Your balance'}</dt><dd className="font-medium text-white">{availableBalance !== undefined ? `${usdc(availableBalance)} USDC` : balance.isError ? (tr ? 'Alınamadı' : 'Unavailable') : (tr ? 'Kontrol ediliyor…' : 'Checking…')}</dd>
@@ -745,15 +783,22 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 </p>}
                 {!byCard && !locked && fee && availableBalance !== undefined && !enough && <div className="text-sm text-amber-200">
                     {tr ? 'Eksik bakiye' : 'Your balance is short by'} {usdc(String(BigInt(fee) - BigInt(availableBalance)))} USDC.{' '}
-                    {NEAR_NETWORK === 'testnet'
+                    {direct ? (tr ? 'Bağlı cüzdanındaki bakiyeyi kontrol et.' : 'Check the funds in your connected wallet.')
+                        : NEAR_NETWORK === 'testnet'
                         ? <AccountSetup purpose="usdc" tr={tr}>
                             {tr ? 'Test USDC gönderebileceğin hesap' : 'Send test USDC to your account'} <code className="break-all">{session.accountId}</code>.
                         </AccountSetup>
                         : tr ? 'contact@youtick.net adresine yazabilirsin.' : 'Please write to contact@youtick.net.'}
                     <button className="block min-h-11 underline" disabled={balance.isFetching} onClick={() => void balance.refetch()}>{tr ? 'Bakiyeyi yenile' : 'Refresh balance'}</button>
                 </div>}
+                {walletFee && !byCard && !locked && <p className="break-all text-sm text-zinc-300">
+                    {tr ? 'Ücreti ödeyecek cüzdan' : 'Paying wallet'} · {payer}
+                </p>}
                 {!locked && source?.ok && !title && <p className="text-sm text-zinc-300">{tr ? 'Devam etmek için eser adını gir.' : 'Enter a screening title to continue.'}</p>}
                 {step === 'error' && error && <p className="text-sm text-red-300" role="alert">{error}</p>}
+                {direct && !config.direct?.recoveryEnabled && !resumable && !pending && <p className="text-sm text-zinc-300">{tr
+                    ? 'Yüklemeyi bu tarayıcıda onaylayacaksın. Stüdyoya erişmek için tarayıcı verilerini koru.'
+                    : 'Approve this upload in this browser. Keep its site data to retain Studio access.'}</p>}
                 {!pending && <p className="text-sm leading-relaxed text-zinc-400">{recovery === 'activate'
                     ? (tr ? 'Yüklemeyi başlatmak için hesabından onay ver. Tekrar ödeme alınmayacak.' : 'Approve this upload with your account. You won’t be charged again.')
                     : resumable ? (tr ? 'Ücret ödendi. Bu sekmeyi açık tut. Tekrar ödemeden devam edebilirsin.' : 'Fee paid. Keep this tab open. You can resume without paying again.')
@@ -784,9 +829,11 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                     <Button className={action} onClick={() => void selectFile(file)}>{tr ? 'Yükleme durumunu kontrol et' : 'Check upload status'}</Button>
                     <p className="text-sm text-zinc-300">{tr ? 'Tekrar ödeme yapma. Durum değişmezse' : 'Don’t pay again. If the status doesn’t change,'}{' '}<a href="mailto:contact@youtick.net" className="underline">{tr ? 'destek al' : 'contact support'}</a>.</p>
                 </> : resumable ? <>
-                    <Button className={action} onClick={() => void resume()}>{recovery === 'activate' ? (tr ? 'Yüklemeyi başlat' : 'Start upload') : recovery === 'processing' ? (tr ? 'İşlem durumunu kontrol et' : 'Check processing status') : (tr ? 'Yüklemeye devam et' : 'Resume this upload')}</Button>
+                    <Button className={action} onClick={() => void resume()}>{direct
+                        ? (tr ? 'Yüklemeyi onayla ve devam et' : 'Approve upload and continue')
+                        : recovery === 'activate' ? (tr ? 'Yüklemeyi başlat' : 'Start upload') : recovery === 'processing' ? (tr ? 'İşlem durumunu kontrol et' : 'Check processing status') : (tr ? 'Yüklemeye devam et' : 'Resume this upload')}</Button>
                     {recovery === 'paid' && <Button variant="ghost" className="min-h-11 w-full text-zinc-300" onClick={() => discardDialog.current?.showModal()}>{tr ? 'Yüklemeyi sil' : 'Discard this upload'}</Button>}
-                </> : ready ? <AccountSetup key={byCard ? 'upload' : 'usdc'} purpose={byCard ? 'upload' : 'usdc'} tr={tr}>
+                </> : ready && !direct ? <AccountSetup key={byCard ? 'upload' : 'usdc'} purpose={byCard ? 'upload' : 'usdc'} tr={tr}>
                     {payButton}
                 </AccountSetup> : payButton}
                 <dialog ref={discardDialog} aria-labelledby="discard-title" className="m-auto w-[calc(100%-2rem)] max-w-md space-y-4 rounded-2xl border border-white/15 bg-zinc-950 p-6 text-white backdrop:bg-black/75">
@@ -799,5 +846,7 @@ function ScreeningUpload({ session }: { session: { accountId: string; publicKey:
                 </dialog>
             </Card>
         </div>
+        {!locked && protection}
+        {!locked && payouts}
     </div>;
 }

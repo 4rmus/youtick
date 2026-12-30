@@ -20,7 +20,7 @@ const ticketCopy = {
         code: (value: string) => `Your ticket code ${value} is shown over the video while it plays.`,
         pending: 'Your ticket is still being confirmed. Please try again in a moment.',
         denied: DEVICE_LINK_ENABLED
-            ? 'This device may no longer be linked. Reload the page and choose “Watch on this device”.'
+            ? 'This device may no longer be linked. Reload the page and choose “Link this device and watch”.'
             : 'This ticket cannot be played on this device.',
         expired: 'Your viewing session ended. Try again to continue.',
     },
@@ -29,7 +29,7 @@ const ticketCopy = {
         code: (value: string) => `Bilet kodun (${value}) video oynarken ekranda görünür.`,
         pending: 'Biletin doğrulanıyor. Biraz sonra tekrar dene.',
         denied: DEVICE_LINK_ENABLED
-            ? 'Bu cihazın bağlantısı sona ermiş olabilir. Sayfayı yenileyip “Bu cihazda izle” seçeneğini kullan.'
+            ? 'Bu cihazın bağlantısı sona ermiş olabilir. Sayfayı yenileyip “Bu cihazı bağla ve izle” seçeneğini kullan.'
             : 'Bu biletle bu cihazda izleyemiyorsun.',
         expired: 'İzleme oturumun sona erdi. Devam etmek için tekrar dene.',
     },

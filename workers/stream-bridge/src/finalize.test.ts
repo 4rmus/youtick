@@ -1,6 +1,8 @@
 import { KeyPair, SignedTransaction } from 'near-api-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StreamControl, type Env } from './index';
+import { forwardFinalize } from './operator-outbox';
+import type { FinalizePublication } from './types';
 import { controlNamespace, streamJobRecord } from './stream-test-harness';
 
 const RPC_URL = 'https://rpc.testnet.near.org';
@@ -537,6 +539,49 @@ describe('Stream publication outbox', () => {
                 state: 'CONFIRMED',
                 method: 'finalize_publication',
             });
+        });
+
+        it('never broadcasts an unbound or rotated Studio intent, including a signed retry', async () => {
+            const testState = createState();
+            const env = { ...v2Env(), DIRECT_LOGIN_ENABLED: 'true' };
+            const control = new StreamControl(testState.state, env);
+            env.STREAM_CONTROL = controlNamespace({ operator: request => control.fetch(request) }).namespace;
+            const value = publication();
+            const key = KeyPair.fromRandom('ed25519').getPublicKey().toString();
+            let active = key;
+            let expires = String(Date.now() + 60_000);
+            const submitted = () => sha256(key + '\n' + expires);
+            const previous = { ...value, studio_upload_key_hash: await submitted() } as FinalizePublication;
+            const sent: string[] = [];
+            const rpc = operatorRpc({
+                onSend: tx => sent.push(tx),
+                publicationFor: () => sent.length === 2 ? contractPublication(value) : null,
+            });
+            vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+                const body = JSON.parse(String(init?.body));
+                if (body.params.method_name === 'get_media_job') {
+                    expect(body.params.finality).toBe('final');
+                    return rpcResult({ ...value, status: 'Authorized', upload_public_key: active, upload_key_expires_at_ms: expires });
+                }
+                return rpc(input, init);
+            });
+            expect((await control.fetch(await finalizeRequest(value))).ok).toBe(false);
+            expect(sent).toHaveLength(0);
+            expect((await forwardFinalize(env, previous)).status).toBe(202);
+            expect(sent).toHaveLength(1);
+            const firstHash = [...testState.values.keys()].find(id => id.startsWith('outbox:'))!;
+            const pending = structuredClone(testState.values.get(firstHash));
+            active = '';
+            expect((await forwardFinalize(env, previous)).status).toBe(409);
+            active = key;
+            expires = String(Number(expires) + 1);
+            expect((await forwardFinalize(env, previous)).status).toBe(409);
+            expect(sent).toHaveLength(1);
+            const next = { ...previous, studio_upload_key_hash: await submitted() };
+            expect((await forwardFinalize(env, next)).status).toBe(200);
+            expect(sent).toHaveLength(2);
+            expect(signedCall(sent[1])).toEqual({ methodName: 'finalize_publication', args: { submission: next } });
+            expect(testState.values.get(firstHash)).toEqual(pending);
         });
 
         it('signs suspend_sales', async () => {

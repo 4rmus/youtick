@@ -3,7 +3,10 @@ import { validCardBalances } from '../../../protocol/youtick-market-v2/card-earn
 import { sqliteD1 } from './test-support/sqlite-d1.mjs';
 import { readCardEarnings, recordCardCosts } from './card-earnings';
 import { applyCardEvent } from './card-events';
-import { approvePayout, cancelApproval, payoutOverview, recordSettlement, recordPayout } from './card-payouts';
+import {
+    approvePayout, approveRequestedPayout, cancelApproval, creatorPayouts, declinePayoutRequest, payoutOverview,
+    recordSettlement, recordPayout, requestPayout,
+} from './card-payouts';
 
 const creator = 'a'.repeat(64);
 const provider = 'cleeng';
@@ -40,6 +43,149 @@ function setup() {
     return { db, sale, balances, settle, pay };
 }
 
+async function exceedReportLimit(db: D1Database, artist: string) {
+    await db.prepare(`WITH RECURSIVE numbers(n) AS (VALUES(3) UNION ALL SELECT n+1 FROM numbers WHERE n<=10002)
+        INSERT INTO card_orders (order_id,provider,provider_order_id,payment_reference_hmac,publication_id,
+            creator_id,ticket_id,ticket_public_key,gross_minor,currency,status,created_at_ms,updated_at_ms)
+        SELECT printf('%032x',n), 'cleeng', 'offer-'||n, printf('%064x',n), 'film', ?, printf('%064x',n),
+            'synthetic', 500, 'USD', 'issued', 1, 1 FROM numbers`).bind(artist).run();
+}
+
+describe('artist payout requests', () => {
+    const beneficiary = '5'.repeat(32);
+    const request_id = '8'.repeat(32);
+    const request = { creator, currency: 'USD', amount_minor: 450, request_id };
+    const approval = { creator, currency: 'USD', amount_minor: 450, approval_id: request_id, confirmed: true };
+    const approve = { ...approval, beneficiary_ref: beneficiary };
+    const decline = { request_id, not_sent: true };
+    const receipt = { ...payout, approval_id: request_id };
+
+    it('only accepts the full verified balance of the matching account and currency once', async () => {
+        const { db, sale, settle } = setup();
+        const submit = (changes = {}, ref = beneficiary) => requestPayout(db, provider, { ...request, ...changes }, now, ref);
+        const credit = await sale(1);
+        await expect(submit()).rejects.toThrow('approval_mismatch');
+        await settle(credit);
+        for (const fields of [{ amount_minor: 0 }, { amount_minor: 449 }, { amount_minor: 451 }, { amount_minor: 1.1 },
+            { amount_minor: 2 ** 54 }, { creator: 'b'.repeat(64) }, { currency: 'EUR' }, { currency: 'XXX' },
+            { request_id: 'invalid' }, { beneficiary_ref: beneficiary }, { recipient: 'unexpected' }]) {
+            await expect(submit(fields)).rejects.toThrow();
+        }
+        await expect(submit({}, '')).rejects.toThrow('invalid_request');
+        const competing = await Promise.allSettled([submit(), submit({ request_id: '9'.repeat(32) })]);
+        expect(competing.filter(item => item.status === 'fulfilled')).toEqual([{ status: 'fulfilled', value: 'applied' }]);
+        const [row] = await creatorPayouts(db, provider, creator, null);
+        const winner = row.request!.request_id!;
+        expect(await submit({ request_id: winner })).toBe('duplicate');
+        await expect(submit({ request_id: winner }, '6'.repeat(32))).rejects.toThrow('approval_mismatch');
+        expect(row).toMatchObject({ payable: 450, paid: 0 });
+        expect(row.request).toEqual({ request_id: winner, amount_minor: 450, requested_at_ms: now, status: 'requested' });
+        expect(await creatorPayouts(db, provider, 'b'.repeat(64), beneficiary)).toEqual([]);
+        await settle(await sale(2, 'EUR'));
+        await expect(submit({ request_id: winner, currency: 'EUR' })).rejects.toThrow('approval_mismatch');
+        expect(await submit({ request_id: 'a'.repeat(32), currency: 'EUR' })).toBe('applied');
+    });
+
+    it('pins the exact request to the verified beneficiary and preserves private receipt history', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        const review = (changes = {}, ref = beneficiary) => approveRequestedPayout(db, provider, { ...approve, ...changes }, now, reviewer, ref);
+        await expect(review()).rejects.toThrow('approval_mismatch');
+        expect(await requestPayout(db, provider, request, now, beneficiary)).toBe('applied');
+        const other = 'c'.repeat(32);
+        await expect(review({}, other)).rejects.toThrow();
+        await expect(review({ beneficiary_ref: other }, other)).rejects.toThrow();
+        for (const fields of [{ approval_id: other }, { amount_minor: 1 }, { confirmed: false }, { beneficiary_ref: other },
+            { creator: 'b'.repeat(64) }, { currency: 'EUR' }, { extra: true }]) {
+            await expect(review(fields)).rejects.toThrow();
+        }
+        await expect(approvePayout(db, provider, approval, now, reviewer)).rejects.toThrow('approval_mismatch');
+        await expect(approvePayout(db, provider, { ...approval, approval_id: other }, now, reviewer)).rejects.toThrow('approval_mismatch');
+        expect((await payoutOverview(db, provider, '')).accounts[0].request).toEqual({
+            request_id, requested_at_ms: now, amount_minor: 450, beneficiary_ref: beneficiary,
+        });
+        expect(await Promise.all([review(), review()])).toEqual(['applied', 'duplicate']);
+        await expect(review({ beneficiary_ref: other }, other)).rejects.toThrow('approval_mismatch');
+        await expect(declinePayoutRequest(db, provider, decline, now, reviewer)).rejects.toThrow('approval_mismatch');
+        const snapshot = async () => (await creatorPayouts(db, provider, creator, beneficiary))[0];
+        expect(await snapshot()).toMatchObject({ payable: 450, paid: 0, request: { status: 'approved' } });
+        expect((await payoutOverview(db, provider, '')).accounts).toMatchObject([
+            { approval: { approval_id: request_id }, request: { request_id, beneficiary_ref: beneficiary } },
+        ]);
+        expect(await recordPayout(db, provider, receipt, now, reviewer)).toBe('applied');
+        expect(await recordPayout(db, provider, receipt, now, reviewer)).toBe('duplicate');
+        await expect(recordPayout(db, provider, { ...receipt, receipt_ref: 'different' }, now, reviewer)).rejects.toThrow();
+        const paid = await snapshot();
+        expect(paid).toMatchObject({ payable: 0, paid: 450 });
+        expect(paid.request).toEqual({ request_id, amount_minor: 450, requested_at_ms: now, status: 'paid' });
+        expect((await payoutOverview(db, provider, '')).accounts[0].request).toBeUndefined();
+        await settle(await sale(2));
+        expect(await requestPayout(db, provider, request, now, beneficiary)).toBe('duplicate');
+        expect((await snapshot()).request?.status).toBe('paid');
+        expect(await requestPayout(db, provider, { ...request, request_id: other }, now, beneficiary)).toBe('applied');
+        expect((await snapshot()).request).toMatchObject({ request_id: other, status: 'requested' });
+    });
+
+    it('blocks requests during a legacy approval and permits a fresh request after cancellation or decline', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await approvePayout(db, provider, { ...approval, approval_id: 'legacy-ref' }, now, reviewer);
+        const snapshot = async () => (await creatorPayouts(db, provider, creator, null))[0].request;
+        expect(await snapshot()).toEqual({ amount_minor: 450, requested_at_ms: now, status: 'approved' });
+        await expect(requestPayout(db, provider, request, now, beneficiary)).rejects.toThrow('approval_mismatch');
+        await cancelApproval(db, provider, { approval_id: 'legacy-ref', not_sent: true }, now, reviewer);
+        await requestPayout(db, provider, request, now, beneficiary);
+        await expect(declinePayoutRequest(db, provider, { ...decline, not_sent: false }, now, reviewer)).rejects.toThrow();
+        expect(await declinePayoutRequest(db, provider, decline, now, reviewer)).toBe('applied');
+        expect(await declinePayoutRequest(db, provider, decline, now, reviewer)).toBe('duplicate');
+        expect((await snapshot())?.status).toBe('declined');
+        await expect(approveRequestedPayout(db, provider, approve, now, reviewer, beneficiary)).rejects.toThrow();
+        const id = '1'.repeat(32);
+        await requestPayout(db, provider, { ...request, request_id: id }, now, beneficiary);
+        await approveRequestedPayout(db, provider, { ...approve, approval_id: id }, now, reviewer, beneficiary);
+        await cancelApproval(db, provider, { approval_id: id, not_sent: true }, now, reviewer);
+        expect(await snapshot()).toMatchObject({ request_id: id, status: 'cancelled' });
+        await expect(recordPayout(db, provider, { ...receipt, approval_id: id }, now, reviewer)).rejects.toThrow();
+        expect(await requestPayout(db, provider, { ...request, request_id: '2'.repeat(32) }, now, beneficiary)).toBe('applied');
+    });
+
+    it('serializes competing approvals and declines', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await requestPayout(db, provider, request, now, beneficiary);
+        const race = await Promise.allSettled([
+            declinePayoutRequest(db, provider, decline, now, reviewer),
+            approveRequestedPayout(db, provider, approve, now, reviewer, beneficiary),
+        ]);
+        expect(race.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    });
+
+    it('does not issue or approve instructions once the account exceeds the reporting limit', async () => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await settle(await sale(2, 'EUR'));
+        await requestPayout(db, provider, request, now, beneficiary);
+        await exceedReportLimit(db, creator);
+        await expect(creatorPayouts(db, provider, creator, beneficiary)).rejects.toThrow('report_unavailable');
+        await expect(requestPayout(db, provider, { ...request, request_id: '1'.repeat(32), currency: 'EUR' }, now, beneficiary))
+            .rejects.toThrow('approval_mismatch');
+        await expect(approveRequestedPayout(db, provider, approve, now, reviewer, beneficiary)).rejects.toThrow('approval_mismatch');
+    });
+
+    it.each([true, false])('checks a reversal again at approval and receipt time (approved=%s)', async approved => {
+        const { db, sale, settle } = setup();
+        await settle(await sale(1));
+        await requestPayout(db, provider, request, now, beneficiary);
+        const review = () => approveRequestedPayout(db, provider, approve, now, reviewer, beneficiary);
+        if (approved) await review();
+        await applyCardEvent(db, provider, { providerOrderId: 'offer-1', providerPaymentId: '1', providerEventId: 'report:lost',
+            kind: 'chargeback_lost', amountMinor: 600, currency: 'USD', occurredAtMs: now }, now);
+        if (!approved) await expect(review()).rejects.toThrow('approval_mismatch');
+        await expect(recordPayout(db, provider, receipt, now, reviewer)).rejects.toThrow('payout_mismatch');
+        expect(await creatorPayouts(db, provider, creator, null)).toMatchObject([{ paid: 0, payable: 0, review: true }]);
+    });
+});
+
 describe('creator card balances', () => {
     const approval = { creator, amount_minor: 300, currency: 'USD', approval_id: 'a'.repeat(32), confirmed: true };
     const receipt = { ...payout, ...approval };
@@ -49,11 +195,7 @@ describe('creator card balances', () => {
         await settle(await sale(1));
         await pay({ amount_minor: 150 });
         const large = 'b'.repeat(64);
-        await db.prepare(`WITH RECURSIVE numbers(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM numbers WHERE n<=10001)
-            INSERT INTO card_orders (order_id,provider,provider_order_id,payment_reference_hmac,publication_id,
-                creator_id,ticket_id,ticket_public_key,gross_minor,currency,status,created_at_ms,updated_at_ms)
-            SELECT printf('%032x',n), 'cleeng', 'offer-'||n, printf('%064x',n), 'film', ?, printf('%064x',n),
-                'synthetic', 500, 'USD', 'issued', 1, 1 FROM numbers`).bind(large).run();
+        await exceedReportLimit(db, large);
         expect(await payoutOverview(db, provider, '')).toMatchObject({
             accounts: [{ creator, payable: 300 }], unavailable: [large], history: [{ receipt_ref: 'bank-1' }],
         });

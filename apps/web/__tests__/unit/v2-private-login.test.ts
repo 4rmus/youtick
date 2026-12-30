@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NEAR_AUTH_PROVIDERS } from '@/lib/near-auth/config';
 import { loginWithNonce } from '@/lib/near-auth/oidc';
+import { findOwnedTickets, type ViewContract } from '@/lib/v2/tickets';
 import { v2Config } from '@/lib/v2/config';
 import { createRelayerClient } from '@/lib/v2/relayer-client';
 import { privateSignIn } from '@/lib/v2/private-login';
@@ -59,7 +60,31 @@ describe('private ticket sessions', () => {
         const [a, b] = vi.mocked(loginWithNonce).mock.calls;
         expect(a[1].nonce).toMatch(/^yt-private-v1-[a-f0-9]{64}$/);
         expect(b[1].nonce).not.toBe(a[1].nonce);
-        expect(b[1].prompt).toBe('login');
+        expect(b[1]).toMatchObject({ prompt: 'login', maxAge: 0 });
+    });
+
+    it('scans both generations after rotation and reserves new indices only under the new root', async () => {
+        const first = '3'.repeat(64), second = '4'.repeat(64);
+        const { input } = simulate({ ticket_key_v1: first, ticket_key_v2: second });
+        const login = await privateSignIn(input);
+        expect(login.gateKeys.map(item => item.gateAccountId)).toEqual(['private:v2', 'private:v1']);
+        const old = ticketKey(deriveRootKey(new Uint8Array(32).fill(0x33)), 3);
+        const active = ticketKey(deriveRootKey(login.ckdKey), 0);
+        expect(active.ticketId).toBe(ticketKey(deriveRootKey(new Uint8Array(32).fill(0x44)), 0).ticketId);
+        const lookup = (id: string) => {
+            const item = [old, active].find(key => key.ticketId === id);
+            return item ? { ticket_id: id, ticket_public_key: item.publicKey, publication_id: 'film', creator_id: 'artist.testnet',
+                status: 'watched', rail: 'card', gross_usdc_micro: '0', purchased_at_ms: '1', device_epoch: 0, devices: [] } : null;
+        };
+        const view = (async (_market, method, args) => method === 'get_tickets'
+            ? (args.ticket_ids as string[]).map(lookup) : lookup(String(args.ticket_id))) as ViewContract;
+        const library = await findOwnedTickets(view, config.marketContractId, login.gateKeys);
+        expect(library.tickets.map(row => row.ticket.ticket_id)).toEqual([active.ticketId, old.ticketId]);
+        expect(library.nextIndex).toBe(1);
+        for (const reply of [{ ticket_key_v2: second }, { ticket_key_v1: first },
+            { ticket_key_v1: first, ticket_key_v2: first }, { ticket_key: first, ticket_key_v1: first, ticket_key_v2: second }]) {
+            await expect(privateSignIn(simulate(reply).input)).rejects.toThrow('relayer_failed');
+        }
     });
 
     it('requires the device session and rejects a mismatched Studio identity before any account read', async () => {

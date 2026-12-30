@@ -2,9 +2,11 @@
 
 import { Loader2, LogIn, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DirectLogin } from './DirectLogin';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 
 const ERRORS: Record<string, string> = {
+    studio_browser_replaced: 'Studio access moved to another browser. Sign in again to continue.',
     account_changed: 'Use the same account, or sign out before switching accounts.',
     device_session_revoked: 'Your YouTick session on this device ended. Sign in again to link it.',
     device_removal_partial: 'You were signed out. Sign in again to check the remaining tickets.',
@@ -18,6 +20,7 @@ const ERRORS: Record<string, string> = {
 };
 
 const ERRORS_TR: Record<string, string> = {
+    studio_browser_replaced: 'Stüdyo erişimi başka bir tarayıcıya taşındı. Devam etmek için tekrar giriş yap.',
     account_changed: 'Aynı hesapla devam et veya hesap değiştirmek için çıkış yap.',
     device_session_revoked: 'Bu cihazdaki YouTick oturumun kapandı. Tekrar bağlamak için yeniden giriş yap.',
     device_removal_partial: 'Oturum kapandı. Kalan biletlerin bağlantısını kontrol etmek için yeniden giriş yap.',
@@ -40,7 +43,15 @@ export function signInErrorMessage(code: string, turkish = false): string {
 }
 
 export function SignInPanel({ label, inviteCode, creator, turkish = false }: { creator?: boolean; label?: string; inviteCode?: string; turkish?: boolean }) {
-    const { session, signIn } = useNearAuthV2();
+    const { config, session, signIn } = useNearAuthV2();
+    if (config.direct) {
+        if (inviteCode) return <p role="alert">{turkish ? 'Bu davet kullanılamıyor.' : 'This invitation is unavailable.'}</p>;
+        return <div className="min-w-0 space-y-3">
+            <DirectLogin creator={creator} turkish={turkish} />
+            {session.status === 'error' && <p role="alert" className="text-sm text-red-300">{signInErrorMessage(session.error, turkish)}</p>}
+            {session.status === 'signed_in' && <SignedInBar tr={turkish} />}
+        </div>;
+    }
     const confirmation = session.status === 'signed_in' ? session.confirmation : undefined;
     const busy = session.status === 'signing_in' || !!confirmation?.busy;
     const error = session.status === 'error' ? session.error : confirmation && !confirmation.busy ? confirmation.error : null;

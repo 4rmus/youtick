@@ -12,6 +12,7 @@ export const PLAYBACK_V2_TTL_SECONDS = 180;
 export const STREAM_DEFAULT_STUCK_TIMEOUT_MS = 15 * 60 * 1000;
 export const PROVIDER_POLICY_CACHE_MS = 30 * 1000;
 export const JOB_KEY = 'job:v1';
+export const STUDIO_INTENT_KEY = 'studio:intent:v1';
 export const RECONCILE_KEY = 'reconcile:v1';
 export const RECONCILE_HEALTHY_INTERVAL_MS = 15 * 60 * 1000;
 export const RECONCILE_CONFIRMATION_MS = 60 * 1000;

@@ -6,6 +6,11 @@ object storage and wire labels. Only `MARKET_PROTOCOL=v2`
 serves application requests. All other configurations report the retired status at
 `/__health` and return 404 on application routes.
 
+For [direct Studio](../../docs/architecture/direct-identity.md), opt into
+`DIRECT_LOGIN_ENABLED` on a dedicated testnet instance. Reports require
+a scoped Studio signature and one-use salt. Upload and playback keep
+the existing signed job and device checks.
+
 ## Deployment identities
 
 The protected [testnet workflow](../../docs/v2-testnet-runbook.md#stream-bridge-migration)

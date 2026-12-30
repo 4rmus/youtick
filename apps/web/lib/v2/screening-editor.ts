@@ -1,3 +1,5 @@
+import { studioMessage } from '../../../../protocol/youtick-market-v2/direct-studio';
+import type { StudioKey } from './direct-studio';
 import { useQuery } from '@tanstack/react-query';
 import { checkIdToken } from '../near-auth/id-token';
 import { loginWithNonce, type PopupLike } from '../near-auth/oidc';
@@ -29,18 +31,28 @@ export function useScreeningDetails(config: V2Config | null, item: Screening | n
     return { endpoint, data, cover, loading: query.isFetching, error: query.isError, retry: query.refetch };
 }
 
-export async function publishDetails(config: V2Config, endpoint: string, popup: PopupLike, copy: ScreeningCopy,
-    revision: number, cover: CoverEdit, trailer: string) {
+export async function publishDetails(config: V2Config, endpoint: string, popup: PopupLike | null, copy: ScreeningCopy,
+    revision: number, cover: CoverEdit, trailer: string, studio?: StudioKey) {
     const form = new FormData();
     form.set('copy', JSON.stringify(copy));
     form.set('revision', String(revision));
     form.set('salt', crypto.randomUUID().replaceAll('-', ''));
     form.set('cover', cover);
     form.set('trailer', trailer);
-    const auth = { issuer: config.auth.provider.issuer, clientId: config.auth.clientId, nonce: await screeningNonce(new URL(endpoint), form) };
-    const token = await loginWithNonce(popup, { ...auth, redirectUri: location.origin });
-    checkIdToken(token, { ...auth, nowS: Math.floor(Date.now() / 1000) });
-    form.set('id_token', token);
+    const target = new URL(endpoint);
+    const nonce = await screeningNonce(target, form);
+    if (config.direct) {
+        if (!studio || target.origin !== config.relayerUrl || target.searchParams.get('creator') !== studio.creatorId
+            || target.searchParams.get('market') !== config.marketContractId) throw new Error('publish_403');
+        form.set('creator_public_key', studio.publicKey);
+        form.set('signature', await studio.sign(studioMessage(config.auth.network, config.marketContractId, 'screening', studio.creatorId, nonce)));
+    } else {
+        if (!popup || !config.auth.provider) throw new Error('publish_403');
+        const auth = { issuer: config.auth.provider.issuer, clientId: config.auth.clientId, nonce };
+        const token = await loginWithNonce(popup, { ...auth, redirectUri: location.origin });
+        checkIdToken(token, { ...auth, nowS: Math.floor(Date.now() / 1000) });
+        form.set('id_token', token);
+    }
     const response = await fetch(endpoint, { method: 'POST', body: form, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(90_000) });
     if (!response.ok) throw new Error(`publish_${response.status}`);
     return parseDetails(await response.json());

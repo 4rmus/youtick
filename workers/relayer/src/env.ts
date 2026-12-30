@@ -4,14 +4,21 @@ export { FAST_AUTH_PROVIDERS };
 
 export interface Env {
     RELAYER_ENABLED?: string;
-    /** Testnet only. A dedicated, backed-up 32-byte Worker secret in lowercase hex. */
+    /** Testnet only. The managed root lives exclusively on the bound Worker. */
     PRIVATE_LOGIN_ENABLED?: string;
-    PRIVATE_TICKET_KEY_V1?: string;
+    DIRECT_LOGIN_ENABLED?: string;
+    /** Opt in only with the two additional Market recovery methods on the dedicated testnet signer. */
+    STUDIO_RECOVERY_ENABLED?: string;
+    /** Separate opt-in for the extra Google enrollment method. The signing root never lives here. */
+    GOOGLE_STUDIO_RECOVERY_ENABLED?: string;
+    GOOGLE_CLIENT_ID?: string;
+    PRIVATE_TICKET_RECOVERY?: Fetcher;
+    PRIVATE_TICKET_FINGERPRINT?: string;
     RELAYER_MUTATIONS_ENABLED?: string;
     NEAR_NETWORK?: string;
     NEAR_RPC_URL?: string;
     RELAYER_ACCOUNT_ID?: string;
-    /** Secret. Full-access key of the relayer account (roadmap D7); never logged. */
+    /** Secret. Limited Market key for direct Studio, full-access only on the legacy relayer. */
     RELAYER_PRIVATE_KEY?: string;
     NEAR_AUTH_CLIENT_ID?: string;
     CKD_GATE_ACCOUNT_IDS?: string;
@@ -56,7 +63,9 @@ export interface Env {
 
 export interface RelayerConfig {
     network: 'testnet' | 'mainnet';
-    provider: FastAuthProvider;
+    provider: FastAuthProvider | null;
+    studioRecovery: boolean;
+    googleStudioRecovery: boolean;
     clientId: string;
     accountId: string;
     privateKey: string;
@@ -93,30 +102,45 @@ const HEX64 = /^[0-9a-f]{64}$/;
 
 /** A signing account owns its own nonce queue, invites and spending counters. */
 export function relayerControlId(env: Env): DurableObjectId {
-    return env.RELAYER_CONTROL!.idFromName(`relayer:${env.NEAR_NETWORK}:${env.RELAYER_ACCOUNT_ID}`);
+    const prefix = env.DIRECT_LOGIN_ENABLED === 'true' ? 'direct:' + env.MARKET_V2_CONTRACT_ID : 'relayer';
+    return env.RELAYER_CONTROL!.idFromName(`${prefix}:${env.NEAR_NETWORK}:${env.RELAYER_ACCOUNT_ID}`);
 }
 
 /** Returns null unless every value is present and well-formed; the relayer then answers 503. */
 export function relayerConfig(env: Env): RelayerConfig | null {
     const network = env.NEAR_NETWORK;
     if (env.RELAYER_ENABLED !== 'true' || (network !== 'testnet' && network !== 'mainnet')) return null;
-    const provider = FAST_AUTH_PROVIDERS[network];
-    if (!provider) return null;
+    const direct = env.DIRECT_LOGIN_ENABLED === 'true';
+    if (env.DIRECT_LOGIN_ENABLED && !direct && env.DIRECT_LOGIN_ENABLED !== 'false') return null;
+    const studioRecovery = env.STUDIO_RECOVERY_ENABLED === 'true';
+    if ((studioRecovery && !direct) || (env.STUDIO_RECOVERY_ENABLED && !studioRecovery && env.STUDIO_RECOVERY_ENABLED !== 'false')) return null;
+    const googleStudioRecovery = env.GOOGLE_STUDIO_RECOVERY_ENABLED === 'true';
+    if ((googleStudioRecovery && !studioRecovery) || (env.GOOGLE_STUDIO_RECOVERY_ENABLED
+        && !googleStudioRecovery && env.GOOGLE_STUDIO_RECOVERY_ENABLED !== 'false')) return null;
+    const provider = direct ? null : FAST_AUTH_PROVIDERS[network];
+    const clientId = direct ? env.GOOGLE_CLIENT_ID : env.NEAR_AUTH_CLIENT_ID;
+    if (direct) {
+        if (network !== 'testnet' || !env.MARKET_V2_CONTRACT_ID?.endsWith('.testnet') || !env.PRIVATE_TICKET_RECOVERY
+            || !HEX64.test(env.PRIVATE_TICKET_FINGERPRINT ?? '') || env.PRIVATE_LOGIN_ENABLED === 'true'
+            || env.CKD_GATE_ACCOUNT_IDS || env.NEAR_AUTH_CLIENT_ID || !env.ALLOWED_ORIGINS
+            || !POSITIVE.test(env.DAILY_DEVICE_LIMIT ?? '') || !POSITIVE.test(env.TICKET_DAILY_DEVICE_LIMIT ?? '')
+            || !/^[0-9]+-[A-Za-z0-9_-]{1,128}\.apps\.googleusercontent\.com$/.test(clientId ?? '')) return null;
+    } else if (!provider || env.GOOGLE_CLIENT_ID || !/^[A-Za-z0-9_-]{1,128}$/.test(clientId ?? '')) return null;
     const list = (value: string | undefined) => (value ?? '').split(',').map((item) => item.trim()).filter(Boolean);
     const ckdGates = list(env.CKD_GATE_ACCOUNT_IDS);
     const inviteAmountsMicro = list(env.INVITE_AMOUNTS_USDC_MICRO);
     const allowedOrigins = list(env.ALLOWED_ORIGINS);
     const profileHashes = list(env.UPLOAD_PROFILE_HASH_ALLOWLIST);
-    const numbers = [env.ACCOUNT_FUNDING_YOCTO, env.MAX_STORAGE_DEPOSIT_YOCTO, env.DAILY_ACCOUNT_LIMIT, env.DAILY_CKD_LIMIT,
+    const numbers = direct ? [env.DAILY_UPLOAD_LIMIT, env.IDENTITY_DAILY_UPLOAD_LIMIT] : [env.ACCOUNT_FUNDING_YOCTO, env.MAX_STORAGE_DEPOSIT_YOCTO, env.DAILY_ACCOUNT_LIMIT, env.DAILY_CKD_LIMIT,
         env.IDENTITY_DAILY_CKD_LIMIT, env.DAILY_INVITE_USDC_MICRO_LIMIT, env.INVITE_TTL_DAYS, env.DAILY_PURCHASE_LIMIT,
         env.IDENTITY_DAILY_PURCHASE_LIMIT, env.DAILY_UPLOAD_LIMIT, env.IDENTITY_DAILY_UPLOAD_LIMIT];
     if (!env.NEAR_RPC_URL?.startsWith('https://') || !ACCOUNT_ID.test(env.RELAYER_ACCOUNT_ID ?? '')
-        || !ACCOUNT_ID.test(env.USDC_CONTRACT_ID ?? '') || !ACCOUNT_ID.test(env.MARKET_V2_CONTRACT_ID ?? '') || !/^[A-Za-z0-9_-]{1,128}$/.test(env.NEAR_AUTH_CLIENT_ID ?? '')
+        || (!direct && !ACCOUNT_ID.test(env.USDC_CONTRACT_ID ?? '')) || !ACCOUNT_ID.test(env.MARKET_V2_CONTRACT_ID ?? '')
         || !ckdGates.every((gate) => ACCOUNT_ID.test(gate))
-        || !inviteAmountsMicro.length || !inviteAmountsMicro.every((amount) => POSITIVE.test(amount))
+        || (!direct && !inviteAmountsMicro.length) || !inviteAmountsMicro.every((amount) => POSITIVE.test(amount))
         || !allowedOrigins.every((origin) => /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(origin) || /^http:\/\/localhost:[0-9]+$/.test(origin))
         || !numbers.every((value) => POSITIVE.test(value ?? ''))
-        || !/^[A-Za-z0-9_-]{32,256}$/.test(env.RELAYER_ADMIN_TOKEN ?? '')) return null;
+        || (!direct && !/^[A-Za-z0-9_-]{32,256}$/.test(env.RELAYER_ADMIN_TOKEN ?? ''))) return null;
     let publicKey: string;
     try {
         publicKey = KeyPair.fromString(env.RELAYER_PRIVATE_KEY as `ed25519:${string}`).getPublicKey().toString();
@@ -124,15 +148,15 @@ export function relayerConfig(env: Env): RelayerConfig | null {
         return null;
     }
     return {
-        network, provider, clientId: env.NEAR_AUTH_CLIENT_ID!, accountId: env.RELAYER_ACCOUNT_ID!,
+        network, provider, studioRecovery, googleStudioRecovery, clientId: clientId!, accountId: env.RELAYER_ACCOUNT_ID!,
         privateKey: env.RELAYER_PRIVATE_KEY!, publicKey,
         mutationsEnabled: env.RELAYER_MUTATIONS_ENABLED === 'true',
-        ckdGates, usdcContractId: env.USDC_CONTRACT_ID!, accountFundingYocto: env.ACCOUNT_FUNDING_YOCTO!,
-        maxStorageDepositYocto: env.MAX_STORAGE_DEPOSIT_YOCTO!, dailyAccountLimit: env.DAILY_ACCOUNT_LIMIT!,
-        dailyCkdLimit: env.DAILY_CKD_LIMIT!, identityDailyCkdLimit: env.IDENTITY_DAILY_CKD_LIMIT!,
-        dailyInviteUsdcMicroLimit: env.DAILY_INVITE_USDC_MICRO_LIMIT!, inviteAmountsMicro,
-        marketContractId: env.MARKET_V2_CONTRACT_ID!, dailyPurchaseLimit: env.DAILY_PURCHASE_LIMIT!,
-        identityDailyPurchaseLimit: env.IDENTITY_DAILY_PURCHASE_LIMIT!,
+        ckdGates, usdcContractId: env.USDC_CONTRACT_ID ?? '', accountFundingYocto: env.ACCOUNT_FUNDING_YOCTO ?? '0',
+        maxStorageDepositYocto: env.MAX_STORAGE_DEPOSIT_YOCTO ?? '0', dailyAccountLimit: env.DAILY_ACCOUNT_LIMIT ?? '0',
+        dailyCkdLimit: env.DAILY_CKD_LIMIT ?? '0', identityDailyCkdLimit: env.IDENTITY_DAILY_CKD_LIMIT ?? '0',
+        dailyInviteUsdcMicroLimit: env.DAILY_INVITE_USDC_MICRO_LIMIT ?? '0', inviteAmountsMicro,
+        marketContractId: env.MARKET_V2_CONTRACT_ID!, dailyPurchaseLimit: env.DAILY_PURCHASE_LIMIT ?? '0',
+        identityDailyPurchaseLimit: env.IDENTITY_DAILY_PURCHASE_LIMIT ?? '0',
         dailyUploadLimit: env.DAILY_UPLOAD_LIMIT!, identityDailyUploadLimit: env.IDENTITY_DAILY_UPLOAD_LIMIT!,
         // Kept out of `numbers`: a release without these values must not switch the whole relayer off.
         devices: POSITIVE.test(env.DAILY_DEVICE_LIMIT ?? '') && POSITIVE.test(env.TICKET_DAILY_DEVICE_LIMIT ?? '')
@@ -140,6 +164,6 @@ export function relayerConfig(env: Env): RelayerConfig | null {
         // Kept out of the checks above: a malformed allowlist closes uploads, not the whole relayer.
         uploadProfileHashAllowlist: !profileHashes.every((hash) => HEX64.test(hash)) ? 'invalid'
             : profileHashes.length > 0 ? [...new Set(profileHashes)] : null,
-        inviteTtlMs: Number(env.INVITE_TTL_DAYS) * 86_400_000, allowedOrigins,
+        inviteTtlMs: Number(env.INVITE_TTL_DAYS ?? 0) * 86_400_000, allowedOrigins,
     };
 }

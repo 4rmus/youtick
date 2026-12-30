@@ -56,6 +56,10 @@ const MARKET_V2_EVENT_CATALOG = new Set([
 // V2 Market events that keep the `1.0.0` envelope.
 const MARKET_V2_V1_ENVELOPE_EVENTS = new Set([
     'vat_key_revoked',
+    'direct_studio_enabled',
+    'creator_wallet_bound',
+    'studio_recovery_enrolled',
+    'studio_key_rotated',
 ]);
 const LEGACY_GOVERNANCE_EVENTS = new Set([
     'bridge_frozen',

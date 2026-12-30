@@ -10,6 +10,7 @@ import {
     finalJobRpc,
     internalStreamWebhook,
     signedStreamWebhook,
+    rpcValue,
     streamBackend,
     streamCancellationRequest,
     streamEnv,
@@ -234,6 +235,72 @@ describe('Stream admission: reservation budget and storage headroom', () => {
 });
 
 describe('Stream lifecycle: bounded poll and deletion', () => {
+    it('pins the first direct intent and rejects a delayed read of its old authorization after renewal', async () => {
+        const run = await wired({ env: { DIRECT_LOGIN_ENABLED: 'true' } });
+        const next = await createStreamKeys();
+        const expires = Date.now() + 600_000;
+        const approve = (key: StreamKeys, expiry: number) => {
+            run.backend.state.rpc = body => body.params.method_name === 'get_media_job' ? rpcValue({
+                ...streamIntentBody(), creator_id: CREATOR, status: 'Authorized', upload_key_expires_at_ms: String(expiry),
+                upload_public_key: key.requestPublicKey,
+            }) : null;
+        };
+        approve(keys, expires);
+        expect((await run.control.fetch(await streamIntentRequest(keys))).status).toBe(201);
+        expect(run.jobState.values.get('studio:intent:v1')).toMatchObject({ expiresAtMs: expires });
+        approve(next, expires + 1);
+        const renewal = await streamIntentRequest(next, streamIntentBody({ recovery: 'reconcile' }));
+        expect((await run.control.fetch(renewal)).status).toBe(200);
+        approve(keys, expires);
+        expect((await run.control.fetch(await streamIntentRequest(keys))).status).toBe(409);
+        expect(run.jobState.values.get('studio:intent:v1')).toMatchObject({ expiresAtMs: expires + 1 });
+        expect(run.calls(call => call.method === 'POST' && call.url.endsWith('?direct_user=true'))).toHaveLength(1);
+    });
+
+    it('holds a ready direct upload until the new key signs a matching intent', async () => {
+        const run = await wired({ env: { DIRECT_LOGIN_ENABLED: 'true' }, job: { state: 'UPLOADING' } });
+        await seedReservation(run);
+        await run.control.alarm();
+        expect(run.operatorCalls.filter(isFinalize)).toHaveLength(0);
+        expect(run.job().state).toBe('READY_VERIFIED');
+
+        const replacement = await createStreamKeys();
+        const expiry = String(Date.now() + 600_000);
+        run.backend.state.rpc = body => body.params.method_name === 'get_media_job' ? rpcValue({
+            ...streamIntentBody(), creator_id: CREATOR, status: 'Authorized', upload_key_expires_at_ms: expiry,
+            upload_public_key: replacement.requestPublicKey,
+        }) : null;
+        const resume = streamIntentBody({ recovery: 'reconcile' });
+        expect((await run.control.fetch(await streamIntentRequest(keys, resume))).status).toBe(409);
+        expect((await run.control.fetch(await streamIntentRequest(replacement,
+            { ...resume, source_fingerprint_sha256: 'f'.repeat(64) }))).status).toBe(409);
+        expect(run.operatorCalls.filter(isFinalize)).toHaveLength(0);
+
+        expect((await run.control.fetch(await streamIntentRequest(replacement, resume))).status).toBe(200);
+        await run.control.alarm();
+        expect(run.job().state).toBe('ONCHAIN_PUBLISHED');
+        const sent = run.operatorCalls.filter(isFinalize);
+        expect(sent).toHaveLength(1);
+        const { submission } = await sent[0].json<{ submission: { studio_upload_key_hash?: string } }>();
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(replacement.requestPublicKey + '\n' + expiry));
+        expect(submission.studio_upload_key_hash).toBe(Buffer.from(digest).toString('hex'));
+        expect(run.calls(isDelete)).toHaveLength(0);
+        expect(run.calls(call => call.method === 'POST' && call.url.endsWith('?direct_user=true'))).toHaveLength(0);
+    });
+
+    it('confirms an already published pre-upgrade direct job without another operator call', async () => {
+        const run = await wired({ env: { DIRECT_LOGIN_ENABLED: 'true' }, job: { state: 'UPLOADING' } });
+        await seedReservation(run);
+        await run.control.alarm();
+        expect(run.job().state).toBe('READY_VERIFIED');
+        run.backend.state.rpc = body => body.params.method_name === 'get_publication' ? rpcValue({
+            ...run.job().publication as Record<string, unknown>, publication_id: 'job-001', published_availability: 'ACTIVE',
+        }) : null;
+        await run.control.alarm();
+        expect(run.job().state).toBe('ONCHAIN_PUBLISHED');
+        expect(run.operatorCalls.filter(isFinalize)).toHaveLength(0);
+    });
+
     it('finalizes through the poll when the ready webhook is lost', async () => {
         const run = await wired({ job: { state: 'UPLOADING' } });
         await seedReservation(run);

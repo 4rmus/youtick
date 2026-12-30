@@ -20,7 +20,7 @@ export type TxOutcome =
 export interface NearClient {
     view<T>(contractId: string, method: string, args: Record<string, unknown>): Promise<T>;
     accountExists(accountId: string): Promise<boolean>;
-    accessKey(accountId: string, publicKey: string): Promise<{ nonce: bigint; blockHash: string; blockHeight?: number; fullAccess: boolean }>;
+    accessKey(accountId: string, publicKey: string): Promise<{ nonce: bigint; blockHash: string; blockHeight?: number; fullAccess: boolean; permission?: unknown }>;
     sendTx(signedTxBase64: string): Promise<TxOutcome>;
     txStatus(txHash: string, senderId: string): Promise<TxOutcome>;
 }
@@ -138,7 +138,7 @@ export function createNearClient(rpcUrl: string, fetcher: typeof fetch = (...arg
                 throw new Error('rpc_unavailable');
             }
             return {
-                nonce: BigInt(result.nonce), blockHash: result.block_hash, fullAccess: result.permission === 'FullAccess',
+                nonce: BigInt(result.nonce), blockHash: result.block_hash, permission: result.permission, fullAccess: result.permission === 'FullAccess',
                 ...(Number.isSafeInteger(result.block_height) ? { blockHeight: result.block_height as number } : {}),
             };
         },

@@ -23,6 +23,8 @@ ALLOWED_ORIGINS = "https://youtick.net,https://www.youtick.net"
 # CLEENG_ENVIRONMENT, CLEENG_PUBLISHER_ID and the card secrets. The Durable Object and the cron below
 # do nothing while it is off.
 CARD_PATH_ENABLED = "false"
+# Direct Studio requests and two-factor manual review require separate pins and external beneficiary verification.
+CARD_PAYOUTS_ENABLED = "false"
 # Secrets (wrangler secret put): VAT_SIGNER_PRIVATE_KEY, REFUND_ADMIN_TOKEN (operator tools, >= 32 characters).
 # Card path only, when enabled: PAYMENT_OPERATOR_PRIVATE_KEY, CARD_REFERENCE_SECRET (32 bytes, 64 hex),
 # CLEENG_PUBLISHER_TOKEN, CLEENG_WEBHOOK_SECRET.

@@ -101,6 +101,31 @@ describe('privacy notice draft', () => {
         expect(privacy).toContain('registration reference ZC276359');
     });
 
+    it('describes direct account linking, key custody and public wallet operations for the new profile', () => {
+        vi.stubEnv('NEXT_PUBLIC_V2_DIRECT_LOGIN', 'true');
+        vi.stubEnv('NEXT_PUBLIC_V2_STUDIO_RECOVERY', 'true');
+        vi.stubEnv('NEXT_PUBLIC_V2_CRYPTO_RAIL', 'on');
+        try {
+            const notice = text(React.createElement(PrivacyPage));
+            expect(notice).toContain('do not match accounts by email');
+            expect(notice).toContain('same wallet key');
+            expect(notice).toContain('a compatible passkey can authorize a replacement browser key');
+            expect(notice).not.toContain('Google Studio recovery');
+            vi.stubEnv('NEXT_PUBLIC_V2_GOOGLE_STUDIO_RECOVERY', 'true');
+            const managed = text(React.createElement(PrivacyPage));
+            expect(managed).toContain('Google Studio recovery');
+            expect(managed).toContain('youtick can authorize a new publishing key');
+            expect(managed).toContain('cannot link a first payout wallet after recovery');
+            expect(managed).not.toContain('request a payout for card sales');
+            vi.stubEnv('NEXT_PUBLIC_V2_CARD_PAYOUTS', 'true');
+            const payouts = text(React.createElement(PrivacyPage));
+            expect(payouts).toContain('This form cannot change your bank account');
+            expect(payouts).not.toContain('NEAR Auth');
+            expect(notice).toContain('Clearing site data can prevent access to Studio');
+            expect(notice).not.toMatch(/NEAR Auth|Each upload approval records an approval token|Each sign-in is recorded/);
+        } finally { vi.unstubAllEnvs(); }
+    });
+
     it('explains private login custody and separately discloses upload approvals', () => {
         vi.stubEnv('NEXT_PUBLIC_V2_PRIVATE_LOGIN', 'true');
         try {

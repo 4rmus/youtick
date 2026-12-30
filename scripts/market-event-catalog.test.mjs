@@ -88,9 +88,11 @@ test('Market V2 governance and historical read-model events retain their respect
     ]);
 
     const marketEvents = expectedEmitted.filter(name => name !== 'entitlement_purchased');
-    assert.deepEqual(emittedEvents(contract), sorted([...marketEvents, 'vat_key_revoked']));
-    assert.ok(setValues(neardata, 'MARKET_V2_V1_ENVELOPE_EVENTS').includes('vat_key_revoked'));
-    assert.ok(setValues(rebuild, 'MARKET_V2_V1_ENVELOPE_EVENTS').includes('vat_key_revoked'));
+    const v2Extensions = ['vat_key_revoked', 'direct_studio_enabled', 'creator_wallet_bound', 'studio_recovery_enrolled', 'studio_key_rotated'];
+    assert.deepEqual(emittedEvents(contract), sorted([...marketEvents, ...v2Extensions]));
+    for (const source of [neardata, rebuild]) {
+        assert.deepEqual(setValues(source, 'MARKET_V2_V1_ENVELOPE_EVENTS'), sorted(v2Extensions));
+    }
     assert.deepEqual(setValues(neardata, 'EVENT_CATALOG'), expectedAccepted);
     assert.deepEqual(setValues(rebuild, 'CATALOG'), expectedAccepted);
 

@@ -275,21 +275,21 @@ describe('device link UI', () => {
         onWatch: () => undefined, player: () => React.createElement('div', null, 'PLAYER'), link: (linkPlan) => link(linkPlan.full), ...props,
     }));
 
-    it('offers "Watch on this device" for an unlinked device, with no payment or approval', () => {
+    it('offers "Link this device and watch" for an unlinked device, with explicit free linking consent', () => {
         const html = area({ plan: plan() });
-        expect(html).toContain('Watch on this device');
+        expect(html).toContain('Link this device and watch');
         expect(html).toContain(DEVICE_LINK_HINT);
-        expect(DEVICE_LINK_HINT).toMatch(/No payment and nothing to approve.*up to 3 devices.*30 days/);
+        expect(DEVICE_LINK_HINT).toMatch(/link up to 3 devices at no charge.*30 days/);
         expect(html).not.toContain('>Watch<');
     });
 
     it('keeps device actions, limits and renewal guidance in Turkish', () => {
         const idle = renderToStaticMarkup(React.cloneElement(link(), { tr: true }));
-        expect(idle).toContain('Bu cihazda izle');
+        expect(idle).toContain('Bu cihazı bağla ve izle');
         expect(idle).toContain('30 gün');
         const full = renderToStaticMarkup(React.cloneElement(link(true), { tr: true }));
         expect(full).toContain('Bağlı cihazlar');
-        expect(full).not.toContain('Bu cihazda izle');
+        expect(full).not.toContain('Bu cihazı bağla ve izle');
         const linked = area({ turkish: true, plan: { kind: 'renew', expiresAtMs: NOW + 3 * DAY }, renewFailed: true });
         expect(linked).toContain('yenilenemedi');
         expect(linked).not.toMatch(/linked until|could not be renewed/);
@@ -300,7 +300,7 @@ describe('device link UI', () => {
     it('directs a fourth device to the list without offering single-ticket eviction', () => {
         const html = renderToStaticMarkup(link(true));
         expect(html).toContain('Linked devices');
-        expect(html).not.toContain('Watch on this device');
+        expect(html).not.toContain('Link this device and watch');
     });
 
     it('shows Watch with the link date for a listed device, and a note when a renewal failed', () => {
@@ -314,7 +314,7 @@ describe('device link UI', () => {
     it('keeps the neutral notice and plain Watch while the flag is off', () => {
         const unlinked = area({ linkEnabled: false, plan: plan() });
         expect(unlinked).toContain(UNLINKED_DEVICE_NOTICE);
-        expect(unlinked).not.toContain('Watch on this device');
+        expect(unlinked).not.toContain('Link this device and watch');
         const listed = area({ linkEnabled: false, plan: { kind: 'renew', expiresAtMs: NOW + DAY } });
         expect(listed).toContain('Watch');
         expect(listed).not.toContain('linked until');

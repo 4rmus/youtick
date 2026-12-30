@@ -2,11 +2,20 @@
 
 ## Web
 
+For the new testnet-only profile use [direct sign-in and Studio](../architecture/direct-identity.md#local-configuration-boundaries).
+Do not mix the settings below with the direct profile.
+
+### Legacy profiles
+
 The default web build requires `NEXT_PUBLIC_MARKET_CONTRACT_ID`. For the ticket application,
 set `NEXT_PUBLIC_NEAR_NETWORK=testnet`, supply the same account for
 `NEXT_PUBLIC_MARKET_V2_CONTRACT_ID` and set `NEXT_PUBLIC_ENABLE_NEAR_AUTH_V2=true`.
-The V2 configuration requires a NEAR Auth client ID, a trusted CKD gate, a relayer
-origin and `NEXT_PUBLIC_MEDIA_BRIDGE_URL`. Supply `NEXT_PUBLIC_PAYMENT_SERVICE_URL`
+The V2 configuration requires a NEAR Auth client ID, a relayer origin and
+`NEXT_PUBLIC_MEDIA_BRIDGE_URL`. Use a trusted CKD gate only for the original
+client. For [managed cards](../architecture/managed-card-recovery.md), set
+`NEXT_PUBLIC_V2_PRIVATE_LOGIN=true`, `NEXT_PUBLIC_V2_CRYPTO_RAIL=off`,
+`NEXT_PUBLIC_V2_DEVICE_LINK_ENABLED=true` and the public
+`NEXT_PUBLIC_V2_PRIVATE_KEY_FINGERPRINT`. Supply `NEXT_PUBLIC_PAYMENT_SERVICE_URL`
 for checkout. See [local testing](../testing.md#local-run-against-the-v2-testnet)
 for the exact environment names.
 

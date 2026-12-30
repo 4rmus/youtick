@@ -1,5 +1,10 @@
 # Google recovery and Market V2
 
+> Deferred research. The historical portal integration described below has been
+> disconnected from checkout and My Tickets. The independent fixtures and source
+> remain available. Use [managed card recovery](managed-card-recovery.md) for the
+> first release. Building the separate Viewer Gate artifact is opt-in.
+
 **LOCAL_TEST.** The opt-in sandbox experiment exercises a new card ticket from the
 [recovery lab](https://github.com/4rmus/yt-bls-testnet-lab/tree/84c290af8734a32eb650bcc00838832c0d89b356)
 against an actual Market V2 WASM in a disposable NEAR sandbox. Neither the app
@@ -17,8 +22,8 @@ environment flag or a key returned by RPC cannot enroll a new issuer.
 The existing card, private-login and classic CKD paths remain in place.
 There is no migration, change to Market V2 storage, or email-based matching.
 
-When enabled for an exact testnet Market, BuyTicket rechecks existing
-ownership and opens a separate, reviewed HTTPS origin for new card orders.
+In the experimental integration, BuyTicket rechecked existing ownership and
+opened a separate, reviewed HTTPS origin for new card orders.
 The [portal](https://github.com/4rmus/youtick/blob/main/apps/web/lib/v2/viewer-portal.ts) checks the popup source
 and both origins and uses a one-session MessageChannel. The
 [client](https://github.com/4rmus/youtick/blob/main/apps/web/lib/v2/viewer-client.ts) requests a fresh encrypted
@@ -31,8 +36,8 @@ A held order stops checkout. Resolve it with the payment service and final
 Market records before attempting another purchase. Neither a failed
 login nor a missing salt switches the order to another key space.
 
-My Tickets keeps the previous key scans. A separate Google action
-discovers the new cards. One approval can link the selected device to a
+The experimental My Tickets integration kept the previous key scans. A separate
+Google action discovered the new cards. One approval can link the selected device to a
 specific ticket within five minutes of the fresh login. Revocation, a
 different epoch, expiry or abort invalidate the link. The app checks the
 signature and forwards the canonical add_device with the authenticated

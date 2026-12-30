@@ -1,3 +1,5 @@
+import { studioMessage } from '../../../../protocol/youtick-market-v2/direct-studio';
+import type { StudioKey } from './direct-studio';
 import { reportNonce, type CreatorReport, type ScreeningStats } from '../../../../protocol/youtick-market-v2/creator-report';
 import { combineCardEarnings, validCardBalances, validCardEarnings, type CardEarnings } from '../../../../protocol/youtick-market-v2/card-earnings';
 import { readMediaPublications, readMediaPublicationsCount, type MediaPublication } from '../media-publication';
@@ -70,16 +72,25 @@ export function reportTotals(items: ScreeningStats[]) {
     return total;
 }
 
-export async function loadCreatorReport(config: V2Config, creator: string, popup: PopupLike) {
+export async function loadCreatorReport(config: V2Config, creator: string, popup: PopupLike | null, studio?: StudioKey) {
     const issued = Date.now();
     const salt = crypto.randomUUID().replaceAll('-', '');
     const nonce = await reportNonce(config.bridgeUrl, config.marketContractId, creator, issued, salt);
-    const auth = { issuer: config.auth.provider.issuer, clientId: config.auth.clientId, nonce };
-    const token = await loginWithNonce(popup, { ...auth, redirectUri: location.origin });
-    checkIdToken(token, { ...auth, nowS: Math.floor(Date.now() / 1000) });
+    let proof;
+    if (config.direct) {
+        if (!studio || studio.creatorId !== creator) throw new Error('report_403');
+        proof = { creator_public_key: studio.publicKey,
+            signature: await studio.sign(studioMessage(config.auth.network, config.marketContractId, 'report', creator, nonce)) };
+    } else {
+        if (!popup || !config.auth.provider) throw new Error('report_403');
+        const auth = { issuer: config.auth.provider.issuer, clientId: config.auth.clientId, nonce };
+        const token = await loginWithNonce(popup, { ...auth, redirectUri: location.origin });
+        checkIdToken(token, { ...auth, nowS: Math.floor(Date.now() / 1000) });
+        proof = { id_token: token };
+    }
     const response = await fetch(`${config.bridgeUrl}/v2/creator-report`, {
         method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20_000),
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ creator, issued, salt, id_token: token }),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ creator, issued, salt, ...proof }),
     });
     if (!response.ok) throw new Error(`report_${response.status}`);
     return parseReport(await response.json(), config.marketContractId, creator);

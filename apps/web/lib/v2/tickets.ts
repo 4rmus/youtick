@@ -131,7 +131,8 @@ export async function findOwnedTickets(view: ViewContract, contractId: string, k
     for (const [position, { gateAccountId, ckdKey }] of keys.entries()) {
         const result = await scanTickets(ckdKey, lookup);
         for (const { key, ticket } of result.tickets) {
-            if (ticket.ticket_public_key !== key.publicKey || (gateAccountId === 'private:v1' && ticket.rail !== 'card')) {
+            if (ticket.ticket_public_key !== key.publicKey || (gateAccountId.startsWith('private:') && ticket.rail !== 'card')
+                || (gateAccountId.startsWith('wallet:') && ticket.rail !== 'crypto')) {
                 throw new Error('invalid_ticket');
             }
             tickets.push({ key, ticket, gateAccountId });
