@@ -1,0 +1,143 @@
+# Direct-01 phone trial
+
+This runbook covers `.github/workflows/setup-direct-testnet.yml`. It targets only
+`https://direct-01-testnet.youtick.net`, the five child accounts in
+`protocol/youtick-market-v2/direct-testnet.json`, and the corresponding
+`youtick-direct-01-*` Workers. Never run the spent V2 bootstrap, change the
+shared Stream webhook, point the local sandbox at these services, or publish
+its test issuer.
+
+## Approvals and inputs
+
+Use a reviewed current main commit and the successful push CI run for that
+exact SHA. The run must have retained and attested Market V2. The workflow
+checks the source, workflow, run attempt and signature. A fresh dispatch
+builds an attested packet and publishes a digest before approval. Do not
+rerun a failed setup. Inspect the receipt and final state first.
+
+Keep required reviewers on the GitHub `v2-testnet` environment. Limit
+deployments to main in environment settings. Review the stage, SHA, budget,
+provider charges, public bindings, owner keys and rollback plan before
+authorizing an action. Use separate approvals for account setup, provider
+changes, each dispatch and acceptance. The owner performs real NEAR
+signatures. Use only synthetic card data. There is no mainnet or payout step.
+
+Use repository **variables** for public inputs. These can appear in build
+artifacts. Never put private material in them.
+
+- `DIRECT_01_PINS` is a JSON object with exactly ten distinct public
+  `ed25519:` values. Use `marketOwner`, `relayerOwner`, `bridgeOwner`,
+  `paymentsOwner`, `taxOwner`, `relayer`, `bridge`, `payments`, `vat` and
+  `quote`. The first five are management keys held by the owner. Each
+  operator has its own limited key. Preserve the serialized pins between stages.
+- Keep `V2_PAYMENTS_D1_ID` and `V2_READ_MODEL_D1_ID` unchanged. The
+  inventory matches those names and IDs to their accounts. No legacy
+  database contents are read or migrated.
+- Leave `DIRECT_01_RESOURCES` unset for provisioning. Store the verified
+  receipt's `resources` object afterwards, including `payments`, `catalog`,
+  `queue`, `dlq` and `subscription`.
+- Leave `DIRECT_01_VERSIONS` empty for the first closed deployment.
+  For each later stage supply the current six Worker versions from the
+  preceding receipt. The workflow checks 100% traffic and never changes
+  a different deployment. After a partial failure reconcile each version
+  before preparing a close.
+- For login, `DIRECT_01_SETTINGS` is a JSON object with `googleClientId`
+  matching `DIRECT_GOOGLE_CLIENT_ID`, `streamCustomerCode` matching the
+  existing media account and `ticketFingerprint`, the 64 lowercase hex
+  SHA-256 of the new raw 32-byte ticket root. Keep these stable. Verify
+  backups and restoration of the root and the direct identity registry.
+- For acceptance also add `creatorIds` (one to ten explicit Studio IDs),
+  `startBlockHeight` (confirmed Market initialization height as a decimal
+  string), `cleengPublisherId` (Sandbox decimal string),
+  `streamSigningKeyId` and `streamSigningPublicKey` (base64 of canonical
+  SPKI PEM). Provision a new Stream signing key in the existing media
+  account. Never reuse its legacy signing key.
+
+Keep provider credentials in the protected environment only. Existing
+Cloudflare account pairs use the `V2_CLOUDFLARE_` and
+`V2_MEDIA_CLOUDFLARE_` prefixes with `ACCOUNT_ID` and `API_TOKEN`. The
+primary pair needs Worker, domain and D1 permissions. The media pair needs
+Worker, D1, Queue and event subscription access. Use the dedicated
+`V2_NEAR_RPC_URL`. Limit all new secrets to the intended roles.
+
+| Stage | New environment secrets, each prefixed with `DIRECT_01_` |
+| --- | --- |
+| Login and acceptance | `PRIVATE_TICKET_KEY_V1`, `RELAYER_PRIVATE_KEY` |
+| Acceptance only | `VAT_SIGNER_PRIVATE_KEY`, `PAYMENT_OPERATOR_PRIVATE_KEY`, `NEAR_OPERATOR_PRIVATE_KEY`, `CARD_REFERENCE_SECRET`, `CARD_EARNINGS_TOKEN`, `CLEENG_PUBLISHER_TOKEN`, `CLEENG_WEBHOOK_SECRET`, `MEDIA_OPERATOR_TOKEN`, `STREAM_API_TOKEN`, `STREAM_SIGNING_KEY_PEM` |
+
+The owner, guardian, administrator and quote private keys never enter
+Actions. Only the private recovery Worker receives the ticket root. Only
+the two direct services share the aggregate card earnings read credential.
+Keep card payout, USDC, CKD and Studio key recovery disabled. Use an
+independent Cleeng Sandbox endpoint for `transactionCreated` and
+`paymentRefunded` at `https://pay-direct-01-testnet.youtick.net/webhooks/card`.
+Do not overwrite a legacy delivery or use a production publisher.
+
+## Stage order
+
+Select one stage with its confirmation, e.g. `DIRECT_01_CLOSED`.
+For closed, login and acceptance, also pass the preceding successful
+setup run ID on the same main SHA. Keep the revision unchanged through
+the trial. Preserve both the plan and the per-stage receipts.
+
+1. **plan** creates unsigned instructions. Inspect `packet/near.json`
+   and `packet/market.wasm`. Confirm the exact WASM hash, account absence,
+   funding and current fees again before each signature. The [budget](architecture/direct-identity.md#funding-and-phone-acceptance)
+   includes the five deposits and setup fees under 14 test NEAR. Each
+   limited signer has a 0.20 test NEAR allowance within its balance.
+   Create Market last. Keep creation, key, code and initialization actions
+   in one transaction. Keep all public services off. The constructor starts
+   open, so the guardian must pause immediately. Verify the pause and
+   empty Market before the administrator enables direct Studio once.
+   Stop before both unpause steps. Resolve an uncertain result by its
+   transaction hash and final state before considering any new action.
+2. **provision** verifies the paused Market, creates only absent databases
+   and queues and registers a disabled Stream subscription. Review and
+   record the IDs. This step creates billable resources if applicable.
+3. **closed** checks both fresh databases before any migration and installs
+   the isolated Workers with operations disabled. Check the HTTP 503 test
+   page and the disabled service probes. Record the six version IDs.
+4. **login** requires the same empty paused Market. Test the Google popup
+   over HTTPS on the phone with the configured test user. Register the
+   artist from the original Studio browser and record its public creator ID
+   for the allowlist. Retain this browser. Cards and media stay off.
+5. Obtain separate opening approval. The owner submits the two remaining
+   administrator actions in order with final confirmation between them.
+   **acceptance** verifies that the Market is open and checks each
+   service key against the approved binding. It deploys the Bridge consumer
+   and verifies the native subscription before opening checkout and Web.
+   Run `node scripts/check-direct-testnet.mjs --isolated`, then perform
+   the [phone checks](testing.md#public-checks-before-a-direct-testnet-trial).
+   Confirm the exact order, publication, ticket and advancing video. Check
+   removal and expiry separately. Public health and CORS alone are insufficient.
+6. **close** has no previous-stage prerequisite. Supply the reconciled
+   current version IDs. The workflow attempts to close every pinned Worker
+   and disable the direct subscription. Inspect unresolved components even
+   if the job fails. Independently confirm that checkout, new uploads and
+   fresh playback authorizations are refused. An earlier playback grant
+   may remain valid for up to 180 seconds. Ask the guardian to pause
+   purchases separately if required. Preserve all financial and recovery data.
+
+## Stream delivery and failures
+
+[Cloudflare Stream subscriptions](https://developers.cloudflare.com/stream/event-subscriptions/)
+are account-wide. The separate subscription `youtick-direct-01-stream-state`
+routes `video_state.ready` and `video_state.errored` to
+`youtick-direct-01-stream-events-testnet`. Restrict producers to this
+subscription and restrict access to the queue and its dedicated dead-letter
+queue. Keep the original signed webhook endpoint and signing secret unchanged.
+
+A matching event only advances the alarm for an existing paid upload.
+The Bridge re-reads Stream, checks the asset, signed intent, job and generation
+and uses its existing finalization path. Never import an event as a payment
+or an authorization. Do not log payloads, headers or signed URLs. On a
+failed delivery, inspect the original job and its current provider state
+before taking action. The periodic poll continues if delivery is lost.
+
+If the first migration completed but the second failed, do not delete either
+database. Preserve the run, verify the exact account, database IDs and applied
+migration records, and review a scoped continuation. The workflow intentionally
+refuses to adopt pre-existing resources or to repeat a partial migration.
+A failed opening can leave some services active. Use the recorded stage,
+check live version IDs and disable the affected direct paths promptly through
+an approved close. Never reroute or reset the shared environment.

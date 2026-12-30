@@ -159,6 +159,17 @@ benchmarks have different work inside their measurement intervals.
 
 ### Public checks before a direct testnet trial
 
+For the [protected setup](direct-testnet-setup.md) run these local checks
+from the repository root with locked Bridge dependencies installed.
+
+```bash
+node --test scripts/direct-testnet-{bundle,release,remote,resources,workers}.test.mjs workers/stream-bridge/scripts/direct-setup.test.mjs
+npm --prefix workers/stream-bridge test -- --run src/direct-stream-events.test.ts
+```
+
+These tests simulate provider and chain responses. They never sign a testnet
+transaction, create a hosted resource or send a real notification.
+
 For [isolated preparation](architecture/direct-identity.md#isolated-testnet-preparation),
 run `node --test scripts/prepare-direct-testnet.test.mjs scripts/direct-testnet-databases.test.mjs scripts/direct-testnet-web.test.mjs scripts/check-direct-testnet.test.mjs`.
 These tests use temporary local files and simulated network responses.

@@ -67,6 +67,7 @@ export const STREAM_CAPABILITIES: MediaProviderCapabilities = Object.freeze({
 
 export type CloudflareStreamOptions = {
     accountId?: string;
+    directEvents?: boolean;
     apiToken?: string;
     customerCode?: string;
     signingKeyId?: string;
@@ -132,7 +133,7 @@ export class CloudflareStreamProvider implements MediaProvider {
                     Authorization: `Bearer ${this.options.apiToken}`,
                     'Tus-Resumable': TUS_VERSION,
                     'Upload-Length': input.expectedSourceBytes,
-                    'Upload-Metadata': streamUploadMetadata(input, maxDurationSeconds!),
+                    'Upload-Metadata': streamUploadMetadata(input, maxDurationSeconds!, this.options.directEvents),
                 },
                 redirect: 'manual',
                 signal: AbortSignal.timeout(20_000),
@@ -232,7 +233,7 @@ export class CloudflareStreamProvider implements MediaProvider {
         } catch {
             throw new Error('provider_state_invalid');
         }
-        return normalizeStreamVideo(body.result, this.options.isValidJobId);
+        return normalizeStreamVideo(body.result, this.options.isValidJobId, this.options.directEvents);
     }
 
     async readAsset(assetId: string): Promise<ProviderAsset> {
@@ -487,12 +488,14 @@ export function isStreamTusEndpoint(value: string): boolean {
 /**
  * tus Upload-Metadata: comma-separated `key base64(value)` pairs, `requiresignedurls` bare.
  * Routing goes out twice (plain `jobid`/`generation` and a JSON `meta` value) because which keys
- * land in the video's `meta` is unrecorded (M0-P4); streamWebhookRoute accepts whichever appears.
+ * land in the video's `meta` is unrecorded (M0-P4). Native subscriptions additionally require the
+ * direct deployment marker in the name and verify it on the post-creation GET.
  */
-export function streamUploadMetadata(input: CreateUploadInput, maxDurationSeconds: number): string {
+export function streamUploadMetadata(input: CreateUploadInput, maxDurationSeconds: number, directEvents = false): string {
     const source = MEDIA_SOURCE_FORMATS[input.sourceType];
     const entries: [string, string | null][] = [
-        ['name', `youtick-${input.jobId}-g${input.generation}`],
+        // Keep the previous account-wide webhook from routing direct-01 uploads.
+        ['name', `${directEvents ? 'yt-direct-01' : 'youtick'}-${input.jobId}-g${input.generation}`],
         ['requiresignedurls', null],
         ['maxDurationSeconds', String(maxDurationSeconds)],
         ...(input.uploadExpiresAtMs === undefined
@@ -508,7 +511,7 @@ export function streamUploadMetadata(input: CreateUploadInput, maxDurationSecond
         .join(',');
 }
 
-export function normalizeStreamVideo(value: unknown, isValidJobId: (value: string) => boolean): StreamVideo {
+export function normalizeStreamVideo(value: unknown, isValidJobId: (value: string) => boolean, directEvents = false): StreamVideo {
     const video = requireObject(value, 'provider_state_invalid');
     if (typeof video.uid !== 'string' || !STREAM_UID_PATTERN.test(video.uid)) throw new Error('provider_state_invalid');
     const status = requireObject(video.status, 'provider_state_invalid');
@@ -527,7 +530,7 @@ export function normalizeStreamVideo(value: unknown, isValidJobId: (value: strin
     return {
         uid: video.uid,
         meta,
-        route: streamWebhookRoute(meta, isValidJobId),
+        route: streamWebhookRoute(meta, isValidJobId, directEvents),
         requireSignedURLs: video.requireSignedURLs === true,
         state: state as StreamVideoState,
         // The API reports a decimal string ("33.000000"); a number is accepted too.
@@ -612,9 +615,11 @@ export function streamWebhookEvent(video: StreamVideo): {
  * `jobid`/`jobId`/`job_id` + `generation`, a JSON `meta` value (string or object), or the
  * `youtick-<job>-g<generation>` name. Every shape present must agree, otherwise there is no route.
  */
-export function streamWebhookRoute(meta: JsonObject, isValidJobId: (value: string) => boolean): WebhookRoute | null {
+export function streamWebhookRoute(meta: JsonObject, isValidJobId: (value: string) => boolean, directEvents = false): WebhookRoute | null {
+    if (directEvents && typeof meta.name !== 'string') return null;
     const candidates: { jobId: unknown; generation: unknown }[] = [];
     const plainJob = meta.jobid ?? meta.jobId ?? meta.job_id;
+    if (directEvents && [meta.jobid, meta.jobId, meta.job_id].some(id => id !== undefined && id !== plainJob)) return null;
     if (plainJob !== undefined || meta.generation !== undefined) {
         candidates.push({ jobId: plainJob, generation: meta.generation });
     }
@@ -627,7 +632,8 @@ export function streamWebhookRoute(meta: JsonObject, isValidJobId: (value: strin
         candidates.push({ jobId: object.jobId, generation: object.generation });
     }
     if (typeof meta.name === 'string') {
-        const match = /^youtick-(.+)-g([1-9][0-9]{0,15})$/.exec(meta.name);
+        const pattern = directEvents ? /^yt-direct-01-(.+)-g([1-9][0-9]{0,15})$/ : /^youtick-(.+)-g([1-9][0-9]{0,15})$/;
+        const match = pattern.exec(meta.name);
         candidates.push(match ? { jobId: match[1], generation: match[2] } : { jobId: null, generation: null });
     }
     if (candidates.length === 0) return null;

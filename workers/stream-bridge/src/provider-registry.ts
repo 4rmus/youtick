@@ -13,6 +13,7 @@ const STREAM_MIN_READY_PENDING_MS = 60 * 60 * 1000;
 export function streamProvider(env: Env): CloudflareStreamProvider {
     return new CloudflareStreamProvider({
         accountId: env.STREAM_ACCOUNT_ID,
+        directEvents: env.DIRECT_STREAM_EVENTS_ENABLED === 'true',
         apiToken: env.STREAM_API_TOKEN,
         customerCode: env.STREAM_CUSTOMER_CODE,
         signingKeyId: env.STREAM_SIGNING_KEY_ID,

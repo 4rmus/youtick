@@ -330,7 +330,7 @@ production until wallet compatibility and recovery across key changes are resolv
 
 ## Isolated testnet preparation
 
-The proposed `direct-01` profile has its own Market, gas sponsor, Bridge
+The [protected direct-01 setup](../direct-testnet-setup.md) has its own Market, gas sponsor, Bridge
 operator, payment operator and tax account. The five names are children
 of the existing testnet parent. None of the commands below reserves a name,
 creates an account, deploys code or sends funds. The target is fixed in
@@ -393,11 +393,9 @@ Use separate event destinations for the two services.
 
 - Cleeng Sandbox delivers `transactionCreated` and `paymentRefunded` to
   `https://pay-direct-01-testnet.youtick.net/webhooks/card`.
-- Stream delivers signed ready and error events to
-  `https://youtick-direct-01-bridge-testnet.kocoinci.workers.dev/v1/stream-webhooks`.
-  An account-wide webhook already serving another environment must stay
-  unchanged. Verify a dedicated Stream account or separately reviewed
-  delivery path compatible with the existing signature verifier.
+- Stream uses a dedicated [event subscription and queue](../direct-testnet-setup.md#stream-delivery-and-failures)
+  on the existing media account. Preserve the original account-wide signed
+  webhook. The new Bridge rejects the classic webhook in this mode.
 
 Keep the first Studio browser intact. Register the artist before opening
 uploads and allow only that creator on the Bridge. Use a separate Google
@@ -408,7 +406,7 @@ device link and revocation. Check expiry separately from sign-out.
 ### Remaining release work
 
 1. Require a successful protected main build, verified runtime provenance
-   and a separately reviewed provisioning path for this profile. The plan
+   and the reviewed direct-01 setup workflow. The plan
    is intentionally incomplete as deployment input. It contains no secrets,
    database IDs, signing keys, authorizations or gas quotes.
    Review the exact owners, guardian, operational reserve, storage, allowances

@@ -1,3 +1,4 @@
+import directTarget from '../../../protocol/youtick-market-v2/direct-testnet.json';
 import { baseDecode, KeyPair, KeyPairSigner } from 'near-api-js';
 import { STREAM_PROFILE_MAX_DURATION_SECONDS } from './media-provider';
 import { decodeStreamKeyText } from './cloudflare-stream-provider';
@@ -126,6 +127,42 @@ function validStreamPublicKey(value: string | undefined): boolean {
     }
 }
 
+// Never let a missing binding enable the classic route on the hosted direct Market.
+// The loopback sandbox has its own origin and no deployment environment.
+export function requiresDirectStreamEvents(env: Env): boolean {
+    return env.ALLOWED_ORIGINS === directTarget.webOrigin
+        || (env.MARKET_CONTRACT_ID === directTarget.market && env.VIDEO_ENVIRONMENT !== undefined)
+        || Boolean(env.DIRECT_STREAM_SUBSCRIPTION_ID)
+        || (env.DIRECT_STREAM_EVENTS_ENABLED !== undefined && env.DIRECT_STREAM_EVENTS_ENABLED !== 'false');
+}
+
+function directStreamEventsConfigured(env: Env): boolean {
+    return env.DIRECT_STREAM_EVENTS_ENABLED === 'true'
+        && env.DIRECT_LOGIN_ENABLED === 'true'
+        && isMarketV2(env) && env.NEAR_NETWORK === 'testnet' && env.VIDEO_ENVIRONMENT === 'v2-testnet'
+        && env.MARKET_CONTRACT_ID === directTarget.market && env.NEAR_OPERATOR_ACCOUNT_ID === directTarget.bridge
+        && env.ALLOWED_ORIGINS === directTarget.webOrigin
+        && /^[a-f0-9]{32}$/.test(env.DIRECT_STREAM_SUBSCRIPTION_ID || '')
+        && !/^0+$/.test(env.DIRECT_STREAM_SUBSCRIPTION_ID || '')
+        && !/^0+$/.test(env.STREAM_ACCOUNT_ID || '')
+        && !env.STREAM_WEBHOOK_SECRET && !env.STREAM_WEBHOOK_SECRET_PREVIOUS
+        && !env.MEDIA_EVENTS && (!env.MEDIA_WEBHOOK_QUEUE_ENABLED || env.MEDIA_WEBHOOK_QUEUE_ENABLED === 'false');
+}
+
+function streamNotificationsConfigured(env: Env): boolean {
+    if (requiresDirectStreamEvents(env)) return directStreamEventsConfigured(env);
+    return typeof env.STREAM_WEBHOOK_SECRET === 'string'
+        && env.STREAM_WEBHOOK_SECRET.length >= 16
+        && (env.STREAM_WEBHOOK_SECRET_PREVIOUS === undefined || env.STREAM_WEBHOOK_SECRET_PREVIOUS === ''
+            || env.STREAM_WEBHOOK_SECRET_PREVIOUS.length >= 16);
+}
+
+export function directStreamEventsReady(env: Env): boolean {
+    return env.DIRECT_STREAM_EVENTS_ENABLED === 'true' && env.MEDIA_BRIDGE_ENABLED === 'true'
+        && env.MEDIA_PROVIDER_MUTATIONS_ENABLED === 'true' && env.MEDIA_OPERATOR_MUTATIONS_ENABLED === 'true'
+        && Boolean(env.STREAM_CONTROL) && isMarketV2TestnetCreatorScope(env) && validWebhookConfig(env);
+}
+
 export function validStreamConfig(env: Env): boolean {
     return /^[0-9a-f]{32}$/.test(env.STREAM_ACCOUNT_ID || '')
         && typeof env.STREAM_API_TOKEN === 'string'
@@ -136,10 +173,7 @@ export function validStreamConfig(env: Env): boolean {
         && validStreamPublicKey(env.STREAM_SIGNING_PUBLIC_KEY)
         && typeof env.STREAM_SIGNING_KEY_PEM === 'string'
         && env.STREAM_SIGNING_KEY_PEM.trim().length >= 64
-        && typeof env.STREAM_WEBHOOK_SECRET === 'string'
-        && env.STREAM_WEBHOOK_SECRET.length >= 16
-        && (env.STREAM_WEBHOOK_SECRET_PREVIOUS === undefined || env.STREAM_WEBHOOK_SECRET_PREVIOUS === ''
-            || env.STREAM_WEBHOOK_SECRET_PREVIOUS.length >= 16)
+        && streamNotificationsConfigured(env)
         && streamLimitsConsistent(env)
         && streamStuckTimeoutMs(env) !== null;
 }
@@ -158,7 +192,7 @@ export function validWebhookConfig(env: Env): boolean {
 }
 
 export function validStreamWebhookConfig(env: Env): boolean {
-    return validWebhookConfig(env);
+    return !requiresDirectStreamEvents(env) && validWebhookConfig(env);
 }
 
 export function validWebhookQueuePolicy(env: Env): boolean {

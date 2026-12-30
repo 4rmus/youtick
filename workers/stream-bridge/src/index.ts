@@ -21,6 +21,8 @@ import {
     isMarketV2TestnetCreatorScope,
     streamEnabled,
     validStreamConfig,
+    directStreamEventsReady,
+    requiresDirectStreamEvents,
     validWebhookConfig,
     validStreamWebhookConfig,
     validWebhookQueuePolicy,
@@ -32,6 +34,7 @@ import {
     validPlaybackConfig,
 } from './config';
 import { jobObjectName } from './object-names';
+import { consumeDirectStreamEvents, DIRECT_STREAM_QUEUE } from './direct-stream-events';
 import { rateLimitResponse } from './request-limits';
 import { streamHealthBlock } from './admission';
 import { runScheduledRelease } from './operator-outbox';
@@ -75,6 +78,12 @@ const RATE_LIMIT_ROUTES = new Set([
     '/v3/playback-tokens',
 ]);
 let edgeColdStartPending = true;
+
+// Web checks upload readiness before asking for payment. A direct deployment
+// cannot admit paid work while its event consumer is unable to process jobs.
+function uploadAdmissionConfigured(env: Env): boolean {
+    return validAdmissionConfig(env) && (!requiresDirectStreamEvents(env) || directStreamEventsReady(env));
+}
 
 const bridgeWorker = {
     async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
@@ -120,12 +129,12 @@ const bridgeWorker = {
                     && env.MEDIA_NEW_UPLOADS_ENABLED === 'true'
                     && env.MEDIA_PROVIDER_MUTATIONS_ENABLED === 'true'
                     && Boolean(env.STREAM_CONTROL)
-                    && validAdmissionConfig(env)
+                    && uploadAdmissionConfigured(env)
                     && validPlaybackConfig(env),
                 controlPlaneReady: env.MEDIA_BRIDGE_ENABLED === 'true'
                     && Boolean(env.STREAM_CONTROL)
                     && validWebhookConfig(env)
-                    && validAdmissionConfig(env)
+                    && uploadAdmissionConfigured(env)
                     && validAdmissionReopenConfig(env),
                 playbackReady: env.MEDIA_BRIDGE_ENABLED === 'true'
                     && env.MEDIA_PLAYBACK_ISSUANCE_ENABLED === 'true'
@@ -133,6 +142,7 @@ const bridgeWorker = {
                     && validPlaybackConfig(env),
                 playbackV2Ready: false,
                 playbackShadowV2Ready: false,
+                directStreamEventsReady: directStreamEventsReady(env),
                 webhookQueueReady: env.MEDIA_BRIDGE_ENABLED === 'true'
                     && env.MEDIA_WEBHOOK_QUEUE_ENABLED === 'true'
                     && Boolean(env.MEDIA_EVENTS)
@@ -253,7 +263,7 @@ const bridgeWorker = {
             if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED || env.MEDIA_BRIDGE_ENABLED !== 'true') {
                 return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
             }
-            if (!streamEnabled(env) || !env.STREAM_CONTROL || !validAdmissionConfig(env)) {
+            if (!streamEnabled(env) || !env.STREAM_CONTROL || !uploadAdmissionConfigured(env)) {
                 return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
             }
             return forwardUploadPreflight(request, env);
@@ -265,7 +275,7 @@ const bridgeWorker = {
             if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED || env.MEDIA_BRIDGE_ENABLED !== 'true') {
                 return withCors(json({ error: 'control_plane_disabled' }, 503), corsOrigin);
             }
-            if (!env.STREAM_CONTROL || !validWebhookConfig(env) || !validAdmissionConfig(env)) {
+            if (!env.STREAM_CONTROL || !validWebhookConfig(env) || !uploadAdmissionConfigured(env)) {
                 return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
             }
             return forwardUploadIntent(request, env);
@@ -342,6 +352,9 @@ export default {
     },
 
     async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+        if (batch.queue === DIRECT_STREAM_QUEUE || requiresDirectStreamEvents(env)) {
+            return consumeDirectStreamEvents(batch, env);
+        }
         const deliver = async (message: Message<unknown>) => {
             if (!streamEnabled(env) || env.MEDIA_WEBHOOK_QUEUE_ENABLED !== 'true'
                 || !env.STREAM_CONTROL
