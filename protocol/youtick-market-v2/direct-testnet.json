@@ -1,0 +1,10 @@
+{
+    "market": "direct-market-01.youtick-dev-v3.testnet",
+    "relayer": "direct-relayer-01.youtick-dev-v3.testnet",
+    "bridge": "direct-bridge-01.youtick-dev-v3.testnet",
+    "payments": "direct-payments-01.youtick-dev-v3.testnet",
+    "tax": "direct-tax-01.youtick-dev-v3.testnet",
+    "webOrigin": "https://direct-01-testnet.youtick.net",
+    "relayerOrigin": "https://relayer-direct-01-testnet.youtick.net",
+    "paymentOrigin": "https://pay-direct-01-testnet.youtick.net"
+}

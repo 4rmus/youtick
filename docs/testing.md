@@ -159,7 +159,13 @@ benchmarks have different work inside their measurement intervals.
 
 ### Public checks before a direct testnet trial
 
-Run `node scripts/check-direct-testnet.mjs` from the repository root. It uses
+For [isolated preparation](architecture/direct-identity.md#isolated-testnet-preparation),
+run `node --test scripts/prepare-direct-testnet.test.mjs scripts/direct-testnet-databases.test.mjs scripts/check-direct-testnet.test.mjs`.
+These tests use temporary local files and simulated network responses.
+
+Run `node scripts/check-direct-testnet.mjs` for the **shared** target.
+Only after separate provisioning, use `node scripts/check-direct-testnet.mjs --isolated`
+for the **direct-01** target. Neither mode falls back to the other. Each uses
 the fixed V2 testnet targets, public final-state RPC queries, health reads and
 browser preflights. Run `node --test scripts/check-direct-testnet.test.mjs`
 for offline fixtures. No sign-in, transaction, private API, remote database

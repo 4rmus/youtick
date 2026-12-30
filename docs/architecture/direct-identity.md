@@ -315,7 +315,10 @@ production until wallet compatibility and recovery across key changes are resolv
 - Stream Bridge uses `DIRECT_LOGIN_ENABLED=true` for Studio reports, an
   explicit artist allowlist, the original operator boundary and fresh
   Market bindings. Do not enable legacy administrator login on the direct client.
-- A **fresh** testnet Market starts closed. `enable_direct_studio` is an
+- A **fresh** testnet Market must be kept closed during setup. The current
+  constructor does not pause purchases. Keep all application and operator
+  paths disabled and verify an explicit administrative pause in final
+  state before selecting direct Studio. `enable_direct_studio` is an
   admin-only, one-way selection while purchases are paused, outside public
   beta. It closes legacy creation of new jobs. Never point legacy fee senders
   at this deployment. Existing jobs keep their original authority. Preserve
@@ -324,3 +327,63 @@ production until wallet compatibility and recovery across key changes are resolv
   No live provisioning is included. A reviewed deployment plan, authenticated
   backup drill, fresh testnet artifacts and approvals are required before an
   external trial. Mainnet remains unavailable. See [local checks](../testing.md#direct-sign-in-and-studio).
+
+## Isolated testnet preparation
+
+The proposed `direct-01` profile has its own Market, gas sponsor, Bridge
+operator, payment operator and tax account. The five names are children
+of the existing testnet parent. None of the commands below reserves a name,
+creates an account, deploys code or sends funds. The target is fixed in
+`protocol/youtick-market-v2/direct-testnet.json`. Keep the existing shared
+Market, browser origin, Workers and every previous bootstrap policy intact.
+
+From the repository root on Node 24.19 or a compatible Node 24 release:
+
+```bash
+mkdir -p tmp
+node scripts/prepare-direct-testnet.mjs --local tmp/direct-01
+node scripts/prepare-direct-testnet.mjs --check-accounts
+```
+
+The first command with `--local` produces a planning file and two fresh
+SQLite images in a new directory. It fails on an existing target. Keep
+any partial output for inspection and choose an unused path for a new run.
+Both images are disposable rehearsals. Do not import them into hosted D1.
+The public name check accepts only an explicit unknown-account response
+for the expected role at one final testnet block. Availability expires as
+soon as another transaction can land. Repeat the check before provisioning
+and reconcile any occupied name or uncertain result before proceeding.
+
+### Remaining release work
+
+1. Require a successful protected main build, verified runtime provenance
+   and a separately reviewed provisioning path for this profile. The plan
+   is intentionally incomplete as deployment input. It contains no secrets,
+   database IDs, signing keys, authorizations, funding amounts or gas quotes.
+   Review the exact owners, guardian, operational reserve, storage, allowances
+   and total test NEAR budget before any signing. Keep owner keys and manual
+   refund authority out of every Worker.
+2. Bind new, distinct payment and catalog databases to the new Worker names.
+   Compare **IDs** against both existing environments and verify emptiness
+   before any migration. The Bridge reads only the new catalog. Set the
+   ingestion boundary from the confirmed new Market initialization block.
+   Use new Durable Object namespaces, independent recovery roots and backups,
+   new signing material, reviewer pins and separate rate limits. Do not copy
+   historical identities, orders, outboxes, sessions or ledger snapshots.
+3. For card earnings only, share a fresh read credential between the new
+   payment Worker (`CARD_EARNINGS_TOKEN`) and new Bridge
+   (`DIRECT_CARD_EARNINGS_TOKEN`). Leave the legacy Bridge token unset
+   on the new instance. Never reuse the previous token. Bind the verified
+   payment origin before enabling the reader. A direct report with an
+   unknown Market or missing credential omits the card summary.
+4. Keep the original Google origin and passkeys functional. Verify the
+   proposed site origin, RP ID and client registration separately. Confirm
+   independent routing for Stream events and Cleeng Sandbox deliveries
+   without replacing a shared webhook or accepting legacy orders. Stop if
+   provider isolation has not been established.
+5. Keep sales paused and Workers disabled until the approved owners check
+   the new Market's empty publication and escrow state, role separation,
+   signer permissions and recovery backups. Direct Studio selection is
+   one-way. Confirm it on the new Market before any acceptance-mode opening.
+   Rehearse closure without deleting either environment. Follow the
+   [acceptance checklist](../testing.md#public-checks-before-a-direct-testnet-trial).

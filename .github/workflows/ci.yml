@@ -216,7 +216,10 @@ jobs:
                   protocol=true
                   docs=true
                   ;;
-                scripts/check-v2-testnet-queues.mjs|scripts/check-v2-testnet-queues.test.mjs|scripts/check-direct-testnet.mjs|scripts/check-direct-testnet.test.mjs|scripts/ci-security.test.mjs)
+                scripts/check-v2-testnet-queues.mjs|scripts/check-v2-testnet-queues.test.mjs|scripts/ci-security.test.mjs|\
+                scripts/check-direct-testnet.mjs|scripts/check-direct-testnet.test.mjs|\
+                scripts/prepare-direct-testnet.mjs|scripts/prepare-direct-testnet.test.mjs|\
+                scripts/direct-testnet-databases.mjs|scripts/direct-testnet-databases.test.mjs)
                   : # Covered by the mandatory tooling job.
                   ;;
                 scripts/cloudflare-release.mjs|scripts/cloudflare-release.test.mjs|scripts/v2-testnet-release.mjs|scripts/v2-testnet-release.test.mjs|scripts/v2-testnet-bridge-release.mjs|scripts/v2-testnet-bridge-release.test.mjs|scripts/release-metadata.mjs|scripts/release-metadata.test.mjs|scripts/release-smoke.mjs|scripts/release-smoke.test.mjs)
@@ -661,6 +664,8 @@ jobs:
           scripts/v2-testnet-release.test.mjs
           scripts/check-v2-testnet-queues.test.mjs
           scripts/check-direct-testnet.test.mjs
+          scripts/prepare-direct-testnet.test.mjs
+          scripts/direct-testnet-databases.test.mjs
           scripts/v2-testnet-bridge-release.test.mjs
           scripts/v2-testnet-bridge-retirement.test.mjs
           scripts/verify-ckd-gate.test.mjs

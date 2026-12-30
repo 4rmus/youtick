@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkDirectTestnet } from './check-direct-testnet.mjs';
+import { planDirectTestnet } from './prepare-direct-testnet.mjs';
 import { ACCEPTANCE_ORIGIN, COMPONENTS, MARKET_V2 } from './v2-testnet-release.mjs';
 
 const block = { block_height: 123, block_hash: '4'.repeat(44) };
@@ -8,6 +9,8 @@ const methods = ['activate_card_upload', 'add_device', 'revoke_device', 'enroll_
 
 async function run(changes = {}) {
     const seen = [];
+    const plan = planDirectTestnet();
+    const market = changes.isolated ? plan.accounts.market : MARKET_V2;
     const report = await checkDirectTestnet(async (url, init) => {
         const { hostname, pathname } = new URL(url);
         const call = init.body && JSON.parse(init.body);
@@ -18,7 +21,7 @@ async function run(changes = {}) {
             if (request_type === 'view_account' && changes.offline) throw new Error('private-marker');
             if (request_type === 'view_account') result.code_hash = '6'.repeat(44);
             else if (request_type === 'view_access_key_list') {
-                const permission = { FunctionCall: { allowance: '1', method_names: methods, receiver_id: MARKET_V2, ...changes.permission } };
+                const permission = { FunctionCall: { allowance: '1', method_names: methods, receiver_id: market, ...changes.permission } };
                 result.keys = [{ public_key: 'private-marker', access_key: { permission } }];
             } else {
                 if (method_name === 'direct_studio_enabled' && changes.resultError) {
@@ -39,21 +42,41 @@ async function run(changes = {}) {
             return Response.json({ id: call.id, jsonrpc: '2.0', result });
         }
         if (pathname === '/__health') {
-            if (hostname.includes('stream-bridge')) {
+            if (hostname.includes('stream-bridge') || hostname === new URL(plan.workers.bridge.origin).hostname) {
                 if (changes.down) throw new Error('private-marker');
                 return Response.json({ service: 'stream-bridge', stage: 'ENABLED', streamConfigured: true, newUploadReady: true,
-                    playbackReady: true, marketBinding: { network: 'testnet', market: MARKET_V2 } });
+                    playbackReady: true, marketBinding: { network: 'testnet', market } });
             }
             return Response.json({ service: 'market-read-model', stage: 'ENABLED', network: 'testnet',
-                contractId: changes.wrong ? 'other.testnet' : MARKET_V2, ingestionEnabled: true });
+                contractId: changes.wrong ? 'other.testnet' : market, ingestionEnabled: true });
         }
         if (pathname === '/v1/ckd' && !changes.legacy) return Response.json({ error: 'route_disabled' }, { status: 503 });
         if (pathname === '/v1/creator-payouts' && changes.legacy) return new Response(null, { status: 404 });
-        return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': ACCEPTANCE_ORIGIN } });
-    });
+        return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': init.headers.Origin } });
+    }, changes.isolated ? 'isolated' : undefined);
     assert.doesNotMatch(JSON.stringify(report), /private-marker/);
     return { seen, report };
 }
+
+test('an isolated check uses only the matching Market, relayer and four public origins', async () => {
+    const { accounts, workers } = planDirectTestnet();
+    const { report, seen } = await run({ isolated: true });
+    assert.equal(report.market, accounts.market);
+    assert.deepEqual(report.blockers, []);
+    const hosts = new Set();
+    for (const [host, , init, call] of seen) {
+        if (call) {
+            assert.equal(call.params.account_id, call.params.request_type === 'view_access_key_list' ? accounts.relayer : accounts.market);
+        } else {
+            hosts.add(host);
+            if (init.method === 'OPTIONS') assert.equal(init.headers.Origin, workers.relayer.vars.ALLOWED_ORIGINS);
+        }
+    }
+    assert.deepEqual(hosts, new Set(['bridge', 'catalog', 'payments', 'relayer'].map(role => new URL(workers[role].origin).hostname)));
+    const oldKey = await run({ isolated: true, permission: { receiver_id: MARKET_V2 } });
+    assert.deepEqual(oldKey.report.blockers, ['relayerScope']);
+    await assert.rejects(checkDirectTestnet(() => assert.fail(), 'unknown'), /profile/);
+});
 
 test('distinguishes a missing method in a final query result from unrelated failures', async () => {
     const old = await run({ resultError: 'MethodResolveError(MethodNotFound) private-marker' });
@@ -73,6 +96,7 @@ test('checks one final block and only fixed public reads without credentials or 
         assert.ok(init.signal instanceof AbortSignal);
         if (init.method !== 'POST') {
             assert.equal(init.method, path === '/__health' ? 'GET' : 'OPTIONS');
+            if (init.method === 'OPTIONS') assert.equal(init.headers.Origin, ACCEPTANCE_ORIGIN);
             assert.equal(init.body, undefined);
             continue;
         }
