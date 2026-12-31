@@ -101,6 +101,8 @@ test('enables only the reviewed consumer and disables the pinned subscription wi
     const { run, attach, writes, subscriptions } = fixture();
     await run();
     attach();
+    await assert.rejects(run('verify'), error => error.failure.check === 'queue_policy');
+    assert.equal(writes.length, 5);
     assert.deepEqual(await run('enable'), expected);
     assert.deepEqual(await run('enable'), expected);
     assert.equal(subscriptions[0].enabled, true);

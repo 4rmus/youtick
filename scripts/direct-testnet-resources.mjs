@@ -236,7 +236,7 @@ function checkQueue(queue, consumer, required) {
     if (!queue.consumers.length) return requireState(!required);
     const [entry] = queue.consumers;
     const names = [entry.script_name, entry.service, entry.script].filter(name => name !== undefined);
-    requireState(consumer && queue.consumers.length === 1 && entry.type === 'worker' && names.length
+    requireState(required && consumer && queue.consumers.length === 1 && entry.type === 'worker' && names.length
         && names.every(name => name === consumer) && (entry.environment === undefined || entry.environment === 'production')
         && entry.dead_letter_queue === DIRECT_DLQ && entry.settings?.batch_size === 10
         && entry.settings.max_concurrency === 1 && entry.settings.max_retries === 3 && entry.settings.max_wait_time_ms === 5000);

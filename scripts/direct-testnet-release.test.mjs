@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -46,9 +47,9 @@ function fixture(stage) {
         pins[key] = nearPublicKey(env[field]);
     }
     env.DIRECT_PINS = JSON.stringify(pins);
-    if (stage === 'closed') env.DIRECT_VERSIONS = '';
+    if (stage === 'closed' || stage === 'reconcile') env.DIRECT_VERSIONS = '';
     if (stage === 'provision') env.DIRECT_RESOURCES = '';
-    const configs = ['provision','plan'].includes(stage) ? {} :
+    const configs = ['provision','plan','reconcile'].includes(stage) ? {} :
         directWorkerConfigs({ mode: stage === 'close' ? 'closed' : stage, resources, settings });
     const ops = [];
     const packet = metadata(env);
@@ -103,6 +104,89 @@ test('provision is create-only and closed checks both empty databases before mig
     used.runner.empty = async () => { throw new Error('occupied'); };
     await assert.rejects(used.run);
     assert.ok(!used.ops.some(x => /migrate|deploy/.test(x)));
+});
+
+function reconciliation() {
+    const f = fixture('reconcile');
+    f.env.PREVIOUS_RUN = '53049366078';
+    Object.assign(f.packet, metadata(f.env));
+    Object.assign(f.prior, {
+        sha: '5826dfb0ae62aee5be16146f4bb7bb37b456bbf8', run: f.env.PREVIOUS_RUN,
+        mode: 'provision', stage: 'reconcile_provisioning',
+        created: { ...resources }, failure: { stage: 'postcheck', check: 'queue', reason: 'identity' },
+    });
+    delete f.prior.resources;
+    delete f.prior.identity;
+    f.runner.save = receipt => { f.receipt = structuredClone(receipt); };
+    return f;
+}
+
+test('reconciliation verifies only, and closed requires its new same-revision receipt', async () => {
+    const f = reconciliation();
+    await f.run();
+    assert.deepEqual(f.ops, ['verify', ...roles.map(role => 'check-' + role + '-absent'), 'empty-payments', 'empty-catalog']);
+    assert.equal(f.receipt.mode, 'reconcile');
+    assert.equal(f.receipt.stage, 'reconciled_disabled');
+    assert.equal(f.receipt.sourceRun, f.env.PREVIOUS_RUN);
+    assert.deepEqual(f.receipt.resources, resources);
+    assert.deepEqual(f.receipt.versions, {});
+    const next = fixture('closed');
+    const previous = { ...f.receipt, pins: next.prior.pins, run: next.env.PREVIOUS_RUN };
+    for (const change of [{ stage: 'provisioned_disabled' }, { mode: 'provision' }, { sha: f.prior.sha },
+        { stage: 'reconcile_provisioning' }, { sourceRun: '9' }, { resources: {} }, { versions: { web: version } }]) {
+        next.runner.prior = () => ({ ...previous, ...change });
+        await assert.rejects(next.run);
+        assert.deepEqual(next.ops, []);
+    }
+    next.runner.prior = () => previous;
+    await next.run();
+    assert.ok(next.ops.indexOf('verify') < next.ops.indexOf('migrate-payments'));
+    assert.ok(next.ops.includes('deploy-web'));
+});
+
+test('reconciliation refuses any other failed provision or partial, changed or occupied resources', async () => {
+    for (const change of [{ sha: 'f'.repeat(40) }, { run: '2' }, { pins: 'a'.repeat(64) }, { mode: 'closed' },
+        { schema: 'other' }, { stage: 'verified' }, { versions: { web: version } }, { created: {} },
+        { created: { ...resources, queue: 'e'.repeat(32) } }, { failure: { stage: 'queue', check: 'create_queue', reason: 'transport' } }]) {
+        const f = reconciliation();
+        Object.assign(f.prior, change);
+        await assert.rejects(f.run);
+        assert.deepEqual(f.ops, []);
+    }
+    for (const [op, stage] of [['resources', 'reconcile_resources'], ['checkVersion', 'checking_absent_recovery'], ['empty', 'checking_empty_payments']]) {
+        const f = reconciliation();
+        f.runner[op] = async () => { throw new Error('unverified'); };
+        await assert.rejects(f.run);
+        assert.equal(f.receipt.stage, stage);
+        assert.ok(!f.ops.some(x => /migrate|deploy|enable|disable|provision/.test(x)));
+    }
+});
+
+test('the workflow gates the one failed run and its exact receipt separately from ordinary predecessors', () => {
+    const flow = readFileSync(new URL('../.github/workflows/setup-direct-testnet.yml', import.meta.url), 'utf8');
+    const step = flow.split('      - name: Verify the previous stage')[1].split('      - name: Inspect the Market')[0];
+    assert.ok(step.includes("inputs.stage == 'reconcile'"));
+    assert.ok(flow.includes("inputs.stage != 'provision' && inputs.stage != 'reconcile'"));
+    const gate = step.split('        run: |\n')[1];
+    const fake = [
+        'gh() { case "$1" in api) echo "$RUN" ;; run) mkdir -p "$RUNNER_TEMP/packet/previous"; echo synthetic > "$RUNNER_TEMP/packet/previous/receipt.json" ;; *) return 1 ;; esac; }',
+        'sha256sum() { echo "$DIGEST  $1"; }',
+    ].join('\n');
+    const source = '5826dfb0ae62aee5be16146f4bb7bb37b456bbf8';
+    const current = 'a'.repeat(40);
+    const inputs = { PATH: process.env.PATH, GITHUB_REPOSITORY: '4rmus/youtick', GITHUB_RUN_ID: '987',
+        SOURCE_SHA: current, PREVIOUS_RUN: '53049366078', DIRECT_STAGE: 'reconcile',
+        DIGEST: '91d02f55fdf84c5393c5c76b0f31cb21156b67fff1366f5c75bd76e8bdd5674d' };
+    const run = { id: 53049366078, head_sha: source, head_branch: 'main', head_repository: { full_name: inputs.GITHUB_REPOSITORY },
+        path: '.github/workflows/setup-direct-testnet.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', run_attempt: 1 };
+    const status = (env, change = {}) => spawnSync('bash', ['-c', fake + '\nRUNNER_TEMP=$(mktemp -d) || exit 1\ntrap \'rm -rf "$RUNNER_TEMP"\' EXIT\n' + gate],
+        { env: { ...inputs, RUN: JSON.stringify({ ...run, ...change }), ...env } }).status;
+    assert.equal(status({}), 0);
+    for (const env of [{ DIRECT_STAGE: 'closed' }, { PREVIOUS_RUN: '323' }, { DIGEST: 'wrong' }]) assert.notEqual(status(env), 0);
+    for (const field of Object.keys(run)) assert.notEqual(status({}, { [field]: null }), 0, field);
+    assert.equal(status({ DIRECT_STAGE: 'closed' }, { head_sha: current, conclusion: 'success' }), 0);
+    assert.notEqual(status({ DIRECT_STAGE: 'closed' }, { head_sha: current }), 0);
+    assert.notEqual(status({ DIRECT_STAGE: 'closed' }, { conclusion: 'success' }), 0);
 });
 
 test('login stays separate and only acceptance activates a verified native consumer before Web opens', async () => {
