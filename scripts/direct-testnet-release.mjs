@@ -14,6 +14,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 const opaque = value => typeof value === 'string' && /^[!-~]{16,4096}$/.test(value);
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value);
+const failedProvision = '53049366078';
 function need(ok) {
     if (!ok) throw new Error('direct_release_refused');
 }
@@ -24,7 +25,7 @@ export function verifyDispatch(env) {
         && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && /^[a-f0-9]{40}$/.test(env.SOURCE_SHA)
         && env.SOURCE_SHA === env.GITHUB_SHA && /^[1-9][0-9]*$/.test(env.CI_RUN_ID)
         && /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)
-        && ['plan', 'provision', 'closed', 'login', 'acceptance', 'close'].includes(env.DIRECT_STAGE)
+        && ['plan', 'provision', 'reconcile', 'closed', 'login', 'acceptance', 'close'].includes(env.DIRECT_STAGE)
         && env.CONFIRMATION === 'DIRECT_01_' + env.DIRECT_STAGE.toUpperCase());
 }
 
@@ -99,10 +100,12 @@ export async function releaseDirect(env, packet, runner) {
     }
 
     const closing = mode === 'close';
-    const fresh = mode === 'closed';
+    const reconciling = mode === 'reconcile';
+    const fresh = mode === 'closed' || reconciling;
     const settings = closing || fresh ? {} : JSON.parse(env.DIRECT_SETTINGS);
-    const configs = directWorkerConfigs({ mode: closing ? 'closed' : mode, resources: expected, settings });
-    configs.web = { config: directWebConfig(mode), secretNames: [] };
+    const configMode = closing || fresh ? 'closed' : mode;
+    const configs = directWorkerConfigs({ mode: configMode, resources: expected, settings });
+    configs.web = { config: directWebConfig(configMode), secretNames: [] };
     const account = role => ['bridge', 'catalog'].includes(role) ? media : primary;
     const versions = JSON.parse(env.DIRECT_VERSIONS || '{}');
     const roles = Object.keys(configs);
@@ -110,18 +113,29 @@ export async function releaseDirect(env, packet, runner) {
         && Object.keys(versions).length === (fresh ? 0 : roles.length));
     receipt.resources = expected;
     if (settings.ticketFingerprint) receipt.identity = settings.ticketFingerprint;
-    if (!closing) {
+    if (reconciling) {
+        // Only the exact failed postcheck whose receipt digest was verified before packet attestation.
         const prior = runner.prior();
+        need(env.PREVIOUS_RUN === failedProvision && prior.run === failedProvision
+            && prior.sha === '5826dfb0ae62aee5be16146f4bb7bb37b456bbf8' && prior.schema === receipt.schema
+            && prior.mode === 'provision' && prior.stage === 'reconcile_provisioning' && prior.pins === receipt.pins
+            && isDeepStrictEqual(prior.failure, { stage: 'postcheck', check: 'queue', reason: 'identity' })
+            && isDeepStrictEqual(prior.created, expected) && isDeepStrictEqual(prior.versions, {}));
+        receipt.sourceRun = prior.run;
+    } else if (!closing) {
+        const prior = runner.prior();
+        const reconciled = fresh && prior.mode === 'reconcile' && prior.sourceRun === failedProvision;
         const predecessor = { closed: 'provision', login: 'closed', acceptance: 'login' }[mode];
         need(/^[1-9][0-9]*$/.test(env.PREVIOUS_RUN) && prior.run === env.PREVIOUS_RUN
-            && prior.sha === sha && prior.schema === receipt.schema && prior.mode === predecessor
-            && prior.stage === (fresh ? 'provisioned_disabled' : 'verified')
+            && prior.sha === sha && prior.schema === receipt.schema
+            && (reconciled ? prior.stage === 'reconciled_disabled'
+                : prior.mode === predecessor && prior.stage === (fresh ? 'provisioned_disabled' : 'verified'))
             && isDeepStrictEqual(prior.resources, expected) && isDeepStrictEqual(prior.versions, versions)
             && prior.pins === receipt.pins && (mode !== 'acceptance' || prior.identity === receipt.identity));
     }
-    const secrets = bindings(env, JSON.parse(env.DIRECT_PINS || '{}'), settings, mode);
+    const secrets = bindings(env, JSON.parse(env.DIRECT_PINS || '{}'), settings, configMode);
     const selected = {};
-    for (const role of roles) {
+    if (!reconciling) for (const role of roles) {
         const { config, secretNames } = configs[role];
         need(isDeepStrictEqual(runner.read(role), config) && (fresh || uuid(versions[role])));
         selected[role] = Object.fromEntries(secretNames.map(key => {
@@ -132,11 +146,19 @@ export async function releaseDirect(env, packet, runner) {
     record('verifying_resources');
     await resources('verify', closing ? 'either' : false);
     if (!closing) for (const role of roles) {
+        if (fresh) record('checking_absent_' + role);
         await runner.checkVersion(role, fresh ? null : versions[role], account(role), configs[role].config.name);
     }
     if (fresh) {
         // Never run a migration on an existing environment or repeat a partial run.
-        for (const role of ['payments', 'catalog']) await runner.empty(role, account(role), expected[role]);
+        for (const role of ['payments', 'catalog']) {
+            record('checking_empty_' + role);
+            await runner.empty(role, account(role), expected[role]);
+        }
+        if (reconciling) {
+            record('reconciled_disabled');
+            return;
+        }
         for (const role of ['payments', 'catalog']) {
             record('migrating_' + role);
             await runner.migrate(role, account(role), configs[role].config.d1_databases[0].database_name);

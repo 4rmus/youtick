@@ -35,7 +35,8 @@ artifacts. Never put private material in them.
   database contents are read or migrated.
 - Leave `DIRECT_01_RESOURCES` unset for provisioning. Store the verified
   receipt's `resources` object afterwards, including `payments`, `catalog`,
-  `queue`, `dlq` and `subscription`.
+  `queue`, `dlq` and `subscription`. The pinned reconciliation below
+  uses the five verified `created` IDs as its expected values.
 - Leave `DIRECT_01_VERSIONS` empty for the first closed deployment.
   For each later stage supply the current six Worker versions from the
   preceding receipt. The workflow checks 100% traffic and never changes
@@ -127,6 +128,31 @@ identities can establish absence. A create still needs the requested name
 and a valid distinct queue ID. Preserve confirmed IDs and reconcile any
 ambiguous write before authorizing another operation.
 
+### Reconcile the direct-01 queue postcheck
+
+Run `53049366078` created all five resources and failed the queue identity
+check after creation. Preserve its failed status. Never replay provision.
+Only this run, its original main SHA and the reviewed SHA-256 digest of
+`receipt.json` are eligible for `reconcile`. A partial create, another
+failure or a different receipt requires separate review.
+
+1. Independently compare every name and ID with the provider, including
+   the disabled subscription's destination and event set. With owner
+   approval set `DIRECT_01_RESOURCES` to the exact `created` object from
+   that receipt. Keep `DIRECT_01_VERSIONS` empty and the same owner pins.
+2. On the reviewed new main with its successful push CI, dispatch
+   `reconcile` with `previous_run_id=53049366078` and
+   `DIRECT_01_RECONCILE`. Review the protected request. This stage checks
+   the paused Market, both legacy anchors, all five current resources,
+   no producers or consumers, six absent Workers and two empty schemas.
+   Only read-only checks are performed, including a D1 SQL schema count.
+   It cannot migrate, deploy, enable delivery or create resources.
+3. Require a successful run and a `reconciled_disabled` receipt with
+   the original `sourceRun`, matching IDs and no Worker versions.
+   With separate approval use this new run as the predecessor for
+   `closed` on that same main SHA. All live checks run again before
+   migration. Stop on any discrepancy or partial result.
+
 ## Stage order
 
 Select one stage with its confirmation, e.g. `DIRECT_01_CLOSED`.
@@ -148,7 +174,8 @@ the trial. Preserve both the plan and the per-stage receipts.
 2. **provision** verifies the paused Market, creates only absent databases
    and queues and registers a disabled Stream subscription. Review and
    record the IDs. This step creates billable resources if applicable.
-3. **closed** checks both fresh databases before any migration and installs
+3. **closed** requires successful provision or the pinned reconciliation
+   above. It checks both fresh databases before any migration and installs
    the isolated Workers with operations disabled. Check the HTTP 503 test
    page and the disabled service probes. Record the six version IDs.
 4. **login** requires the same empty paused Market. Test the Google popup

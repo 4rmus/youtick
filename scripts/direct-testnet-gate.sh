@@ -4,7 +4,7 @@ set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$GITHUB_REPOSITORY" == 4rmus/youtick && "$GITHUB_RUN_ATTEMPT" == 1 ]]
 [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" && "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-[[ "$DIRECT_STAGE" =~ ^(plan|provision|closed|login|acceptance|close)$ ]]
+[[ "$DIRECT_STAGE" =~ ^(plan|provision|reconcile|closed|login|acceptance|close)$ ]]
 [[ "$CONFIRMATION" == "DIRECT_01_${DIRECT_STAGE^^}" ]]
 repo="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$SOURCE_SHA" ]]

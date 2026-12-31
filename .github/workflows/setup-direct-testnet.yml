@@ -14,10 +14,10 @@ on:
       stage:
         description: One stage only. Plan is unsigned. Close disables the isolated services.
         type: choice
-        options: [plan, provision, closed, login, acceptance, close]
+        options: [plan, provision, reconcile, closed, login, acceptance, close]
         default: plan
       previous_run_id:
-        description: Successful provision, closed or login run for the next stage only
+        description: Prior successful stage, or the pinned failed provision for read-only reconcile
         required: false
         type: string
       confirmation:
@@ -84,20 +84,33 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/packet"
           node scripts/direct-testnet-release.mjs metadata
-      - name: Verify the previous stage on the same approved revision
-        if: inputs.stage == 'closed' || inputs.stage == 'login' || inputs.stage == 'acceptance'
+      - name: Verify the previous stage or the pinned reconciliation source
+        if: inputs.stage == 'reconcile' || inputs.stage == 'closed' || inputs.stage == 'login' || inputs.stage == 'acceptance'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$PREVIOUS_RUN" =~ ^[1-9][0-9]*$ && "$PREVIOUS_RUN" != "$GITHUB_RUN_ID" ]]
+          sha="$SOURCE_SHA"
+          conclusion=success
+          if [[ "$DIRECT_STAGE" == reconcile ]]; then
+            [[ "$PREVIOUS_RUN" == 53049366078 ]]
+            sha=5826dfb0ae62aee5be16146f4bb7bb37b456bbf8
+            conclusion=failure
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN" |
-            jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg run "$PREVIOUS_RUN" --arg result "$conclusion" '
+            (.id|tostring)==$run and
             .head_sha==$sha and .head_branch=="main" and .head_repository.full_name==$repo and
             .path==".github/workflows/setup-direct-testnet.yml" and .event=="workflow_dispatch" and
-            .status=="completed" and .conclusion=="success" and .run_attempt==1' >/dev/null
+            .status=="completed" and .conclusion==$result and .run_attempt==1' >/dev/null
           gh run download "$PREVIOUS_RUN" --repo "$GITHUB_REPOSITORY" --name "direct-01-receipt-$PREVIOUS_RUN" \
             --dir "$RUNNER_TEMP/packet/previous"
+          if [[ "$DIRECT_STAGE" == reconcile ]]; then
+            receipt="$RUNNER_TEMP/packet/previous/receipt.json"
+            [[ -f "$receipt" && ! -L "$receipt" ]]
+            [[ "$(sha256sum "$receipt" | cut -d ' ' -f 1)" == 91d02f55fdf84c5393c5c76b0f31cb21156b67fff1366f5c75bd76e8bdd5674d ]]
+          fi
       - name: Inspect the Market against the verified binary
         run: |
           set -euo pipefail
@@ -111,7 +124,7 @@ jobs:
               "$RUNNER_TEMP/pins.json" "$RUNNER_TEMP/packet/near.json"
           fi
       - name: Build only the isolated Workers without provider credentials
-        if: inputs.stage != 'plan' && inputs.stage != 'provision'
+        if: inputs.stage != 'plan' && inputs.stage != 'provision' && inputs.stage != 'reconcile'
         run: |
           set -euo pipefail
           for dir in apps/web workers/relayer workers/payment-service workers/stream-bridge; do
