@@ -163,7 +163,7 @@ For the [protected setup](direct-testnet-setup.md) run these local checks
 from the repository root with locked Bridge dependencies installed.
 
 ```bash
-node --test scripts/direct-testnet-{bundle,release,remote,resources,workers}.test.mjs workers/stream-bridge/scripts/direct-setup.test.mjs
+node --test scripts/direct-testnet-{bundle,inventory,release,remote,resources,workers}.test.mjs workers/stream-bridge/scripts/direct-setup.test.mjs
 npm --prefix workers/stream-bridge test -- --run src/direct-stream-events.test.ts
 ```
 

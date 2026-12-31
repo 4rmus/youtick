@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { directWorkerConfigs } from './direct-testnet-workers.mjs';
+import { safeResourceFailure } from './direct-testnet-resources.mjs';
 import { directWebConfig } from './direct-testnet-bundle.mjs';
 import { MEDIA_ACCOUNT, nearPublicKey, validateRpcUrl } from './v2-testnet-release.mjs';
 import { rsaKeyMatches } from './v2-testnet-bridge-release.mjs';
@@ -74,20 +75,25 @@ export async function releaseDirect(env, packet, runner) {
         && opaque(primary.apiToken) && opaque(media.apiToken) && primary.apiToken !== media.apiToken);
     const previous = { payments: env.PREVIOUS_PAYMENTS, catalog: env.PREVIOUS_CATALOG };
     const expected = env.DIRECT_RESOURCES ? JSON.parse(env.DIRECT_RESOURCES) : undefined;
-    const resources = (operation, active = false) => runner.resources({ primary, media, previous, expected, mode: operation, active });
     const receipt = { schema: 'youtick.direct-01.receipt.v1', sha, mode, run: packet.run, versions: {}, stage: 'preflight' };
     receipt.pins = hash(env.DIRECT_PINS || '');
     const record = stage => { receipt.stage = stage; runner.save(receipt); };
+    async function resources(operation, active = false) {
+        try {
+            return await runner.resources({ primary, media, previous, expected, mode: operation, active });
+        } catch (error) {
+            const { failure, created } = safeResourceFailure(error);
+            receipt.failure = failure;
+            runner.reportFailure?.(failure);
+            if (operation === 'provision') receipt.created = created;
+            record(operation === 'provision' ? 'reconcile_provisioning' : 'reconcile_resources');
+            throw new Error(operation === 'provision' ? 'direct_provisioning_incomplete' : 'direct_resources_incomplete');
+        }
+    }
     if (mode === 'provision') {
         need(!expected);
         record('creating');
-        try {
-            receipt.resources = await resources('provision');
-        } catch (error) {
-            receipt.created = error.created;
-            record('reconcile_provisioning');
-            throw new Error('direct_provisioning_incomplete');
-        }
+        receipt.resources = await resources('provision');
         record('provisioned_disabled');
         return;
     }

@@ -313,7 +313,7 @@ jobs:
       - run: npm ci --no-audit --no-fund --prefer-offline
       - run: npm test -- --run
       - name: Verify direct-01 Market plan and protected release controls
-        run: node --test scripts/direct-setup.test.mjs ../../scripts/direct-testnet-{bundle,release,remote,resources,workers}.test.mjs
+        run: node --test scripts/direct-setup.test.mjs ../../scripts/direct-testnet-{bundle,inventory,release,remote,resources,workers}.test.mjs
       - run: npm run test:provider-canary
       - run: npm run check
       - run: npx wrangler deploy --dry-run

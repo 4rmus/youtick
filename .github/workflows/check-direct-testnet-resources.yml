@@ -1,0 +1,65 @@
+name: Check direct-01 Cloudflare inventory
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Current reviewed main SHA
+        required: true
+        type: string
+      ci_run_id:
+        description: Successful push CI for this SHA
+        required: true
+        type: string
+      confirmation:
+        description: Type CHECK_DIRECT_01_RESOURCES for a read-only inventory
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inventory:
+    if: github.repository == '4rmus/youtick' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    environment: v2-testnet
+    timeout-minutes: 5
+    env:
+      SOURCE_SHA: ${{ inputs.sha }}
+      CI_RUN_ID: ${{ inputs.ci_run_id }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Verify protected main and successful push CI after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" ]] || exit 1
+          [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CONFIRMATION" == CHECK_DIRECT_01_RESOURCES ]] || exit 1
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$SOURCE_SHA" ]] || exit 1
+          gh api "$repo/environments/v2-testnet" | jq -e '
+            .protection_rules | any(.type=="required_reviewers" and (.reviewers|length)>0)' >/dev/null
+          gh api "$repo/actions/runs/$CI_RUN_ID" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .event=="push" and .head_branch=="main" and .head_sha==$sha and .head_repository.full_name==$repo
+            and .path==".github/workflows/ci.yml" and .status=="completed" and .conclusion=="success"' >/dev/null
+      - name: List direct-01 resource metadata only
+        env:
+          PREVIOUS_PAYMENTS: ${{ vars.V2_PAYMENTS_D1_ID }}
+          PREVIOUS_CATALOG: ${{ vars.V2_READ_MODEL_D1_ID }}
+          PRIMARY_ID: ${{ secrets.V2_CLOUDFLARE_ACCOUNT_ID }}
+          PRIMARY_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
+          MEDIA_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
+          MEDIA_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}
+        run: node scripts/direct-testnet-inventory.mjs

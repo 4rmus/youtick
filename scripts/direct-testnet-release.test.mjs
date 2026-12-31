@@ -249,3 +249,46 @@ test('closed and login probes reject an active card path, wrong Market or public
     }
     await assert.rejects(smoke('login', 'legacy'));
 });
+
+test('provision retains the failing list and numeric Cloudflare error in the receipt, without response data', async () => {
+    const { directResources } = await import('./direct-testnet-resources.mjs');
+    const f = fixture('provision');
+    let receipt;
+    f.runner.save = data => { receipt = structuredClone(data); };
+    let reported;
+    f.runner.reportFailure = failure => { reported = failure; };
+    f.runner.resources = options => directResources({ ...options, fetchImpl: async () =>
+        Response.json({ success: false, errors: [{ code: 10000, message: 'private-marker' }] }, { status: 403 }) });
+    await assert.rejects(f.run, /direct_provisioning_incomplete/);
+    assert.equal(receipt.stage, 'reconcile_provisioning');
+    assert.deepEqual(reported, receipt.failure);
+    assert.deepEqual(receipt.created, {});
+    assert.deepEqual(receipt.failure, { stage: 'preflight', check: 'primary_d1', reason: 'http', status: 403, code: 10000 });
+    assert.doesNotMatch(JSON.stringify(receipt), /private-marker/);
+});
+
+test('untrusted error properties never enter a public receipt', async () => {
+    const f = fixture('provision');
+    let receipt;
+    f.runner.save = data => { receipt = structuredClone(data); };
+    f.runner.resources = () => { throw Object.assign(new Error('private-marker'), {
+        failure: { reason: 'private-marker' }, created: { payments: 'private-marker' },
+    }); };
+    await assert.rejects(f.run);
+    assert.deepEqual(receipt.created, {});
+    assert.equal(receipt.failure.reason, 'unexpected');
+    assert.doesNotMatch(JSON.stringify(receipt), /private-marker/);
+});
+
+test('failed resource verification records the exact check before any migration or deployment', async () => {
+    const { directResources } = await import('./direct-testnet-resources.mjs');
+    const f = fixture('closed');
+    let receipt;
+    f.runner.save = data => { receipt = structuredClone(data); };
+    f.runner.resources = options => directResources({ ...options, fetchImpl: async () => new Response('private-marker') });
+    await assert.rejects(f.run, /direct_resources_incomplete/);
+    assert.equal(receipt.stage, 'reconcile_resources');
+    assert.deepEqual(receipt.failure, { stage: 'preflight', check: 'primary_d1', reason: 'invalid_json', status: 200 });
+    assert.ok(!('created' in receipt));
+    assert.ok(!f.ops.some(op => /^(deploy|migrate)-/.test(op)));
+});
