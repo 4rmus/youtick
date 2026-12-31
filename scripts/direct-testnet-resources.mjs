@@ -57,11 +57,14 @@ function checkQueueResponse(body, status, listing) {
     function fail(reason) {
         const error = new CheckError(reason, status);
         if (missing.length) error.facts.missing = missing;
+        if (reason === 'invalid_errors') error.facts.errorsType = body.errors === null ? 'null' : typeof body.errors;
         throw error;
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail('invalid_body');
     if (Object.hasOwn(body, 'success') && body.success !== true) fail('invalid_success');
-    if (Object.hasOwn(body, 'errors') && !Array.isArray(body.errors)) fail('invalid_errors');
+    // A null error list needs an explicit success signal. All result checks still apply.
+    const nullErrors = body.errors === null && Object.hasOwn(body, 'success') && body.success === true;
+    if (Object.hasOwn(body, 'errors') && !Array.isArray(body.errors) && !nullErrors) fail('invalid_errors');
     if (!Object.hasOwn(body, 'result')) fail('missing_result');
     if (body.result === null) fail('null_result');
     if (listing) {
@@ -121,6 +124,7 @@ async function list(api, path, id, name, cursor, report) {
         const body = await api(path + '?page=' + page + '&per_page=100');
         const { result, result_info: info } = body;
         if (report && path === 'queues') {
+            if (body.errors === null) report.queueErrorsNull = true;
             report.queueOmissions = optionalQueueFields.filter(key => !Object.hasOwn(body, key) || report.queueOmissions?.includes(key));
         }
         requireState(Array.isArray(result), 'not_a_list');

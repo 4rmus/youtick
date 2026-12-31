@@ -334,6 +334,7 @@ test('an ambiguous first write is distinguished from preflight and never replaye
     });
     assert.equal(s.writes.length, 1);
     assert.equal((await s.inspect()).resources.payments, 'present');
+    await assert.rejects(s.run(), error => error.failure.check === 'payments' && error.failure.reason === 'name_in_use');
     assert.equal(s.writes.length, 1);
 });
 
@@ -357,10 +358,35 @@ test('Queues can omit success and errors on complete lists and verified creates'
     }
 });
 
+test('Queues accept null errors with explicit success and fully verified results', async () => {
+    const s = fixture(({ endpoint, result_info, items, result }) => {
+        if (endpoint === mediaRoot + '/queues') return Response.json({
+            success: true, errors: null, messages: null, result: items ?? result, result_info,
+        });
+    });
+    const report = await s.inspect();
+    assert.deepEqual(report.failures, []);
+    assert.equal(report.clear, true);
+    assert.equal(report.queueErrorsNull, true);
+    assert.deepEqual(report.queueOmissions, []);
+    assert.deepEqual(s.writes, []);
+    assert.deepEqual(await s.run(), expected);
+    assert.deepEqual(await s.run('verify'), expected);
+    assert.equal((await s.inspect()).resources.queue, 'present');
+    await assert.rejects(s.run(), error => error.failure.reason === 'name_in_use');
+    assert.equal(s.writes.length, 5);
+});
+
 test('incomplete or malformed queue responses never certify absence or allow a write', async () => {
     for (const [change, reason] of [
         [{ result: undefined }, 'missing_result'], [{ result: null }, 'null_result'], [{ result: {} }, 'not_a_list'],
         [{ errors: null }, 'invalid_errors'], [{ errors: 'private-marker' }, 'invalid_errors'],
+        [{ success: true, errors: { message: 'private-marker' } }, 'invalid_errors'],
+        [{ success: true, errors: false }, 'invalid_errors'], [{ success: true, errors: 0 }, 'invalid_errors'],
+        [{ success: false, errors: null }, 'provider'], [{ success: true, errors: [{ code: 10000 }] }, 'provider'],
+        [{ success: true, errors: null, result: null }, 'null_result'],
+        [{ success: true, errors: null, result_info: undefined }, 'missing_total'],
+        [{ success: true, errors: null, result: [{ queue_name: 'private-marker' }] }, 'missing_queue_id'],
         [{ success: null }, 'invalid_success'], [{ success: 'private-marker' }, 'invalid_success'],
         [{ success: false }, 'provider'], [{ errors: [{ message: 'private-marker' }] }, 'provider'],
         [{ result_info: undefined }, 'missing_total'], [{ result_info: { total_count: 0 } }, 'page_number'],
@@ -380,6 +406,9 @@ test('incomplete or malformed queue responses never certify absence or allow a w
         assert.equal(report.resources.dlq, 'unknown');
         assert.equal(report.resources.subscription, 'absent');
         assert.equal(report.failures[0].reason, reason);
+        if (reason === 'invalid_errors') {
+            assert.equal(report.failures[0].errorsType, change.errors === null ? 'null' : typeof change.errors);
+        }
         assert.doesNotMatch(JSON.stringify(report), /private-marker/);
         await assert.rejects(s.run(), error => {
             assert.deepEqual(error.failure, { stage: 'preflight', ...report.failures[0] });
@@ -387,6 +416,23 @@ test('incomplete or malformed queue responses never certify absence or allow a w
         });
         assert.deepEqual(s.writes, []);
     }
+});
+
+test('a successful null error list cannot mask a malformed second queue page', async () => {
+    const s = fixture(({ endpoint, result_info, items }) => {
+        if (endpoint !== mediaRoot + '/queues') return;
+        const errors = result_info.page === 1 ? null : { message: 'private-marker' };
+        return Response.json({ success: true, errors, result: items, result_info });
+    });
+    for (let i = 0; i < 101; i++) s.queues.push({ queue_id: String(i), queue_name: 'queue-' + i });
+    const report = await s.inspect();
+    assert.equal(report.queueErrorsNull, true);
+    assert.equal(report.clear, false);
+    assert.equal(report.resources.queue, 'unknown');
+    assert.equal(report.resources.dlq, 'unknown');
+    assert.deepEqual(report.failures, [{ check: 'media_queues', status: 200, reason: 'invalid_errors', errorsType: 'object', page: 2 }]);
+    await assert.rejects(s.run(), error => error.failure.page === 2 && error.failure.reason === 'invalid_errors');
+    assert.deepEqual(s.writes, []);
 });
 
 test('reports only fixed missing fields on a later queue page and preserves uncertainty', async () => {
@@ -413,6 +459,9 @@ test('ambiguous queue creation never advances to another write or reports an unv
         [{ result: { queue_name: DIRECT_QUEUE, queue_id: 123 } }, 'mismatch'],
         [{ result: { queue_name: 'private-marker', queue_id: expected.queue } }, 'mismatch'],
         [{ success: false, result: { queue_name: DIRECT_QUEUE, queue_id: expected.queue } }, 'provider'],
+        [{ errors: null, result: { queue_name: DIRECT_QUEUE, queue_id: expected.queue } }, 'invalid_errors'],
+        [{ success: true, errors: null, result: { queue_name: DIRECT_QUEUE } }, 'missing_queue_id'],
+        [{ success: true, errors: null, result: { queue_name: DIRECT_DLQ, queue_id: expected.queue } }, 'mismatch'],
     ]) {
         const s = fixture(({ endpoint, result }) => {
             if (endpoint === mediaRoot + '/queues' && result) return Response.json(body, { status: 201 });
@@ -430,11 +479,13 @@ test('ambiguous queue creation never advances to another write or reports an unv
 
 test('queue exceptions never apply to D1 or subscription responses', async () => {
     for (const target of [primaryRoot + '/d1/database', mediaRoot + '/d1/database', mediaRoot + streamPath]) {
-        const s = fixture(({ endpoint, result_info, items }) => {
-            if (endpoint === target) return Response.json({ result: items, result_info });
-        });
-        await assert.rejects(s.run(), error => error.failure.reason === 'envelope');
-        assert.equal(s.writes.length, 0);
+        for (const flags of [{}, { success: true, errors: null }]) {
+            const s = fixture(({ endpoint, result_info, items }) => {
+                if (endpoint === target) return Response.json({ ...flags, result: items, result_info });
+            });
+            await assert.rejects(s.run(), error => error.failure.reason === 'envelope');
+            assert.equal(s.writes.length, 0);
+        }
     }
 });
 
