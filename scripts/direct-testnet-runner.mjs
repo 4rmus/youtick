@@ -77,6 +77,7 @@ export function runner(env) {
     }
     return {
         resources: directResources,
+        reportFailure: failure => console.error('Direct resource check failed ' + JSON.stringify(failure)),
         prior: () => JSON.parse(readFileSync(join(root, 'previous', 'receipt.json'), 'utf8')),
         read: role => JSON.parse(readFileSync(config(role), 'utf8')),
         save: receipt => writeFileSync(join(env.RUNNER_TEMP, 'receipt.json'), JSON.stringify(receipt, null, 2), { mode: 0o600 }),

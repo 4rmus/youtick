@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { directResources, DIRECT_QUEUE, DIRECT_DLQ } from './direct-testnet-resources.mjs';
+import { inspectDirectInventory, directResources, DIRECT_QUEUE, DIRECT_DLQ } from './direct-testnet-resources.mjs';
 import { planDirectTestnet } from './prepare-direct-testnet.mjs';
 import { MEDIA_ACCOUNT, PAYMENTS_D1_NAME, READ_MODEL_D1_NAME } from './v2-testnet-release.mjs';
 
@@ -73,7 +73,8 @@ function fixture(intercept) {
         queues[0].consumers.push(structuredClone(consumer));
         queues[0].consumers_total_count = 1;
     };
-    return { run, attach, payments, catalog, queues, subscriptions, writes, reads };
+    const inspect = (extra = {}) => inspectDirectInventory({ primary, media, previous, fetchImpl, ...extra });
+    return { inspect, run, attach, payments, catalog, queues, subscriptions, writes, reads };
 }
 
 test('provisions only fresh resources, defaults to inactive and verifies explicit IDs without writes', async () => {
@@ -166,6 +167,8 @@ test('a partial or ambiguous create is never retried and reports only confirmed 
         });
         await assert.rejects(state.run(), error => {
             assert.deepEqual(error.created, { payments: expected.payments });
+            assert.equal(error.failure.stage, 'catalog');
+            assert.equal(error.failure.check, 'create_catalog');
             assert.doesNotMatch(error.message + JSON.stringify(error), /private-marker|local-primary-only|local-media-only/);
             return true;
         });
@@ -240,4 +243,96 @@ test('Wrangler service consumer is accepted only for the direct default environm
     entry.environment = 'production';
     await state.run('enable');
     assert.equal(state.subscriptions[0].enabled, true);
+});
+
+test('inventory issues only four fixed GET lists and never adopts a partial setup', async () => {
+    const s = fixture();
+    const clean = await s.inspect();
+    assert.equal(clean.clear, true);
+    assert.deepEqual(clean.resources, { payments: 'absent', catalog: 'absent', queue: 'absent', dlq: 'absent', subscription: 'absent' });
+    assert.deepEqual(s.reads, [primaryRoot + '/d1/database', mediaRoot + '/d1/database',
+        mediaRoot + '/queues', mediaRoot + streamPath]);
+    s.payments.push({ uuid: expected.payments, name: databases.payments });
+    s.queues.push({ queue_name: DIRECT_DLQ, queue_id: expected.dlq });
+    const partial = await s.inspect();
+    assert.equal(partial.clear, false);
+    assert.equal(partial.resources.payments, 'present');
+    assert.equal(partial.resources.dlq, 'present');
+    assert.equal(partial.resources.queue, 'absent');
+    assert.deepEqual(s.writes, []);
+    for (const marker of [expected.payments, expected.dlq, primary.accountId, media.apiToken, databases.payments]) {
+        assert.ok(!JSON.stringify(partial).includes(marker));
+    }
+});
+
+test('one failed list leaves unrelated observations available without disclosing the response', async () => {
+    for (const [reply, reason] of [
+        [() => Response.json({ errors: [{ code: 10000, message: 'private-marker' }] }, { status: 403 }), 'http'],
+        [() => Response.json({ errors: [{ code: 'private-marker' }], success: false }), 'provider'],
+        [() => new Response('private-marker', { status: 429 }), 'http'],
+        [() => new Response('private-marker'), 'invalid_json'],
+        [() => { throw Object.assign(new Error('private-marker'), { reason: 'private-marker' }); }, 'transport'],
+        [() => Response.json({ success: true, errors: [], result: [] }), 'missing_total'],
+    ]) {
+        const s = fixture(({ endpoint }) => endpoint === mediaRoot + '/queues' ? reply() : undefined);
+        const result = await s.inspect();
+        assert.equal(result.clear, false);
+        assert.equal(result.resources.queue, 'unknown');
+        assert.equal(result.resources.dlq, 'unknown');
+        assert.equal(result.resources.subscription, 'absent');
+        assert.equal(result.resources.payments, 'absent');
+        assert.equal(result.failures[0].check, 'media_queues');
+        assert.equal(result.failures[0].reason, reason);
+        assert.equal(s.reads.length, 4);
+        assert.deepEqual(s.writes, []);
+        assert.doesNotMatch(JSON.stringify(result), /private-marker|local-primary-only|local-media-only|cloudflare\.com/);
+    }
+});
+
+test('wrong identities and incomplete pagination remain blockers for both paths', async () => {
+    for (const [change, reason] of [[{ per_page: 20 }, 'page_size'], [{ total_count: 2 }, 'incomplete_page'],
+        [{ page: 2 }, 'page_number'], [{ count: 7 }, 'page_count'], [{ total_pages: 9 }, 'page_total']]) {
+        const s = fixture(({ endpoint, result_info, items }) => endpoint === primaryRoot + '/d1/database'
+            ? Response.json({ success: true, errors: [], result: items, result_info: { ...result_info, ...change } }) : undefined);
+        const result = await s.inspect();
+        assert.equal(result.resources.payments, 'unknown');
+        assert.equal(result.failures[0].reason, reason);
+        await assert.rejects(s.run(), error => error.failure.reason === reason);
+        assert.deepEqual(s.writes, []);
+    }
+    const s = fixture();
+    s.catalog[0].uuid = uuid('9');
+    const result = await s.inspect();
+    assert.equal(result.clear, false);
+    assert.equal(result.failures[0].check, 'legacy_catalog');
+    assert.equal(result.resources.catalog, 'unknown');
+    assert.deepEqual(s.writes, []);
+    const bad = fixture();
+    assert.equal((await bad.inspect({ media: primary })).clear, false);
+    assert.deepEqual(bad.reads, []);
+});
+
+test('diagnostics bound to the preflight never create resources, even on second-page ambiguity', async () => {
+    const s = fixture(({ endpoint, result_info }) => endpoint === mediaRoot + '/queues' && result_info.page === 2
+        ? Response.json({ success: false, errors: [{ code: 12345, message: 'private-marker' }] }, { status: 403 }) : undefined);
+    for (let i = 0; i < 101; i++) s.queues.push({ queue_id: String(i), queue_name: 'queue-' + i });
+    const r = await s.inspect();
+    assert.deepEqual(r.failures, [{ check: 'media_queues', reason: 'http', status: 403, code: 12345, page: 2 }]);
+    assert.equal(r.resources.queue, 'unknown');
+    assert.equal(r.resources.dlq, 'unknown');
+    assert.equal(s.writes.length, 0);
+});
+
+test('an ambiguous first write is distinguished from preflight and never replayed', async () => {
+    const s = fixture(({ result }) => result && Response.json({
+        errors: [{ code: 999999999, message: 'private-marker' }], success: false,
+    }, { status: 503 }));
+    await assert.rejects(s.run(), error => {
+        assert.deepEqual(error.failure, { stage: 'payments', check: 'create_payments', reason: 'http', status: 503 });
+        assert.deepEqual(error.created, {});
+        return true;
+    });
+    assert.equal(s.writes.length, 1);
+    assert.equal((await s.inspect()).resources.payments, 'present');
+    assert.equal(s.writes.length, 1);
 });

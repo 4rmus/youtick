@@ -73,6 +73,38 @@ independent Cleeng Sandbox endpoint for `transactionCreated` and
 `paymentRefunded` at `https://pay-direct-01-testnet.youtick.net/webhooks/card`.
 Do not overwrite a legacy delivery or use a production publisher.
 
+## Diagnose an incomplete provision
+
+Keep sales paused. A `reconcile_provisioning` receipt with an empty `created`
+map means no create was confirmed. The first payment database request may
+still have reached Cloudflare. Never repeat a write based on that map.
+
+1. Inspect the receipt and job log. The optional `failure` field identifies
+   the stage, check, reason, HTTP status and first bounded numeric provider
+   error code when available. A later page also includes its page number.
+   For example, `preflight / media_queues / http` points to a list request.
+   `payments / create_payments / transport` leaves the first write uncertain.
+   Older receipts cannot establish which check failed.
+2. With separate owner approval for this read and no setup in progress,
+   dispatch `.github/workflows/check-direct-testnet-resources.yml` on the
+   reviewed current main. Supply `sha`, the successful main push `ci_run_id`
+   and `CHECK_DIRECT_01_RESOURCES` as the confirmation. Review the
+   `v2-testnet` request. The check uses the same two Cloudflare account
+   and token pairs as setup. Its requests are restricted to paginated GETs
+   for both D1 lists, media queues and media event subscriptions. It has
+   no SQL, message consumption, webhook, Worker or NEAR operation.
+3. Confirm the inventory step ran and check the summary even on failure.
+   A skipped job provides no evidence. A name marked `present` needs
+   owner reconciliation. It proves neither ownership nor a valid setup.
+   `unknown` means the list or legacy identity could not be verified.
+   Review the reported check, access scope and response format. Other
+   lists are still checked independently. Never post raw responses, URLs,
+   headers or tokens in an issue.
+4. `clear: true` requires complete lists, both legacy identities and all
+   five names absent. It describes the current inventory only. It cannot
+   establish historical state or write permission. No result authorizes a
+   retry, resource adoption, deletion or the next setup stage.
+
 ## Stage order
 
 Select one stage with its confirmation, e.g. `DIRECT_01_CLOSED`.

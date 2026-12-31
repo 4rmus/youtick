@@ -1,4 +1,4 @@
-// Only imported by the protected direct-01 setup. No credentials or provider operations at import time.
+// Shared by protected direct-01 setup and read-only inventory. No credentials or provider operations at import time.
 import { planDirectTestnet } from './prepare-direct-testnet.mjs';
 import { MEDIA_ACCOUNT, PAYMENTS_D1_NAME, READ_MODEL_D1_NAME, paymentsD1Id } from './v2-testnet-release.mjs';
 
@@ -10,56 +10,175 @@ const subscriptions = 'event_subscriptions/subscriptions';
 const queueSettings = { delivery_delay: 0, delivery_paused: false, message_retention_period: 86400 };
 const tag = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value) && !/^0+$/.test(value);
 
-function requireState(ok) {
-    if (!ok) throw new Error('direct_resource_mismatch');
+// Only locally constructed facts can reach a receipt. Never copy an exception or a provider message.
+class CheckError extends Error {
+    constructor(reason, status, code) {
+        super('direct_resource_' + reason);
+        this.facts = { reason };
+        if (Number.isInteger(status) && status >= 100 && status <= 599) this.facts.status = status;
+        if (Number.isSafeInteger(code) && code > 0 && code <= 99999999) this.facts.code = code;
+    }
+}
+
+function requireState(ok, reason = 'mismatch') {
+    if (!ok) throw new CheckError(reason);
+}
+
+function describe(error, check, page) {
+    return { check, ...(error instanceof CheckError ? error.facts : { reason: 'unexpected' }),
+        ...(page > 1 && { page }) };
+}
+
+class ResourceFailure extends Error {
+    constructor(stage, check, page, error, created) {
+        super('direct_resources_' + stage + '_failed');
+        this.failure = { stage, ...describe(error, check, page) };
+        this.created = created;
+    }
+}
+
+export function safeResourceFailure(error) {
+    return error instanceof ResourceFailure ? { failure: error.failure, created: error.created }
+        : { failure: { stage: 'unknown', check: 'resources', reason: 'unexpected' }, created: {} };
 }
 
 export function accountApi({ accountId, apiToken }, fetchImpl, { allowMissingWorker = false } = {}) {
-    requireState(tag(accountId) && typeof apiToken === 'string' && /^[!-~]{1,4096}$/.test(apiToken));
+    requireState(tag(accountId) && typeof apiToken === 'string' && /^[!-~]{1,4096}$/.test(apiToken), 'configuration');
     return async (path, method = 'GET', data) => {
-        const response = await fetchImpl(`https://api.cloudflare.com/client/v4/accounts/${accountId}/${path}`, {
-            method, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20_000),
-            headers: { Authorization: 'Bearer ' + apiToken, 'Content-Type': 'application/json' },
-            ...(data && { body: JSON.stringify(data) }),
-        });
-        const body = await response.json();
-        if (allowMissingWorker && method === 'GET' && response.status === 404
+        let response;
+        try {
+            response = await fetchImpl('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/' + path, {
+                method, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(20_000),
+                headers: { Authorization: 'Bearer ' + apiToken, 'Content-Type': 'application/json' },
+                ...(data && { body: JSON.stringify(data) }),
+            });
+        } catch (error) {
+            throw new CheckError(error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'transport');
+        }
+        const { status } = response;
+        const ok = status === 200 || (method === 'POST' && status === 201);
+        let body;
+        try { body = await response.json(); }
+        catch { throw new CheckError(ok ? 'invalid_json' : 'http', status); }
+        const errors = Array.isArray(body?.errors) ? body.errors : undefined;
+        const code = errors?.[0]?.code;
+        if (allowMissingWorker && method === 'GET' && status === 404
             && /^workers\/scripts\/[a-z0-9-]+\/deployments$/.test(path)
-            && body?.success === false && body.result == null && Array.isArray(body.errors)
-            && body.errors.length === 1 && body.errors[0]?.code === 10007) return null;
-        requireState(response.status === 200 || (method === 'POST' && response.status === 201));
-        requireState(body?.success === true && Array.isArray(body.errors) && !body.errors.length && body.result);
+            && body?.success === false && body.result == null && errors?.length === 1 && code === 10007) return null;
+        if (!ok) throw new CheckError('http', status, code);
+        if (body?.success === false || errors?.length) throw new CheckError('provider', status, code);
+        if (body?.success !== true || !errors || !body.result) throw new CheckError('envelope', status);
         return body;
     };
 }
 
-// Never infer that a resource is absent from a partial or changing list.
-async function list(api, path, id, name) {
+// Never infer absence from a partial or changing inventory. The page counter is local.
+async function list(api, path, id, name, cursor) {
     const items = new Map();
     let total;
     for (let page = 1; page <= 100; page++) {
+        cursor.page = page;
         const { result, result_info: info } = await api(path + '?page=' + page + '&per_page=100');
-        total ??= info?.total_count;
-        const pages = Math.ceil(total / 100);
-        requireState(Array.isArray(result) && Number.isSafeInteger(total) && total >= 0 && info.total_count === total
-            && info.page === page && info.per_page === 100 && info.count === result.length
-            && (info.total_pages === undefined || info.total_pages === pages || (total === 0 && info.total_pages === 1))
-            && result.length === Math.min(total - items.size, 100));
+        requireState(Array.isArray(result), 'not_a_list');
+        requireState(Number.isSafeInteger(info?.total_count) && info.total_count >= 0, 'missing_total');
+        total ??= info.total_count;
+        requireState(info.total_count === total, 'changing_total');
+        requireState(info.page === page, 'page_number');
+        requireState(info.per_page === 100, 'page_size');
+        requireState(info.count === result.length, 'page_count');
+        requireState(info.total_pages === undefined || info.total_pages === Math.ceil(total / 100)
+            || (total === 0 && info.total_pages === 1), 'page_total');
+        requireState(result.length === Math.min(total - items.size, 100), 'incomplete_page');
         for (const row of result) {
-            requireState(typeof row[id] === 'string' && row[id] && !items.has(row[id])
-                && typeof row[name] === 'string' && row[name]);
+            requireState(typeof row?.[id] === 'string' && row[id] && typeof row[name] === 'string' && row[name], 'item_shape');
+            requireState(!items.has(row[id]), 'duplicate_id');
             items.set(row[id], row);
         }
         if (items.size === total) return [...items.values()];
     }
-    throw new Error('direct_resource_limit');
+    throw new CheckError('page_limit');
 }
 
 function match(rows, name, id, nameField = 'name', idField = 'uuid') {
     const matches = rows.filter(row => row[nameField] === name || row[idField] === id);
-    if (id === undefined) return requireState(!matches.length);
-    requireState(matches.length === 1 && matches[0][nameField] === name && matches[0][idField] === id);
+    if (id === undefined) return requireState(!matches.length, 'name_in_use');
+    requireState(matches.length === 1 && matches[0][nameField] === name && matches[0][idField] === id, 'identity');
     return matches[0];
+}
+
+function connections(primary, media, previous, fetchImpl) {
+    requireState(media.accountId === MEDIA_ACCOUNT.accountId && primary.accountId !== media.accountId, 'account_binding');
+    requireState([primary.apiToken, media.apiToken].every(token => typeof token === 'string' && token.length >= 16), 'configuration');
+    requireState(primary.apiToken !== media.apiToken, 'credentials_not_separate');
+    for (const role of ['payments', 'catalog']) {
+        const id = previous[role];
+        try { requireState(typeof id === 'string' && paymentsD1Id(id)); }
+        catch { throw new CheckError('invalid_legacy_' + role); }
+    }
+    requireState(previous.payments !== previous.catalog, 'legacy_ids');
+    return { pay: accountApi(primary, fetchImpl), stream: accountApi(media, fetchImpl) };
+}
+
+// Share the exact lookups with the write preflight. A diagnostic can only observe presence.
+// A partially read list or a mismatched legacy anchor always leaves its resources unknown.
+async function inventoryLists({ pay, stream }, previous, cursor, ids, report) {
+    const { databases } = planDirectTestnet();
+    const sources = [
+        { label: 'primary_d1', api: pay, path: 'd1/database', targets: { payments: databases.payments },
+            legacy: 'payments', legacyName: PAYMENTS_D1_NAME },
+        { label: 'media_d1', api: stream, path: 'd1/database', targets: { catalog: databases.catalog },
+            legacy: 'catalog', legacyName: READ_MODEL_D1_NAME },
+        { label: 'media_queues', api: stream, path: 'queues', targets: { queue: DIRECT_QUEUE, dlq: DIRECT_DLQ },
+            id: 'queue_id', name: 'queue_name' },
+        { label: 'media_subscriptions', api: stream, path: subscriptions, targets: { subscription: subscriptionName }, id: 'id' },
+    ];
+    const found = {};
+    for (const source of sources) {
+        const { label, api, path, targets, id = 'uuid', name = 'name', legacy, legacyName } = source;
+        cursor.check = label;
+        try {
+            const rows = await list(api, path, id, name, cursor);
+            cursor.page = 0;
+            if (legacy) {
+                cursor.check = 'legacy_' + legacy;
+                match(rows, legacyName, previous[legacy], name, id);
+            }
+            for (const [role, target] of Object.entries(targets)) {
+                cursor.check = role;
+                if (report) report.resources[role] = rows.some(row => row[name] === target) ? 'present' : 'absent';
+                else found[role] = match(rows, target, ids[role], name, id);
+            }
+            if (path === subscriptions) found.routes = rows;
+        } catch (error) {
+            if (!report) throw error;
+            report.failures.push(describe(error, cursor.check, cursor.page));
+        }
+    }
+    return found;
+}
+
+export async function inspectDirectInventory({ primary, media, previous, fetchImpl = fetch }) {
+    const report = { clear: false, resources: {
+        payments: 'unknown', catalog: 'unknown', queue: 'unknown', dlq: 'unknown', subscription: 'unknown',
+    }, failures: [] };
+    const cursor = { check: 'configuration', page: 0 };
+    try {
+        const read = (url, init) => {
+            const root = 'https://api.cloudflare.com/client/v4/accounts/';
+            const endpoint = url.split('?')[0];
+            requireState(init.method === 'GET' && init.body === undefined && [
+                root + primary.accountId + '/d1/database', root + media.accountId + '/d1/database',
+                root + media.accountId + '/queues', root + media.accountId + '/' + subscriptions,
+            ].includes(endpoint) && /\?page=[1-9][0-9]*&per_page=100$/.test(url), 'read_only');
+            return fetchImpl(url, init);
+        };
+        const clients = connections(primary, media, previous, read);
+        await inventoryLists(clients, previous, cursor, undefined, report);
+        report.clear = !report.failures.length && Object.values(report.resources).every(value => value === 'absent');
+    } catch (error) {
+        report.failures.push(describe(error, cursor.check, cursor.page));
+    }
+    return report;
 }
 
 function checkQueue(queue, consumer, required) {
@@ -94,40 +213,28 @@ function checkIds(ids, previous) {
 export async function directResources({ mode, primary, media, previous, expected, active = false, fetchImpl = fetch }) {
     const created = {};
     let step = 'input';
+    const cursor = { check: 'configuration', page: 0 };
     try {
         const { databases, workers } = planDirectTestnet();
         const provision = mode === 'provision';
         requireState(['provision', 'verify', 'enable', 'disable'].includes(mode)
-            && (mode === 'verify' ? [true, false, 'either'].includes(active) : active === false)
-            && media.accountId === MEDIA_ACCOUNT.accountId && primary.accountId !== media.accountId
-            && primary.apiToken !== media.apiToken);
-        requireState(previous.payments !== previous.catalog);
-        for (const id of [previous.payments, previous.catalog]) requireState(typeof id === 'string' && paymentsD1Id(id));
-        if (provision) requireState(expected === undefined);
+            && (mode === 'verify' ? [true, false, 'either'].includes(active) : active === false), 'mode');
+        const { pay, stream } = connections(primary, media, previous, fetchImpl);
+        if (provision) requireState(expected === undefined, 'unexpected_pins');
         else checkIds(expected, previous);
         const ids = provision ? created : { ...expected };
-        const pay = accountApi(primary, fetchImpl);
-        const stream = accountApi(media, fetchImpl);
 
         async function inventory(allowMissing, enabled) {
-            const paymentDbs = await list(pay, 'd1/database', 'uuid', 'name');
-            const catalogDbs = await list(stream, 'd1/database', 'uuid', 'name');
-            // Anchor each account to its own existing database. Never query or migrate its contents.
-            match(paymentDbs, PAYMENTS_D1_NAME, previous.payments);
-            match(catalogDbs, READ_MODEL_D1_NAME, previous.catalog);
-            match(paymentDbs, databases.payments, ids.payments);
-            match(catalogDbs, databases.catalog, ids.catalog);
-            const queues = await list(stream, 'queues', 'queue_id', 'queue_name');
-            const queue = match(queues, DIRECT_QUEUE, ids.queue, 'queue_name', 'queue_id');
-            const dlq = match(queues, DIRECT_DLQ, ids.dlq, 'queue_name', 'queue_id');
-            const routes = await list(stream, subscriptions, 'id', 'name');
-            const route = match(routes, subscriptionName, ids.subscription, 'name', 'id');
+            const { queue, dlq, subscription: route, routes } = await inventoryLists({ pay, stream }, previous, cursor, ids);
             if (allowMissing) return;
+            cursor.check = 'subscription_policy';
             checkSubscription(route, ids.queue, enabled);
             if (mode !== 'disable' && active !== 'either') {
                 requireState(routes.every(row => row.id === route.id || (tag(row.destination?.queue_id)
                     && row.destination.queue_id !== ids.queue && row.destination.queue_id !== ids.dlq)));
+                cursor.check = 'queue_policy';
                 checkQueue(queue, workers.bridge.name, mode === 'enable' || active === true);
+                cursor.check = 'dlq_policy';
                 checkQueue(dlq, null, false);
             }
             return route;
@@ -138,6 +245,7 @@ export async function directResources({ mode, primary, media, previous, expected
         if (provision) {
             for (const [role, api] of [['payments', pay], ['catalog', stream]]) {
                 step = role;
+                cursor.check = 'create_' + role;
                 const { result } = await api('d1/database', 'POST', { name: databases[role] });
                 requireState(result.name === databases[role] && typeof result.uuid === 'string' && paymentsD1Id(result.uuid)
                     && ![previous.payments, previous.catalog, created.payments].includes(result.uuid));
@@ -145,11 +253,13 @@ export async function directResources({ mode, primary, media, previous, expected
             }
             for (const [role, name] of [['queue', DIRECT_QUEUE], ['dlq', DIRECT_DLQ]]) {
                 step = role;
+                cursor.check = 'create_' + role;
                 const { result } = await stream('queues', 'POST', { queue_name: name, settings: queueSettings });
                 requireState(result.queue_name === name && tag(result.queue_id) && result.queue_id !== created.queue);
                 created[role] = result.queue_id;
             }
             step = 'subscription';
+            cursor.check = 'create_subscription';
             const { result } = await stream(subscriptions, 'POST', {
                 name: subscriptionName, enabled: false, source: { type: 'stream' },
                 destination: { type: 'queues.queue', queue_id: created.queue }, events,
@@ -160,6 +270,7 @@ export async function directResources({ mode, primary, media, previous, expected
         } else if (mode === 'verify' || before.enabled === (mode === 'enable')) return ids;
         else {
             step = mode;
+            cursor.check = mode;
             const enabled = mode === 'enable';
             const { result } = await stream(subscriptions + '/' + ids.subscription, 'PATCH', { enabled });
             checkSubscription(result, ids.queue, enabled);
@@ -168,8 +279,7 @@ export async function directResources({ mode, primary, media, previous, expected
         step = 'postcheck';
         await inventory(false, mode === 'enable');
         return ids;
-    } catch {
-        // Provider responses and transport errors can contain request headers and credentials.
-        throw Object.assign(new Error('direct_resources_' + step + '_failed'), { created });
+    } catch (error) {
+        throw new ResourceFailure(step, cursor.check, cursor.page, error, created);
     }
 }
