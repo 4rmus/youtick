@@ -105,6 +105,24 @@ still have reached Cloudflare. Never repeat a write based on that map.
    establish historical state or write permission. No result authorizes a
    retry, resource adoption, deletion or the next setup stage.
 
+### Queue response checks
+
+Cloudflare documents optional `success` and `errors` fields on
+[queue lists](https://developers.cloudflare.com/api/queues/methods/list/)
+and [queue creation](https://developers.cloudflare.com/api/queues/methods/create/).
+The inventory reports the names of these fields in `queueOmissions` when
+omitted from otherwise readable pages. An explicit failure, a nonempty error
+list or a malformed field still stops setup. Other APIs keep their strict
+response checks.
+
+For queue response failures, `missing` lists known absent field names when
+available. It never copies provider values or arbitrary field names. For
+example, `missing_result` and `null_result` both leave queue presence
+unknown. Only an actual array with verified pagination, counts and row
+identities can establish absence. A create still needs the requested name
+and a valid distinct queue ID. Preserve confirmed IDs and reconcile any
+ambiguous write before authorizing another operation.
+
 ## Stage order
 
 Select one stage with its confirmation, e.g. `DIRECT_01_CLOSED`.

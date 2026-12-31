@@ -42,6 +42,44 @@ export function safeResourceFailure(error) {
         : { failure: { stage: 'unknown', check: 'resources', reason: 'unexpected' }, created: {} };
 }
 
+// Cloudflare Queues may omit success and errors. Only a complete list or an
+// identifiable creation result can provide evidence for the next setup step.
+const optionalQueueFields = ['success', 'errors'];
+function checkQueueResponse(body, status, listing) {
+    const missing = [...optionalQueueFields, 'result'].filter(key => !Object.hasOwn(body ?? {}, key));
+    const pageFields = { page: 'page_number', per_page: 'page_size', count: 'page_count', total_count: 'missing_total' };
+    if (listing && !Object.hasOwn(body ?? {}, 'result_info')) missing.push('result_info');
+    else if (listing) {
+        for (const key of Object.keys(pageFields)) {
+            if (!Object.hasOwn(body.result_info ?? {}, key)) missing.push('result_info.' + key);
+        }
+    }
+    function fail(reason) {
+        const error = new CheckError(reason, status);
+        if (missing.length) error.facts.missing = missing;
+        throw error;
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) fail('invalid_body');
+    if (Object.hasOwn(body, 'success') && body.success !== true) fail('invalid_success');
+    if (Object.hasOwn(body, 'errors') && !Array.isArray(body.errors)) fail('invalid_errors');
+    if (!Object.hasOwn(body, 'result')) fail('missing_result');
+    if (body.result === null) fail('null_result');
+    if (listing) {
+        if (!Array.isArray(body.result)) fail('not_a_list');
+        if (missing.includes('result_info')) fail('missing_total');
+        for (const [field, reason] of Object.entries(pageFields)) {
+            if (missing.includes('result_info.' + field)) fail(reason);
+        }
+    } else if (typeof body.result !== 'object' || Array.isArray(body.result)) fail('invalid_result');
+    for (const row of listing ? body.result : [body.result]) {
+        const absentId = !Object.hasOwn(row ?? {}, 'queue_id');
+        const absentName = !Object.hasOwn(row ?? {}, 'queue_name');
+        if (absentId) missing.push('queue_id');
+        if (absentName) missing.push('queue_name');
+        if (absentId || absentName) fail(absentId ? 'missing_queue_id' : 'missing_queue_name');
+    }
+}
+
 export function accountApi({ accountId, apiToken }, fetchImpl, { allowMissingWorker = false } = {}) {
     requireState(tag(accountId) && typeof apiToken === 'string' && /^[!-~]{1,4096}$/.test(apiToken), 'configuration');
     return async (path, method = 'GET', data) => {
@@ -67,18 +105,24 @@ export function accountApi({ accountId, apiToken }, fetchImpl, { allowMissingWor
             && body?.success === false && body.result == null && errors?.length === 1 && code === 10007) return null;
         if (!ok) throw new CheckError('http', status, code);
         if (body?.success === false || errors?.length) throw new CheckError('provider', status, code);
-        if (body?.success !== true || !errors || !body.result) throw new CheckError('envelope', status);
+        const queueList = method === 'GET' && /^queues\?page=[1-9][0-9]*&per_page=100$/.test(path);
+        if (queueList || (method === 'POST' && path === 'queues')) checkQueueResponse(body, status, queueList);
+        else if (body?.success !== true || !errors || !body.result) throw new CheckError('envelope', status);
         return body;
     };
 }
 
 // Never infer absence from a partial or changing inventory. The page counter is local.
-async function list(api, path, id, name, cursor) {
+async function list(api, path, id, name, cursor, report) {
     const items = new Map();
     let total;
     for (let page = 1; page <= 100; page++) {
         cursor.page = page;
-        const { result, result_info: info } = await api(path + '?page=' + page + '&per_page=100');
+        const body = await api(path + '?page=' + page + '&per_page=100');
+        const { result, result_info: info } = body;
+        if (report && path === 'queues') {
+            report.queueOmissions = optionalQueueFields.filter(key => !Object.hasOwn(body, key) || report.queueOmissions?.includes(key));
+        }
         requireState(Array.isArray(result), 'not_a_list');
         requireState(Number.isSafeInteger(info?.total_count) && info.total_count >= 0, 'missing_total');
         total ??= info.total_count;
@@ -137,7 +181,7 @@ async function inventoryLists({ pay, stream }, previous, cursor, ids, report) {
         const { label, api, path, targets, id = 'uuid', name = 'name', legacy, legacyName } = source;
         cursor.check = label;
         try {
-            const rows = await list(api, path, id, name, cursor);
+            const rows = await list(api, path, id, name, cursor, report);
             cursor.page = 0;
             if (legacy) {
                 cursor.check = 'legacy_' + legacy;
