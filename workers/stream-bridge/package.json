@@ -31,5 +31,10 @@
     "dependencies": {
         "@defuse-protocol/one-click-sdk-typescript": "0.1.25",
         "near-api-js": "7.3.0"
+    },
+    "overrides": {
+        "miniflare@5.20261208.1": {
+            "ws": "8.23.4"
+        }
     }
 }
