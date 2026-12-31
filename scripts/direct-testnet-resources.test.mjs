@@ -336,3 +336,120 @@ test('an ambiguous first write is distinguished from preflight and never replaye
     assert.equal((await s.inspect()).resources.payments, 'present');
     assert.equal(s.writes.length, 1);
 });
+
+test('Queues can omit success and errors on complete lists and verified creates', async () => {
+    for (const [flags, omitted] of [[{ success: true }, ['errors']], [{ errors: [] }, ['success']], [{}, ['success', 'errors']]]) {
+        const s = fixture(({ endpoint, result_info, items, result }) => {
+            if (endpoint === mediaRoot + '/queues') return Response.json({ ...flags, result: items ?? result, result_info,
+                messages: ['private-marker'], 'private-marker': 'private-marker' });
+        });
+        const report = await s.inspect();
+        assert.equal(report.clear, true);
+        assert.deepEqual(report.queueOmissions, omitted);
+        assert.doesNotMatch(JSON.stringify(report), /private-marker/);
+        assert.deepEqual(s.writes, []);
+        assert.deepEqual(await s.run(), expected);
+        assert.deepEqual(await s.run('verify'), expected);
+        assert.equal(s.writes.length, 5);
+        assert.equal((await s.inspect()).resources.queue, 'present');
+        await assert.rejects(s.run(), error => error.failure.reason === 'name_in_use');
+        assert.equal(s.writes.length, 5);
+    }
+});
+
+test('incomplete or malformed queue responses never certify absence or allow a write', async () => {
+    for (const [change, reason] of [
+        [{ result: undefined }, 'missing_result'], [{ result: null }, 'null_result'], [{ result: {} }, 'not_a_list'],
+        [{ errors: null }, 'invalid_errors'], [{ errors: 'private-marker' }, 'invalid_errors'],
+        [{ success: null }, 'invalid_success'], [{ success: 'private-marker' }, 'invalid_success'],
+        [{ success: false }, 'provider'], [{ errors: [{ message: 'private-marker' }] }, 'provider'],
+        [{ result_info: undefined }, 'missing_total'], [{ result_info: { total_count: 0 } }, 'page_number'],
+        [{ result: [{ queue_name: 'private-marker', queue_id: '' }] }, 'item_shape'],
+        [{ result: [{ queue_name: false, queue_id: 'private-marker' }] }, 'item_shape'],
+        [{ result: [{ queue_name: 'private-marker' }] }, 'missing_queue_id'],
+        [{ result: [{ queue_id: 'private-marker' }] }, 'missing_queue_name'],
+    ]) {
+        const s = fixture(({ endpoint, result_info }) => {
+            if (endpoint !== mediaRoot + '/queues') return;
+            if (Array.isArray(change.result)) Object.assign(result_info, { count: 1, total_count: 1, total_pages: 1 });
+            return Response.json({ result: [], result_info, ...change, 'private-marker': 'private-marker' });
+        });
+        const report = await s.inspect();
+        assert.equal(report.clear, false);
+        assert.equal(report.resources.queue, 'unknown');
+        assert.equal(report.resources.dlq, 'unknown');
+        assert.equal(report.resources.subscription, 'absent');
+        assert.equal(report.failures[0].reason, reason);
+        assert.doesNotMatch(JSON.stringify(report), /private-marker/);
+        await assert.rejects(s.run(), error => {
+            assert.deepEqual(error.failure, { stage: 'preflight', ...report.failures[0] });
+            return true;
+        });
+        assert.deepEqual(s.writes, []);
+    }
+});
+
+test('reports only fixed missing fields on a later queue page and preserves uncertainty', async () => {
+    const s = fixture(({ endpoint, result_info, items }) => {
+        if (endpoint !== mediaRoot + '/queues') return;
+        if (result_info.page === 1) return Response.json({ result: items, result_info });
+        return Response.json({ success: true, 'private-marker': true, result_info: { total_count: 101 } });
+    });
+    for (let i = 0; i < 101; i++) s.queues.push({ queue_id: String(i), queue_name: 'queue-' + i });
+    const report = await s.inspect();
+    assert.deepEqual(report.failures, [{ check: 'media_queues', status: 200, reason: 'missing_result', page: 2,
+        missing: ['errors', 'result', 'result_info.page', 'result_info.per_page', 'result_info.count'] }]);
+    assert.equal(report.resources.queue, 'unknown');
+    await assert.rejects(s.run(), error => error.failure.page === 2 && error.failure.reason === 'missing_result');
+    assert.equal(s.writes.length, 0);
+});
+
+test('ambiguous queue creation never advances to another write or reports an unverified ID', async () => {
+    for (const [body, reason] of [
+        [{}, 'missing_result'], [{ result: null }, 'null_result'], [{ result: [] }, 'invalid_result'],
+        [{ result: { queue_name: DIRECT_QUEUE } }, 'missing_queue_id'],
+        [{ result: { queue_id: expected.queue } }, 'missing_queue_name'],
+        [{ result: { queue_name: DIRECT_QUEUE, queue_id: 'private-marker' } }, 'mismatch'],
+        [{ result: { queue_name: DIRECT_QUEUE, queue_id: 123 } }, 'mismatch'],
+        [{ result: { queue_name: 'private-marker', queue_id: expected.queue } }, 'mismatch'],
+        [{ success: false, result: { queue_name: DIRECT_QUEUE, queue_id: expected.queue } }, 'provider'],
+    ]) {
+        const s = fixture(({ endpoint, result }) => {
+            if (endpoint === mediaRoot + '/queues' && result) return Response.json(body, { status: 201 });
+        });
+        await assert.rejects(s.run(), error => {
+            assert.equal(error.failure.check, 'create_queue');
+            assert.equal(error.failure.reason, reason);
+            assert.deepEqual(error.created, { payments: expected.payments, catalog: expected.catalog });
+            assert.doesNotMatch(JSON.stringify(error), /private-marker/);
+            return true;
+        });
+        assert.equal(s.writes.length, 3);
+    }
+});
+
+test('queue exceptions never apply to D1 or subscription responses', async () => {
+    for (const target of [primaryRoot + '/d1/database', mediaRoot + '/d1/database', mediaRoot + streamPath]) {
+        const s = fixture(({ endpoint, result_info, items }) => {
+            if (endpoint === target) return Response.json({ result: items, result_info });
+        });
+        await assert.rejects(s.run(), error => error.failure.reason === 'envelope');
+        assert.equal(s.writes.length, 0);
+    }
+});
+
+test('a later page cannot hide a name collision behind omitted optional fields', async () => {
+    const s = fixture(({ endpoint, result_info, items }) => {
+        if (endpoint !== mediaRoot + '/queues') return;
+        const flags = result_info.page === 1 ? { errors: [] } : { success: true };
+        return Response.json({ result: items, result_info, ...flags });
+    });
+    for (let i = 0; i < 100; i++) s.queues.push({ queue_id: String(i), queue_name: 'queue-' + i });
+    s.queues.push({ queue_id: expected.dlq, queue_name: DIRECT_DLQ });
+    const report = await s.inspect();
+    assert.deepEqual(report.queueOmissions, ['success', 'errors']);
+    assert.equal(report.clear, false);
+    assert.equal(report.resources.dlq, 'present');
+    await assert.rejects(s.run(), error => error.failure.reason === 'name_in_use');
+    assert.deepEqual(s.writes, []);
+});
