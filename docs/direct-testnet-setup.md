@@ -111,9 +111,13 @@ Cloudflare documents optional `success` and `errors` fields on
 [queue lists](https://developers.cloudflare.com/api/queues/methods/list/)
 and [queue creation](https://developers.cloudflare.com/api/queues/methods/create/).
 The inventory reports the names of these fields in `queueOmissions` when
-omitted from otherwise readable pages. An explicit failure, a nonempty error
-list or a malformed field still stops setup. Other APIs keep their strict
-response checks.
+omitted from otherwise readable pages. For queue lists and creates only,
+`errors: null` requires explicit `success: true` and the same result checks
+as an empty error list. The inventory flags `queueErrorsNull: true` if it
+reads this form on any page. An explicit failure, a nonempty error list or
+any other invalid error field still stops setup. For `invalid_errors`,
+`errorsType` identifies the JSON type without exposing the value. Other
+APIs keep their strict response checks.
 
 For queue response failures, `missing` lists known absent field names when
 available. It never copies provider values or arbitrary field names. For
