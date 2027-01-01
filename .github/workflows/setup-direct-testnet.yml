@@ -21,7 +21,7 @@ on:
         required: false
         type: string
       confirmation:
-        description: Type DIRECT_01_ followed by the upper-case stage
+        description: Type DIRECT_01_ and the upper-case stage, or DIRECT_01_ACCEPTANCE_UPDATE for the pinned Web and Bridge update
         required: true
         type: string
 
@@ -97,6 +97,12 @@ jobs:
             [[ "$PREVIOUS_RUN" == 53049366078 ]]
             sha=5826dfb0ae62aee5be16146f4bb7bb37b456bbf8
             conclusion=failure
+          elif [[ "$DIRECT_STAGE" == acceptance && "$PREVIOUS_RUN" == 53137053375 ]]; then
+            [[ "$CONFIRMATION" == DIRECT_01_ACCEPTANCE_UPDATE ]] || exit 1
+            sha=79b8a8019909932b795989895b4280f15482c3bc
+            gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" |
+              jq -e --arg sha "$sha" '(.parents | map(.sha)) == [$sha]' >/dev/null || exit 1
+            [[ "$(printf '%s' "$DIRECT_SETTINGS" | sha256sum | cut -d ' ' -f 1)" == 0f88f3c63050ee7d0523f60ecf1bafa544655364c7c60730f6dd68e1c8f1007b ]] || exit 1
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS_RUN" |
             jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg run "$PREVIOUS_RUN" --arg result "$conclusion" '
@@ -106,10 +112,12 @@ jobs:
             .status=="completed" and .conclusion==$result and .run_attempt==1' >/dev/null
           gh run download "$PREVIOUS_RUN" --repo "$GITHUB_REPOSITORY" --name "direct-01-receipt-$PREVIOUS_RUN" \
             --dir "$RUNNER_TEMP/packet/previous"
+          receipt="$RUNNER_TEMP/packet/previous/receipt.json"
+          [[ -f "$receipt" && ! -L "$receipt" ]]
           if [[ "$DIRECT_STAGE" == reconcile ]]; then
-            receipt="$RUNNER_TEMP/packet/previous/receipt.json"
-            [[ -f "$receipt" && ! -L "$receipt" ]]
             [[ "$(sha256sum "$receipt" | cut -d ' ' -f 1)" == 91d02f55fdf84c5393c5c76b0f31cb21156b67fff1366f5c75bd76e8bdd5674d ]]
+          elif [[ "$DIRECT_STAGE" == acceptance && "$PREVIOUS_RUN" == 53137053375 ]]; then
+            [[ "$(sha256sum "$receipt" | cut -d ' ' -f 1)" == 518a44c2ad0654f0e760ab7335f18e4766f2c736a6a81cb4716fd38a4c05c888 ]] || exit 1
           fi
       - name: Inspect the Market against the verified binary
         run: |
@@ -214,15 +222,15 @@ jobs:
           PRIMARY_TOKEN: ${{ secrets.V2_CLOUDFLARE_API_TOKEN }}
           MEDIA_ID: ${{ secrets.V2_MEDIA_CLOUDFLARE_ACCOUNT_ID }}
           MEDIA_TOKEN: ${{ secrets.V2_MEDIA_CLOUDFLARE_API_TOKEN }}
-          PRIVATE_TICKET_KEY_V1: ${{ (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.DIRECT_01_PRIVATE_TICKET_KEY_V1 || '' }}
+          PRIVATE_TICKET_KEY_V1: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.DIRECT_01_PRIVATE_TICKET_KEY_V1 || '' }}
           NEAR_RPC_URL: ${{ (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.V2_NEAR_RPC_URL || '' }}
-          RELAYER_PRIVATE_KEY: ${{ (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.DIRECT_01_RELAYER_PRIVATE_KEY || '' }}
-          VAT_SIGNER_PRIVATE_KEY: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_VAT_SIGNER_PRIVATE_KEY || '' }}
-          PAYMENT_OPERATOR_PRIVATE_KEY: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_PAYMENT_OPERATOR_PRIVATE_KEY || '' }}
+          RELAYER_PRIVATE_KEY: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && (inputs.stage == 'login' || inputs.stage == 'acceptance') && secrets.DIRECT_01_RELAYER_PRIVATE_KEY || '' }}
+          VAT_SIGNER_PRIVATE_KEY: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && inputs.stage == 'acceptance' && secrets.DIRECT_01_VAT_SIGNER_PRIVATE_KEY || '' }}
+          PAYMENT_OPERATOR_PRIVATE_KEY: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && inputs.stage == 'acceptance' && secrets.DIRECT_01_PAYMENT_OPERATOR_PRIVATE_KEY || '' }}
           NEAR_OPERATOR_PRIVATE_KEY: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_NEAR_OPERATOR_PRIVATE_KEY || '' }}
-          CARD_REFERENCE_SECRET: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CARD_REFERENCE_SECRET || '' }}
-          CLEENG_PUBLISHER_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CLEENG_PUBLISHER_TOKEN || '' }}
-          CLEENG_WEBHOOK_SECRET: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CLEENG_WEBHOOK_SECRET || '' }}
+          CARD_REFERENCE_SECRET: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && inputs.stage == 'acceptance' && secrets.DIRECT_01_CARD_REFERENCE_SECRET || '' }}
+          CLEENG_PUBLISHER_TOKEN: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && inputs.stage == 'acceptance' && secrets.DIRECT_01_CLEENG_PUBLISHER_TOKEN || '' }}
+          CLEENG_WEBHOOK_SECRET: ${{ inputs.confirmation != 'DIRECT_01_ACCEPTANCE_UPDATE' && inputs.stage == 'acceptance' && secrets.DIRECT_01_CLEENG_WEBHOOK_SECRET || '' }}
           CARD_EARNINGS_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_CARD_EARNINGS_TOKEN || '' }}
           MEDIA_OPERATOR_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_MEDIA_OPERATOR_TOKEN || '' }}
           STREAM_API_TOKEN: ${{ inputs.stage == 'acceptance' && secrets.DIRECT_01_STREAM_API_TOKEN || '' }}

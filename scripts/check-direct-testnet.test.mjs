@@ -118,7 +118,7 @@ test('isolated checks use only fixed phone targets without credentials or Worker
             '/v1/devices/status', '/v1/devices/session', '/v1/devices/revoke', '/v1/ckd'].map(path => workers.relayer.origin + path),
         ...['/v1/card-orders', '/v1/card-uploads', '/v1/card-orders/' + order + '/device', '/v1/card-orders/' + order + '/checkout']
             .map(path => workers.payments.origin + path),
-        ...['/v1/upload-preflight', '/v1/upload-intents', '/v3/playback-tokens'].map(path => workers.bridge.origin + path),
+        ...['/v1/upload-preflight', '/v1/upload-intents', '/v3/playback-tokens', '/v3/studio-playback-tokens'].map(path => workers.bridge.origin + path),
     ].sort());
     const oldKey = await run({ isolated: true, permission: { receiver_id: MARKET_V2 } });
     assert.deepEqual(oldKey.report.blockers, ['relayerScope']);
