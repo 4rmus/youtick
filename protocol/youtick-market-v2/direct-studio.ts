@@ -1,9 +1,23 @@
 // A Studio authorization is never a wallet signature. The caller supplies canonical base58 codecs.
 export const STUDIO_DOMAIN = 'youtick.studio.v1';
 
-export function studioMessage(network: string, market: string, purpose: 'register' | 'screening' | 'report',
+export function studioMessage(network: string, market: string, purpose: 'register' | 'screening' | 'report' | 'playback',
     creator: string, digest: string) {
     return [STUDIO_DOMAIN, network, market, purpose, creator, digest].join('\n');
+}
+
+export interface StudioPlayback {
+    creator: string;
+    publication: string;
+    generation: number;
+    nonce: string;
+    expires_at_ms: number;
+}
+
+export function studioPlaybackMessage(network: string, market: string, bridge: string, origin: string, input: StudioPlayback) {
+    return studioMessage(network, market, 'playback', input.creator, JSON.stringify([
+        bridge, origin, input.publication, input.generation, input.nonce, input.expires_at_ms,
+    ]));
 }
 
 export async function studioCreator(publicKey: string) {

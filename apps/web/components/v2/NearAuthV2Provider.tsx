@@ -362,3 +362,43 @@ export function useNearAuthV2(): V2AuthContext {
     if (!value) throw new Error('near_auth_v2_unavailable');
     return value;
 }
+
+// A viewer login on the publishing browser may reuse its existing key for playback.
+// Never enroll a Studio, move it or elevate the viewer session from Discover.
+export function usePlaybackStudio() {
+    const auth = useContext(Context);
+    const session = auth?.session.status === 'signed_in' && auth.config.direct ? auth.session : null;
+    const direct = session?.direct;
+    const current = session?.studio;
+    const lookup = direct && !current && !session?.studioRecovery ? direct : undefined;
+    const config = auth?.config;
+    const deviceSession = session?.deviceSession;
+    const [found, setFound] = useState<{ loginId: string; studio?: StudioKey } | null>(null);
+    useEffect(() => {
+        if (!lookup || !config || !deviceSession) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        async function existingKey(config: V2Config, userId: string, deviceSession: string) {
+            if (config.direct?.recoveryEnabled) {
+                const { openStudio } = await import('@/lib/v2/studio-recovery');
+                return (await openStudio({ config, userId, deviceSession, view, signal }, 'playback')).studio;
+            }
+            const { studioKeyAt } = await import('@/lib/v2/direct-studio');
+            return studioKeyAt(config, userId, undefined, 0, false);
+        }
+        void existingKey(config, lookup.userId, deviceSession).catch(() => null).then(studio => {
+            if (!signal.aborted) setFound({ loginId: lookup.loginId, studio: studio ?? undefined });
+        });
+        return () => {
+            controller.abort();
+            setFound(null);
+        };
+    }, [config, lookup, deviceSession]);
+    if (!direct || !deviceSession) return { studio: undefined, checking: false };
+    if (current) {
+        const matches = session.accountId === current.creatorId && session.publicKey === current.publicKey;
+        return { studio: matches ? current : undefined, checking: false };
+    }
+    if (!lookup) return { studio: undefined, checking: false };
+    return found?.loginId === lookup.loginId ? { studio: found.studio, checking: false } : { studio: undefined, checking: true };
+}

@@ -16,8 +16,8 @@ export function publicationHref(publicationId: string): string | null {
     return null;
 }
 
-export function VideoCard({ publication, languages = null, lead = false, artistName, cover }: {
-    publication: MediaPublication; languages?: readonly string[] | null; lead?: boolean; artistName?: string; cover?: string;
+export function VideoCard({ publication, languages = null, lead = false, ownWork = false, artistName, cover }: {
+    publication: MediaPublication; languages?: readonly string[] | null; lead?: boolean; ownWork?: boolean; artistName?: string; cover?: string;
 }) {
     const config = v2Config();
     const href = publicationHref(publication.publication_id);
@@ -31,7 +31,9 @@ export function VideoCard({ publication, languages = null, lead = false, artistN
     const artist = artistName ?? info?.artist.name ?? (/^[a-f0-9]{64}$/.test(publication.creator_id) ? null : publication.creator_id);
     const work = info?.work;
     const details = [artist, work?.genre?.[tr ? 'tr' : 'en'], work?.durationMinutes && `${work.durationMinutes} ${tr ? 'dk' : 'min'}`].filter(Boolean).join(' · ');
-    const availability = <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
+    const availability = ownWork ? <span className="text-sm font-medium text-indigo-200">
+        {tr ? 'Eserin · Ücretsiz izle' : 'Your work · Watch for free'}
+    </span> : <span className="inline-flex items-center gap-2 text-sm font-medium text-zinc-200">
         <Ticket aria-hidden="true" className="size-4 shrink-0 text-indigo-300" />
         {price && !cryptoRail && (tr ? 'Ara toplam · ' : 'Subtotal · ')}
         {languages === null ? '…' : price ? displayPrice(price, tr) : (tr ? 'Yeni bilet alınamıyor' : 'Tickets are unavailable')}

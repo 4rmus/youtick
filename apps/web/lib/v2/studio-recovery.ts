@@ -69,11 +69,11 @@ async function owner(input: Access) {
     return id as string | null;
 }
 
-export async function openStudio(input: Access): Promise<{ studio?: StudioKey; recovery?: RecoveryIntent }> {
+export async function openStudio(input: Access, mode: 'studio' | 'playback' = 'studio'): Promise<{ studio?: StudioKey; recovery?: RecoveryIntent }> {
     const { config, userId, view, store } = input;
     const creatorId = await owner(input);
     input.signal.throwIfAborted();
-    if (!creatorId) return { studio: await loadStudioKey(config, userId, store) };
+    if (!creatorId) return mode === 'playback' ? {} : { studio: await loadStudioKey(config, userId, store) };
     const authority = await readStudioAuthority(config, creatorId, view);
     const studio = await studioKeyAt(config, userId, creatorId, authority?.epoch ?? 0, false, store);
     if (studio && (!authority || studio.publicKey === authority.creator_public_key)) return { studio };

@@ -53,6 +53,7 @@ import {
     forwardProviderWebhook,
     parseStreamWebhookQueueMessage,
 } from './webhook-ingress';
+import { issueStudioPlaybackToken } from './playback-studio';
 import { issueTicketPlaybackToken } from './playback-tickets';
 import { publicationCoverRoute, publicationCover } from './publication-cover';
 
@@ -76,6 +77,7 @@ const RATE_LIMIT_ROUTES = new Set([
     '/v1/upload-heartbeats',
     '/v1/upload-cancellations',
     '/v3/playback-tokens',
+    '/v3/studio-playback-tokens',
 ]);
 let edgeColdStartPending = true;
 
@@ -191,9 +193,7 @@ const bridgeWorker = {
             return publicationCover(request, env, coverRoute.jobId, coverRoute.generation);
         }
 
-        if (request.method === 'OPTIONS'
-            && ['/v1/upload-preflight', '/v1/upload-intents', '/v1/upload-heartbeats', '/v1/upload-cancellations', '/v3/playback-tokens']
-                .includes(url.pathname)) {
+        if (request.method === 'OPTIONS' && RATE_LIMIT_ROUTES.has(url.pathname)) {
             const origin = request.headers.get('Origin') || '';
             if (!allowedOrigins(env).has(origin)) return json({ error: 'origin_denied' }, 403);
             return withCors(new Response(null, { status: 204 }), origin);
@@ -293,7 +293,8 @@ const bridgeWorker = {
             return forwardUploadHeartbeat(request, env);
         }
 
-        if (request.method === 'POST' && url.pathname === '/v3/playback-tokens') {
+        const studioPlayback = url.pathname === '/v3/studio-playback-tokens';
+        if (request.method === 'POST' && (url.pathname === '/v3/playback-tokens' || studioPlayback)) {
             const origin = request.headers.get('Origin') || '';
             const corsOrigin = allowedOrigins(env).has(origin) ? origin : '';
             if (!PUBLIC_CONTROL_REQUESTS_IMPLEMENTED
@@ -306,7 +307,8 @@ const bridgeWorker = {
             if (!validPlaybackConfig(env)) {
                 return withCors(json({ error: 'runtime_not_configured' }, 503), corsOrigin);
             }
-            return withCors(await issueTicketPlaybackToken(request, env), corsOrigin);
+            const issue = studioPlayback ? issueStudioPlaybackToken : issueTicketPlaybackToken;
+            return withCors(await issue(request, env), corsOrigin);
         }
 
         return json({ error: 'not_found', endpoints: ['/__health'] }, 404);

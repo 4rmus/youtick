@@ -229,7 +229,8 @@ export class StreamControl {
             if (request.method === 'POST' && url.pathname === '/v1/upload-cancellations') {
                 return await this.enqueueOperator(() => this.cancelUpload(request));
             }
-            if (request.method === 'POST' && url.pathname === '/internal/report-nonce' && this.env.DIRECT_LOGIN_ENABLED === 'true') {
+            if (request.method === 'POST' && this.env.DIRECT_LOGIN_ENABLED === 'true'
+                && (url.pathname === '/internal/report-nonce' || url.pathname === '/internal/studio-playback-nonce')) {
                 const { salt, expiresAtMs } = await request.json<{ salt: string; expiresAtMs: number }>();
                 if (!/^[a-f0-9]{32}$/.test(salt) || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now()
                     || expiresAtMs > Date.now() + 360_000) return json({ error: 'invalid_request' }, 400);

@@ -26,7 +26,8 @@ import { CardCheckout } from './CardCheckout';
 import { InstantAccessConsent } from './InstantAccessConsent';
 import { INSTANT_ACCESS_CONSENT_VERSION, INSTANT_ACCESS_CONSENT_VERSION_TR } from './instant-access-consent';
 import { FundBalance } from './FundBalance';
-import { useNearAuthV2 } from './NearAuthV2Provider';
+import { ownsScreening, StudioWatch } from './StudioWatch';
+import { useNearAuthV2, usePlaybackStudio } from './NearAuthV2Provider';
 import { DirectWalletButton } from './DirectWalletButton';
 import { AccountSetup } from './AccountSetup';
 import { ScreeningPage } from './ScreeningPage';
@@ -145,7 +146,9 @@ function Checkout({ publicationId, track }: {
         queryFn: () => view<PublicationView | null>(config.marketContractId, 'get_publication', { publication_id: publicationId }),
         enabled: valid, refetchOnWindowFocus: !busy, refetchOnReconnect: !busy,
     });
-    const checkTickets = signedIn && valid && publication.data?.publication_id === publicationId
+    const { studio, checking } = usePlaybackStudio();
+    const owner = ownsScreening(studio, publication.data);
+    const checkTickets = !checking && !owner && signedIn && valid && publication.data?.publication_id === publicationId
         && publication.data.availability !== 'TAKEDOWN' && state !== 'pending' && state !== 'done';
     // A cancelled refetch may resolve with the previous result. Never pay from that result.
     const walletIntent = useRef<AbortController | null>(null);
@@ -164,7 +167,7 @@ function Checkout({ publicationId, track }: {
     const walletAllowed = !!config.direct?.walletEnabled && !!languages && cryptoRailEnabled(languages);
     const payout = useQuery({
         queryKey: ['v2CreatorWallet', config.marketContractId, publicationId, publication.data?.creator_id],
-        enabled: walletAllowed && !!publication.data?.creator_id && valid,
+        enabled: !checking && !owner && walletAllowed && !!publication.data?.creator_id && valid,
         queryFn: () => hasCreatorWallet(config, view, publicationId!, publication.data?.creator_id),
         retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
     });
@@ -191,7 +194,7 @@ function Checkout({ publicationId, track }: {
     const balance = useQuery({
         queryKey: ['v2UsdcBalance', payer],
         queryFn: () => view<string>(NEAR_CONFIG.usdcContractId, 'ft_balance_of', { account_id: payer }),
-        enabled: signedIn && !!payer && !byCard,
+        enabled: !checking && !owner && signedIn && !!payer && !byCard,
     });
     // A failed refresh can leave a stale amount in the query cache.
     const balanceValue = balance.isError ? undefined : balance.data;
@@ -209,7 +212,7 @@ function Checkout({ publicationId, track }: {
         const timer = setTimeout(() => setWaitingToRetry(false), 60_000);
         return () => clearTimeout(timer);
     }, [waitingToRetry]);
-    const onSale = publication.data?.publication_id === publicationId && priceLabel !== null;
+    const onSale = !owner && !checking && publication.data?.publication_id === publicationId && priceLabel !== null;
     const balanceLow = signedIn && publication.data != null && balanceValue !== undefined
         && BigInt(balanceValue) < BigInt(publication.data.price_usdc);
     useEffect(() => {
@@ -226,7 +229,7 @@ function Checkout({ publicationId, track }: {
         actions={<Button asChild><Link href="/tickets">{turkish ? 'Biletlerim' : 'My tickets'}</Link></Button>}
     />;
     if (!valid) return missing;
-    if (languages === null || publication.isLoading || (!cardPrice && payout.isLoading)) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
+    if (checking || languages === null || publication.isLoading || (!cardPrice && payout.isLoading)) return <p className="grid min-h-[60svh] place-items-center text-zinc-300" role="status">{turkish ? 'Gösterim yükleniyor…' : 'Loading screening…'}</p>;
     if (publication.isError) {
         return <ScreenState title={turkish ? 'Gösterim yüklenemedi' : 'We couldn’t load this screening'} actions={
             <Button className="min-h-11" disabled={publication.isFetching} onClick={() => void publication.refetch()}>{turkish ? 'Tekrar dene' : 'Try again'}</Button>
@@ -250,6 +253,14 @@ function Checkout({ publicationId, track }: {
                     : 'Do not pay again. Check My tickets. Contact support if you were charged but no ticket appears.')}</p>
             <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim’e git' : 'Go to My tickets'}</Link></Button>
             {!done && <a className="flex min-h-11 items-center justify-center underline" href="mailto:contact@youtick.net">{turkish ? 'Destek al' : 'Contact support'}</a>}
+        </ScreeningPage>;
+    }
+    if (owner && studio && !busy) {
+        return <ScreeningPage item={item} owner>
+            <SignedInBar tr={turkish} />
+            <h2 className="text-2xl font-semibold">{turkish ? 'Bu eser sana ait' : 'This is your work'}</h2>
+            <p className="text-zinc-300">{turkish ? 'Bilet almadan izleyebilirsin.' : 'You can watch without a ticket.'}</p>
+            <div className="pb-2 [&>button]:w-full"><StudioWatch key={item.publication_id} item={item} tr={turkish} playbackStudio={studio} /></div>
         </ScreeningPage>;
     }
     if (checkTickets && !busy) {

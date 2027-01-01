@@ -1,13 +1,12 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Loader2, Maximize, Minimize, Play, RotateCcw, RotateCw, Ticket } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { V2_MEDIA_CONFIG } from '@/lib/constants';
 import { playerCopy, playerLanguage, playerTime, subscribePlayerLanguage } from '@/lib/player-copy';
-import type { DeviceKey } from '@/lib/v2/device-key';
 import { DEVICE_LINK_ENABLED } from '@/lib/v2/devices';
-import { isTransientPlaybackError, requestPlaybackV3Token, type PlaybackV3Token } from '@/lib/v2/playback';
+import { isTransientPlaybackError, requestPlaybackV3Token, type PlaybackSource, type PlaybackV3Token } from '@/lib/v2/playback';
 import { createStreamHlsConfig, isStreamAuthFailure, reloadStreamSource, startPlaybackRenewal } from '@/lib/v2/stream-playback';
 import { watermarkCode, watermarkPosition, watermarkSlot, WATERMARK_MOVE_MS } from '@/lib/v2/watermark';
 
@@ -36,15 +35,15 @@ const ticketCopy = {
 };
 
 /** Only an explicit Play can request the first token, which marks the ticket watched. */
-export function TicketPlayer(props: {
-    bridgeUrl: string; network: string; contractId: string; ticketId: string; device: DeviceKey; firstPlay: boolean;
+export function TicketPlayer(props: PlaybackSource & {
+    bridgeUrl: string; network: string; contractId: string; firstPlay: boolean;
     title?: string; cover?: ReactNode; onTicketChange?: () => void; onActiveChange?: (active: boolean) => void;
 }) {
     const language = useSyncExternalStore(subscribePlayerLanguage, playerLanguage, () => 'en' as const);
     const copy = playerCopy[language];
     const ticket = ticketCopy[language];
     const notice = useId();
-    const [state, setState] = useState<'idle' | 'loading' | 'active' | 'error'>('idle');
+    const [state, setState] = useState<'idle' | 'loading' | 'active' | 'error'>(props.studio ? 'loading' : 'idle');
     const [error, setError] = useState('');
     const [buffering, setBuffering] = useState(false);
     const [blocked, setBlocked] = useState(false);
@@ -55,8 +54,9 @@ export function TicketPlayer(props: {
     const frameRef = useRef<HTMLDivElement>(null);
     const [slot, setSlot] = useState(() => watermarkSlot(Date.now()));
     const [fullscreen, setFullscreen] = useState(false);
-    const code = watermarkCode(props.ticketId);
-    const position = watermarkPosition(props.ticketId, slot);
+    const mark = props.studio ? props.studio.creatorId : props.ticketId;
+    const code = watermarkCode(mark);
+    const position = watermarkPosition(mark, slot);
     const cleanup = useRef<(() => void) | null>(null);
     const attemptRef = useRef(0);
     const active = state === 'active';
@@ -66,7 +66,11 @@ export function TicketPlayer(props: {
         onActiveChange?.(true);
         return () => onActiveChange?.(false);
     }, [active, onActiveChange]);
-    const firstPlay = props.firstPlay && !started;
+    const firstPlay = !props.studio && props.firstPlay && !started;
+
+    // A Studio player mounts only in response to the artist's explicit Watch action.
+    const startPreview = useEffectEvent(() => { if (props.studio) void start(); });
+    useEffect(() => { startPreview(); }, []);
 
     useEffect(() => () => {
         attemptRef.current += 1;
@@ -109,7 +113,7 @@ export function TicketPlayer(props: {
         };
     }, [fullscreen, active]);
 
-    // Fullscreen is the frame, not the video, so the ticket code stays on screen.
+    // Keep the moving overlay visible in full screen.
     function toggleFullscreen() {
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
         else void frameRef.current?.requestFullscreen().catch(() => undefined);
@@ -143,10 +147,9 @@ export function TicketPlayer(props: {
         const events = new AbortController();
         cleanup.current = () => events.abort();
         const request = (phase: 'start' | 'renewal') => requestPlaybackV3Token({
-            bridgeUrl: props.bridgeUrl, network: props.network, contractId: props.contractId, ticketId: props.ticketId,
-            origin: window.location.origin, device: props.device, signal: events.signal, phase,
+            ...props, origin: window.location.origin, signal: events.signal, phase,
         }).catch(error => {
-            if (!stale() && error instanceof Error && error.message === 'playback_denied') props.onTicketChange?.();
+            if (!props.studio && !stale() && error instanceof Error && error.message === 'playback_denied') props.onTicketChange?.();
             throw error;
         });
         try {
@@ -214,7 +217,8 @@ export function TicketPlayer(props: {
             }
         } catch (failure) {
             const reason = failure instanceof Error ? failure.message : '';
-            fail(reason === 'playback_denied' ? ticket.denied : reason === 'playback_pending' ? ticket.pending : copy.unavailable);
+            fail(reason === 'playback_denied' ? (props.studio ? copy.accessError : ticket.denied)
+                : !props.studio && reason === 'playback_pending' ? ticket.pending : copy.unavailable);
         }
     }
 
@@ -228,7 +232,7 @@ export function TicketPlayer(props: {
                 {active ? <>
                     <div aria-hidden="true" className="pointer-events-none absolute select-none whitespace-nowrap rounded bg-black/35 px-1.5 py-0.5 font-mono text-[11px] tracking-wider text-white/60 motion-safe:transition-all motion-safe:duration-1000 sm:text-sm"
                         style={{ top: !fullscreen && (blocked || buffering) ? '4px' : `clamp(${fullscreen ? 56 : 4}px, ${position.top}%, max(4px, 100% - 92px))`, left: `${position.left}%`, transform: `translateX(-${position.left}%)` }}>
-                        youtick · {code}
+                        youtick · {props.studio && 'Studio · '}{code}
                     </div>
                     {blocked ? <Button autoFocus className="relative min-h-11 rounded-full px-6" onClick={() => void videoRef.current?.play().catch(() => setBlocked(true))}>
                         <Play aria-hidden="true" />{copy.play}
@@ -274,8 +278,8 @@ export function TicketPlayer(props: {
                 </button>}
             </div>}
         </div>
-        <p className="flex items-start gap-2 text-xs leading-relaxed text-zinc-400">
+        {!props.studio && <p className="flex items-start gap-2 text-xs leading-relaxed text-zinc-400">
             <Ticket aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{ticket.code(code)}
-        </p>
+        </p>}
     </div>;
 }

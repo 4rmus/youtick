@@ -11,6 +11,7 @@ import { creatorPage, loadCreatorReport, reportTotals, statsFor, type CreatorRep
 import { cardAmount } from '@/lib/v2/creator-payouts';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
+import { StudioWatch } from './StudioWatch';
 import { useNearAuthV2 } from './NearAuthV2Provider';
 import { CreatorCardPayouts } from './CreatorCardPayouts';
 import { ScreeningActions } from './ScreeningActions';
@@ -306,6 +307,7 @@ function WorkSummary({ work, tr, select, busy, price }: Pick<Props, 'tr' | 'sele
             </div>
         </div>
         {!removed && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 max-sm:w-full sm:gap-4">
+            <StudioWatch item={work} tr={tr} />
             <Link className="inline-flex min-h-11 items-center gap-1 text-sm" href={`/tickets/buy?publication=${encodeURIComponent(work.publication_id)}`}>
                 {tr ? 'Gösterimi aç' : 'View screening'}<ArrowUpRight className="size-4" />
             </Link>

@@ -30,6 +30,7 @@ test('Bridge admits a local creator, verifies a resumed upload and publishes onc
     const job = { ...request, profile_id: 'paid-media-v1', profile_config_sha256: profile.stream.hash, status: 'Authorized',
         upload_public_key: signer.getPublicKey().toString(), upload_key_expires_at_ms: String(Date.now() + 600000) };
     let publication = null, sends = 0, callback, notified, worker;
+    const studio = KeyPair.fromRandom('ed25519');
     const device = KeyPair.fromRandom('ed25519');
     const ticket = { ticket_id: 'b'.repeat(64), publication_id: job.job_id, status: 'purchased', device_epoch: 1,
         devices: [{ session_public_key: device.getPublicKey().toString(), expires_at_ms: String(Date.now() + 600000) }] };
@@ -56,7 +57,11 @@ test('Bridge admits a local creator, verifies a resumed upload and publishes onc
             sends++;
             return Response.json({ result: { status: { SuccessValue: '' } } });
         }
-        const value = { get_media_job: job, get_publication: publication, get_ticket: ticket }[params.method_name];
+        const args = JSON.parse(atob(params.args_base64));
+        const value = { get_media_job: job, get_publication: publication, get_ticket: ticket,
+            resolve_studio_creator: args.creator_public_key === studio.getPublicKey().toString() ? creator : null,
+            is_direct_studio_job: args.job_id === job.job_id, get_governance_state: { bridge_frozen: false },
+        }[params.method_name];
         return Response.json({ result: { block_hash, result: [...Buffer.from(JSON.stringify(value))] } });
     };
     const ready = async (name, request) => {
@@ -127,6 +132,23 @@ test('Bridge admits a local creator, verifies a resumed upload and publishes onc
             headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ request, signature }) });
     };
     assert.equal((await delivery(publication.playback_id + '/manifest/video.m3u8')).status, 403);
+    const nonce = randomBytes(16).toString('hex');
+    const expiry = Date.now() + 90000;
+    const approval = ['youtick.studio.v1', 'testnet', market.market, 'playback', creator,
+        JSON.stringify(['https://bridge.invalid', origin, job.job_id, job.generation, nonce, expiry])].join('\n');
+    const preview = () => worker.fetch('https://bridge.invalid/v3/studio-playback-tokens', {
+        method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ creator, creator_public_key: studio.getPublicKey().toString(), publication: job.job_id,
+            generation: job.generation, nonce, expires_at_ms: expiry,
+            signature: Buffer.from(studio.sign(Buffer.from(approval)).signature).toString('base64') }),
+    });
+    const artist = await (await preview()).json();
+    assert.equal(artist.error, undefined);
+    assert.equal((await delivery(artist.token + '/manifest/video.m3u8')).status, 200);
+    assert.equal((await preview()).status, 403);
+    assert.equal(ticket.status, 'purchased');
+    assert.equal(sends, 1);
+
     const access = await (await playback()).json();
     assert.equal(access.error, undefined);
     assert.equal(ticket.status, 'watched');

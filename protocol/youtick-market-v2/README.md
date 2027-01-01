@@ -378,6 +378,29 @@ youtick.market-v2.playback.v1
 <expires_at_ms>
 ```
 
+### Direct Studio playback
+
+The Direct testnet Bridge accepts a separate `POST /v3/studio-playback-tokens`.
+The body contains exactly `creator`, `creator_public_key`, `publication`,
+`generation`, `nonce`, `expires_at_ms` and `signature`. The active Studio
+key signs the UTF-8 [playback message](direct-studio.ts) with Ed25519.
+
+```text
+youtick.studio.v1
+<network>
+<contract_id>
+playback
+<creator>
+<JSON.stringify([bridgeOrigin, webOrigin, publication, generation, nonce, expires_at_ms])>
+```
+
+The final line uses compact JSON with integer generation and expiry in
+milliseconds. The Bridge takes both origins from the HTTP request and checks
+the allowed web origin. Each start or renewal requires a fresh 16-byte random
+lowercase hex nonce, consumed once per creator and Market. The signature
+expires within 120 seconds. A successful response uses the same signed
+Stream delivery format as ticket playback and expires within 180 seconds.
+
 ## Events
 
 The envelope is `{ "standard": "youtick_market", "version": "2.0.0", "event", "data": [ … ] }`.

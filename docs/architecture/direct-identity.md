@@ -12,6 +12,7 @@ contracts intact. The profiles do not share an identity namespace.
 | Sign in or recover card tickets | Direct Google Identity Services or a discoverable passkey |
 | Add a passkey to an existing account | A fresh Google login on this device, explicit enrollment and a user-verified passkey signature |
 | Watch on an additional device | Recent login, explicit request, ticket signature, current device epoch and final Market record |
+| Watch your own published work | Current Studio signature and matching final Market publication |
 | Start Studio | Sign in explicitly and enroll the original browser's independent Studio public key |
 | Set up Studio recovery | Original browser approval after the first paid activation, plus either fresh Google verification with managed custody or a verified PRF-capable passkey |
 | Move Studio to a new browser | Same YouTick account, the enrolled method, explicit consent and a new non-extractable browser key |
@@ -74,6 +75,26 @@ keys and public IDs, reconcile pending operations and never revive old
 challenges or sessions. A local runtime restart only tests persistence.
 A lost browser Studio key is never regenerated. A prior enrollment allows
 the artist to replace it using the procedure below.
+
+## Watching your own work
+
+In Studio, the artist can start playback after publication and from the
+dashboard. Discover shows the same option on the screening page. A viewer
+sign-in can reuse an existing Studio key for this account in this browser
+without registering a key or starting recovery. Signing in elsewhere does
+not transfer Studio authority.
+
+For each [playback request](../../protocol/youtick-market-v2/README.md#direct-studio-playback)
+the Bridge checks the current signer and publication in the same final
+Market block. After checking Stream readiness and signed delivery, the
+Bridge repeats the checks and requires a Direct job and an unfrozen Bridge.
+Only the matching creator and generation of an active or sales-suspended
+work qualify. A takedown or signer replacement blocks new tokens. A token
+already issued can remain valid for up to 180 seconds.
+
+The artist path creates no order, ticket or watch event and leaves any
+existing ticket untouched. Ticket playback still requires the registered
+device and a confirmed first watch.
 
 ## Studio key recovery
 
