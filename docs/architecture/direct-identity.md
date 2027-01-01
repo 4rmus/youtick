@@ -84,7 +84,7 @@ sign-in can reuse an existing Studio key for this account in this browser
 without registering a key or starting recovery. Signing in elsewhere does
 not transfer Studio authority.
 
-For each [playback request](../../protocol/youtick-market-v2/README.md#direct-studio-playback)
+For each `POST /v3/studio-playback-tokens` request,
 the Bridge checks the current signer and publication in the same final
 Market block. After checking Stream readiness and signed delivery, the
 Bridge repeats the checks and requires a Direct job and an unfrozen Bridge.
