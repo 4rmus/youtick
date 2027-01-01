@@ -26,7 +26,7 @@ function TicketTerms({ tr }: { tr: boolean }) {
     </details>;
 }
 
-export function ScreeningPage({ item, children, busy = false }: { item: Screening; children: ReactNode; busy?: boolean }) {
+export function ScreeningPage({ item, children, busy = false, owner = false }: { item: Screening; children: ReactNode; busy?: boolean; owner?: boolean }) {
     const { config } = useNearAuthV2();
     const { turkish: tr } = useBrowserLanguages();
     const lang = tr ? 'tr' : 'en';
@@ -76,7 +76,7 @@ export function ScreeningPage({ item, children, busy = false }: { item: Screenin
                 </header>
                 <aside className="min-w-0 overflow-hidden rounded-2xl border border-white/15 bg-card/95 px-5 pb-3 pt-5 shadow-2xl backdrop-blur-xl [--ticket-inset:1.25rem] sm:px-7 sm:pt-7 sm:[--ticket-inset:1.75rem]">
                     <div className="space-y-3">{children}</div>
-                    <TicketTerms tr={tr} />
+                    {!owner && <TicketTerms tr={tr} />}
                 </aside>
             </div>
         </div>

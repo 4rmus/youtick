@@ -77,7 +77,7 @@ export async function studioKeyAt(config: V2Config, userId: string, creator: str
         async sign(message) {
             const [scope, chain, contract, action, signer] = message.split('\n');
             if (scope !== domain || chain !== network || contract !== market || signer !== creatorId
-                || !['register', 'screening', 'report', 'create_studio_job', 'activate_card_upload', 'bind_creator_wallet',
+                || !['register', 'screening', 'report', 'playback', 'create_studio_job', 'activate_card_upload', 'bind_creator_wallet',
                     'enroll_studio_recovery', 'enroll_google_studio', 'recover_studio', 'card_payout'].includes(action)) {
                 throw new Error('studio_scope_mismatch');
             }

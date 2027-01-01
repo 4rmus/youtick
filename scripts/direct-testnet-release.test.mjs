@@ -376,3 +376,96 @@ test('failed resource verification records the exact check before any migration 
     assert.ok(!('created' in receipt));
     assert.ok(!f.ops.some(op => /^(deploy|migrate)-/.test(op)));
 });
+
+const accepted = '53137053375';
+const acceptedSha = '79b8a8019909932b795989895b4280f15482c3bc';
+function updateFixture() {
+    const f = fixture('acceptance');
+    Object.assign(f.env, { PREVIOUS_RUN: accepted, CONFIRMATION: 'DIRECT_01_ACCEPTANCE_UPDATE' });
+    for (const key of ['RELAYER_PRIVATE_KEY', 'PRIVATE_TICKET_KEY_V1', 'PAYMENT_OPERATOR_PRIVATE_KEY', 'VAT_SIGNER_PRIVATE_KEY',
+        'CARD_REFERENCE_SECRET', 'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET']) f.env[key] = '';
+    Object.assign(f.prior, { mode: 'acceptance', sha: acceptedSha, run: accepted });
+    Object.assign(f.packet, metadata(f.env));
+    f.runner.save = value => { f.receipt = structuredClone(value); };
+    const deploy = f.runner.deploy;
+    f.runner.deploy = async (...args) => {
+        await deploy(...args);
+        return version.replace(/^1/, args[0] === 'bridge' ? '2' : '3');
+    };
+    return f;
+}
+
+test('the pinned active trial updates only Bridge and Web and retains all six verified versions', async () => {
+    const f = updateFixture();
+    await f.run();
+    assert.deepEqual(f.ops.filter(x => !x.startsWith('check-')),
+        ['verify-active', 'deploy-bridge', 'verify-active', 'deploy-web', 'smoke']);
+    for (const role of roles) {
+        const check = f.ops.indexOf('check-' + role + '-present');
+        assert.ok(check >= 0 && check < f.ops.indexOf('deploy-bridge'));
+    }
+    assert.equal(f.receipt.stage, 'verified');
+    assert.equal(f.receipt.sourceRun, accepted);
+    assert.deepEqual(f.receipt.versions, { ...f.prior.versions,
+        bridge: version.replace(/^1/, '2'), web: version.replace(/^1/, '3') });
+});
+
+test('updates require distinct confirmation, the exact predecessor and a stable active deployment', async () => {
+    for (const change of [{ PREVIOUS_RUN: '222' }, { DIRECT_STAGE: 'login' }, { CONFIRMATION: 'DIRECT_01_ACCEPTANCE' }]) {
+        assert.throws(() => verifyDispatch({ ...updateFixture().env, ...change }));
+    }
+    for (const change of [{ sha: 'a'.repeat(40) }, { run: '222' }, { mode: 'login' }, { stage: 'checking_public_routes' },
+        { pins: 'a'.repeat(64) }, { identity: 'b'.repeat(64) }, { resources: {} }, { versions: {} }]) {
+        const f = updateFixture();
+        Object.assign(f.prior, change);
+        await assert.rejects(f.run);
+        assert.deepEqual(f.ops, []);
+    }
+    for (const breakCheck of [
+        f => { f.runner.resources = async () => { throw new Error('disabled'); }; },
+        f => { f.runner.checkVersion = async role => { if (role === 'payments') throw new Error('drift'); }; },
+        f => { f.env.NEAR_OPERATOR_PRIVATE_KEY = ''; },
+        f => { f.env.STREAM_SIGNING_KEY_PEM = 'invalid'; },
+        f => { f.env.DIRECT_SETTINGS += ' '; },
+    ]) {
+        const f = updateFixture();
+        breakCheck(f);
+        await assert.rejects(f.run);
+        assert.ok(!f.ops.some(x => /migrate|deploy|enable|disable/.test(x)));
+    }
+});
+
+test('failed Bridge confirmation stops before Web, with no automatic rollback or retry', async () => {
+    const f = updateFixture();
+    f.runner.checkVersion = async (role, id) => {
+        if (role === 'bridge' && id !== version) throw new Error('unconfirmed');
+    };
+    await assert.rejects(f.run);
+    assert.deepEqual(f.ops.filter(x => x.startsWith('deploy-')), ['deploy-bridge']);
+    assert.equal(f.receipt.stage, 'checking_bridge');
+    assert.equal(f.receipt.versions.payments, version);
+    assert.equal(f.receipt.versions.web, version);
+});
+
+test('the protected update pins the previous successful receipt, parent and unchanged public settings', () => {
+    const flow = readFileSync(new URL('../.github/workflows/setup-direct-testnet.yml', import.meta.url), 'utf8');
+    const step = flow.split('      - name: Verify the previous stage')[1].split('      - name: Inspect the Market')[0];
+    const gate = step.split('        run: |\n')[1];
+    const fake = [
+        'gh() { case "$2" in */commits/*) echo "$PARENT" ;; */actions/runs/*) echo "$RUN" ;; download) mkdir -p "$RUNNER_TEMP/packet/previous"; echo synthetic > "$RUNNER_TEMP/packet/previous/receipt.json" ;; *) return 1 ;; esac; }',
+        'sha256sum() { if [[ $# == 0 ]]; then cat >/dev/null; echo "$SETTINGS_DIGEST  -"; else echo "$DIGEST  $1"; fi; }',
+    ].join('\n');
+    const inputs = { PATH: process.env.PATH, GITHUB_REPOSITORY: '4rmus/youtick', GITHUB_RUN_ID: '987',
+        SOURCE_SHA: 'a'.repeat(40), PREVIOUS_RUN: accepted, DIRECT_STAGE: 'acceptance', DIRECT_SETTINGS: 'public',
+        CONFIRMATION: 'DIRECT_01_ACCEPTANCE_UPDATE', PARENT: JSON.stringify({ parents: [{ sha: acceptedSha }] }),
+        DIGEST: '518a44c2ad0654f0e760ab7335f18e4766f2c736a6a81cb4716fd38a4c05c888',
+        SETTINGS_DIGEST: '0f88f3c63050ee7d0523f60ecf1bafa544655364c7c60730f6dd68e1c8f1007b' };
+    const run = { id: Number(accepted), head_sha: acceptedSha, head_branch: 'main', head_repository: { full_name: inputs.GITHUB_REPOSITORY },
+        path: '.github/workflows/setup-direct-testnet.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1 };
+    const status = (env, change = {}) => spawnSync('bash', ['-c', fake + '\nRUNNER_TEMP=$(mktemp -d) || exit 1\ntrap \'rm -rf "$RUNNER_TEMP"\' EXIT\n' + gate],
+        { env: { ...inputs, RUN: JSON.stringify({ ...run, ...change }), ...env } }).status;
+    assert.equal(status({}), 0);
+    for (const change of [{ PREVIOUS_RUN: '123' }, { DIRECT_STAGE: 'login' }, { CONFIRMATION: 'DIRECT_01_ACCEPTANCE' }, { DIGEST: 'bad' },
+        { SETTINGS_DIGEST: 'bad' }, { PARENT: '{"parents":[]}' }]) assert.notEqual(status(change), 0, JSON.stringify(change));
+    for (const field of Object.keys(run)) assert.notEqual(status({}, { [field]: null }), 0, field);
+});

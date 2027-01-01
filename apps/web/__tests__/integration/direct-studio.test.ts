@@ -1,5 +1,6 @@
 // LOCAL_TEST. A mock signed-in user exercises real IndexedDB, Studio approval and upload-intent signing.
 import { createHash, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { expect as check, type Browser } from '@playwright/test';
@@ -20,13 +21,21 @@ async function buildStudio(recovery = false) {
             import { createRoot } from 'react-dom/client';
             import { QueryProvider } from './components/providers/QueryProvider';
             import { NearAuthV2Provider, useNearAuthV2 } from './components/v2/NearAuthV2Provider';
-            import { UploadForm } from './components/v2/UploadForm';
+            import { BuyTicket } from './components/v2/BuyTicket';
+            import { DiscoverView } from './components/discover/DiscoverView';
+            import { UploadForm, PublishedUpload } from './components/v2/UploadForm';
             function Screen() {
                 const { session, completeDirect } = useNearAuthV2();
+                if (session.status === 'signed_in') {
+                    if (location.pathname === '/discover') return <DiscoverView/>;
+                    if (location.pathname === '/tickets/buy') return <BuyTicket publicationId="film"/>;
+                    if (location.pathname === '/published') return <PublishedUpload id="film" title="Encore" tr={navigator.language.startsWith('tr')} edit={()=>{}}/>;
+                }
                 if (process.env.NEXT_PUBLIC_V2_STUDIO_RECOVERY === 'true' || session.status === 'signed_in') return <UploadForm/>;
                 return <button onClick={() => void completeDirect({
-                    accountId:'2'.repeat(64),deviceSession:'3'.repeat(64),linkToken:null,ckdKey:new Uint8Array(32),gateKeys:[]
-                },true)}>Login</button>;
+                    accountId:(location.search === '?other' ? '5' : '2').repeat(64), deviceSession:'3'.repeat(64),
+                    linkToken:null, ckdKey:new Uint8Array(32), gateKeys:[{gateAccountId:'private:v1',ckdKey:new Uint8Array(32)}]
+                },!location.pathname.startsWith('/tickets') && location.pathname !== '/discover')}>Login</button>;
             }
             window.cleeng = { setAuthTokens: () => undefined };
             createRoot(document.body).render(<QueryProvider><NearAuthV2Provider><Screen/></NearAuthV2Provider></QueryProvider>);
@@ -285,3 +294,146 @@ it('moves Studio after site data loss, confirms the exact new key, and survives 
         expect({ registrations, submissions, unexpected }).toEqual({ registrations: 3, submissions: 1, unexpected: 0 });
     } finally { await page.close(); }
 }, 25_000);
+
+it.each([360, 1280])('plays the artist’s work from Studio and Discover without checkout at %i px', async width => {
+    const tr = width === 360;
+    const page = await browser.newPage({ locale: tr ? 'tr-TR' : 'en-US', viewport: { width, height: 800 }, serviceWorkers: 'block' });
+    const watch = page.getByRole('button', { name: tr ? 'Eserimi izle' : 'Watch my work' });
+    const host = 'https://customer-fixture1.cloudflarestream.com';
+    const unexpected: string[] = [];
+    let creator = '', publicKey = '', plays = 0, registered = 0, tickets = 0;
+    let status = 'ACTIVE', other = false, revoked = false, denied = false;
+    const nonces = new Set<string>();
+    page.setDefaultTimeout(5000);
+    try {
+        await page.route('**/*', async route => {
+            const request = route.request();
+            const { origin: site, pathname } = new URL(request.url());
+            if (site === host) {
+                const file = pathname.split('/').at(-1)!;
+                if (!['video.m3u8', 'init.mp4', 'part0.mp4'].includes(file)) return route.abort();
+                const body = await readFile('__tests__/fixtures/player/' + file);
+                const playlist = file === 'video.m3u8';
+                return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
+                    contentType: playlist ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+                    body: playlist ? body.toString().replace(/(init|part0)\.mp4/g, '../../0123456789abcdef0123456789abcdef/video/720/$1.mp4?p=test&s=test') : body });
+            }
+            if (site !== origin) return route.abort();
+            if (request.isNavigationRequest()) return route.fulfill({ contentType: 'text/html',
+                body: '<!doctype html><meta name="viewport" content="width=device-width"><body></body>' });
+            if (pathname === '/v1/devices/session') return route.fulfill(revoked
+                ? { status: 401, json: { error: 'device_session_revoked' } } : { json: { active: true } });
+            if (pathname === '/v1/studio/register') {
+                registered++;
+                publicKey = request.postDataJSON().creator_public_key;
+                creator = sha('youtick.studio.v1|' + publicKey);
+                return route.fulfill({ json: { creator_id: creator } });
+            }
+            if (pathname === '/api/near-rpc') {
+                const method = request.postDataJSON().params.method_name;
+                const work = { ...STREAM_PROFILE, publication_id: 'film', creator_id: other ? 'b'.repeat(64) : creator,
+                    title: 'Encore', playback_id: '0123456789abcdef0123456789abcdef', published_at_ms: 1791360000000,
+                    generation: 2, price_usdc: '5000000', availability: status };
+                const views: Record<string, unknown> = { get_publications: [work], get_publication: work,
+                    get_publications_count: 1, resolve_studio_creator: creator };
+                if (method === 'get_tickets' || method === 'get_ticket') {
+                    tickets++;
+                    const args = JSON.parse(atob(request.postDataJSON().params.args_base64));
+                    views[method] = method === 'get_ticket' ? null : args.ticket_ids.map(() => null);
+                }
+                if (!(method in views)) return route.abort();
+                return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(views[method]))] } } });
+            }
+            if (pathname === '/v3/studio-playback-tokens') {
+                const body = request.postDataJSON();
+                const message = ['youtick.studio.v1', 'testnet', market, 'playback', creator,
+                    JSON.stringify([origin, origin, 'film', 2, body.nonce, body.expires_at_ms])].join('\n');
+                if (body.creator !== creator || body.creator_public_key !== publicKey || body.generation !== 2
+                    || body.publication !== 'film' || body.expires_at_ms <= Date.now() || nonces.has(body.nonce)
+                    || !PublicKey.fromString(publicKey).verify(new TextEncoder().encode(message), Buffer.from(body.signature, 'base64'))) {
+                    return route.fulfill({ status: 403, json: { error: 'playback_denied' } });
+                }
+                nonces.add(body.nonce);
+                if (denied) return route.fulfill({ status: 403, json: { error: 'playback_denied' } });
+                plays++;
+                return route.fulfill({ json: {
+                    schema: 'youtick.livepeer-playback-token.v3', provider: 'cloudflare-stream', playback_id: '0123456789abcdef0123456789abcdef',
+                    token: 'eyJabc.bbb.ccc', expires_at_ms: String(Date.now() + 180000),
+                    hls_url: host + '/eyJabc.bbb.ccc/manifest/video.m3u8',
+                } });
+            }
+            if (request.method() === 'POST' && pathname !== '/v1/identity/logout') unexpected.push(pathname);
+            return route.abort();
+        });
+        async function open(path: string) {
+            await page.goto(origin + path);
+            await page.addStyleTag({ content: css });
+            await page.addScriptTag({ content: script });
+            await page.getByRole('button', { name: 'Login' }).click();
+        }
+        async function play(stop: 'close' | 'deny' | 'revoke') {
+            await check(watch).toBeVisible();
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+            await watch.click();
+            await page.waitForFunction(() => {
+                const video = document.querySelector('video');
+                return video && !video.paused && video.currentTime > 0;
+            });
+            await check(page.getByRole('dialog')).not.toContainText(/ticket code|bilet kodu/i);
+            await check(page.locator('dialog:focus-within')).toHaveCount(1);
+            if (stop === 'revoke') {
+                revoked = true;
+                await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+                await check(page.getByRole('button', { name: 'Login' })).toBeVisible();
+                revoked = false;
+            } else {
+                if (stop === 'deny') {
+                    denied = true;
+                    await page.clock.fastForward(125_000);
+                    await check(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+                    expect(await page.locator('video').getAttribute('src')).toBeNull();
+                    denied = false;
+                }
+                await page.keyboard.press('Escape');
+                await check(watch).toBeFocused();
+            }
+            await check(page.locator('video')).toHaveCount(0);
+        }
+        await open('/studio');
+        await page.getByRole('button', { name: tr ? 'Sanatçı paneli' : 'Artist dashboard' }).click();
+        await play('close');
+        await open('/published');
+        await check(watch).toBeVisible();
+        await open('/discover');
+        const card = page.getByRole('link', { name: /Encore/ });
+        await check(card).toContainText(tr ? 'Eserin' : 'Your work');
+        await page.clock.install();
+        await open((await card.getAttribute('href'))!);
+        await check(page.getByRole('heading', { name: tr ? 'Bu eser sana ait' : 'This is your work' })).toBeVisible();
+        await check(page.getByText(tr ? 'Bilet nasıl işler?' : 'How your ticket works')).toHaveCount(0);
+        await play('deny');
+        status = 'SALES_SUSPENDED';
+        await open('/tickets/buy');
+        await play('revoke');
+        expect(plays).toBe(3);
+        expect(nonces.size).toBe(4);
+        expect(tickets).toBe(0);
+        expect(registered).toBe(2);
+        expect(unexpected).toEqual([]);
+        status = 'TAKEDOWN';
+        await open('/tickets/buy');
+        await check(page.getByText(tr ? 'Gösterim kaldırıldı' : 'Screening removed')).toBeVisible();
+        await check(watch).toHaveCount(0);
+        other = true;
+        status = 'ACTIVE';
+        await open('/tickets/buy');
+        await check(page.getByText(tr ? '1 bilet' : '1 ticket', { exact: true })).toBeVisible();
+        await check(watch).toHaveCount(0);
+        other = false;
+        await open('/tickets/buy?other');
+        await check(page.getByText(tr ? '1 bilet' : '1 ticket', { exact: true })).toBeVisible();
+        await check(watch).toHaveCount(0);
+        expect(tickets).toBeGreaterThan(0);
+        expect(plays).toBe(3);
+    } finally { await page.close(); }
+}, 30_000);

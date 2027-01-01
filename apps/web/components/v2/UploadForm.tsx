@@ -49,6 +49,7 @@ import { useBrowserLanguages } from '@/hooks/useBrowserLanguages';
 import { useScreeningDetails } from '@/lib/v2/screening-editor';
 import { screeningInfo } from '@/lib/v2/screening-guide';
 import { ScreeningEditor, useStudioWork } from './ScreeningEditor';
+import { StudioWatch } from './StudioWatch';
 import { useNearAuthV2, type V2Session } from './NearAuthV2Provider';
 import { DirectStudioPayout } from './DirectStudioPayout';
 import { cryptoRailEnabled } from '@/lib/v2/funding';
@@ -267,7 +268,10 @@ export function PublishedUpload({ id, title, tr, edit }: { id: string; title: st
         {missing && <p className="mt-3 leading-relaxed text-zinc-300">{tr
             ? 'Gösterim sayfanda henüz sanatçı adı yok. Tanıtım için adını eklemen yeterli.'
             : 'Your screening is live without an artist name. Add yours so viewers know who made it.'}</p>}
-        <div className="mx-auto mt-6 grid max-w-xs gap-3">{artist ? <>{page}{editor}</> : <>{editor}{page}</>}</div>
+        <div className="mx-auto mt-6 grid max-w-xs gap-3">
+            {item && <StudioWatch item={item} tr={tr} />}
+            {artist ? <>{page}{editor}</> : <>{editor}{page}</>}
+        </div>
     </ScreenState>;
 }
 

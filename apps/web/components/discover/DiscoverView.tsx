@@ -3,6 +3,7 @@
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { frame, surface } from '@/components/ui/styles';
+import { usePlaybackStudio } from '@/components/v2/NearAuthV2Provider';
 import { VideoCard } from '@/components/VideoCard';
 import { useAllVideos } from '@/hooks/useAllVideos';
 import { useCurrentCatalog } from '@/hooks/useCurrentCatalog';
@@ -28,6 +29,7 @@ function DiscoverCard(props: ComponentProps<typeof VideoCard>) {
 function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | ReturnType<typeof useCurrentCatalog>) & { warning?: string } }) {
     const { languages, turkish } = useBrowserLanguages();
     const tr = turkish;
+    const { studio } = usePlaybackStudio();
     return (
         <div lang={tr ? 'tr' : 'en'} className={`${frame} min-h-[calc(100svh-4rem)] py-7 sm:py-10 lg:py-12`}>
             <div className="mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2 sm:mb-8">
@@ -54,7 +56,7 @@ function DiscoverResults({ query }: { query: (ReturnType<typeof useAllVideos> | 
                 </p>
             ) : (
                 <div className="grid gap-x-5 gap-y-7 sm:grid-cols-2 sm:gap-y-9 lg:grid-cols-3 lg:gap-x-6">
-                    {query.publications.map((publication, index) => <DiscoverCard key={publication.publication_id} publication={publication} languages={languages} lead={index === 0} />)}
+                    {query.publications.map((publication, index) => <DiscoverCard key={publication.publication_id} publication={publication} ownWork={!!studio && studio.creatorId === publication.creator_id} languages={languages} lead={index === 0} />)}
                 </div>
             )}
             {!query.loading && query.hasNextPage && (

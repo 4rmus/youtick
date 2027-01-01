@@ -82,6 +82,14 @@ async function fixture() {
 }
 
 describe('Studio recovery', () => {
+    it('never enrolls a Studio when a viewer checks for playback', async () => {
+        const { input } = await fixture();
+        const fresh = store();
+        input.fetcher.mockResolvedValueOnce(Response.json({ creator_id: null }));
+        expect(await openStudio({ ...input, store: fresh.backend }, 'playback')).toEqual({});
+        expect(fresh.pairs.size).toBe(0);
+    });
+
     it('never creates another identity when the existing browser key is missing and recovery was not enrolled', async () => {
         const { input, original } = await fixture();
         const fresh = store();
@@ -104,6 +112,8 @@ describe('Studio recovery', () => {
         expect(restored.creatorId).toBe(creatorId);
         expect(restored.publicKey).not.toBe(original.publicKey);
         expect(restored.publicKey).toBe(state.authority?.creator_public_key);
+        expect((await openStudio(next, 'playback')).studio?.publicKey).toBe(restored.publicKey);
+        expect((await openStudio(input, 'playback')).studio).toBeUndefined();
         expect([...fresh.pairs.values()][0].privateKey.extractable).toBe(false);
         expect((await openStudio(input)).studio).toBeUndefined();
         expect(posts).toEqual(['enroll', 'recover']);

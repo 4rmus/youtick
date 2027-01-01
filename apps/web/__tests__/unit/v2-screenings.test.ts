@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
     publication: { profile_id: 'paid-media-v1', profile_config_sha256: '1128da32be3187c804326ef68a3c4c5344b47fc956a09ee88f8c0779ea5f4c64', publication_id: 'job-abc', title: 'The Last Encore', price_usdc: '5000000', availability: 'ACTIVE', generation: 3 },
 }));
 vi.mock('@/components/v2/NearAuthV2Provider', () => ({
+    usePlaybackStudio: () => ({ studio: undefined, checking: false }),
     useNearAuthV2: () => ({
         config: { marketContractId: 'market.testnet', paymentServiceUrl: 'https://pay.example', auth: { network: 'testnet' } },
         session: state.signedIn ? { status: 'signed_in', accountId: 'viewer.testnet', gateKeys: [] } : { status: 'signed_out' },

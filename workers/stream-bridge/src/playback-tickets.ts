@@ -111,21 +111,13 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
         if (deviceRemainingSeconds < 1) throw new Error('playback_denied');
         const ttlSeconds = Math.min(PLAYBACK_V2_TTL_SECONDS, deviceRemainingSeconds);
         const issuedAtSeconds = Math.floor(nowMs / 1000);
-        const adapter = mediaProvider(env, profileConfigSha256);
-        const signed = await adapter.signPlayback(decision.playbackId, ttlSeconds, issuedAtSeconds);
+        const response = await signStreamPlayback(env, decision.playbackId, profileConfigSha256, ttlSeconds, issuedAtSeconds);
         console.info(formatLog('ticket_playback_authorization_completed', {
             markWatched: markWatchedRequired,
             providerCacheHit,
             latencyMs: Math.max(0, performance.now() - startedAtMs),
         }));
-        return json({
-            schema: MEDIA_WIRE.playbackToken,
-            playback_id: decision.playbackId,
-            token: signed.token,
-            expires_at_ms: String(signed.expiresAtSeconds * 1000),
-            hls_url: signed.hlsUrl,
-            provider: 'cloudflare-stream',
-        });
+        return response;
     } catch (error) {
         const code = safeErrorCode(error);
         const httpCode = errorStatus(code);
@@ -134,6 +126,18 @@ export async function issueTicketPlaybackToken(request: Request, env: Env): Prom
         }));
         return json({ error: code }, httpCode);
     }
+}
+
+export async function signStreamPlayback(env: Env, playbackId: string, profile: string | undefined, ttl: number, issuedAt: number) {
+    const signed = await mediaProvider(env, profile).signPlayback(playbackId, ttl, issuedAt);
+    return json({
+        schema: MEDIA_WIRE.playbackToken,
+        playback_id: playbackId,
+        token: signed.token,
+        expires_at_ms: String(signed.expiresAtSeconds * 1000),
+        hls_url: signed.hlsUrl,
+        provider: 'cloudflare-stream',
+    });
 }
 
 const PLAYBACK_CACHE_MAX_RECORDS = 1024;
@@ -164,7 +168,7 @@ async function verifyEd25519Signature(
     }
 }
 
-async function verifyStatelessProviderPolicy(
+export async function verifyStatelessProviderPolicy(
     env: Env,
     playbackId: string,
     profileConfigSha256: string | undefined,

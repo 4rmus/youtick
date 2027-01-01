@@ -5,7 +5,11 @@ set -euo pipefail
 [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" && "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
 [[ "$DIRECT_STAGE" =~ ^(plan|provision|reconcile|closed|login|acceptance|close)$ ]]
-[[ "$CONFIRMATION" == "DIRECT_01_${DIRECT_STAGE^^}" ]]
+if [[ "$DIRECT_STAGE" == acceptance && "${PREVIOUS_RUN:-}" == 53137053375 ]]; then
+    [[ "$CONFIRMATION" == DIRECT_01_ACCEPTANCE_UPDATE ]] || exit 1
+else
+    [[ "$CONFIRMATION" == "DIRECT_01_${DIRECT_STAGE^^}" ]] || exit 1
+fi
 repo="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$SOURCE_SHA" ]]
 gh api "$repo/environments/v2-testnet" | jq -e '.protection_rules | any(.type=="required_reviewers" and (.reviewers|length)>0)' >/dev/null

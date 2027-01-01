@@ -162,6 +162,7 @@ export async function checkDirectTestnet(fetchImpl = fetch, profile = 'shared') 
             uploadPreflightCors: cors(bridgeUrl, '/v1/upload-preflight'),
             uploadIntentCors: cors(bridgeUrl, '/v1/upload-intents', 'content-type,x-youtick-signature'),
             playbackCors: cors(bridgeUrl, '/v3/playback-tokens'),
+            studioPlaybackCors: cors(bridgeUrl, '/v3/studio-playback-tokens'),
         } : {
             cardPayoutsCors: cors(paymentsUrl, '/v1/creator-payouts'),
             studioStatusCors: cors(relayerUrl, '/v1/studio/status'),

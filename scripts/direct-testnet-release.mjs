@@ -15,6 +15,9 @@ const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4})
 const opaque = value => typeof value === 'string' && /^[!-~]{16,4096}$/.test(value);
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value);
 const failedProvision = '53049366078';
+const acceptedRun = '53137053375';
+const acceptedSha = '79b8a8019909932b795989895b4280f15482c3bc';
+const updating = env => env.DIRECT_STAGE === 'acceptance' && env.PREVIOUS_RUN === acceptedRun;
 function need(ok) {
     if (!ok) throw new Error('direct_release_refused');
 }
@@ -26,7 +29,7 @@ export function verifyDispatch(env) {
         && env.SOURCE_SHA === env.GITHUB_SHA && /^[1-9][0-9]*$/.test(env.CI_RUN_ID)
         && /^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID)
         && ['plan', 'provision', 'reconcile', 'closed', 'login', 'acceptance', 'close'].includes(env.DIRECT_STAGE)
-        && env.CONFIRMATION === 'DIRECT_01_' + env.DIRECT_STAGE.toUpperCase());
+        && env.CONFIRMATION === (updating(env) ? 'DIRECT_01_ACCEPTANCE_UPDATE' : 'DIRECT_01_' + env.DIRECT_STAGE.toUpperCase()));
 }
 
 // The approval covers exactly these non-secret inputs. No GitHub variable may drift between jobs.
@@ -36,29 +39,37 @@ export function metadata(env) {
         'PREVIOUS_PAYMENTS', 'PREVIOUS_CATALOG', 'PREVIOUS_RUN'];
     return { schema: 'youtick.direct-01.packet.v1', sha: env.SOURCE_SHA, mode: env.DIRECT_STAGE,
         run: env.GITHUB_RUN_ID, ci: env.CI_RUN_ID,
+        ...(updating(env) && { sourceRun: acceptedRun, update: ['bridge', 'web'] }),
         inputs: hash(JSON.stringify(fields.map(key => [key, env[key] ?? '']))) };
 }
 
 function bindings(env, pins, settings, mode) {
     if (mode === 'closed' || mode === 'close') return {};
-    const root = env.PRIVATE_TICKET_KEY_V1;
-    need(hex(root) && hash(Buffer.from(root, 'hex')) === settings.ticketFingerprint);
+    const update = updating(env);
     validateRpcUrl(env.NEAR_RPC_URL);
-    need(nearPublicKey(env.RELAYER_PRIVATE_KEY) === pins.relayer);
-    const values = { NEAR_RPC_URL: env.NEAR_RPC_URL, RELAYER_PRIVATE_KEY: env.RELAYER_PRIVATE_KEY,
-        PRIVATE_TICKET_KEY_V1: root };
+    const values = { NEAR_RPC_URL: env.NEAR_RPC_URL };
+    if (!update) {
+        const root = env.PRIVATE_TICKET_KEY_V1;
+        need(hex(root) && hash(Buffer.from(root, 'hex')) === settings.ticketFingerprint);
+        need(nearPublicKey(env.RELAYER_PRIVATE_KEY) === pins.relayer);
+        values.RELAYER_PRIVATE_KEY = env.RELAYER_PRIVATE_KEY;
+        values.PRIVATE_TICKET_KEY_V1 = root;
+    }
     if (mode === 'acceptance') {
+        if (!update) {
+            need(nearPublicKey(env.PAYMENT_OPERATOR_PRIVATE_KEY) === pins.payments
+                && nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY) === pins.vat
+                && hex(env.CARD_REFERENCE_SECRET) && opaque(env.CLEENG_PUBLISHER_TOKEN)
+                && opaque(env.CLEENG_WEBHOOK_SECRET) && env.CLEENG_WEBHOOK_SECRET.length <= 512);
+            for (const key of ['PAYMENT_OPERATOR_PRIVATE_KEY', 'VAT_SIGNER_PRIVATE_KEY', 'CARD_REFERENCE_SECRET',
+                'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET']) values[key] = env[key];
+        }
         need(nearPublicKey(env.NEAR_OPERATOR_PRIVATE_KEY) === pins.bridge
-            && nearPublicKey(env.PAYMENT_OPERATOR_PRIVATE_KEY) === pins.payments
-            && nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY) === pins.vat
-            && hex(env.CARD_REFERENCE_SECRET) && opaque(env.CLEENG_PUBLISHER_TOKEN)
-            && opaque(env.CLEENG_WEBHOOK_SECRET) && env.CLEENG_WEBHOOK_SECRET.length <= 512
             && opaque(env.MEDIA_OPERATOR_TOKEN) && env.MEDIA_OPERATOR_TOKEN.length >= 32
             && opaque(env.CARD_EARNINGS_TOKEN) && env.CARD_EARNINGS_TOKEN.length >= 32
             && opaque(env.STREAM_API_TOKEN) && rsaKeyMatches(env.STREAM_SIGNING_KEY_PEM, settings.streamSigningPublicKey));
-        for (const key of ['NEAR_OPERATOR_PRIVATE_KEY', 'PAYMENT_OPERATOR_PRIVATE_KEY', 'VAT_SIGNER_PRIVATE_KEY',
-            'CARD_REFERENCE_SECRET', 'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET', 'CARD_EARNINGS_TOKEN',
-            'MEDIA_OPERATOR_TOKEN', 'STREAM_API_TOKEN', 'STREAM_SIGNING_KEY_PEM']) values[key] = env[key];
+        for (const key of ['NEAR_OPERATOR_PRIVATE_KEY', 'CARD_EARNINGS_TOKEN', 'MEDIA_OPERATOR_TOKEN',
+            'STREAM_API_TOKEN', 'STREAM_SIGNING_KEY_PEM']) values[key] = env[key];
     }
     const independent = [...Object.values(values), env.PRIMARY_TOKEN, env.MEDIA_TOKEN];
     need(new Set(independent).size === independent.length);
@@ -99,6 +110,7 @@ export async function releaseDirect(env, packet, runner) {
         return;
     }
 
+    const update = updating(env);
     const closing = mode === 'close';
     const reconciling = mode === 'reconcile';
     const fresh = mode === 'closed' || reconciling;
@@ -125,26 +137,31 @@ export async function releaseDirect(env, packet, runner) {
     } else if (!closing) {
         const prior = runner.prior();
         const reconciled = fresh && prior.mode === 'reconcile' && prior.sourceRun === failedProvision;
-        const predecessor = { closed: 'provision', login: 'closed', acceptance: 'login' }[mode];
+        const predecessor = update ? 'acceptance' : { closed: 'provision', login: 'closed', acceptance: 'login' }[mode];
         need(/^[1-9][0-9]*$/.test(env.PREVIOUS_RUN) && prior.run === env.PREVIOUS_RUN
-            && prior.sha === sha && prior.schema === receipt.schema
+            && prior.sha === (update ? acceptedSha : sha) && prior.schema === receipt.schema
             && (reconciled ? prior.stage === 'reconciled_disabled'
                 : prior.mode === predecessor && prior.stage === (fresh ? 'provisioned_disabled' : 'verified'))
             && isDeepStrictEqual(prior.resources, expected) && isDeepStrictEqual(prior.versions, versions)
             && prior.pins === receipt.pins && (mode !== 'acceptance' || prior.identity === receipt.identity));
+        if (update) {
+            need(sha !== acceptedSha);
+            receipt.sourceRun = prior.run;
+        }
     }
     const secrets = bindings(env, JSON.parse(env.DIRECT_PINS || '{}'), settings, configMode);
     const selected = {};
     if (!reconciling) for (const role of roles) {
         const { config, secretNames } = configs[role];
         need(isDeepStrictEqual(runner.read(role), config) && (fresh || uuid(versions[role])));
+        if (update && role !== 'bridge' && role !== 'web') continue;
         selected[role] = Object.fromEntries(secretNames.map(key => {
             need(typeof secrets[key] === 'string' && secrets[key]);
             return [key, secrets[key]];
         }));
     }
     record('verifying_resources');
-    await resources('verify', closing ? 'either' : false);
+    await resources('verify', closing ? 'either' : update);
     if (!closing) for (const role of roles) {
         if (fresh) record('checking_absent_' + role);
         await runner.checkVersion(role, fresh ? null : versions[role], account(role), configs[role].config.name);
@@ -168,14 +185,24 @@ export async function releaseDirect(env, packet, runner) {
     async function deploy(role) {
         // Check again close to the actual write. Closing never replaces a drifted role.
         await runner.checkVersion(role, fresh ? null : versions[role], account(role), configs[role].config.name);
+        if (update) delete receipt.versions[role];
         record('deploying_' + role);
         const version = await runner.deploy(role, selected[role], account(role), configs[role].config.name);
-        need(uuid(version));
+        need(uuid(version) && (!update || version !== versions[role]));
         receipt.versions[role] = version;
         record('checking_' + role);
         await runner.checkVersion(role, version, account(role), configs[role].config.name);
     }
-    if (closing) {
+    if (update) {
+        // Preserve the four running services and never toggle an active subscription.
+        receipt.versions = { ...versions };
+        await deploy('bridge');
+        await resources('verify', true);
+        await deploy('web');
+        for (const role of roles) {
+            await runner.checkVersion(role, receipt.versions[role], account(role), configs[role].config.name);
+        }
+    } else if (closing) {
         // Even a failed close must leave an explicit record of every unresolved component.
         const pending = [];
         for (const role of ['web', 'payments', 'bridge', 'relayer', 'recovery', 'catalog']) {

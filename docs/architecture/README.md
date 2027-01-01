@@ -75,8 +75,10 @@ Market V2 final events --> Read model Worker --> D1 (discover, profile)
 ### V2 boundaries
 
 - Market V2 owns jobs, publications, tickets, escrow, refunds, releases and the
-  device list. `get_ticket` in final state is the authority for playback;
-  events are not.
+  device list. Ticket playback requires `get_ticket` in final state.
+  [Direct artist playback](direct-identity.md#watching-your-own-work) checks
+  the active Studio signer and the artist's own publication in final state.
+  Catalog events cannot authorize either path.
 - A ticket is bound to a per-purchase key derived in the browser from the
   managed card input or the original CKD secret. The ticket never records the buyer account.
   Keys are not stored; each device derives them again.
