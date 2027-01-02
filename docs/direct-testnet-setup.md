@@ -199,29 +199,31 @@ the trial. Preserve both the plan and the per-stage receipts.
    may remain valid for up to 180 seconds. Ask the guardian to pause
    purchases separately if required. Preserve all financial and recovery data.
 
-## Studio playback update for the active trial
+## Checkout player update for the active trial
 
 The protected workflow supports one update from the verified acceptance
-run `53137053375`. Use the reviewed squash commit directly on top of
-`79b8a8019909932b795989895b4280f15482c3bc` and its successful main push CI.
-Select `acceptance`, set `previous_run_id` to `53137053375` and confirm with
+run `53207584713`. Use the reviewed squash commit directly on top of
+`8f3232d779b7b978f64711b329b1f55e6d025a02` and its successful main push CI.
+Select `acceptance`, set `previous_run_id` to `53207584713` and confirm with
 `DIRECT_01_ACCEPTANCE_UPDATE`. The ordinary same-revision stage order still
 applies to a first deployment.
 
 Before approval, match the previous workflow, receipt digest, settings,
 Market binary, new CI provenance and the packet's `update` list. The
 protected job checks the resource IDs, active subscription, operator pins,
-ticket fingerprint and all six current versions. It deploys only the Bridge,
-rechecks delivery, then deploys Web. It leaves payment, relayer, recovery
-and catalog versions in place and performs no D1 migrations or subscription
-changes. Keep the previous receipt until the new versions are verified.
+ticket fingerprint and all six current versions. It deploys only Web and
+uses no application secrets. It rechecks active delivery and every version
+without changing Bridge, payments, relayer, recovery, catalog, the Stream
+subscription or the database schemas. Keep the previous receipt until the
+new Web version is verified.
 
 Require all six version checks and the public probes, including Studio
 playback CORS. Only a verified receipt can replace `DIRECT_01_VERSIONS`.
 After a partial result reconcile the actual deployments before any further
 write. Never replay the first opening or automatically close the trial.
-On the original Studio browser verify playback in both Studio and Discover.
-Verify the ordinary ticket flow separately with another account.
+With a test buyer, verify that a successful Cleeng Sandbox return preserves
+the session. The confirmed ticket must open the player without starting a
+watch until the buyer presses Play. Never buy again to recover a pending order.
 
 ## Stream delivery and failures
 
