@@ -3,9 +3,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
-import { expect as check, type Browser } from '@playwright/test';
+import { expect as check, type Browser, type Route } from '@playwright/test';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { PublicKey } from 'near-api-js';
+import { baseDecode, PublicKey } from 'near-api-js';
+import { ticketIdFromPublicKey } from '@/lib/ticket-keys/keys';
 import { STREAM_PROFILE } from '../../../../protocol/paid-media-v1/stream';
 import { appStyles, launchBrowser } from '../../scripts/test-browser.mjs';
 
@@ -149,6 +150,8 @@ it.each([360, 1280])('requires explicit Studio approval after card issuance with
         enabled = true;
         await pay.click();
         await check(page.locator('[data-cleeng-widget]')).toHaveCount(1);
+        expect(JSON.parse((await page.locator('[data-cleeng-widget]').getAttribute('data-cleeng-props'))!).checkout)
+            .toEqual({ mode: 'standard' });
         expect(activations).toBe(0);
         if (tr) {
             await page.evaluate(() => sessionStorage.clear());
@@ -309,15 +312,7 @@ it.each([360, 1280])('plays the artist’s work from Studio and Discover without
         await page.route('**/*', async route => {
             const request = route.request();
             const { origin: site, pathname } = new URL(request.url());
-            if (site === host) {
-                const file = pathname.split('/').at(-1)!;
-                if (!['video.m3u8', 'init.mp4', 'part0.mp4'].includes(file)) return route.abort();
-                const body = await readFile('__tests__/fixtures/player/' + file);
-                const playlist = file === 'video.m3u8';
-                return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
-                    contentType: playlist ? 'application/vnd.apple.mpegurl' : 'video/mp4',
-                    body: playlist ? body.toString().replace(/(init|part0)\.mp4/g, '../../0123456789abcdef0123456789abcdef/video/720/$1.mp4?p=test&s=test') : body });
-            }
+            if (site === host) return deliverVideo(route, pathname);
             if (site !== origin) return route.abort();
             if (request.isNavigationRequest()) return route.fulfill({ contentType: 'text/html',
                 body: '<!doctype html><meta name="viewport" content="width=device-width"><body></body>' });
@@ -437,3 +432,138 @@ it.each([360, 1280])('plays the artist’s work from Studio and Discover without
         expect(plays).toBe(3);
     } finally { await page.close(); }
 }, 30_000);
+
+async function deliverVideo(route: Route, pathname: string) {
+    const file = pathname.split('/').at(-1)!;
+    if (!['video.m3u8', 'init.mp4', 'part0.mp4'].includes(file)) return route.abort();
+    const body = await readFile('__tests__/fixtures/player/' + file);
+    const playlist = file === 'video.m3u8';
+    return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: playlist ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+        body: playlist ? body.toString().replace(/(init|part0)\.mp4/g, '../../0123456789abcdef0123456789abcdef/video/720/$1.mp4?p=test&s=test') : body });
+}
+
+const cardPlaybackCases = [[360, 'void'], [1280, 'removed'], [360, 'expired']] as const;
+it.each(cardPlaybackCases)('keeps the Direct session through card return at %i px and stops playback when %s', async (width, reason) => {
+    const tr = width === 360;
+    const page = await browser.newPage({ locale: tr ? 'tr-TR' : 'en-US', viewport: { width, height: 820 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(5000);
+    const host = 'https://customer-fixture1.cloudflarestream.com';
+    const path = '/tickets/buy?publication=film';
+    const creator = 'b'.repeat(64);
+    const order = { order_id: 'a'.repeat(32), ticket_id: '', publication_id: 'film', payment_reference_hmac: 'c'.repeat(64),
+        gross_minor: '500', currency: 'USD', needs_signature: false, status: 'awaiting_payment' };
+    let orders = 0, signatures = 0, tokens = 0, media = 0, documents = 0, polls = 0;
+    let ticketKey = '', device = '', confirmed = false, revoked = false;
+    const expires = String(Date.now() + (reason === 'expired' ? 35_000 : 86400000));
+    const unexpected: string[] = [];
+    try {
+        await page.clock.install();
+        await page.route('**/*', async route => {
+            const req = route.request();
+            const { origin: site, pathname } = new URL(req.url());
+            if (site === host) {
+                media++;
+                return deliverVideo(route, pathname);
+            }
+            if (site !== origin) return route.abort();
+            if (req.isNavigationRequest()) {
+                documents++;
+                return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="viewport" content="width=device-width"><body></body>' });
+            }
+            if (pathname === '/v1/funnel') return route.fulfill({ status: 204 });
+            if (pathname === '/v1/identity/logout' && revoked && reason === 'removed') return route.fulfill({ status: 204 });
+            if (pathname === '/v1/screening') return route.fulfill({ body: 'null', contentType: 'application/json' });
+            if (pathname === '/v1/devices/session') return route.fulfill({ json: { active: true } });
+            if (pathname === '/api/near-rpc') {
+                const { params } = req.postDataJSON();
+                const args = JSON.parse(atob(params.args_base64));
+                const ticket = { ticket_id: order.ticket_id, ticket_public_key: ticketKey, creator_id: creator,
+                    publication_id: 'film', gross_usdc_micro: '0', rail: 'card', device_epoch: revoked && reason === 'removed' ? 1 : 0, purchased_at_ms: '1',
+                    card: { gross_minor: '500', currency: 'USD', payment_reference_hmac: order.payment_reference_hmac },
+                    status: revoked && reason === 'void' ? 'voided' : tokens ? 'watched' : 'purchased',
+                    devices: revoked && reason !== 'expired' ? [] : [{ session_public_key: device, authorized_at_ms: '1', expires_at_ms: expires }] };
+                const values: Record<string, unknown> = {
+                    get_publication: { ...STREAM_PROFILE, publication_id: 'film', creator_id: creator, title: 'Encore',
+                        generation: 1, availability: 'ACTIVE', price_usdc: '5000000' },
+                    get_publications_count: 0, get_publications: [],
+                    get_tickets: args.ticket_ids?.map(() => null),
+                    get_ticket: confirmed && args.ticket_id === order.ticket_id ? ticket : null,
+                };
+                if (params.finality !== 'final' || !(params.method_name in values)) return route.abort();
+                return route.fulfill({ json: { result: { result: [...Buffer.from(JSON.stringify(values[params.method_name]))] } } });
+            }
+            if (pathname === '/v1/card-orders' && req.method() === 'POST') {
+                orders++;
+                ticketKey = req.postDataJSON().ticket_public_key;
+                order.ticket_id = ticketIdFromPublicKey(baseDecode(ticketKey.slice(8)));
+                return route.fulfill({ status: 201, json: { ...order, status: 'created', needs_signature: true,
+                    checkout: { provider: 'cleeng', environment: 'sandbox', publisher_id: '123', offer_id: 'S123456_US',
+                        jwt: 'fixture', refresh_token: 'fixture' } } });
+            }
+            if (pathname === '/v1/card-orders/' + order.order_id + '/device' && req.method() === 'POST') {
+                signatures++;
+                device = req.postDataJSON().session_public_key;
+                return route.fulfill({ json: order });
+            }
+            if (pathname === '/v1/card-orders/' + order.order_id && req.method() === 'GET') {
+                polls++;
+                return route.fulfill({ json: order });
+            }
+            if (pathname === '/v3/playback-tokens') {
+                const { request } = req.postDataJSON();
+                if (request.ticket_id !== order.ticket_id || request.session_public_key !== device || !confirmed || revoked) {
+                    unexpected.push(pathname);
+                    return route.abort();
+                }
+                tokens++;
+                return route.fulfill({ json: { schema: 'youtick.livepeer-playback-token.v3', provider: 'cloudflare-stream',
+                    playback_id: '0123456789abcdef0123456789abcdef', token: 'eyJabc.bbb.ccc',
+                    expires_at_ms: String(Date.now() + 180000), hls_url: host + '/eyJabc.bbb.ccc/manifest/video.m3u8' } });
+            }
+            if (req.method() === 'POST') unexpected.push(pathname);
+            return route.abort();
+        });
+        await page.goto(origin + path + '&extra=ignored#before');
+        await page.addStyleTag({ content: css });
+        await page.addScriptTag({ content: script });
+        await page.getByRole('button', { name: 'Login' }).click();
+        await page.getByRole('checkbox').check();
+        await page.getByRole('button', { name: tr ? 'Kartla ödemeye geç' : 'Continue to card payment' }).click();
+        const widget = page.locator('[data-cleeng-widget="checkout"]');
+        const props = JSON.parse((await widget.getAttribute('data-cleeng-props'))!);
+        // Model the hosted widget's top-level navigation, including its home-page fallback.
+        const target = props.checkout.paymentSuccessRedirectUrl || origin + '/';
+        await page.evaluate(url => { window.top!.location.href = url; }, target);
+        await check(page).toHaveURL(origin + path + '#ticket-player');
+        expect(documents).toBe(1);
+        await check(widget).toHaveCount(0);
+        await check(page.getByText(tr ? /Ödemen kontrol ediliyor/ : /Checking your payment/)).toBeVisible();
+        await check(page.getByRole('button', { name: 'Login' })).toHaveCount(0);
+        await check(page.locator('video')).toHaveCount(0);
+        order.status = 'paid';
+        await page.clock.fastForward(4500);
+        await check(page.getByText(tr ? /Biletin hazırlanıyor/ : /ticket is being issued/)).toBeVisible();
+        order.status = 'issued';
+        await page.clock.fastForward(4500);
+        await check.poll(() => polls).toBeGreaterThanOrEqual(2);
+        await check(page.locator('video')).toHaveCount(0);
+        confirmed = true;
+        await page.clock.fastForward(4500);
+        const play = page.getByRole('button', { name: tr ? 'Oynat' : 'Play', exact: true });
+        await check(play).toBeVisible();
+        await check(play).toBeFocused();
+        await check(page.getByText(tr ? 'Biletin hazır' : 'Your ticket is ready')).toBeVisible();
+        await check(page.locator('video')).toHaveCount(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect({ orders, signatures, tokens, media, documents }).toEqual({ orders: 1, signatures: 1, tokens: 0, media: 0, documents: 1 });
+        await play.press('Enter');
+        await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 0);
+        expect(tokens).toBe(1);
+        revoked = true;
+        await page.clock.fastForward(reason === 'expired' ? 40_000 : 4500);
+        await check(page.locator('video')).toHaveCount(0);
+        if (reason === 'removed') await check(page.getByRole('button', { name: 'Login' })).toBeVisible();
+        expect({ orders, signatures, tokens, unexpected }).toEqual({ orders: 1, signatures: 1, tokens: 1, unexpected: [] });
+    } finally { await page.close(); }
+}, 25_000);

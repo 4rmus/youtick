@@ -5,7 +5,7 @@ set -euo pipefail
 [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" == "$GITHUB_SHA" && "$CI_RUN_ID" =~ ^[1-9][0-9]*$ ]]
 [[ "$DIRECT_STAGE" =~ ^(plan|provision|reconcile|closed|login|acceptance|close)$ ]]
-if [[ "$DIRECT_STAGE" == acceptance && "${PREVIOUS_RUN:-}" == 53137053375 ]]; then
+if [[ "$DIRECT_STAGE" == acceptance && "${PREVIOUS_RUN:-}" == 53207584713 ]]; then
     [[ "$CONFIRMATION" == DIRECT_01_ACCEPTANCE_UPDATE ]] || exit 1
 else
     [[ "$CONFIRMATION" == "DIRECT_01_${DIRECT_STAGE^^}" ]] || exit 1

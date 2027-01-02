@@ -15,8 +15,8 @@ const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4})
 const opaque = value => typeof value === 'string' && /^[!-~]{16,4096}$/.test(value);
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && !/^0+$/.test(value);
 const failedProvision = '53049366078';
-const acceptedRun = '53137053375';
-const acceptedSha = '79b8a8019909932b795989895b4280f15482c3bc';
+const acceptedRun = '53207584713';
+const acceptedSha = '8f3232d779b7b978f64711b329b1f55e6d025a02';
 const updating = env => env.DIRECT_STAGE === 'acceptance' && env.PREVIOUS_RUN === acceptedRun;
 function need(ok) {
     if (!ok) throw new Error('direct_release_refused');
@@ -39,31 +39,25 @@ export function metadata(env) {
         'PREVIOUS_PAYMENTS', 'PREVIOUS_CATALOG', 'PREVIOUS_RUN'];
     return { schema: 'youtick.direct-01.packet.v1', sha: env.SOURCE_SHA, mode: env.DIRECT_STAGE,
         run: env.GITHUB_RUN_ID, ci: env.CI_RUN_ID,
-        ...(updating(env) && { sourceRun: acceptedRun, update: ['bridge', 'web'] }),
+        ...(updating(env) && { sourceRun: acceptedRun, update: ['web'] }),
         inputs: hash(JSON.stringify(fields.map(key => [key, env[key] ?? '']))) };
 }
 
 function bindings(env, pins, settings, mode) {
-    if (mode === 'closed' || mode === 'close') return {};
-    const update = updating(env);
+    if (mode === 'closed' || mode === 'close' || updating(env)) return {};
     validateRpcUrl(env.NEAR_RPC_URL);
-    const values = { NEAR_RPC_URL: env.NEAR_RPC_URL };
-    if (!update) {
-        const root = env.PRIVATE_TICKET_KEY_V1;
-        need(hex(root) && hash(Buffer.from(root, 'hex')) === settings.ticketFingerprint);
-        need(nearPublicKey(env.RELAYER_PRIVATE_KEY) === pins.relayer);
-        values.RELAYER_PRIVATE_KEY = env.RELAYER_PRIVATE_KEY;
-        values.PRIVATE_TICKET_KEY_V1 = root;
-    }
+    const root = env.PRIVATE_TICKET_KEY_V1;
+    need(hex(root) && hash(Buffer.from(root, 'hex')) === settings.ticketFingerprint);
+    need(nearPublicKey(env.RELAYER_PRIVATE_KEY) === pins.relayer);
+    const values = { NEAR_RPC_URL: env.NEAR_RPC_URL, RELAYER_PRIVATE_KEY: env.RELAYER_PRIVATE_KEY,
+        PRIVATE_TICKET_KEY_V1: root };
     if (mode === 'acceptance') {
-        if (!update) {
-            need(nearPublicKey(env.PAYMENT_OPERATOR_PRIVATE_KEY) === pins.payments
-                && nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY) === pins.vat
-                && hex(env.CARD_REFERENCE_SECRET) && opaque(env.CLEENG_PUBLISHER_TOKEN)
-                && opaque(env.CLEENG_WEBHOOK_SECRET) && env.CLEENG_WEBHOOK_SECRET.length <= 512);
-            for (const key of ['PAYMENT_OPERATOR_PRIVATE_KEY', 'VAT_SIGNER_PRIVATE_KEY', 'CARD_REFERENCE_SECRET',
-                'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET']) values[key] = env[key];
-        }
+        need(nearPublicKey(env.PAYMENT_OPERATOR_PRIVATE_KEY) === pins.payments
+            && nearPublicKey(env.VAT_SIGNER_PRIVATE_KEY) === pins.vat
+            && hex(env.CARD_REFERENCE_SECRET) && opaque(env.CLEENG_PUBLISHER_TOKEN)
+            && opaque(env.CLEENG_WEBHOOK_SECRET) && env.CLEENG_WEBHOOK_SECRET.length <= 512);
+        for (const key of ['PAYMENT_OPERATOR_PRIVATE_KEY', 'VAT_SIGNER_PRIVATE_KEY', 'CARD_REFERENCE_SECRET',
+            'CLEENG_PUBLISHER_TOKEN', 'CLEENG_WEBHOOK_SECRET']) values[key] = env[key];
         need(nearPublicKey(env.NEAR_OPERATOR_PRIVATE_KEY) === pins.bridge
             && opaque(env.MEDIA_OPERATOR_TOKEN) && env.MEDIA_OPERATOR_TOKEN.length >= 32
             && opaque(env.CARD_EARNINGS_TOKEN) && env.CARD_EARNINGS_TOKEN.length >= 32
@@ -154,7 +148,7 @@ export async function releaseDirect(env, packet, runner) {
     if (!reconciling) for (const role of roles) {
         const { config, secretNames } = configs[role];
         need(isDeepStrictEqual(runner.read(role), config) && (fresh || uuid(versions[role])));
-        if (update && role !== 'bridge' && role !== 'web') continue;
+        if (update && role !== 'web') continue;
         selected[role] = Object.fromEntries(secretNames.map(key => {
             need(typeof secrets[key] === 'string' && secrets[key]);
             return [key, secrets[key]];
@@ -194,11 +188,10 @@ export async function releaseDirect(env, packet, runner) {
         await runner.checkVersion(role, version, account(role), configs[role].config.name);
     }
     if (update) {
-        // Preserve the four running services and never toggle an active subscription.
+        // The checkout update only changes the browser bundle. Verify delivery without changing it.
         receipt.versions = { ...versions };
-        await deploy('bridge');
-        await resources('verify', true);
         await deploy('web');
+        await resources('verify', true);
         for (const role of roles) {
             await runner.checkVersion(role, receipt.versions[role], account(role), configs[role].config.name);
         }
