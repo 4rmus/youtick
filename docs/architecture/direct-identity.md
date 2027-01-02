@@ -76,6 +76,21 @@ challenges or sessions. A local runtime restart only tests persistence.
 A lost browser Studio key is never regenerated. A prior enrollment allows
 the artist to replace it using the procedure below.
 
+## From checkout to playback
+
+Card checkout sets Cleeng's `paymentSuccessRedirectUrl` to the public
+screening URL with the fragment `#ticket-player`. The page normalizes
+the address before opening the widget so the return stays in the same
+document and keeps the in-memory login. The fragment can dismiss the
+form while the order is checked. It grants no access. A full reload
+or a new browser still requires sign-in.
+
+Wait for the original order and its matching final Market ticket. A
+temporary read failure only delays confirmation. Never resubmit a payment
+on return. The confirmed ticket opens the player for its listed device
+on the same page. The viewer must press Play before the first playback
+request. The player uses the same refund and device checks as My tickets.
+
 ## Watching your own work
 
 In Studio, the artist can start playback after publication and from the

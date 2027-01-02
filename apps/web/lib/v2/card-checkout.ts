@@ -5,6 +5,7 @@
 // message is never proof: the ticket counts only when `get_ticket` shows it on chain.
 import { baseDecode, PublicKey } from 'near-api-js';
 import { base64Decode } from '../crypto/codec';
+import { temporaryViewFailure } from '../near-view';
 import type { ViewerCheckout, ViewerOrderKey } from './viewer-client';
 import { ticketIdFromPublicKey, deriveRootKey, ticketKey, type TicketKey } from '../ticket-keys/keys';
 import { buildCardPurchaseDevice, signatureExpiry } from '../ticket-keys/messages';
@@ -255,8 +256,14 @@ export async function waitForCardTicket(input: {
     let order = input.order;
     while (now() < deadline) {
         if (input.signal?.aborted) throw new CheckoutError('checkout_left');
+        let delay = POLL_MS;
         if (order.status === 'issued') {
-            const onChain = await readTicket(input.deps.view, input.config.marketContractId, order.ticketId);
+            const onChain = await readTicket(input.deps.view, input.config.marketContractId, order.ticketId).catch(error => {
+                if (error instanceof Error && error.message === 'near_view_http_429') delay = 60_000;
+                else if (!temporaryViewFailure(error)) throw error;
+                return null;
+            });
+            if (input.signal?.aborted) throw new CheckoutError('checkout_left');
             if (onChain && onChain.rail === 'card' && playableStatus(onChain.status) && onChain.ticket_public_key === input.ticket.publicKey
                 && onChain.publication_id === order.publicationId && onChain.card?.gross_minor === order.grossMinor
                 && onChain.card.currency === order.currency && onChain.card.payment_reference_hmac === order.paymentReferenceHmac) return onChain;
@@ -269,9 +276,14 @@ export async function waitForCardTicket(input: {
             input.onStatus?.(order.status);
             continue;
         }
-        await sleep(POLL_MS);
-        const read = await cardRequest(fetcher, `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}`, 'GET');
-        if (read.status === 200) {
+        await sleep(delay);
+        if (input.signal?.aborted) throw new CheckoutError('checkout_left');
+        if (now() >= deadline) break;
+        // A lost status read cannot invalidate the order. Only poll the same ID, never replay a POST.
+        const read = await cardRequest(fetcher, `${input.paymentServiceUrl}/v1/card-orders/${order.orderId}`, 'GET')
+            .catch(() => null);
+        if (input.signal?.aborted) throw new CheckoutError('checkout_left');
+        if (read?.status === 200) {
             order = sameOrder(read.value, input.order);
             input.onStatus?.(order.status);
         }

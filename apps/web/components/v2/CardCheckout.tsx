@@ -9,6 +9,8 @@ import {
 } from '@/lib/v2/card-checkout';
 import type { V2Config } from '@/lib/v2/config';
 import type { DeviceKey } from '@/lib/v2/device-key';
+import { screeningUrl } from '@/lib/v2/screening-guide';
+import type { MarketTicket } from '@/lib/v2/tickets';
 import { CheckoutError } from '@/lib/v2/purchase';
 
 declare global {
@@ -47,7 +49,9 @@ function loadCleeng(rail: CardRail): Promise<NonNullable<Window['cleeng']>> {
 }
 
 /** The card provider's hosted checkout for one order: Cleeng renders it in its own iframe. */
-export function CleengWidget({ session, rail, tr }: { session: CardCheckoutSession; rail: CardRail; tr: boolean }) {
+export function CleengWidget({ session, rail, tr, paymentSuccessRedirectUrl }: {
+    session: CardCheckoutSession; rail: CardRail; tr: boolean; paymentSuccessRedirectUrl?: string;
+}) {
     // The session whose tokens Cleeng holds; a new session waits for its own tokens.
     const [readyFor, setReadyFor] = useState<CardCheckoutSession | null>(null);
     const [failedFor, setFailedFor] = useState<CardCheckoutSession | null>(null);
@@ -63,7 +67,7 @@ export function CleengWidget({ session, rail, tr }: { session: CardCheckoutSessi
     if (failedFor === session) return <p className="text-sm text-red-300" role="alert">{tr ? 'Ödeme formu yüklenemedi. Aşağıdan formu yenile.' : 'Payment form unavailable. Reload the form below.'}</p>;
     if (!ready) return <p className="text-sm text-white/70" role="status">{tr ? 'Ödeme formu yükleniyor…' : 'Loading the payment form…'}</p>;
     return <div className="min-h-[480px] rounded-md bg-white" data-cleeng-widget="checkout" data-cleeng-publisher-id={session.publisherId}
-        data-cleeng-offer-id={session.offerId} data-cleeng-props={JSON.stringify({ checkout: { mode: 'standard' } })} />;
+        data-cleeng-offer-id={session.offerId} data-cleeng-props={JSON.stringify({ checkout: { mode: 'standard', paymentSuccessRedirectUrl } })} />;
 }
 
 export function CardCheckout(props: {
@@ -78,15 +82,16 @@ export function CardCheckout(props: {
     consentVersion: string | null;
     deps: CardCheckoutDeps;
     onBusyChange?: (busy: boolean) => void;
-    onDone: (ticketId: string) => void;
+    onDone: (ticket: MarketTicket) => void;
     onFailure: (code: string) => void;
     onStep: (step: 'approval_started' | 'purchase_submitted') => void;
     ckdKey: Uint8Array;
     reserveIndex: () => Promise<number>;
 }) {
-    const [phase, setPhase] = useState<'idle' | 'opening' | 'paying'>('idle');
+    const [phase, setPhase] = useState<'idle' | 'opening' | 'paying' | 'returned'>('idle');
     const [session, setSession] = useState<CardCheckoutSession | null>(null);
     const [order, setOrder] = useState<CardOrder | null>(null);
+    const [returnUrl, setReturnUrl] = useState('');
     const [status, setStatus] = useState<CardOrder['status'] | null>(null);
     const [reloadState, setReloadState] = useState<'idle' | 'busy' | 'failed'>('idle');
     const abort = useRef<AbortController | null>(null);
@@ -107,25 +112,36 @@ export function CardCheckout(props: {
             abort.current = controller;
             const startIndex = await props.reserveIndex();
             controller.signal.throwIfAborted();
+            // Cleeng navigates the top window after payment. A fragment on this exact document
+            // keeps the in-memory session alive. Send only the public screening URL to the widget.
+            const page = screeningUrl(window.location.origin, props.publicationId);
+            if (window.location.href !== page) window.history.replaceState(window.history.state, '', page);
+            const target = page + '#ticket-player';
             const opened = await openCardOrder({
                 config: props.config, paymentServiceUrl: props.paymentServiceUrl, rail: props.rail, ckdKey: props.ckdKey, startIndex,
                 expectedPrice: props.priceLabel, publicationId: props.publicationId, device: props.device, deps: { ...props.deps, signal: controller.signal }, consentVersion,
             });
+            controller.signal.throwIfAborted();
             checkoutOpened = true;
             setStatus(opened.order.status);
             setOrder(opened.order);
             setSession(opened.checkout);
+            setReturnUrl(target);
             setPhase('paying');
+            // A return can hide the form, but only the matching final ticket can open the player.
+            window.addEventListener('hashchange', () => {
+                if (window.location.href === target) setPhase('returned');
+            }, { signal: controller.signal });
             onStep('purchase_submitted');
-            await waitForCardTicket({
+            const ticket = await waitForCardTicket({
                 config: props.config, paymentServiceUrl: props.paymentServiceUrl, order: opened.order, ticket: opened.ticket, device: props.device,
                 deps: { ...props.deps, signal: controller.signal }, signal: controller.signal, onStatus: setStatus,
             });
             controller.signal.throwIfAborted();
-            onDone(opened.ticket.ticketId);
+            onDone(ticket);
         } catch (failure) {
             const code = failure instanceof Error ? failure.message : '';
-            if (code === 'checkout_left') return;
+            if (code === 'checkout_left' || abort.current?.signal.aborted) return;
             setPhase('idle');
             setSession(null);
             onFailure(checkoutOpened && code !== 'card_payment_cancelled' && code !== 'card_void_pending' ? 'card_payment_timeout' : code);
@@ -148,18 +164,25 @@ export function CardCheckout(props: {
         }
     }
 
-    if (phase === 'paying' && session) {
+    if ((phase === 'paying' || phase === 'returned') && session) {
         const confirming = status === 'paid' || status === 'issued';
+        if (phase === 'returned' || confirming) {
+            return <p className="flex items-center gap-2 text-sm text-zinc-200" role="status">
+                <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                {confirming ? (tr ? 'Ödeme alındı. Biletin hazırlanıyor…' : 'Payment received. Your ticket is being issued…')
+                    : (tr ? 'Ödemen kontrol ediliyor. Tekrar ödeme yapma.' : 'Checking your payment. Please don’t pay again.')}
+            </p>;
+        }
         return <div className="space-y-3">
             <p className="text-sm text-white/70" role="status">
-                {confirming ? (tr ? 'Ödeme alındı. Biletin hazırlanıyor…' : 'Payment received. Your ticket is being issued…')
-                    : (tr ? 'Ödemeyi aşağıdaki formda tamamla. Biletin doğrulandığında burada görünecek.' : 'Pay in the form below. Your ticket appears here once confirmed.')}
+                {tr ? 'Ödemeyi aşağıdaki formda tamamla. Biletin doğrulanınca oynatıcı açılacak.'
+                    : 'Pay in the form below. The player will open once your ticket is confirmed.'}
             </p>
-            {!confirming && <CleengWidget session={session} rail={props.rail} tr={tr} />}
-            {!confirming && reloadState === 'failed' && <p role="status" className="text-sm text-amber-200">{tr
+            <CleengWidget session={session} rail={props.rail} tr={tr} paymentSuccessRedirectUrl={returnUrl} />
+            {reloadState === 'failed' && <p role="status" className="text-sm text-amber-200">{tr
                 ? 'Form yenilenemedi. Ödeme yaptıysan tekrar ödeme. Durumu kontrol ediyoruz.'
                 : 'The form could not be refreshed. If you paid, do not pay again. We are still checking.'}</p>}
-            {!confirming && <Button variant="outline" className="min-h-11" disabled={reloadState === 'busy'} onClick={() => void reload()}>{tr ? 'Ödeme formunu yenile' : 'Reload the payment form'}</Button>}
+            <Button variant="outline" className="min-h-11" disabled={reloadState === 'busy'} onClick={() => void reload()}>{tr ? 'Ödeme formunu yenile' : 'Reload the payment form'}</Button>
         </div>;
     }
 

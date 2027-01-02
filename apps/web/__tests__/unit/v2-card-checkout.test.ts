@@ -225,6 +225,33 @@ describe('waiting for the card ticket', () => {
         })).rejects.toThrow('card_payment_timeout');
     });
 
+    it('waits through a dropped status read and an unavailable final view without repeating a write', async () => {
+        let clock = NOW;
+        let missed = false;
+        const { fetcher, calls } = service(() => {
+            if (!missed) {
+                missed = true;
+                throw new TypeError('offline');
+            }
+            return Response.json(orderBody(ticket.ticketId, { status: 'issued', needs_signature: false }));
+        });
+        const view = vi.fn().mockRejectedValueOnce(new Error('near_view_http_503')).mockResolvedValue(chainTicket);
+        const result = await waitForCardTicket({ config, paymentServiceUrl: SERVICE, order, ticket, device, timeoutMs: 30_000,
+            deps: { view, fetch: fetcher, now: () => clock, sleep: async ms => { clock += ms; } } });
+        expect(result).toEqual(chainTicket);
+        expect(view).toHaveBeenCalledTimes(2);
+        expect(calls.every(call => call.method === 'GET' && call.url === SERVICE + '/v1/card-orders/' + order.orderId)).toBe(true);
+    });
+
+    it('does not poll after logout during the wait', async () => {
+        const controller = new AbortController();
+        const fetcher = vi.fn();
+        await expect(waitForCardTicket({ config, paymentServiceUrl: SERVICE, order, ticket, device,
+            signal: controller.signal, deps: { view: vi.fn(), fetch: fetcher, sleep: async () => controller.abort() } }))
+            .rejects.toThrow('checkout_left');
+        expect(fetcher).not.toHaveBeenCalled();
+    });
+
     it('ends on a refund, a timeout or a left page', async () => {
         const cancelled = service(() => Response.json(orderBody(ticket.ticketId, { status: 'cancelled', needs_signature: false })));
         await expect(waitForCardTicket({

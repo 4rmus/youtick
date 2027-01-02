@@ -23,6 +23,7 @@ import { ScreeningCover, screeningTitle } from './ScreeningCover';
 import { DirectLogin } from './DirectLogin';
 import { DirectWalletButton } from './DirectWalletButton';
 import { SignInPanel } from './SignInPanel';
+import { useTicketRefresh } from './useTicketRefresh';
 import { TicketPlayer } from './TicketPlayer';
 
 const STATUS_LABELS: Record<TicketStatus, string> = {
@@ -147,69 +148,15 @@ function TicketLibrary() {
         gcTime: 0,
     });
 
-    // A card refund can arrive outside this tab. Check the player first, otherwise rotate
-    // through known tickets. Never run the recovery scan or request a token on a timer.
-    const refreshPlayer = useRef<(() => void) | null>(null);
-    const retryAfter = useRef(0);
-    useEffect(() => {
-        const library = tickets.data;
-        if (!signedIn || !library || readLimited || tickets.isFetching) return;
-        const candidates = library.tickets.filter(({ ticket }) =>
-            playableStatus(ticket.status) || (ticket.status === 'refunded' && ticket.devices.length > 0));
-        if (!candidates.length) return;
-        const playing = candidates.find(({ ticket }) => ticket.ticket_id === open);
-        const others = candidates.filter(entry => entry !== playing);
-        let index = 0;
-        let ticks = 0;
-        let busy = false;
-        let stopped = false;
-        async function refresh(checkOthers = false) {
-            if (busy || stopped || Date.now() < retryAfter.current || (!playing && document.hidden)) return;
-            retryAfter.current = 0;
-            const entry = playing && (!checkOthers || !others.length) ? playing : others[index++ % others.length];
-            const previous = entry.ticket;
-            busy = true;
-            try {
-                const next = await readTicket(view, config.marketContractId, previous.ticket_id);
-                if (stopped || !next || next.ticket_public_key !== previous.ticket_public_key
-                    || next.publication_id !== previous.publication_id || next.rail !== previous.rail) return;
-                if (next.status === previous.status && next.device_epoch === previous.device_epoch
-                    && JSON.stringify(next.devices) === JSON.stringify(previous.devices)) return;
-                if (DEVICE_LINK_ENABLED && device && playableStatus(next.status) && next.device_epoch > previous.device_epoch
-                    && deviceIsListed(previous, device.sessionPublicKey, Date.now())
-                    && !next.devices.some(d => d.session_public_key === device.sessionPublicKey)) {
-                    deviceRemoved();
-                }
-                client.setQueryData<typeof library>(queryKey, current => current && current === library ? {
-                    ...current, tickets: current.tickets.map(item => item === entry ? { ...item, ticket: next } : item),
-                } : undefined);
-                if (!playableStatus(next.status) || (device && !deviceIsListed(next, device.sessionPublicKey, Date.now()))) {
-                    setOpen(id => id === next.ticket_id ? null : id);
-                }
-            } catch (error) {
-                // A failed read is not a refund. The Bridge still enforces token expiry and renewal.
-                retryAfter.current = Date.now() + (error instanceof Error && error.message === 'near_view_http_429' ? 60_000 : 4000);
-            } finally {
-                busy = false;
+    const refreshPlayer = useTicketRefresh(
+        signedIn && !readLimited && !tickets.isFetching ? tickets.data?.tickets : undefined,
+        open, device, playerActive, (previous, next) => {
+            updateTicket(previous, next);
+            if (!playableStatus(next.status) || (device && !deviceIsListed(next, device.sessionPublicKey, Date.now()))) {
+                setOpen(id => id === next.ticket_id ? null : id);
             }
-        }
-        refreshPlayer.current = refresh;
-        // Browsers on the same IP share the proxy's 60 reads/minute.
-        // Check a playing video promptly. An idle or failed player needs only a slow check.
-        let polls = 0;
-        const timer = setInterval(() => {
-            if (!playerActive && ++ticks % 3 !== 1 && !retryAfter.current) return;
-            void refresh(++polls % 4 === 0);
-        }, 4_000);
-        const resume = () => { if (!document.hidden) void refresh(); };
-        document.addEventListener('visibilitychange', resume);
-        return () => {
-            stopped = true;
-            refreshPlayer.current = null;
-            clearInterval(timer);
-            document.removeEventListener('visibilitychange', resume);
-        };
-    }, [client, config.marketContractId, device, deviceRemoved, open, playerActive, queryKey, readLimited, signedIn, tickets.data, tickets.isFetching, view]);
+        },
+    );
 
     // Device operations already read final state. Don't rescan every possible ticket key.
     function updateTicket(previous: MarketTicket, next: MarketTicket) {

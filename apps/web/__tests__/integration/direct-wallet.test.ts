@@ -124,6 +124,8 @@ it('buys a mobile USDC ticket with an injected test wallet after explicit consen
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await button(/Buy for 5 USDC/).tap({ timeout: 3000 });
         await check(page.getByText('Your ticket is ready')).toBeVisible();
+        await check(button(/^Play$/)).toBeVisible();
+        expect(await page.locator('video').getAttribute('src')).toBeNull();
         expect(sends).toBe(1);
         expect(unexpected).toBe(0);
     } finally {

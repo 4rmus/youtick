@@ -5,7 +5,7 @@ import { isStreamPublication } from '../../../../protocol/paid-media-v1/stream';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, Clock3, CreditCard, Loader2, Ticket, Wallet } from 'lucide-react';
+import { Clock3, CreditCard, Loader2, Ticket, Wallet } from 'lucide-react';
 import { ScreenState } from '@/components/ScreenState';
 import { Button } from '@/components/ui/button';
 import { NEAR_CONFIG } from '@/lib/constants';
@@ -19,7 +19,7 @@ import { cryptoRailEnabled, fundingAvailable } from '@/lib/v2/funding';
 import { trackFunnelStep, type FunnelStep } from '@/lib/v2/funnel';
 import { readAccessKey } from '@/lib/v2/near-reads';
 import { buyTicket, buyWalletTicket, hasCreatorWallet, CheckoutError } from '@/lib/v2/purchase';
-import { checkoutTickets, ticketScanView } from '@/lib/v2/tickets';
+import { checkoutTickets, ticketScanView, type MarketTicket } from '@/lib/v2/tickets';
 import type { Screening } from '@/lib/v2/screening-guide';
 import { DEVICE_LINK_ENABLED } from '@/lib/v2/devices';
 import { CardCheckout } from './CardCheckout';
@@ -30,6 +30,7 @@ import { ownsScreening, StudioWatch } from './StudioWatch';
 import { useNearAuthV2, usePlaybackStudio } from './NearAuthV2Provider';
 import { DirectWalletButton } from './DirectWalletButton';
 import { AccountSetup } from './AccountSetup';
+import { PurchasedScreening } from './PurchasedScreening';
 import { ScreeningPage } from './ScreeningPage';
 import { SignedInBar, SignInPanel } from './SignInPanel';
 
@@ -110,7 +111,8 @@ export function BuyTicket({ publicationId }: { publicationId: string | null }) {
     }, [config.paymentServiceUrl]);
 
     // Keep analytics scoped to the page, and consent and order state to the signed-in account.
-    return <Checkout key={session.status === 'signed_in' ? session.accountId : null} publicationId={publicationId} track={track} />;
+    const login = session.status === 'signed_in' ? session.direct?.loginId ?? session.accountId : null;
+    return <Checkout key={JSON.stringify([login, publicationId])} publicationId={publicationId} track={track} />;
 }
 
 function Checkout({ publicationId, track }: {
@@ -124,7 +126,7 @@ function Checkout({ publicationId, track }: {
     const [state, setState] = useState<'idle' | 'buying' | 'done' | 'pending' | 'error'>('idle');
     const [cardBusy, setCardBusy] = useState(false);
     const busy = state === 'buying' || cardBusy;
-    const [paidBy, setPaidBy] = useState<'crypto' | 'card'>('crypto');
+    const [confirmed, setConfirmed] = useState<MarketTicket | null>(null);
     const [error, setError] = useState('');
     // Unticked by default; every purchase button stays disabled until the buyer ticks it.
     const [accepted, setAccepted] = useState<string | null>(null);
@@ -237,22 +239,21 @@ function Checkout({ publicationId, track }: {
     }
     const item = publication.data;
     if (!item || item.publication_id !== publicationId || !isStreamPublication(item)) return missing;
+    if (state === 'done' && confirmed && device && signedIn) {
+        return <PurchasedScreening item={item} ticket={confirmed} device={device} tr={turkish} />;
+    }
     if (state === 'pending' || state === 'done') {
-        const done = state === 'done';
         const reversing = error === 'card_void_pending';
         return <ScreeningPage item={item}>
-            {done ? <CheckCircle2 className="size-8 text-emerald-300" /> : <Clock3 className="size-8 text-amber-200" />}
-            <h2 role="status" className="text-2xl font-semibold">{done ? (turkish ? 'Biletin hazır' : 'Your ticket is ready')
-                : reversing ? (turkish ? 'Kart işlemi geri alınıyor' : 'Card reversal in progress')
+            <Clock3 className="size-8 text-amber-200" />
+            <h2 role="status" className="text-2xl font-semibold">{reversing
+                ? (turkish ? 'Kart işlemi geri alınıyor' : 'Card reversal in progress')
                 : (turkish ? 'Ödeme sonucu henüz doğrulanmadı' : 'Payment not yet confirmed')}</h2>
-            <p className="leading-relaxed text-zinc-300">{done
-                ? paidBy === 'card'
-                    ? (turkish ? 'Biletlerim’den izlemeye başlayabilir ve kart iadesi için destek alabilirsin.' : 'Start watching or find card refund support in My tickets.')
-                    : (turkish ? 'Biletlerim’den izlemeye başlayabilir ve iade başvurunu takip edebilirsin.' : 'Start watching or track refund requests in My tickets.')
-                : (turkish ? 'Tekrar ödeme yapma. Biletlerim’i kontrol et. Ücret kesildiği halde biletin görünmüyorsa destek al.'
-                    : 'Do not pay again. Check My tickets. Contact support if you were charged but no ticket appears.')}</p>
+            <p className="leading-relaxed text-zinc-300">{turkish
+                ? 'Tekrar ödeme yapma. Biletlerim’i kontrol et. Ücret kesildiği halde biletin görünmüyorsa destek al.'
+                : 'Do not pay again. Check My tickets. Contact support if you were charged but no ticket appears.'}</p>
             <Button asChild className="min-h-12 w-full rounded-full"><Link href="/tickets">{turkish ? 'Biletlerim’e git' : 'Go to My tickets'}</Link></Button>
-            {!done && <a className="flex min-h-11 items-center justify-center underline" href="mailto:contact@youtick.net">{turkish ? 'Destek al' : 'Contact support'}</a>}
+            <a className="flex min-h-11 items-center justify-center text-sm text-zinc-300 underline underline-offset-4 hover:text-white" href="mailto:contact@youtick.net">{turkish ? 'Destek al' : 'Contact support'}</a>
         </ScreeningPage>;
     }
     if (owner && studio && !busy) {
@@ -383,16 +384,17 @@ function Checkout({ publicationId, track }: {
                 publicationId: item.publication_id, expectedPriceUsdc: item.price_usdc, ticketIndex: index, device,
                 deps: { view, accessKey: readAccessKey },
             };
+            let ticket: MarketTicket;
             if (config.direct) {
                 const controller = new AbortController();
                 walletIntent.current = controller;
-                await buyWalletTicket({ ...input, wallet: wallet!, creatorId: item.creator_id!, signal: controller.signal });
+                ticket = await buyWalletTicket({ ...input, wallet: wallet!, creatorId: item.creator_id!, signal: controller.signal });
             } else {
-                await buyTicket({ ...input, popup: popup!, redirectUri: window.location.origin,
+                ticket = await buyTicket({ ...input, popup: popup!, redirectUri: window.location.origin,
                     session: { accountId: session.accountId, publicKey: session.publicKey, ckdKey: session.ckdKey } });
             }
             track('ticket_confirmed');
-            setPaidBy('crypto');
+            setConfirmed(ticket);
             setState('done');
             void balance.refetch();
         } catch (failure) {
@@ -479,9 +481,9 @@ function Checkout({ publicationId, track }: {
             deps={{ view, releaseUnusedIndex: index => reserved.current.delete(index) }}
             onBusyChange={setCardBusy}
             onStep={(step) => { setState('idle'); track(step, undefined, 'card'); }}
-            onDone={() => {
+            onDone={ticket => {
                 track('ticket_confirmed', undefined, 'card');
-                setPaidBy('card');
+                setConfirmed(ticket);
                 setState('done');
             }}
             onFailure={code => failed(code, 'card')} />
